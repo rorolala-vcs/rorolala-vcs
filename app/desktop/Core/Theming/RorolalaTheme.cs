@@ -1286,12 +1286,15 @@ internal sealed class RorolalaTheme
                 new Setter(TemplatedControl.CornerRadiusProperty, Radius),
                 new Setter(TemplatedControl.PaddingProperty, new Thickness(4))
             ),
+            // The menus a menu button opens are square, as the menus below them are: the item template draws a
+            // submenu's panel itself and leaves it square, and a rounded first level over square submenus reads
+            // as two menus of two designs. A card is the shape for a dialog, not for a list of commands.
             On(
                 selector => selector.OfType<MenuFlyoutPresenter>(),
                 Brushed(TemplatedControl.BackgroundProperty, Elevated),
                 new Setter(TemplatedControl.BorderThicknessProperty, Edge),
                 Brushed(TemplatedControl.BorderBrushProperty, BorderLine),
-                new Setter(TemplatedControl.CornerRadiusProperty, Radius)
+                new Setter(TemplatedControl.CornerRadiusProperty, new CornerRadius(0))
             ),
             On(
                 selector => selector.OfType<FlyoutPresenter>(),
