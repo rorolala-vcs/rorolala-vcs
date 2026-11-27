@@ -478,6 +478,19 @@ internal sealed class OverviewView : UserControl
     /// <summary>The groups the reader has folded shut, by their stable key.</summary>
     private readonly HashSet<string> _collapsed = new(StringComparer.Ordinal) { "ignored" };
 
+    /// <summary>The paths ticked in the To track group, which is what its button records instead of all.</summary>
+    /// <remarks>
+    /// Held by path rather than by row, since the rows are built afresh on every reading and a tick has to
+    /// outlive the table it was made in. A path is also what the command line takes.
+    /// </remarks>
+    private readonly HashSet<string> _selected = new(StringComparer.Ordinal);
+
+    /// <summary>The base the ticks were made under, so ticks do not carry over to another tree.</summary>
+    private string? _selectedAt;
+
+    /// <summary>The To track group's button as it stands on screen, or nothing while no drawing holds one.</summary>
+    private TrackScope? _track;
+
     /// <summary>
     /// The directory and the sync-relevant standings the last plan was asked over, so a reading that moves
     /// either asks again.
@@ -1980,6 +1993,24 @@ internal sealed class OverviewView : UserControl
     {
         var previous = _reading;
 
+        // A tick is about the tree it was made in, and a path of the same name in another tree is another
+        // file: pointed elsewhere, the table starts unticked.
+        if (!string.Equals(_selectedAt, BaseDirectory.Current, StringComparison.Ordinal))
+        {
+            _selected.Clear();
+            _selectedAt = null;
+        }
+
+        // A path a track can no longer record has no box to untick, so a tick left on it would narrow the
+        // button to a file the reader can see nowhere. The rows are what says which ticks mean something.
+        _selected.IntersectWith(
+            groups
+                .Where(group => group.Key == "track")
+                .SelectMany(group => group.Rows)
+                .Select(Recordable)
+                .OfType<string>()
+        );
+
         _shown = new Shown(said, groups);
         _reading = reading;
 
@@ -2006,6 +2037,7 @@ internal sealed class OverviewView : UserControl
         _notice.IsVisible = said is { Length: > 0 };
 
         _buttons.Clear();
+        _track = null;
 
         if (rows.Count > 0)
         {
@@ -2123,9 +2155,13 @@ internal sealed class OverviewView : UserControl
     {
         var rows = new StackPanel();
 
+        // The To track group is the one a track can be narrowed in: only a row its button would record has a
+        // box, since ticking a row a track cannot record would offer nothing.
+        var tickable = group.Key == "track";
+
         foreach (var row in group.Rows)
         {
-            rows.Children.Add(Row(row, at, host, view));
+            rows.Children.Add(Row(row, at, host, view, tickable ? Recordable(row) : null));
         }
 
         // The room after the last row, which folds away with the rows rather than holding the group open.
@@ -2292,10 +2328,15 @@ internal sealed class OverviewView : UserControl
         return framed;
     }
 
-    /// <summary>The button a To track group offers, which records every file under it as one version.</summary>
+    /// <summary>The button a To track group offers, which records its files as one version.</summary>
     /// <remarks>
     /// A plain button in the look's own dark face rather than a filled black one: it stands in a heading and
     /// is read beside the words it belongs to, so it wears the same face and line as the row buttons below.
+    /// <para>
+    /// What it records is what its group has ticked, or every file the group holds while nothing is. A tick
+    /// rewrites the word where it stands rather than reading the work again, so the table keeps its scroll
+    /// and the row under the pointer. The width follows the word, so the longer word is not clipped.
+    /// </para>
     /// </remarks>
     /// <param name="files">The files a track would record.</param>
     /// <param name="host">The host, which is what a failure is shown through.</param>
@@ -2305,17 +2346,23 @@ internal sealed class OverviewView : UserControl
     {
         var word = new TextBlock
         {
-            Text = RolaI18N.Get("rorolala_vcs.status.track_all"),
+            Text = files.Any(view._selected.Contains)
+                ? RolaI18N.Get("rorolala_vcs.status.track_selected")
+                : RolaI18N.Get("rorolala_vcs.status.track_all"),
             FontSize = 11,
             FontWeight = FontWeight.SemiBold,
             VerticalAlignment = VerticalAlignment.Center,
+            // The room the word keeps from the button's line, carried by the word rather than the
+            // button's padding, since the width is the word's and the style's template is not what
+            // says how much air a word needs.
+            Margin = new Thickness(8, 0),
         };
         word[!TextBlock.ForegroundProperty] = new DynamicResourceExtension(PaletteKeys.Front);
 
         var button = new Button
         {
             Content = word,
-            Width = 72,
+            MinWidth = 72,
             Height = 24,
             Padding = new Thickness(0),
             BorderThickness = new Thickness(1),
@@ -2331,7 +2378,9 @@ internal sealed class OverviewView : UserControl
         );
 
         ToolTip.SetTip(button, RolaI18N.Get("rorolala_vcs.version_graph.track_tip"));
-        button.Click += (_, _) => view.AskTrack(files, host, button);
+        button.Click += (_, _) => view.AskTrack(view.Scope(files), host, button);
+
+        view._track = new TrackScope(word, files);
 
         return button;
     }
@@ -2596,23 +2645,52 @@ internal sealed class OverviewView : UserControl
     /// <param name="at">Where the run is made, which is what the row's paths are read from.</param>
     /// <param name="host">The host, which is what a button reaches to run and to report.</param>
     /// <param name="view">The control the row belongs to, which is what a connection is remembered on.</param>
+    /// <param name="tickable">
+    /// The path the row is ticked by, or nothing when it is not a row the To track button can record. The
+    /// box stands in the row's own left room rather than in a column, so a ticked row and an untickable one
+    /// line up their states and paths alike.
+    /// </param>
     /// <returns>The row to show.</returns>
-    private static Control Row(TableRow row, string at, IPluginHost host, OverviewView view)
+    private static Control Row(
+        TableRow row,
+        string at,
+        IPluginHost host,
+        OverviewView view,
+        string? tickable
+    )
     {
-        var cells = new Grid { ColumnDefinitions = RowColumns() };
+        var cells = new Grid
+        {
+            ColumnDefinitions = RowColumns(),
+            // The row's padding, kept off the cells so that the box drawn over it changes nothing of where
+            // the states, paths, notes and buttons stand.
+            Margin = new Thickness(40, 5, 20, 5),
+        };
 
         Place(cells, States(row, at, host, view), 0);
         Place(cells, Paths(row, at, host), 1);
         Place(cells, row.Tally ? Tally(row, at, host, view) : Note(row), 2);
         Place(cells, Cell(row, at, host, view), 3);
 
+        var field = new Grid { Children = { cells } };
+
         var line = new Border
         {
-            Child = cells,
-            Padding = new Thickness(40, 5, 20, 5),
+            Child = field,
             MinHeight = 33,
             Background = Brushes.Transparent,
         };
+
+        if (tickable is { Length: > 0 } file)
+        {
+            var box = view.Tick(file, line);
+
+            box.HorizontalAlignment = HorizontalAlignment.Left;
+            box.VerticalAlignment = VerticalAlignment.Center;
+            box.Margin = new Thickness(10, 0, 0, 0);
+
+            field.Children.Add(box);
+        }
 
         // The look's hover wash while the pointer is on the row, which is what tells a reader which row a
         // button belongs to.
@@ -2624,6 +2702,104 @@ internal sealed class OverviewView : UserControl
         line.PointerExited += (_, _) => line.Background = Brushes.Transparent;
 
         return line;
+    }
+
+    /// <summary>The box a To track row is ticked by, which is drawn only where it is looked for.</summary>
+    /// <remarks>
+    /// The table is read by scanning it, and a column of boxes beside every row is marks the reader has not
+    /// asked for. So a box whose path is not ticked is drawn while the pointer is in the row's left room, or
+    /// the keyboard is on the box itself, and fades away when both have gone. A ticked box stays, since a
+    /// selection that could not be seen would be a track that records more or less than what is on screen.
+    /// <para>
+    /// The fade is the host's own, so reduced motion keeps it and motion off makes the box appear at once.
+    /// </para>
+    /// </remarks>
+    /// <param name="file">The path the box ticks.</param>
+    /// <param name="row">The row whose left room draws it.</param>
+    /// <returns>The box.</returns>
+    private CheckBox Tick(string file, Control row)
+    {
+        var ticked = _selected.Contains(file);
+
+        var box = new CheckBox
+        {
+            IsChecked = ticked,
+            Opacity = ticked ? 1 : 0,
+            VerticalAlignment = VerticalAlignment.Center,
+            Transitions = new Transitions
+            {
+                _host.Motion.Fade(Visual.OpacityProperty, _host.Motion.Feedback),
+            },
+        };
+
+        // How far into a row the pointer still counts as near the box: the row's own left room, which is
+        // where the box stands, and no further.
+        const double Near = 40;
+
+        // Whether the pointer stands in that room, kept rather than asked of the row on every change, since
+        // a tick moves no pointer and the box still has to know what the last position was.
+        var near = false;
+
+        void Shown() =>
+            box.Opacity = box.IsChecked == true || box.IsFocused || near ? 1 : 0;
+
+        void Pointed(double at)
+        {
+            near = at <= Near;
+            Shown();
+        }
+
+        box.IsCheckedChanged += (_, _) =>
+        {
+            _selectedAt = BaseDirectory.Current;
+
+            if (box.IsChecked == true)
+            {
+                _selected.Add(file);
+            }
+            else
+            {
+                _selected.Remove(file);
+            }
+
+            Shown();
+            Scoped();
+        };
+
+        row.PointerEntered += (_, entered) => Pointed(entered.GetPosition(row).X);
+        row.PointerMoved += (_, moved) => Pointed(moved.GetPosition(row).X);
+        row.PointerExited += (_, _) =>
+        {
+            near = false;
+            Shown();
+        };
+        box.GotFocus += (_, _) => Shown();
+        box.LostFocus += (_, _) => Shown();
+
+        return box;
+    }
+
+    /// <summary>The files a track from the To track heading records, which the ticks narrow.</summary>
+    /// <param name="files">Every file a track from the group would record.</param>
+    /// <returns>The ticked files when any is ticked, and every file otherwise.</returns>
+    private IReadOnlyList<string> Scope(IReadOnlyList<string> files) =>
+        files.Any(_selected.Contains) ? [.. files.Where(_selected.Contains)] : files;
+
+    /// <summary>Puts what the ticks narrow the To track button to into its word.</summary>
+    /// <remarks>
+    /// The button stands as long as the table does, so a tick changes what it would record without a
+    /// reading: reading the work again would rebuild the list and lose the reader's scroll and pointer.
+    /// </remarks>
+    private void Scoped()
+    {
+        if (_track is not { } track)
+        {
+            return;
+        }
+
+        track.Word.Text = track.Files.Any(_selected.Contains)
+            ? RolaI18N.Get("rorolala_vcs.status.track_selected")
+            : RolaI18N.Get("rorolala_vcs.status.track_all");
     }
 
     /// <summary>
@@ -2907,6 +3083,11 @@ internal sealed class OverviewView : UserControl
     /// <param name="Said">The line said in place of a reading, or nothing when there is one.</param>
     /// <param name="Groups">The groups the reading came to, which are none when it says a work is clean.</param>
     private sealed record Shown(string? Said, IReadOnlyList<RowGroup> Groups);
+
+    /// <summary>The To track group's button as it stands on screen.</summary>
+    /// <param name="Word">What the button says, which a tick rewrites.</param>
+    /// <param name="Files">The files the button records when none of them is ticked.</param>
+    private sealed record TrackScope(TextBlock Word, IReadOnlyList<string> Files);
 }
 
 /// <summary>

@@ -499,10 +499,15 @@ rorolala_vcs:
       en: Ignored
       zh-CN: 已忽略
 
-    # The button a To track group offers: record every file under it as one version.
+    # The button a To track group offers: record the changes under it as one version. It records every
+    # file the group can record while no row is ticked, and the ticked ones once a row is ticked, which
+    # is why the second word is longer than the first.
     track_all:
       en: TRACK ALL
       zh-CN: 追踪全部
+    track_selected:
+      en: TRACK SELECTED
+      zh-CN: 追踪选中
 
     # What the command in the dock's own strip offers: read the work again now, rather than wait for the
     # reading the dock makes by itself, which is what a reader wants after saving in another program. What it
