@@ -153,8 +153,8 @@ internal sealed class WorkspaceRulesPane : UserControl
         _host = host;
         _log = log;
 
-        _count = WorkspaceFurniture.Count(0);
-        _textMode = WorkspaceFurniture.Square(
+        _count = DockFurniture.Count(0);
+        _textMode = DockFurniture.Square(
             host,
             Icons.Code,
             "rorolala_vcs.workspace.rules_text",
@@ -162,7 +162,7 @@ internal sealed class WorkspaceRulesPane : UserControl
         );
 
         _vaultsCaret = WorkspaceFold.Caret(false);
-        _vaultsCount = WorkspaceFurniture.Count(0);
+        _vaultsCount = DockFurniture.Count(0);
         _vaultRows = new StackPanel();
         _vaultsBody = new StackPanel
         {
@@ -309,7 +309,7 @@ internal sealed class WorkspaceRulesPane : UserControl
     /// <returns>The heading.</returns>
     private Control Heading()
     {
-        var label = WorkspaceFurniture.Label("rorolala_vcs.workspace.rules_title");
+        var label = DockFurniture.Label("rorolala_vcs.workspace.rules_title");
 
         var row = new Grid
         {
@@ -334,14 +334,14 @@ internal sealed class WorkspaceRulesPane : UserControl
     /// <returns>The section.</returns>
     private Border Section(StackPanel body)
     {
-        var label = WorkspaceFurniture.Label("rorolala_vcs.workspace.vaults_title");
+        var label = DockFurniture.Label("rorolala_vcs.workspace.vaults_title");
         label[!TextBlock.ForegroundProperty] = new DynamicResourceExtension(PaletteKeys.Muted);
 
-        var lockMark = WorkspaceFurniture.Glyph(
+        var lockMark = DockFurniture.Glyph(
             _host,
             Icons.Lock,
             PaletteKeys.Faint,
-            WorkspaceFurniture.GlyphSize
+            DockFurniture.GlyphSize
         );
         ToolTip.SetTip(lockMark, RolaI18N.Get("rorolala_vcs.workspace.vaults_read_only_tip"));
 
@@ -373,7 +373,7 @@ internal sealed class WorkspaceRulesPane : UserControl
             Cursor = new Cursor(StandardCursorType.Hand),
             Child = head,
         };
-        WorkspaceFurniture.Hover(fold);
+        DockFurniture.Hover(fold);
 
         // The heading is read quietly until the pointer finds it, which is how the Overview draws
         // the heading of a group: what folds is the whole row, so the row says it can be pressed.
@@ -472,7 +472,7 @@ internal sealed class WorkspaceRulesPane : UserControl
     private Control Vaulted(string pattern)
     {
         var allow = pattern.StartsWith('!');
-        var mark = WorkspaceFurniture.Glyph(
+        var mark = DockFurniture.Glyph(
             _host,
             allow ? Icons.CheckCircle : Icons.MinusCircle,
             PaletteKeys.Faint,
@@ -548,12 +548,12 @@ internal sealed class WorkspaceRulesPane : UserControl
     {
         var row = new Border
         {
-            MinHeight = WorkspaceFurniture.RowHeight,
+            MinHeight = DockFurniture.RowHeight,
             Background = Brushes.Transparent,
         };
-        WorkspaceFurniture.Hover(row);
+        DockFurniture.Hover(row);
 
-        var mark = WorkspaceFurniture.Glyph(
+        var mark = DockFurniture.Glyph(
             _host,
             pattern.Allows ? Icons.CheckCircle : Icons.MinusCircle,
             pattern.Allows ? PaletteKeys.Add : PaletteKeys.Faint,
@@ -577,7 +577,7 @@ internal sealed class WorkspaceRulesPane : UserControl
             VerticalAlignment = VerticalAlignment.Center,
         };
         actions.Children.Add(
-            WorkspaceFurniture.Square(
+            DockFurniture.Square(
                 _host,
                 pattern.Allows ? Icons.MinusCircle : Icons.CheckCircle,
                 pattern.Allows
@@ -587,7 +587,7 @@ internal sealed class WorkspaceRulesPane : UserControl
             )
         );
         actions.Children.Add(
-            WorkspaceFurniture.Square(
+            DockFurniture.Square(
                 _host,
                 Icons.TrashBold,
                 "rorolala_vcs.workspace.rule_delete_tip",
@@ -657,10 +657,10 @@ internal sealed class WorkspaceRulesPane : UserControl
     {
         var row = new Border
         {
-            MinHeight = WorkspaceFurniture.RowHeight,
+            MinHeight = DockFurniture.RowHeight,
             Background = Brushes.Transparent,
         };
-        WorkspaceFurniture.Hover(row);
+        DockFurniture.Hover(row);
 
         var body = new StackPanel();
         foreach (var line in comment.Lines)
@@ -684,7 +684,7 @@ internal sealed class WorkspaceRulesPane : UserControl
             VerticalAlignment = VerticalAlignment.Top,
         };
         actions.Children.Add(
-            WorkspaceFurniture.Square(
+            DockFurniture.Square(
                 _host,
                 Icons.Pencil,
                 "rorolala_vcs.workspace.comment_edit_tip",
@@ -696,7 +696,7 @@ internal sealed class WorkspaceRulesPane : UserControl
             )
         );
         actions.Children.Add(
-            WorkspaceFurniture.Square(
+            DockFurniture.Square(
                 _host,
                 Icons.TrashBold,
                 "rorolala_vcs.workspace.comment_delete_tip",
@@ -732,7 +732,7 @@ internal sealed class WorkspaceRulesPane : UserControl
     {
         var row = new Border
         {
-            MinHeight = WorkspaceFurniture.RowHeight,
+            MinHeight = DockFurniture.RowHeight,
             Background = Brushes.Transparent,
         };
 
@@ -790,7 +790,7 @@ internal sealed class WorkspaceRulesPane : UserControl
             VerticalAlignment = VerticalAlignment.Top,
         };
         actions.Children.Add(
-            WorkspaceFurniture.Square(
+            DockFurniture.Square(
                 _host,
                 Icons.CheckCircle,
                 "rorolala_vcs.workspace.comment_save_tip",
@@ -798,7 +798,7 @@ internal sealed class WorkspaceRulesPane : UserControl
             )
         );
         actions.Children.Add(
-            WorkspaceFurniture.Square(
+            DockFurniture.Square(
                 _host,
                 Icons.X,
                 "rorolala_vcs.workspace.comment_cancel_tip",
@@ -876,7 +876,7 @@ internal sealed class WorkspaceRulesPane : UserControl
             Height = 24,
             VerticalAlignment = VerticalAlignment.Top,
             Cursor = new Cursor(StandardCursorType.SizeAll),
-            Child = WorkspaceFurniture.Glyph(
+            Child = DockFurniture.Glyph(
                 _host,
                 Icons.DotsSixVertical,
                 PaletteKeys.Faint,
@@ -1390,7 +1390,7 @@ internal sealed class WorkspaceRulesPane : UserControl
         var button = new Button
         {
             Content = RolaI18N.Get(key),
-            Height = WorkspaceFurniture.SquareSize,
+            Height = DockFurniture.SquareSize,
             Padding = new Thickness(10, 0),
             CornerRadius = new CornerRadius(0),
             Classes = { "primary" },
@@ -1409,7 +1409,7 @@ internal sealed class WorkspaceRulesPane : UserControl
         var button = new Button
         {
             Content = RolaI18N.Get(key),
-            Height = WorkspaceFurniture.SquareSize,
+            Height = DockFurniture.SquareSize,
             Padding = new Thickness(10, 0),
             CornerRadius = new CornerRadius(0),
             Classes = { "ghost" },

@@ -1255,15 +1255,21 @@ rorolala_vcs:
   # as, making a pair, exporting a public key, taking a pair away. The two names `rola account` reads as its own
   # words cannot be an account, which is why making a pair under one of them is refused.
   accounts:
+    title:
+      en: Accounts
+      zh-CN: 账户
     refresh:
       en: Read the accounts again
       zh-CN: 重新读取账户
     name_watermark:
       en: New account name
       zh-CN: 新账户名
-    create:
-      en: Create
-      zh-CN: 创建
+    create_tip:
+      en: Create an account
+      zh-CN: 创建账户
+    empty_hint:
+      en: Create one with the plus above
+      zh-CN: 用上方的加号创建一个账户
     none:
       en: There are no accounts on this machine
       zh-CN: 本机没有任何账户

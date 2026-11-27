@@ -90,8 +90,8 @@ internal sealed class WorkspaceOpsPane : UserControl
         _host = host;
         _log = log;
 
-        _count = WorkspaceFurniture.Count(0);
-        _undo = WorkspaceFurniture.Compact("rorolala_vcs.workspace.ops_undo", null, Undo);
+        _count = DockFurniture.Count(0);
+        _undo = DockFurniture.Compact("rorolala_vcs.workspace.ops_undo", null, Undo);
         ToolTip.SetTip(_undo, RolaI18N.Get("rorolala_vcs.workspace.ops_undo_tip"));
 
         _rows = new StackPanel();
@@ -184,7 +184,7 @@ internal sealed class WorkspaceOpsPane : UserControl
     /// <returns>The heading.</returns>
     private Control Heading()
     {
-        var label = WorkspaceFurniture.Label("rorolala_vcs.workspace.ops_title");
+        var label = DockFurniture.Label("rorolala_vcs.workspace.ops_title");
 
         var row = new Grid
         {
@@ -287,7 +287,7 @@ internal sealed class WorkspaceOpsPane : UserControl
             VerticalAlignment = VerticalAlignment.Center,
         };
         head.Children.Add(
-            WorkspaceFurniture.Glyph(
+            DockFurniture.Glyph(
                 _host,
                 WorkspaceOpsReading.CommandIcon(operation.Command),
                 PaletteKeys.Faint,
@@ -311,7 +311,7 @@ internal sealed class WorkspaceOpsPane : UserControl
             Cursor = new Cursor(StandardCursorType.Hand),
             Child = head,
         };
-        WorkspaceFurniture.Hover(row);
+        DockFurniture.Hover(row);
 
         row.PointerPressed += (_, pressed) =>
         {
@@ -424,7 +424,7 @@ internal sealed class WorkspaceOpsPane : UserControl
                     Width = 12,
                     Height = 12,
                     Margin = new Thickness(0, 3, 0, 0),
-                    Child = WorkspaceFurniture.Glyph(
+                    Child = DockFurniture.Glyph(
                         _host,
                         move ? Icons.ArrowRight : Icons.File,
                         PaletteKeys.Faint,

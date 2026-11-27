@@ -2,10 +2,12 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Avalonia.Input;
+using Avalonia.Interactivity;
 using Avalonia.Layout;
 using Avalonia.Markup.Xaml.MarkupExtensions;
 using Avalonia.Media;
 using Avalonia.Platform.Storage;
+using Avalonia.Styling;
 using Avalonia.Threading;
 using FileSystemPlugin;
 using RorolalaDesktop.Contract;
@@ -17,21 +19,36 @@ namespace RorolalaVCSPlugin;
 /// The accounts on this machine: which one the work acts as, and what may be done about them.
 /// </summary>
 /// <remarks>
-/// A table of the accounts the command line lists, one row each, its name, whether it is the one in use, and
-/// what may be done about it: name it, export its public key, take it away, with a field above for making a
-/// new one. What each row does is a run of `rola`, so the dock answers what the command line would answer and
-/// nothing here is a second account of the same work.
+/// A pane of the work's own language: a heading naming the accounts and counting them, a plus that
+/// makes a new pair, and a row per account. A row is its key, its name, the mark of the account in
+/// use, and the square buttons that act on it: use, export its public key and remove it. A new pair
+/// is asked for in the plus's own bubble rather than in a field the page keeps open, since making
+/// one is the rare thing and reading the accounts is the common one.
 /// <para>
-/// The runs are made off the window's thread, because each one asks the command line, which reads the keys and
-/// may write a pair; what is drawn when they answer is drawn through the dispatcher, since a control belongs to
-/// the thread that made it. The table is drawn again after every run, so what is on screen is what the command
-/// line last said rather than what this side guessed it became.
+/// What each row does is a run of `rola`, so the dock answers what the command line would answer and
+/// nothing here is a second account of the same work. The runs are made off the window's thread,
+/// because each one asks the command line, which reads the keys and may write a pair; what is drawn
+/// when they answer is drawn through the dispatcher, since a control belongs to the thread that made
+/// it. The list is drawn again after every run, so what is on screen is what the command line last
+/// said rather than what this side guessed it became.
 /// </para>
 /// </remarks>
 internal sealed class AccountsPanel : UserControl
 {
-    /// <summary>How wide the line said in place of a table is allowed to read.</summary>
-    private const double Widest = 420;
+    /// <summary>How tall the pane's heading is.</summary>
+    private const double Head = 36;
+
+    /// <summary>How tall an account's row is at least.</summary>
+    private const double RowHeight = 34;
+
+    /// <summary>The room the pane keeps at its left, which is where a row's mark begins.</summary>
+    private const double Edge = 16;
+
+    /// <summary>The room a row keeps at its right.</summary>
+    private const double Trail = 12;
+
+    /// <summary>How wide the line said in place of the list is allowed to read.</summary>
+    private const double NoticeWidth = 380;
 
     /// <summary>The host, which is what a button reaches to run and to report, and where the picker is.</summary>
     private readonly IPluginHost _host;
@@ -40,41 +57,55 @@ internal sealed class AccountsPanel : UserControl
     private readonly ILog _log;
 
     /// <summary>Where the account rows go, one to an account the command line listed.</summary>
-    private readonly StackPanel _rows = new() { Spacing = 2 };
+    private readonly StackPanel _rows = new() { Margin = new Thickness(0, 4, 0, 8) };
 
-    /// <summary>The line said when there is no table to draw.</summary>
-    private readonly TextBlock _notice = new()
+    /// <summary>The number of accounts beside the heading.</summary>
+    private readonly TextBlock _count;
+
+    /// <summary>The plus in the heading, which opens the bubble a name is typed in.</summary>
+    private readonly Button _add;
+
+    /// <summary>The name a new pair is made under, which is the bubble's whole content.</summary>
+    private readonly TextBox _name;
+
+    /// <summary>The bubble the plus opens, in which the name is typed and entered.</summary>
+    private readonly Flyout _createFlyout;
+
+    /// <summary>The mark of the answer said in place of the list.</summary>
+    private readonly ContentControl _noticeMark = new()
     {
-        TextWrapping = TextWrapping.Wrap,
-        TextAlignment = TextAlignment.Center,
+        Width = 30,
+        Height = 30,
         HorizontalAlignment = HorizontalAlignment.Center,
-        VerticalAlignment = VerticalAlignment.Center,
-        MaxWidth = Widest,
-        Classes = { "muted" },
     };
 
-    /// <summary>The name a new pair is made under.</summary>
-    private readonly TextBox _name = new()
+    /// <summary>The one line the answer says.</summary>
+    private readonly TextBlock _noticeTitle = new()
     {
-        PlaceholderText = RolaI18N.Get("rorolala_vcs.accounts.name_watermark"),
-        VerticalAlignment = VerticalAlignment.Center,
+        FontSize = 14,
+        FontWeight = FontWeight.SemiBold,
+        TextAlignment = TextAlignment.Center,
+        TextWrapping = TextWrapping.Wrap,
+        HorizontalAlignment = HorizontalAlignment.Center,
+        MaxWidth = NoticeWidth,
     };
 
-    /// <summary>What makes the pair, and what every other button waits on while one is going.</summary>
-    private readonly Button _create = new()
+    /// <summary>What the answer says under its line, when it has more to say.</summary>
+    private readonly TextBlock _noticeHint = new()
     {
-        Content = RolaI18N.Get("rorolala_vcs.accounts.create"),
-        Classes = { "ghost" },
-        VerticalAlignment = VerticalAlignment.Center,
+        FontSize = 12,
+        TextAlignment = TextAlignment.Center,
+        TextWrapping = TextWrapping.Wrap,
+        HorizontalAlignment = HorizontalAlignment.Center,
+        MaxWidth = NoticeWidth,
+        IsVisible = false,
     };
 
-    /// <summary>Every button of the table, with whether it answers when no run is going.</summary>
-    /// <remarks>
-    /// The two are kept together because holding the table and restoring it are one answer each: a button that
-    /// is not offered, the one naming the account the work already acts as, must be let go of as pressed-up
-    /// as it was, and a list of buttons alone would answer it as free again the moment the table was restored.
-    /// </remarks>
-    private readonly List<(Button Button, bool Free)> _buttons = [];
+    /// <summary>The mark, the line and the hint, shown instead of the list when there is none.</summary>
+    private readonly StackPanel _notice;
+
+    /// <summary>Every button of the pane, which a run holds while it is going.</summary>
+    private readonly List<Button> _buttons = [];
 
     /// <summary>Whether one of the runs is going, which is what holds the buttons.</summary>
     private bool _busy;
@@ -90,30 +121,106 @@ internal sealed class AccountsPanel : UserControl
         _host = host;
         _log = log;
 
-        _create.Click += (_, _) => Make();
+        _count = DockFurniture.Count(0);
 
-        // A name typed and entered is a pair made, the way the button does it: a field with a button beside it
-        // that takes the keyboard's enter as nothing is a field a reader types twice.
-        _name.KeyDown += (_, pressed) =>
+        _name = new TextBox
         {
-            if (pressed.Key == Key.Enter)
+            Width = 260,
+            MinHeight = RowHeight,
+            Padding = new Thickness(12, 0),
+            BorderThickness = new Thickness(0),
+            CornerRadius = new CornerRadius(0),
+            Background = Brushes.Transparent,
+            HorizontalContentAlignment = HorizontalAlignment.Left,
+            VerticalContentAlignment = VerticalAlignment.Center,
+            TextAlignment = TextAlignment.Left,
+            PlaceholderText = RolaI18N.Get("rorolala_vcs.accounts.name_watermark"),
+        };
+
+        // The look draws a ring and a border on a focused field. This field is the bubble itself, so
+        // both are taken off here: the popup presenter is the one frame, and a second one inside it
+        // reads as a field in a field rather than as a name in a bubble.
+        _name.Styles.Add(
+            new Style(selector => selector.Class(":focus").Template().Name("border"))
             {
-                Make();
+                Setters =
+                {
+                    new Setter(Border.BorderThicknessProperty, new Thickness(0)),
+                    new Setter(Border.BoxShadowProperty, default(BoxShadows)),
+                },
             }
-        };
+        );
 
-        _buttons.Add((_create, true));
+        // Taken on the way down, before the field reads them: Enter makes the pair and Escape leaves
+        // the bubble, and every other key is the field's.
+        _name.AddHandler(InputElement.KeyDownEvent, Named, RoutingStrategies.Tunnel);
 
-        var make = new Grid
+        _createFlyout = new Flyout
         {
-            ColumnDefinitions = new ColumnDefinitions("*,Auto"),
-            ColumnSpacing = 6,
+            Placement = PlacementMode.BottomEdgeAlignedRight,
+            Content = _name,
+        };
+        _createFlyout.Opened += (_, _) =>
+        {
+            _name.Text = string.Empty;
+
+            // The field is focused after the flyout has made its own window, not while it is being
+            // shown: a field focused before there is a window to hold it is a field the keyboard
+            // never reaches.
+            Dispatcher.UIThread.Post(
+                () =>
+                {
+                    _name.Focus();
+                    _name.SelectionStart = 0;
+                    _name.SelectionEnd = 0;
+                },
+                DispatcherPriority.Loaded
+            );
+        };
+        _name.LostFocus += (_, _) => _createFlyout.Hide();
+
+        _add = DockFurniture.Square(
+            host,
+            Icons.Plus,
+            "rorolala_vcs.accounts.create_tip",
+            () => { }
+        );
+        _add.Flyout = _createFlyout;
+
+        _noticeTitle[!TextBlock.ForegroundProperty] = new DynamicResourceExtension(
+            PaletteKeys.Front
+        );
+        _noticeHint[!TextBlock.ForegroundProperty] = new DynamicResourceExtension(
+            PaletteKeys.Muted
+        );
+        _notice = new StackPanel
+        {
+            Spacing = 8,
+            MaxWidth = NoticeWidth,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
+            IsVisible = false,
+            Children = { _noticeMark, _noticeTitle, _noticeHint },
         };
 
-        Grid.SetColumn(_name, 0);
-        Grid.SetColumn(_create, 1);
-        make.Children.Add(_name);
-        make.Children.Add(_create);
+        var heading = new Grid
+        {
+            ColumnDefinitions = new ColumnDefinitions("Auto,Auto,*,Auto"),
+            ColumnSpacing = 8,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        heading.Children.Add(DockFurniture.Label("rorolala_vcs.accounts.title"));
+        Grid.SetColumn(_count, 1);
+        heading.Children.Add(_count);
+        Grid.SetColumn(_add, 3);
+        heading.Children.Add(_add);
+
+        var head = new Border
+        {
+            Height = Head,
+            Padding = new Thickness(Edge, 0, Trail, 0),
+            Child = heading,
+        };
 
         var body = new Grid
         {
@@ -123,24 +230,20 @@ internal sealed class AccountsPanel : UserControl
                 {
                     Content = _rows,
                     HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+                    VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
                 },
                 _notice,
             },
         };
 
-        var root = new Grid
-        {
-            RowDefinitions = new RowDefinitions("Auto,*"),
-            RowSpacing = 10,
-            Margin = new Thickness(12),
-        };
-
-        Grid.SetRow(make, 0);
+        var root = new Grid { RowDefinitions = new RowDefinitions("Auto,*") };
+        root.Children.Add(head);
         Grid.SetRow(body, 1);
-        root.Children.Add(make);
         root.Children.Add(body);
 
         Content = root;
+
+        _buttons.Add(_add);
 
         AttachedToVisualTree += (_, _) => Refresh();
     }
@@ -175,109 +278,227 @@ internal sealed class AccountsPanel : UserControl
     {
         _rows.Children.Clear();
         _buttons.Clear();
-        _buttons.Add((_create, true));
+        _buttons.Add(_add);
 
-        var line = !done
-            ? Said(said)
-            : accounts.Count == 0
-                ? RolaI18N.Get("rorolala_vcs.accounts.none")
-                : null;
+        _count.Text = accounts.Count.ToString(
+            System.Globalization.CultureInfo.InvariantCulture
+        );
 
-        _notice.Text = line;
-        _notice.IsVisible = line is { Length: > 0 };
+        if (!done)
+        {
+            ShowNotice(Icons.WarningCircle, Said(said), null);
+        }
+        else if (accounts.Count == 0)
+        {
+            ShowNotice(
+                Icons.Key,
+                RolaI18N.Get("rorolala_vcs.accounts.none"),
+                RolaI18N.Get("rorolala_vcs.accounts.empty_hint")
+            );
+        }
+        else
+        {
+            _notice.IsVisible = false;
+        }
 
         foreach (var account in accounts)
         {
             _rows.Children.Add(Row(account));
         }
+
+        Hold(_busy);
     }
 
-    /// <summary>One account's row: what it is called, whether it is the one, and what may be done about it.</summary>
+    /// <summary>One account's row: what it is, whether it is the one in use, and what may be done about it.</summary>
     /// <param name="account">The account.</param>
     /// <returns>The row.</returns>
     private Control Row(Account account)
     {
+        var mark = DockFurniture.Glyph(_host, Icons.Key, PaletteKeys.Faint, 16);
+
         var name = new TextBlock
         {
             Text = account.Name,
+            FontSize = 12.5,
+            MaxWidth = 220,
             VerticalAlignment = VerticalAlignment.Center,
             TextTrimming = TextTrimming.CharacterEllipsis,
+            TextWrapping = TextWrapping.NoWrap,
         };
+        name[!TextBlock.ForegroundProperty] = new DynamicResourceExtension(PaletteKeys.Front);
 
-        var mark = new TextBlock
+        // The mark of the account in use stands right after its name, where it is read as part of
+        // the name rather than as another thing at the row's end.
+        var about = new StackPanel
         {
-            Text = account.Current ? RolaI18N.Get("rorolala_vcs.accounts.current") : string.Empty,
-            Classes = { "muted" },
+            Orientation = Orientation.Horizontal,
+            Spacing = 8,
             VerticalAlignment = VerticalAlignment.Center,
-            Margin = new Thickness(8, 0),
+            ClipToBounds = true,
         };
+        about.Children.Add(name);
 
-        // Naming the account the work already acts as is nothing to do, so it is the one button a row disables:
-        // the reader is being told which one it is rather than offered it as a thing to press.
-        var use = Button("rorolala_vcs.accounts.use", () => Use(account.Name), account.Current);
-        var export = Button("rorolala_vcs.accounts.export", () => _ = Export(account.Name), false);
-        var remove = Button("rorolala_vcs.accounts.remove", () => Ask(account.Name), false);
+        if (account.Current)
+        {
+            about.Children.Add(CurrentPill());
+        }
 
         var actions = new StackPanel
         {
             Orientation = Orientation.Horizontal,
-            Spacing = 2,
+            Spacing = 4,
             VerticalAlignment = VerticalAlignment.Center,
         };
 
-        actions.Children.Add(use);
-        actions.Children.Add(export);
-        actions.Children.Add(remove);
+        // The account in use wears its Use as the colour of what is settled: the button says which
+        // one the work acts as as well as offering to act as it, and choosing it again changes
+        // nothing.
+        actions.Children.Add(
+            Button(
+                Icons.CheckCircle,
+                "rorolala_vcs.accounts.use",
+                () => Use(account.Name),
+                chosen: account.Current
+            )
+        );
+        actions.Children.Add(Button(Icons.Export, "rorolala_vcs.accounts.export", () => _ = Export(account.Name)));
+        actions.Children.Add(
+            Button(Icons.TrashBold, "rorolala_vcs.accounts.remove", () => Ask(account.Name), danger: true)
+        );
 
-        var row = new Grid
+        var cells = new Grid
         {
-            ColumnDefinitions = new ColumnDefinitions("*,Auto,Auto"),
-            Height = 28,
+            ColumnDefinitions = new ColumnDefinitions("16,*,Auto"),
+            ColumnSpacing = 8,
+            VerticalAlignment = VerticalAlignment.Center,
         };
-
-        Grid.SetColumn(name, 0);
-        Grid.SetColumn(mark, 1);
+        cells.Children.Add(mark);
+        Grid.SetColumn(about, 1);
+        cells.Children.Add(about);
         Grid.SetColumn(actions, 2);
-        row.Children.Add(name);
-        row.Children.Add(mark);
-        row.Children.Add(actions);
+        cells.Children.Add(actions);
+
+        var row = new Border
+        {
+            MinHeight = RowHeight,
+            Padding = new Thickness(Edge, 3, Trail, 3),
+            Background = Brushes.Transparent,
+            Child = cells,
+        };
+        DockFurniture.Hover(row);
 
         return row;
     }
 
-    /// <summary>A row's operation as a button, which the table holds while any run is going.</summary>
-    /// <param name="labelKey">What the button is called.</param>
-    /// <param name="command">What pressing it does.</param>
-    /// <param name="disabled">Whether it is drawn unpressable whatever else is.</param>
-    /// <returns>The button.</returns>
-    private Button Button(string labelKey, Action command, bool disabled)
+    /// <summary>The mark of the account the work acts as: a tick and the word, on the colour of what is new.</summary>
+    /// <returns>The pill.</returns>
+    private Control CurrentPill()
     {
-        var button = new Button
+        var words = new TextBlock
         {
-            Content = RolaI18N.Get(labelKey),
-            Classes = { "ghost" },
+            Text = RolaI18N.Get("rorolala_vcs.accounts.current").ToUpperInvariant(),
+            FontSize = 10,
+            FontWeight = FontWeight.SemiBold,
+            LetterSpacing = 0.5,
             VerticalAlignment = VerticalAlignment.Center,
-            IsEnabled = !disabled,
         };
+        words[!TextBlock.ForegroundProperty] = new DynamicResourceExtension(PaletteKeys.Add);
 
-        button.Click += (_, _) => command();
+        var pill = new Border
+        {
+            Height = 20,
+            CornerRadius = new CornerRadius(10),
+            Padding = new Thickness(6, 0, 8, 0),
+            VerticalAlignment = VerticalAlignment.Center,
+            Child = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                Spacing = 4,
+                VerticalAlignment = VerticalAlignment.Center,
+                Children =
+                {
+                    DockFurniture.Glyph(_host, Icons.CheckCircle, PaletteKeys.Add, 12),
+                    words,
+                },
+            },
+        };
+        pill[!Border.BackgroundProperty] = new DynamicResourceExtension(PaletteKeys.AddBackground);
 
-        _buttons.Add((button, !disabled));
+        return pill;
+    }
+
+    /// <summary>A row's operation as a square button, which the pane holds while any run is going.</summary>
+    /// <param name="iconKey">The mark it wears.</param>
+    /// <param name="tipKey">What the pointer says.</param>
+    /// <param name="command">What pressing it does.</param>
+    /// <param name="danger">Whether it is the destructive one.</param>
+    /// <param name="chosen">Whether it is the one in force, drawn in the colour of what is settled.</param>
+    /// <returns>The button.</returns>
+    private Button Button(
+        string iconKey,
+        string tipKey,
+        Action command,
+        bool danger = false,
+        bool chosen = false
+    )
+    {
+        var button = DockFurniture.Square(_host, iconKey, tipKey, command, danger, chosen);
+        _buttons.Add(button);
 
         return button;
     }
 
-    /// <summary>Makes a pair under the name that was typed, if the name is one an account may have.</summary>
-    private void Make()
+    /// <summary>Says the one answer there is in place of the list.</summary>
+    /// <param name="iconKey">The mark it wears.</param>
+    /// <param name="title">What it says.</param>
+    /// <param name="hint">What it says under that, or nothing.</param>
+    private void ShowNotice(string iconKey, string title, string? hint)
     {
-        if (_busy)
+        _noticeMark.Content = DockFurniture.Glyph(
+            _host,
+            iconKey,
+            PaletteKeys.Muted,
+            30
+        );
+        _noticeTitle.Text = title;
+        _noticeHint.Text = hint ?? string.Empty;
+        _noticeHint.IsVisible = hint is { Length: > 0 };
+        _notice.IsVisible = true;
+    }
+
+    /// <summary>Reads the two keys the bubble answers: Enter makes the pair, Escape leaves it.</summary>
+    /// <param name="sender">The field.</param>
+    /// <param name="pressed">The key.</param>
+    private void Named(object? sender, KeyEventArgs pressed)
+    {
+        if (pressed.Key == Key.Enter)
         {
+            pressed.Handled = true;
+
+            var name = _name.Text?.Trim() ?? string.Empty;
+
+            _createFlyout.Hide();
+
+            if (name.Length > 0)
+            {
+                Make(name);
+            }
+
             return;
         }
 
-        var name = _name.Text?.Trim() ?? string.Empty;
+        if (pressed.Key == Key.Escape)
+        {
+            pressed.Handled = true;
+            _createFlyout.Hide();
+        }
+    }
 
-        if (name.Length == 0)
+    /// <summary>Makes a pair under the name that was typed, if the name is one an account may have.</summary>
+    /// <param name="name">The name typed in the bubble.</param>
+    private void Make(string name)
+    {
+        if (_busy || name.Length == 0)
         {
             return;
         }
@@ -318,7 +539,6 @@ internal sealed class AccountsPanel : UserControl
                     return;
                 }
 
-                _name.Text = string.Empty;
                 Refresh();
             });
         });
@@ -566,15 +786,15 @@ internal sealed class AccountsPanel : UserControl
         Hold(false);
     }
 
-    /// <summary>Holds the table's buttons, or lets them answer again.</summary>
+    /// <summary>Holds the pane's buttons, or lets them answer again.</summary>
     /// <param name="busy">Whether a run is going.</param>
     private void Hold(bool busy)
     {
         _busy = busy;
 
-        foreach (var (button, free) in _buttons)
+        foreach (var button in _buttons)
         {
-            button.IsEnabled = !busy && free;
+            button.IsEnabled = !busy;
         }
 
         _name.IsEnabled = !busy;

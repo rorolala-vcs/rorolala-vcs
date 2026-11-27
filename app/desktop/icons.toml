@@ -150,6 +150,10 @@ icons = [
     "arrows-clockwise",
     "dots-three-vertical",
     "copy",
+    # What an account is worn as, and what saving its public half is: a key, because the pair is the
+    # account, and the box with an arrow out of it, because what is saved leaves the key store.
+    "key",
+    "export",
     # `list-bullets` is the switch in the Version Graph's corner that reads one file's chain as a list of
     # versions: lines with a bead before each, which is what the drawing becomes.
     "list-bullets",

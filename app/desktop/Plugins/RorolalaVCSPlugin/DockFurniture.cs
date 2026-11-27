@@ -12,16 +12,16 @@ using RorolalaDesktop.I18n;
 namespace RorolalaVCSPlugin;
 
 /// <summary>
-/// The pieces the Workspace dock is built from: the square button, the mark on it, and the wash a row
+/// The pieces the work's docks are built from: the square button, the mark on it, and the wash a row
 /// takes under the pointer.
 /// </summary>
 /// <remarks>
-/// The sizes are the Overview's, since the two docks are read side by side: a twenty-four pixel button
+/// The sizes are the Overview's, since the docks are read side by side: a twenty-four pixel button
 /// with a fourteen pixel mark, a thirty pixel row, and the same wash. The buttons are drawn square and
 /// with a line of their own because a row here is a row of actions rather than a card, which is the
 /// same answer the Overview's rows make.
 /// </remarks>
-internal static class WorkspaceFurniture
+internal static class DockFurniture
 {
     /// <summary>How wide and tall a square button is.</summary>
     public const double SquareSize = 24;
@@ -72,20 +72,6 @@ internal static class WorkspaceFurniture
         return mark;
     }
 
-    /// <summary>A picture drawn as a mask over a colour value.</summary>
-    /// <param name="host">The host, whose library holds the picture.</param>
-    /// <param name="key">The picture's key.</param>
-    /// <param name="ink">The colour it is drawn in.</param>
-    /// <param name="size">How large it is.</param>
-    /// <returns>The mark.</returns>
-    public static Border Glyph(IPluginHost host, string key, Color ink, double size)
-    {
-        var mark = Glyph(host, key, PaletteKeys.Front, size);
-        mark.Background = new SolidColorBrush(ink);
-
-        return mark;
-    }
-
     /// <summary>
     /// The square button a row offers.
     /// </summary>
@@ -93,20 +79,23 @@ internal static class WorkspaceFurniture
     /// It is always drawn, rather than waiting for the pointer: what a row can be done to is read at
     /// a glance, and a row that had to be pointed at to be read would be a row read twice. The
     /// destructive one wears the error colour and a wash of it, which is the one colour the set
-    /// states for something that takes work away.
+    /// states for something that takes work away, and the chosen one wears the colour of what is
+    /// new, which is what marks the account the work already acts as.
     /// </remarks>
     /// <param name="host">The host, whose library holds the mark and whose palette holds the colours.</param>
     /// <param name="iconKey">The mark's key.</param>
     /// <param name="tipKey">The i18n key of what the pointer says.</param>
     /// <param name="press">What pressing it does.</param>
     /// <param name="danger">Whether it is the destructive one.</param>
+    /// <param name="chosen">Whether it is the one in force, drawn in the colour of what is settled.</param>
     /// <returns>The button.</returns>
     public static Button Square(
         IPluginHost host,
         string iconKey,
         string tipKey,
         Action press,
-        bool danger = false
+        bool danger = false,
+        bool chosen = false
     )
     {
         ArgumentNullException.ThrowIfNull(host);
@@ -114,7 +103,12 @@ internal static class WorkspaceFurniture
 
         var button = new Button
         {
-            Content = Glyph(host, iconKey, danger ? RorolalaColours.Error : RorolalaColours.Front, GlyphSize),
+            Content = Glyph(
+                host,
+                iconKey,
+                chosen ? PaletteKeys.Add : danger ? PaletteKeys.Del : PaletteKeys.Front,
+                GlyphSize
+            ),
             Width = SquareSize,
             Height = SquareSize,
             Padding = new Thickness(0),
@@ -127,6 +121,18 @@ internal static class WorkspaceFurniture
 
         void Paint(bool over)
         {
+            if (chosen)
+            {
+                button[!TemplatedControl.BackgroundProperty] = new DynamicResourceExtension(
+                    PaletteKeys.AddBackground
+                );
+                button[!TemplatedControl.BorderBrushProperty] = new DynamicResourceExtension(
+                    PaletteKeys.Add
+                );
+
+                return;
+            }
+
             if (danger)
             {
                 button[!TemplatedControl.BackgroundProperty] = new DynamicResourceExtension(

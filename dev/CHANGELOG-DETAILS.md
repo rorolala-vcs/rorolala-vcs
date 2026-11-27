@@ -673,60 +673,66 @@ tree no longer scrolls sideways.
 The look gives a step the pane's whole width: the wash reaches both edges, its corners are square,
 the arrow has room on either side, and a step is two pixels taller.
 
-### 11. [`app`] [`RorolalaDesktop`] [`theme`] Draw a scrollbar as a quiet pill over the content
+### 11. [`app`] [`RorolalaDesktop`] [`plugins`] [`rorolala-vcs`] Draw the Accounts dock in the work's own language
+
+The Accounts dock is drawn in the language the Overview and the Workspace dock use: a heading naming the accounts and counting them, a plus that asks for a new pair, and a row per account with the mark of the one in use and the square buttons for what may be done about it. The page had a field open at its top and three words for each row, which read as a form beside the work rather than as one of its panes. The create field no longer stands open; the plus opens a bubble holding only the name, where Enter makes the pair and Escape leaves it, so reading the accounts is the whole of the page when nothing is being made.
+
+A row wears the account's key, its name, the current account's mark beside the name and three square buttons: use it, export its public key, remove it. The account in use wears its Use in the colour of what is settled, and the removal wears the error colour through, its mark included. An empty key store and a read that failed each say their one line under a mark.
+
+### 12. [`app`] [`RorolalaDesktop`] [`theme`] Draw a scrollbar as a quiet pill over the content
 
 Every scrolling pane in the Desktop now draws its scrollbars over the content rather than beside it,
 so a bar that appears or goes away does not narrow what is being read. The vertical bar has no arrow
 at either end and its thumb is a pill whatever its length. It is invisible until the pointer is in
 the pane, is drawn faintly then, and is drawn more strongly while the pointer is over the bar itself.
 
-### 12. [`app`] [`RorolalaVCSPlugin`] Bring and own entries through the C# writers
+### 13. [`app`] [`RorolalaVCSPlugin`] Bring and own entries through the C# writers
 
 The bring flow, the join path, the ownership menu and the ownership sources no longer start `rola`. Bring builds a `BringRequest`, the join a `BringVariantRequest`, and ownership plans with `PlanOwnership` before it applies with `ApplyOwnership`, keeping the per-path failures and the allow-partial behaviour. No desktop file references the V1 assembly any more; the layout path move and the Vault's own ownership doors stay on the command line.
 
-### 13. [`app`] [`RorolalaVCSPlugin`] Read the ignore rules, the Workspace and the account from the C# bindings
+### 14. [`app`] [`RorolalaVCSPlugin`] Read the ignore rules, the Workspace and the account from the C# bindings
 
 The ignore rules, the Workspace check and the account the work acts as now come from `RolaSharp`'s `IgnoreScope`, `WorkspaceScope` and `UserScope`. The V2 user scope gained the current account name, which the old user reader had and no V2 member answered. Listing order, i18n keys and the silence of a read that cannot be made are unchanged.
 
-### 14. [`app`] [`RorolalaVCSPlugin`] Run track, align and retrack through the C# writers
+### 15. [`app`] [`RorolalaVCSPlugin`] Run track, align and retrack through the C# writers
 
 The track, retrack and align commands no longer start `rola`. Track plans, keeps the subjects the plan answered and applies that same plan with the one message the panel holds; retrack and the align modes build their request and call the writer; the tree restore makes the tree-relative path absolute before it asks. A refusal whose category the desktop has no words for is shown as the writer's message. The command line remains only for the file removal an unmerge does before its align.
 
-### 15. [`app`] [`RorolalaVCSPlugin`] [`graph`] Read the version graph from the C# bindings
+### 16. [`app`] [`RorolalaVCSPlugin`] [`graph`] Read the version graph from the C# bindings
 
 The version graph's variant reading comes from `RolaSharp`'s `VariantGraphScope`, with the same records, the same silence when there is no graph, the same one warning for a read that fails otherwise, and the same drawing. V1's version graph type stays until a V2 consumer needs the fields it alone carries.
 
-### 16. [`app`] [`RorolalaVCSPlugin`] [`layout`] Move a path through the C# Layout writer
+### 17. [`app`] [`RorolalaVCSPlugin`] [`layout`] Move a path through the C# Layout writer
 
 A move in the Workspace's own Layout, and the bring's local move, no longer start `rola`: they open the Layout the panel holds and call `LayoutWriter.MovePath`. A move in a fetched Vault copy and the new-uuid fork stay on the command line, because the writer cannot write a fetched copy and its `ChangeUuid` is not the fork the command makes.
 
-### 17. [`app`] [`RorolalaVCSPlugin`] [`overview`] Read the overview from the C# bindings
+### 18. [`app`] [`RorolalaVCSPlugin`] [`overview`] Read the overview from the C# bindings
 
 The overview, status, standing, merge, upstream, lock and sync panels read through `RolaSharp`'s `StatusScope` and `OwnershipScope` instead of V1's `RolaStatus` and `RolaOwnership`. The fields, the i18n keys and the silence when there is no Workspace are unchanged; the graph and tree panels keep V1 until their own slices.
 
-### 18. [`app`] [`RorolalaVCSPlugin`] [`sync`] Run sync through the C# writer
+### 19. [`app`] [`RorolalaVCSPlugin`] [`sync`] Run sync through the C# writer
 
 The sync panel and the sync strip no longer start `rola`: they build a `SyncRequest`, plan with `PlanSync`, and apply the same plan with `Sync`, draining `Progress` on the dispatcher into the same records and bars. The scope dropdowns no longer show the `--no-index`, `--no-layout` and `--no-storage` flags, since the command no longer runs; their labels, checked state and effects are unchanged. The Vault Layout fetch that planning makes before the apply has no bar yet, because only the apply holds a progress handle.
 
-### 19. [`app`] [`RorolalaVCSPlugin`] [`tree`] Read a tree from the C# bindings
+### 20. [`app`] [`RorolalaVCSPlugin`] [`tree`] Read a tree from the C# bindings
 
 The tree panel, the tree reading and the graph bars that show a tree read through `RolaSharp`'s `TreeScope` and `TreeStatus`. The records, the silence when no tree is there and the i18n keys are unchanged; the graph records themselves stay on V1 until their own slice.
 
-### 20. [`app`] [`TerminalPlugin`] Run the terminal's pty through the C# bindings
+### 21. [`app`] [`TerminalPlugin`] Run the terminal's pty through the C# bindings
 
 The terminal view opens, reads, writes and resizes its pseudo-terminal through `RolaSharp`'s `Pty`. The argument encoding and the size clamp are the ones the old wrapper made, so the program started and the terminal's extent are the same. The plugin references V2 alone now that its only V1 use is gone.
 
-### 21. [`librorolala`] Resolve accounts and Vaults from one implementation
+### 22. [`librorolala`] Resolve accounts and Vaults from one implementation
 
 The account search and the Vault name and address rules are now `librorolala::keys` and `librorolala::remote`. The command line's key search and `ResCurrentRemoteVault` delegate to them, and the ABI request layer calls the same functions, so the scopes, the order, the shadowing and the failure wording have one place to be kept right.
 
-### 22. [`librorolala`] [`vcs`] Drop the chain's terminal drawing
+### 23. [`librorolala`] [`vcs`] Drop the chain's terminal drawing
 
 The terminal drawing is gone from `rorolala-vcs`: `draw`, `Cell`, `Role`, `Drawing`, `VersionRow` and
 the layout that fed them. What a terminal shows is drawn in `rola`, and the chain's shape stays, since
 the Desktop's Version Graph reads it. Nothing the command line or the C ABI exposes changes.
 
-### 23. [`librororala`] [`abi`] Name every C ABI export after one rule
+### 24. [`librororala`] [`abi`] Name every C ABI export after one rule
 
 Every exported function, type and release now follows one rule: a function is `rola_<area>_<subject>_<verb>`, a type is `Rola<Area><Thing>`, and a release is `free_` followed by the type in snake case. `locate_rola_workspace` is `rola_workspace_locate`, `VaultConfig` is `RolaVaultConfig`, and `free_rola_vcsindex` is `free_rola_vcs_index`, to name three.
 

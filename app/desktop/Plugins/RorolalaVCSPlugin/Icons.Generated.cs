@@ -74,6 +74,12 @@ internal static partial class Icons
     /// <summary>The key the `copy` picture is held under.</summary>
     public const string Copy = "rorolala_vcs.copy";
 
+    /// <summary>The key the `key` picture is held under.</summary>
+    public const string Key = "rorolala_vcs.key";
+
+    /// <summary>The key the `export` picture is held under.</summary>
+    public const string Export = "rorolala_vcs.export";
+
     /// <summary>The key the `list-bullets` picture is held under.</summary>
     public const string ListBullets = "rorolala_vcs.list-bullets";
 
@@ -192,6 +198,8 @@ internal static partial class Icons
         (ArrowsClockwise, "arrows-clockwise"),
         (DotsThreeVertical, "dots-three-vertical"),
         (Copy, "copy"),
+        (Key, "key"),
+        (Export, "export"),
         (ListBullets, "list-bullets"),
         (DotsSixVertical, "dots-six-vertical"),
         (MinusCircle, "minus-circle"),
