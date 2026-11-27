@@ -7,6 +7,7 @@ using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Styling;
 using Avalonia.Threading;
+using RorolalaDesktop.Contract;
 
 namespace FileSystemPlugin;
 
@@ -14,9 +15,11 @@ namespace FileSystemPlugin;
 /// The bubble a name is typed in, under the name it belongs to.
 /// </summary>
 /// <remarks>
-/// A row is not rebuilt around a box: the row stays the row it is, and the field is a popup under the name.
+/// A row is not rebuilt around a box: the row stays the row it is, and the field is a bubble under the name.
 /// That keeps the listing's own layout out of the edit, and the bubble is where the keyboard is, so the
-/// dock's other keys are not read while a name is being typed.
+/// dock's other keys are not read while a name is being typed. The bubble stands in the window's own layer
+/// rather than a flyout's window, so the window's input method owns the field and a Chinese composition can
+/// be typed in it.
 /// <para>
 /// Enter takes the name and Escape leaves it; both close the bubble. A press anywhere else leaves the field,
 /// which closes it without taking the name, the same answer as Escape.
@@ -27,11 +30,11 @@ internal sealed class RenameBubble
     /// <summary>How wide the bubble is, which is wider than a name and narrower than a dock.</summary>
     private const double Width_ = 260;
 
-    /// <summary>What the field is, and what the popup holds it.</summary>
+    /// <summary>What the field is, and the bubble that shows it.</summary>
     private readonly TextBox _box;
 
-    /// <summary>The flyout under the name, which is what puts the field in a window of its own.</summary>
-    private readonly Flyout _flyout;
+    /// <summary>The bubble the field is shown in, which stands in the window's own layer.</summary>
+    private readonly FieldBubble _bubble;
 
     /// <summary>What is done with the name that was typed.</summary>
     private readonly Action<string> _commit;
@@ -101,13 +104,10 @@ internal sealed class RenameBubble
             }
         );
 
-        // The flyout's own presenter is the one frame the bubble wears. The field has no border or ground
-        // of its own, and its padding is the room a reader needs on either side of the name.
-        _flyout = new Flyout
-        {
-            Placement = PlacementMode.Bottom,
-            Content = _box,
-        };
+        // The bubble is the window's own layer rather than a flyout's window: a field in a window of the
+        // popup's own has no input method context, so a Chinese composition cannot start there. The frame
+        // is still the look's flyout presenter, so the bubble wears the same frame it always did.
+        _bubble = new FieldBubble(anchor, _box, PlacementMode.Bottom);
 
         // Taken on the way down, before the field reads them: a field that took Enter for itself would be a
         // name nobody could finish. Every other key is the field's, which is what makes a shortcut elsewhere
@@ -115,10 +115,10 @@ internal sealed class RenameBubble
         _box.AddHandler(InputElement.KeyDownEvent, Keyed, RoutingStrategies.Tunnel);
         _box.LostFocus += (_, _) => Cancel();
 
-        _flyout.ShowAt(anchor);
+        _bubble.Show();
 
-        // The field is focused after the flyout has made its own window, not while it is being shown: a field
-        // focused before there is a window to hold it is a field the keyboard never reaches.
+        // The field is focused by the bubble once its host exists; this sets the selection the name was
+        // opened with after that focus, since both are posted at the same priority and run in turn.
         Dispatcher.UIThread.Post(
             () =>
             {
@@ -127,7 +127,6 @@ internal sealed class RenameBubble
                     return;
                 }
 
-                _box.Focus();
                 _box.SelectionStart = 0;
                 _box.SelectionEnd = Math.Clamp(selected, 0, name.Length);
             },
@@ -147,7 +146,7 @@ internal sealed class RenameBubble
         }
 
         _done = true;
-        _flyout.Hide();
+        _bubble.Hide();
 
         if (ReferenceEquals(_current, this))
         {
@@ -160,6 +159,13 @@ internal sealed class RenameBubble
     /// <param name="e">The key.</param>
     private void Keyed(object? sender, KeyEventArgs e)
     {
+        // A key the IME is processing belongs to the IME: Enter commits a composition and Escape cancels
+        // one, and taking either here would end the bubble instead of the composition.
+        if (e.Key == Key.ImeProcessed)
+        {
+            return;
+        }
+
         if (e.Key == Key.Enter)
         {
             e.Handled = true;
@@ -186,7 +192,7 @@ internal sealed class RenameBubble
         var text = _box.Text ?? string.Empty;
 
         _done = true;
-        _flyout.Hide();
+        _bubble.Hide();
 
         if (ReferenceEquals(_current, this))
         {
@@ -205,7 +211,7 @@ internal sealed class RenameBubble
         }
 
         _done = true;
-        _flyout.Hide();
+        _bubble.Hide();
 
         if (ReferenceEquals(_current, this))
         {

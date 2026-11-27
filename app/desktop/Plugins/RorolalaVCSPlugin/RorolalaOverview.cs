@@ -2412,7 +2412,7 @@ internal sealed class OverviewView : UserControl
             PlaceholderText = RolaI18N.Get("rorolala_vcs.version_graph.track_hint"),
         };
 
-        // The flyout's presenter is the one frame: a field with a border and a ring of its own would be a
+        // The bubble's presenter is the one frame: a field with a border and a ring of its own would be a
         // field inside the bubble rather than a message in it.
         box.Styles.Add(
             new Style(selector => selector.Class(":focus").Template().Name("border"))
@@ -2425,7 +2425,9 @@ internal sealed class OverviewView : UserControl
             }
         );
 
-        var flyout = new Flyout { Placement = PlacementMode.Bottom, Content = box };
+        // The bubble stands in the window's own layer rather than a flyout's window, so the window's input
+        // method owns the field and a Chinese composition can be typed in it.
+        var bubble = new FieldBubble(anchor, box, PlacementMode.Bottom);
         var closed = false;
 
         void Close()
@@ -2433,7 +2435,7 @@ internal sealed class OverviewView : UserControl
             if (!closed)
             {
                 closed = true;
-                flyout.Hide();
+                bubble.Hide();
             }
         }
 
@@ -2443,6 +2445,13 @@ internal sealed class OverviewView : UserControl
             InputElement.KeyDownEvent,
             (_, pressed) =>
             {
+                // A key the IME is processing belongs to the IME: Enter commits a composition and Escape
+                // cancels one, and taking either here would end the field instead of the composition.
+                if (pressed.Key == Avalonia.Input.Key.ImeProcessed)
+                {
+                    return;
+                }
+
                 if (pressed.Key == Avalonia.Input.Key.Enter)
                 {
                     pressed.Handled = true;
@@ -2467,10 +2476,7 @@ internal sealed class OverviewView : UserControl
         );
 
         box.LostFocus += (_, _) => Close();
-        flyout.ShowAt(anchor);
-
-        // The field is focused after the flyout has made its own window, so that the keyboard is in it.
-        Dispatcher.UIThread.Post(() => box.Focus());
+        bubble.Show();
     }
 
     /// <summary>Records the group's files as one version, with the message that was typed.</summary>

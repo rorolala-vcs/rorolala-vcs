@@ -69,7 +69,7 @@ internal sealed class AccountsPanel : UserControl
     private readonly TextBox _name;
 
     /// <summary>The bubble the plus opens, in which the name is typed and entered.</summary>
-    private readonly Flyout _createFlyout;
+    private readonly FieldBubble _createBubble;
 
     /// <summary>The mark of the answer said in place of the list.</summary>
     private readonly ContentControl _noticeMark = new()
@@ -155,37 +155,17 @@ internal sealed class AccountsPanel : UserControl
         // the bubble, and every other key is the field's.
         _name.AddHandler(InputElement.KeyDownEvent, Named, RoutingStrategies.Tunnel);
 
-        _createFlyout = new Flyout
-        {
-            Placement = PlacementMode.BottomEdgeAlignedRight,
-            Content = _name,
-        };
-        _createFlyout.Opened += (_, _) =>
-        {
-            _name.Text = string.Empty;
-
-            // The field is focused after the flyout has made its own window, not while it is being
-            // shown: a field focused before there is a window to hold it is a field the keyboard
-            // never reaches.
-            Dispatcher.UIThread.Post(
-                () =>
-                {
-                    _name.Focus();
-                    _name.SelectionStart = 0;
-                    _name.SelectionEnd = 0;
-                },
-                DispatcherPriority.Loaded
-            );
-        };
-        _name.LostFocus += (_, _) => _createFlyout.Hide();
-
         _add = DockFurniture.Square(
             host,
             Icons.Plus,
             "rorolala_vcs.accounts.create_tip",
-            () => { }
+            OpenCreate
         );
-        _add.Flyout = _createFlyout;
+
+        // The bubble stands in the window's own layer rather than a flyout's window, so the window's input
+        // method owns the field and a Chinese composition can be typed in it.
+        _createBubble = new FieldBubble(_add, _name, PlacementMode.BottomEdgeAlignedRight);
+        _name.LostFocus += (_, _) => _createBubble.Hide();
 
         _noticeTitle[!TextBlock.ForegroundProperty] = new DynamicResourceExtension(
             PaletteKeys.Front
@@ -448,6 +428,26 @@ internal sealed class AccountsPanel : UserControl
         return button;
     }
 
+    /// <summary>Opens the bubble a new pair's name is typed in.</summary>
+    /// <remarks>
+    /// The field is cleared before it is shown, so a name left in it by the last opening is not the one a
+    /// reader sees, and the bubble focuses it once its host exists. The selection is set after that focus.
+    /// </remarks>
+    private void OpenCreate()
+    {
+        _name.Text = string.Empty;
+        _createBubble.Show();
+
+        Dispatcher.UIThread.Post(
+            () =>
+            {
+                _name.SelectionStart = 0;
+                _name.SelectionEnd = 0;
+            },
+            DispatcherPriority.Loaded
+        );
+    }
+
     /// <summary>Says the one answer there is in place of the list.</summary>
     /// <param name="iconKey">The mark it wears.</param>
     /// <param name="title">What it says.</param>
@@ -471,13 +471,20 @@ internal sealed class AccountsPanel : UserControl
     /// <param name="pressed">The key.</param>
     private void Named(object? sender, KeyEventArgs pressed)
     {
+        // A key the IME is processing belongs to the IME: Enter commits a composition and Escape cancels
+        // one, and taking either here would end the bubble instead of the composition.
+        if (pressed.Key == Key.ImeProcessed)
+        {
+            return;
+        }
+
         if (pressed.Key == Key.Enter)
         {
             pressed.Handled = true;
 
             var name = _name.Text?.Trim() ?? string.Empty;
 
-            _createFlyout.Hide();
+            _createBubble.Hide();
 
             if (name.Length > 0)
             {
@@ -490,7 +497,7 @@ internal sealed class AccountsPanel : UserControl
         if (pressed.Key == Key.Escape)
         {
             pressed.Handled = true;
-            _createFlyout.Hide();
+            _createBubble.Hide();
         }
     }
 
