@@ -27,9 +27,12 @@ namespace SightPlugin;
 /// </remarks>
 internal sealed class SightImageStage : Control
 {
-    /// <summary>The smallest and largest enlargement, as a multiple of the fitted size.</summary>
+    /// <summary>The smallest enlargement, as a multiple of the fitted size.</summary>
+    /// <remarks>
+    /// There is no largest: a picture is enlarged as far as the reader takes it, and what is seen at
+    /// that scale is the bitmap's own pixels rather than a stop the control decides on.
+    /// </remarks>
     private const double MinZoom = 0.1;
-    private const double MaxZoom = 16;
 
     /// <summary>How far one wheel notch enlarges.</summary>
     private const double ZoomStep = 1.15;
@@ -306,9 +309,14 @@ internal sealed class SightImageStage : Control
     /// </remarks>
     /// <param name="at">The point under the pointer.</param>
     /// <param name="factor">How much to enlarge it.</param>
-    private void EnlargeAt(Point at, double factor)
+    internal void EnlargeAt(Point at, double factor)
     {
-        var next = Math.Clamp(_targetZoom * factor, MinZoom, MaxZoom);
+        if (!double.IsFinite(factor) || factor <= 0)
+        {
+            return;
+        }
+
+        var next = Math.Max(_targetZoom * factor, MinZoom);
 
         if (Math.Abs(next - _targetZoom) < double.Epsilon)
         {
@@ -397,7 +405,7 @@ internal sealed class SightImageStage : Control
     /// <param name="rotation">Where the turn is to be.</param>
     private void GlideTo(double zoom, Vector pan, double rotation)
     {
-        _targetZoom = Math.Clamp(zoom, MinZoom, MaxZoom);
+        _targetZoom = Math.Max(zoom, MinZoom);
         _targetPan = pan;
         _targetRotation = rotation;
 
@@ -435,8 +443,12 @@ internal sealed class SightImageStage : Control
         var pan = _targetPan - _pan;
         var rotation = _targetRotation - _rotation;
 
+        // The enlargement is what grows without a bound, so its own threshold is a part of it rather
+        // than a fixed step: a stop that is a thousandth of the target reads as arrived at every scale.
+        var arrived = Math.Max(0.0005, _targetZoom * 0.0005);
+
         if (
-            Math.Abs(zoom) < 0.0005
+            Math.Abs(zoom) <= arrived
             && Math.Abs(pan.X) < 0.4
             && Math.Abs(pan.Y) < 0.4
             && Math.Abs(rotation) < 0.05

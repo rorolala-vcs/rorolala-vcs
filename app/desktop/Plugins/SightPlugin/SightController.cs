@@ -27,6 +27,12 @@ internal sealed class SightController
     /// <summary>The read in flight, so that a new choice can cancel it.</summary>
     private CancellationTokenSource? _reading;
 
+    /// <summary>
+    /// The document last drawn and what it was read from, which a choice that comes back to the same
+    /// file shows without reading it again.
+    /// </summary>
+    private Held? _held;
+
     /// <summary>Whether the controller is following the File System's choice.</summary>
     private bool _attached;
 
@@ -79,6 +85,8 @@ internal sealed class SightController
         _reading?.Dispose();
         _reading = null;
         _cache.Clear();
+        _held = null;
+        _view.Release();
     }
 
     /// <summary>Forces one previewer, or hands the choice back to the automatic one.</summary>
@@ -112,9 +120,23 @@ internal sealed class SightController
 
         var choice = _forced ?? "auto";
 
+        // The same files, unchanged, are the same preview: a reader who looked away and came back
+        // is shown what was there rather than a second read of it.
+        if (
+            _held is { } held
+            && held.Primary == files.Primary
+            && held.Second == files.Second
+            && string.Equals(held.Choice, choice, StringComparison.Ordinal)
+        )
+        {
+            _view.ShowHeld(held.Previewer);
+
+            return;
+        }
+
         if (_cache.TryGet(files.Primary, files.Second, choice, out var kept) && kept is not null)
         {
-            Draw(files.Primary, files.Second, kept, null);
+            Draw(files.Primary, files.Second, kept, null, choice);
 
             return;
         }
@@ -169,6 +191,10 @@ internal sealed class SightController
 
                 if (cancel.IsCancellationRequested)
                 {
+                    // A document that arrived after the choice moved is not drawn, and a picture it
+                    // holds would otherwise outlive every reader of it.
+                    SightDocuments.Dispose(document);
+
                     return;
                 }
 
@@ -189,7 +215,7 @@ internal sealed class SightController
                     _cache.Keep(primary, second, choice, document);
                 }
 
-                Draw(primary, second, document, previewer);
+                Draw(primary, second, document, previewer, choice);
 
                 return;
             }
@@ -217,13 +243,21 @@ internal sealed class SightController
     }
 
     /// <summary>Draws a document and the metadata the registered providers add to it.</summary>
+    /// <param name="primary">The file chosen last.</param>
+    /// <param name="second">The other chosen file, when two are chosen.</param>
+    /// <param name="document">The document.</param>
+    /// <param name="previewer">The previewer that answered, or nothing when none did.</param>
+    /// <param name="choice">The previewer in force, or <c>auto</c>, which is part of what is held.</param>
     private void Draw(
         SightFile primary,
         SightFile? second,
         SightDocument document,
-        ISightPreviewer? previewer
+        ISightPreviewer? previewer,
+        string choice
     )
     {
+        _held = new Held(primary, second, choice, previewer?.Id);
+
         var metadata = SightMetadataProviders.Read(
             new SightMetadataContext(primary, second, document, previewer)
         );
@@ -268,4 +302,16 @@ internal sealed class SightController
 
         return null;
     }
+
+    /// <summary>The files and previewer on screen, which a choice that comes back to them reuses.</summary>
+    /// <param name="Primary">The file chosen last.</param>
+    /// <param name="Second">The other chosen file, when two are chosen.</param>
+    /// <param name="Choice">The previewer in force, or <c>auto</c>.</param>
+    /// <param name="Previewer">The previewer that answered, or nothing when Auto did.</param>
+    private sealed record Held(
+        SightFile Primary,
+        SightFile? Second,
+        string Choice,
+        string? Previewer
+    );
 }

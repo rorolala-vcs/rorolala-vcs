@@ -270,6 +270,179 @@ public sealed class SightTests
         Assert.Equal(0, stage.RotationDegrees);
     }
 
+    /// <summary>A picture is enlarged as far as the wheel is turned, with no stop above it.</summary>
+    [Fact]
+    public void APictureIsEnlargedWithoutAnUpperBound()
+    {
+        var host = Ready();
+
+        using var picture = new WriteableBitmap(
+            new PixelSize(8, 4),
+            new Vector(96, 96),
+            PixelFormat.Bgra8888,
+            AlphaFormat.Unpremul
+        );
+        var stage = new SightImageStage(host, picture);
+
+        stage.EnlargeAt(default, 1_000);
+
+        // A stage with no size takes the gesture at once rather than easing it, so the enlargement
+        // is read here without waiting on frames.
+        Assert.True(stage.Zoom > 16, "the enlargement stopped at a bound");
+        Assert.Equal(1_000, stage.Zoom, 6);
+
+        // Downwards the fitted size is still the floor, which is where a picture is whole.
+        stage.EnlargeAt(default, 0.000_001);
+
+        Assert.Equal(0.1, stage.Zoom, 6);
+    }
+
+    /// <summary>
+    /// The preview stays when the choice moves away and comes back to the same, unchanged file.
+    /// </summary>
+    /// <remarks>
+    /// Looking away is not a reason to read the file again or to build its preview again: the control
+    /// is kept and put back as it was, which is what a reader who clicked elsewhere and returned sees.
+    /// </remarks>
+    [Fact]
+    public void ThePreviewIsKeptWhenTheChoiceMovesAndTheSameFileComesBack()
+    {
+        var host = Ready();
+        var directory = Scratch.New("sight-held");
+        var path = Path.Combine(directory, "art.itholda");
+
+        File.WriteAllText(path, "one");
+
+        var previewer = new CountingPreviewer("it.sight.held", 100, "itholda");
+
+        SightPreviewers.Register(previewer);
+
+        ChosenFiles.Clear();
+        ChosenEntry.Publish(new Entry(path, EntryKind.File));
+
+        var view = new SightView(host);
+        var window = new Window { Width = 420, Height = 320, Content = view };
+
+        try
+        {
+            window.Show();
+            Pump();
+
+            var held = Assert.IsType<ScrollViewer>(view.PreviewControl);
+
+            Assert.Equal(1, previewer.Opened);
+            Assert.Contains(held, view.GetVisualDescendants());
+
+            ChosenEntry.Clear();
+            Pump();
+
+            Assert.True(ShowsEmpty(view));
+            Assert.DoesNotContain(held, view.GetVisualDescendants());
+
+            ChosenEntry.Publish(new Entry(path, EntryKind.File));
+            Pump();
+
+            Assert.Equal(1, previewer.Opened);
+            Assert.Same(held, view.PreviewControl);
+            Assert.Contains(held, view.GetVisualDescendants());
+            Assert.False(ShowsEmpty(view));
+        }
+        finally
+        {
+            window.Close();
+        }
+    }
+
+    /// <summary>A file with no preview hides the last one and leaves it held for when it comes back.</summary>
+    [Fact]
+    public void AFileWithNoPreviewHidesTheLastPreviewAndLeavesItHeld()
+    {
+        var host = Ready();
+        var directory = Scratch.New("sight-unheld");
+        var path = Path.Combine(directory, "art.itholdb");
+        var other = Path.Combine(directory, "nothing.itnothing");
+
+        File.WriteAllText(path, "one");
+        File.WriteAllText(other, "two");
+
+        var previewer = new CountingPreviewer("it.sight.unheld", 100, "itholdb");
+
+        SightPreviewers.Register(previewer);
+
+        ChosenFiles.Clear();
+        ChosenEntry.Publish(new Entry(path, EntryKind.File));
+
+        var view = new SightView(host);
+        var window = new Window { Width = 420, Height = 320, Content = view };
+
+        try
+        {
+            window.Show();
+            Pump();
+
+            var held = Assert.IsType<ScrollViewer>(view.PreviewControl);
+
+            ChosenEntry.Publish(new Entry(other, EntryKind.File));
+            Pump();
+
+            Assert.True(ShowsUnsupported(view));
+            Assert.DoesNotContain(held, view.GetVisualDescendants());
+
+            ChosenEntry.Publish(new Entry(path, EntryKind.File));
+            Pump();
+
+            Assert.Equal(1, previewer.Opened);
+            Assert.Same(held, view.PreviewControl);
+            Assert.Contains(held, view.GetVisualDescendants());
+        }
+        finally
+        {
+            window.Close();
+        }
+    }
+
+    /// <summary>A file whose content changed is read again rather than shown as its old self.</summary>
+    [Fact]
+    public void AChangedFileIsReadAgain()
+    {
+        var host = Ready();
+        var directory = Scratch.New("sight-changed-held");
+        var path = Path.Combine(directory, "art.itholdc");
+
+        File.WriteAllText(path, "one");
+
+        var previewer = new CountingPreviewer("it.sight.changed", 100, "itholdc");
+
+        SightPreviewers.Register(previewer);
+
+        ChosenFiles.Clear();
+        ChosenEntry.Publish(new Entry(path, EntryKind.File));
+
+        var view = new SightView(host);
+        var window = new Window { Width = 420, Height = 320, Content = view };
+
+        try
+        {
+            window.Show();
+            Pump();
+
+            Assert.Equal(1, previewer.Opened);
+
+            ChosenEntry.Clear();
+            Pump();
+
+            File.AppendAllText(path, "more");
+            ChosenEntry.Publish(new Entry(path, EntryKind.File));
+            Pump();
+
+            Assert.Equal(2, previewer.Opened);
+        }
+        finally
+        {
+            window.Close();
+        }
+    }
+
     /// <summary>The list holds Auto, then every previewer offered now.</summary>
     [Fact]
     public void TheListHoldsAutoAndEveryPreviewer()
@@ -367,6 +540,18 @@ public sealed class SightTests
                 )
             );
 
+    /// <summary>Whether the dock is drawing the answer that no previewer could read the file.</summary>
+    private static bool ShowsUnsupported(SightView view) =>
+        view.GetVisualDescendants()
+            .OfType<TextBlock>()
+            .Any(block =>
+                string.Equals(
+                    block.Text,
+                    RolaI18N.Get("rorolala_sight.unsupported.title"),
+                    StringComparison.Ordinal
+                )
+            );
+
     /// <summary>Lets the toolkit run the work posted back to its thread.</summary>
     private static void Pump()
     {
@@ -456,6 +641,57 @@ public sealed class SightTests
         /// <inheritdoc />
         public ValueTask<SightDocument?> OpenAsync(SightOpenRequest request, CancellationToken cancel) =>
             new((SightDocument?)null);
+    }
+
+    /// <summary>A previewer that counts what it is asked and answers with one line of text.</summary>
+    private sealed class CountingPreviewer : ISightPreviewer
+    {
+        /// <summary>The extension it cares for.</summary>
+        private readonly string _extension;
+
+        /// <summary>Makes a previewer known by one id.</summary>
+        /// <param name="id">The stable value.</param>
+        /// <param name="rank">How early it is tried.</param>
+        /// <param name="extension">The extension it cares for.</param>
+        public CountingPreviewer(string id, int rank, string extension)
+        {
+            Id = id;
+            Rank = rank;
+            _extension = extension;
+        }
+
+        /// <inheritdoc />
+        public string Id { get; }
+
+        /// <inheritdoc />
+        public string NameKey => "rorolala_sight.previewer.text";
+
+        /// <inheritdoc />
+        public string? IconKey => null;
+
+        /// <inheritdoc />
+        public int Rank { get; }
+
+        /// <summary>How many times it was asked to open a file.</summary>
+        public int Opened { get; private set; }
+
+        /// <inheritdoc />
+        public bool Cares(SightFile primary, SightFile? second) =>
+            second is null
+            && string.Equals(primary.Extension, _extension, StringComparison.OrdinalIgnoreCase);
+
+        /// <inheritdoc />
+        public ValueTask<SightDocument?> OpenAsync(
+            SightOpenRequest request,
+            CancellationToken cancel
+        )
+        {
+            Opened++;
+
+            return ValueTask.FromResult<SightDocument?>(
+                new SightTextDocument(["held"], Truncated: false)
+            );
+        }
     }
 
     /// <summary>A provider that always says one thing, so that the order it is read in is visible.</summary>

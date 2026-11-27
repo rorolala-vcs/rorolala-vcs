@@ -85,6 +85,32 @@ public sealed record SightPsdDocument(
 /// <param name="Limit">The limit, in bytes.</param>
 public sealed record SightTooLargeDocument(long Limit) : SightDocument;
 
+/// <summary>Lets go of the native picture a document may hold.</summary>
+/// <remarks>
+/// A document is answered by a previewer and belongs to whoever holds it, not to the cache alone:
+/// a read that was cancelled after its picture was decoded, and the preview a pane keeps while the
+/// choice moves, both let go of one, and the three would otherwise each decide what a document holds.
+/// </remarks>
+internal static class SightDocuments
+{
+    /// <summary>Disposes the picture a document holds, when it holds one.</summary>
+    /// <param name="document">The document, or nothing.</param>
+    public static void Dispose(SightDocument? document)
+    {
+        switch (document)
+        {
+            case SightImageDocument image:
+                image.Picture.Dispose();
+
+                break;
+            case SightPsdDocument { Picture: { } picture }:
+                picture.Dispose();
+
+                break;
+        }
+    }
+}
+
 /// <summary>A model vertex, kept as the vector type the renderer works in.</summary>
 internal static class SightVectors
 {

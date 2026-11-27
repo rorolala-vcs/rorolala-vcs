@@ -460,13 +460,19 @@ stands in the preview's bottom-right corner and is drawn as the graph's own hove
 Five previewers are built in: text, image, a line-by-line diff of two chosen files, an OBJ model
 rendered as flat-shaded triangles, and a PSD header with its flattened composite when it is plain
 8-bit RGB or RGBA. An image, and a PSD's composite, is moved by dragging, enlarged around the pointer
-by the wheel and put back by F; the whole pane takes the gesture rather than only the picture, and
-every change of place, size or turn is eased into view as the graph's own view is. Holding R and
-moving sideways turns it, Shift keeps the turn on ten-degree steps, and the angle is said at the
-pointer. A tool dock under the picture turns it in quarter steps and puts it upright or resets the
-view. Another plugin adds a previewer with `SightPreviewers.Register` and another kind of metadata
-with `SightMetadataProviders.Register`; the dock lists whatever is registered and asks every metadata
-provider in registration order.
+by the wheel without an upper bound, and put back by F; the whole pane takes the gesture rather than
+only the picture, and every change of place, size or turn is eased into view as the graph's own view
+is. Holding R and moving sideways turns it, Shift keeps the turn on ten-degree steps, and the angle
+is said at the pointer. A tool dock under the picture turns it in quarter steps and puts it upright
+or resets the view. Another plugin adds a previewer with `SightPreviewers.Register` and another kind
+of metadata with `SightMetadataProviders.Register`; the dock lists whatever is registered and asks
+every metadata provider in registration order.
+
+The preview is not given up when the choice moves: a file with no preview, a cleared choice or a
+read that failed shows its answer in place of the last preview, which is kept in memory, so choosing
+the same file again, unchanged, brings it back at the scale and place it was left at without reading
+it again. A read that is under way leaves the last preview on screen until the new one is ready, and
+a file whose content changed is read again.
 
 The plugin depends on the File System plugin alone, so it reaches neither the Vault nor the C ABI,
 and a diff is between two chosen files rather than through Rorolala's history.

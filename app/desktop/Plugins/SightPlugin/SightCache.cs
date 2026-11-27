@@ -64,7 +64,7 @@ internal sealed class SightCache
         {
             var oldest = _entries[^1];
             _entries.RemoveAt(_entries.Count - 1);
-            Dispose(oldest.Document);
+            SightDocuments.Dispose(oldest.Document);
         }
     }
 
@@ -81,7 +81,7 @@ internal sealed class SightCache
                 return false;
             }
 
-            Dispose(entry.Document);
+            SightDocuments.Dispose(entry.Document);
 
             return true;
         });
@@ -92,7 +92,7 @@ internal sealed class SightCache
     {
         foreach (var (_, document) in _entries)
         {
-            Dispose(document);
+            SightDocuments.Dispose(document);
         }
 
         _entries.Clear();
@@ -116,22 +116,6 @@ internal sealed class SightCache
         var at = path.LastIndexOfAny(['/', '\\']);
 
         return at < 0 ? path : path[..at];
-    }
-
-    /// <summary>Lets go of a picture an answer holds.</summary>
-    private static void Dispose(SightDocument document)
-    {
-        switch (document)
-        {
-            case SightImageDocument image:
-                image.Picture.Dispose();
-
-                break;
-            case SightPsdDocument { Picture: { } picture }:
-                picture.Dispose();
-
-                break;
-        }
     }
 
     /// <summary>What one answer is kept under.</summary>

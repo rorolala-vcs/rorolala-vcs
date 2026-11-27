@@ -9,6 +9,7 @@ using Avalonia.Markup.Xaml.MarkupExtensions;
 using Avalonia.Media;
 using Avalonia.Media.Imaging;
 using Avalonia.Platform;
+using Avalonia.Threading;
 using RorolalaDesktop.Contract;
 using RorolalaDesktop.I18n;
 
@@ -42,6 +43,22 @@ internal sealed class SightView : UserControl
 
     /// <summary>Where the current document is drawn.</summary>
     private readonly Grid _canvas = new();
+
+    /// <summary>
+    /// The control that draws the last document, kept while a choice shows no document.
+    /// </summary>
+    /// <remarks>
+    /// A preview is not given up because the choice moved: the control stays as it is, detached
+    /// from the pane, so choosing the same file again brings back the picture at the scale and
+    /// place it was left at, and nothing is read a second time.
+    /// </remarks>
+    private Control? _preview;
+
+    /// <summary>The document the control was made for, whose picture is let go of when it is replaced.</summary>
+    private SightDocument? _heldDocument;
+
+    /// <summary>Whether the document is in the pane, or a notice stands in its place.</summary>
+    private bool _revealed;
 
     /// <summary>The room the corner buttons keep from the top and the right edge.</summary>
     internal const double Corner = 12;
@@ -149,7 +166,7 @@ internal sealed class SightView : UserControl
         DetachedFromVisualTree += (_, _) => _controller.Detach();
         SizeChanged += (_, _) =>
         {
-            if (_mesh is not null)
+            if (_mesh is not null && _revealed)
             {
                 RenderModel();
             }
@@ -163,17 +180,28 @@ internal sealed class SightView : UserControl
     public void RefreshPreviewers(SightFile? primary, SightFile? second, string? current) =>
         _strip.Refresh(primary, second, current);
 
-    /// <summary>Says that nothing is chosen.</summary>
-    public void ShowEmpty()
-    {
-        Reset();
-        _canvas.Children.Add(Notice(Icons.Eye, "rorolala_sight.empty.title", "rorolala_sight.empty.hint"));
-    }
+    /// <summary>The control the current document is drawn in, or nothing before one is.</summary>
+    internal Control? PreviewControl => _preview;
 
-    /// <summary>Says that the file is being read.</summary>
+    /// <summary>Says that nothing is chosen, keeping the last preview in memory.</summary>
+    public void ShowEmpty() =>
+        ShowNotice(Notice(Icons.Eye, "rorolala_sight.empty.title", "rorolala_sight.empty.hint"));
+
+    /// <summary>Shows the document that was on screen before the choice moved, without reading it.</summary>
+    /// <param name="previewer">The previewer that answered for it, or nothing when Auto did.</param>
+    public void ShowHeld(string? previewer) => Reveal(previewer);
+
+    /// <summary>Says that the file is being read, unless a preview is already on screen.</summary>
+    /// <remarks>
+    /// A preview is not taken away for a read: the last document stays where it is until the new one
+    /// is ready, so choosing another file does not flicker through an empty pane on the way.
+    /// </remarks>
     public void ShowLoading()
     {
-        Reset();
+        if (_revealed)
+        {
+            return;
+        }
 
         var panel = new StackPanel
         {
@@ -192,33 +220,25 @@ internal sealed class SightView : UserControl
         var bar = new ProgressBar { IsIndeterminate = true, Width = 220 };
         panel.Children.Add(words);
         panel.Children.Add(bar);
-        _canvas.Children.Add(panel);
+        ShowNotice(panel);
     }
 
-    /// <summary>Says that no previewer could read the file.</summary>
-    public void ShowUnsupported()
-    {
-        Reset();
-        _canvas.Children.Add(
+    /// <summary>Says that no previewer could read the file, keeping the last preview in memory.</summary>
+    public void ShowUnsupported() =>
+        ShowNotice(
             Notice(Icons.File, "rorolala_sight.unsupported.title", "rorolala_sight.unsupported.hint")
         );
-    }
 
-    /// <summary>Says that the file could not be read.</summary>
-    public void ShowError()
-    {
-        Reset();
-        _canvas.Children.Add(
+    /// <summary>Says that the file could not be read, keeping the last preview in memory.</summary>
+    public void ShowError() =>
+        ShowNotice(
             Notice(Icons.XCircle, "rorolala_sight.error.title", "rorolala_sight.error.hint")
         );
-    }
 
     /// <summary>Says that the file passes the size a previewer reads under.</summary>
     /// <param name="limit">The limit, in bytes.</param>
-    public void ShowTooLarge(long limit)
-    {
-        Reset();
-        _canvas.Children.Add(
+    public void ShowTooLarge(long limit) =>
+        ShowNotice(
             Notice(
                 Icons.WarningCircle,
                 "rorolala_sight.toolarge.title",
@@ -226,7 +246,6 @@ internal sealed class SightView : UserControl
                 Size(limit)
             )
         );
-    }
 
     /// <summary>Draws one document and keeps what the providers said about it for the corner's table.</summary>
     /// <param name="document">The document.</param>
@@ -241,7 +260,16 @@ internal sealed class SightView : UserControl
         ArgumentNullException.ThrowIfNull(document);
         ArgumentNullException.ThrowIfNull(items);
 
-        Reset();
+        if (ReferenceEquals(_heldDocument, document) && _preview is not null)
+        {
+            _items = items;
+            _title = RolaI18N.Get(previewer?.NameKey ?? "rorolala_sight.previewer.auto");
+            Reveal(previewer?.Id);
+
+            return;
+        }
+
+        ReleasePreview();
         _items = items;
         _title = RolaI18N.Get(previewer?.NameKey ?? "rorolala_sight.previewer.auto");
         _strip.Drawn(previewer?.Id);
@@ -251,43 +279,84 @@ internal sealed class SightView : UserControl
             ShowInfo();
         }
 
-        switch (document)
+        _preview = document switch
         {
-            case SightTextDocument text:
-                ShowText(text);
+            SightTextDocument text => ShowText(text),
+            SightDiffDocument diff => ShowDiff(diff),
+            SightImageDocument image => ShowPicture(image.Picture),
+            SightPsdDocument psd when psd.Picture is { } picture => ShowPicture(picture),
+            SightPsdDocument => Notice(
+                Icons.File,
+                "rorolala_sight.psd.none",
+                "rorolala_sight.psd.note"
+            ),
+            SightModelDocument model => ShowModel(model.Mesh),
+            SightTooLargeDocument tooLarge => Notice(
+                Icons.WarningCircle,
+                "rorolala_sight.toolarge.title",
+                "rorolala_sight.toolarge.hint",
+                Size(tooLarge.Limit)
+            ),
+            _ => Notice(
+                Icons.File,
+                "rorolala_sight.unsupported.title",
+                "rorolala_sight.unsupported.hint"
+            ),
+        };
+        _heldDocument = document;
+        _canvas.Children.Add(_preview);
+        _revealed = true;
 
-                break;
-            case SightDiffDocument diff:
-                ShowDiff(diff);
-
-                break;
-            case SightImageDocument image:
-                ShowPicture(image.Picture);
-
-                break;
-            case SightPsdDocument psd when psd.Picture is { } picture:
-                ShowPicture(picture);
-
-                break;
-            case SightPsdDocument:
-                _canvas.Children.Add(
-                    Notice(Icons.File, "rorolala_sight.psd.none", "rorolala_sight.psd.note")
-                );
-
-                break;
-            case SightModelDocument model:
-                ShowModel(model.Mesh);
-
-                break;
-            case SightTooLargeDocument tooLarge:
-                ShowTooLarge(tooLarge.Limit);
-
-                break;
-            default:
-                ShowUnsupported();
-
-                break;
+        if (_mesh is not null)
+        {
+            // The stage is measured after this pass, so the first render waits for the layout rather
+            // than reading a size nothing has.
+            Dispatcher.UIThread.Post(RenderModel);
         }
+    }
+
+    /// <summary>Lets go of the document on screen, which a dock that was closed does not keep.</summary>
+    public void Release() => ReleasePreview();
+
+    /// <summary>Put the held document back in the pane, taking any notice away.</summary>
+    /// <param name="previewer">The previewer that answered for it, or nothing when Auto did.</param>
+    private void Reveal(string? previewer)
+    {
+        if (_preview is null)
+        {
+            return;
+        }
+
+        if (!_revealed || !_canvas.Children.Contains(_preview))
+        {
+            _canvas.Children.Clear();
+            _canvas.Children.Add(_preview);
+            _revealed = true;
+        }
+
+        _strip.Drawn(previewer);
+
+        if (_info.IsChecked == true)
+        {
+            ShowInfo();
+        }
+
+        if (_mesh is not null)
+        {
+            RenderModel();
+        }
+    }
+
+    /// <summary>Shows a notice in place of the document, which is kept rather than let go of.</summary>
+    /// <param name="notice">What to draw.</param>
+    private void ShowNotice(Control notice)
+    {
+        ArgumentNullException.ThrowIfNull(notice);
+
+        _canvas.Children.Clear();
+        _revealed = false;
+        _canvas.Children.Add(notice);
+        _panel.Hide();
     }
 
     /// <summary>Shows the table, when the info button is on and there is something to say.</summary>
@@ -314,8 +383,8 @@ internal sealed class SightView : UserControl
             )
         );
 
-    /// <summary>Lets go of the document on screen and the render behind it.</summary>
-    private void Reset()
+    /// <summary>Lets go of the document on screen and the render behind it, drawing nothing.</summary>
+    private void ReleasePreview()
     {
         _version++;
         _render?.Cancel();
@@ -331,6 +400,14 @@ internal sealed class SightView : UserControl
         _meshImage = null;
         _meshStage = null;
         _drag = null;
+
+        // A picture is the document's own and the stage draws it; letting the document go without
+        // the picture would leave the decoded pixels to the collector's own time.
+        SightDocuments.Dispose(_heldDocument);
+
+        _heldDocument = null;
+        _preview = null;
+        _revealed = false;
         _panel.Hide();
         _items = [];
         _title = string.Empty;
@@ -339,7 +416,8 @@ internal sealed class SightView : UserControl
 
     /// <summary>Draws a text document as numbered lines.</summary>
     /// <param name="text">The text.</param>
-    private void ShowText(SightTextDocument text)
+    /// <returns>The control that draws it.</returns>
+    private static Control ShowText(SightTextDocument text)
     {
         var numbers = new StringBuilder();
         var code = new StringBuilder();
@@ -380,28 +458,27 @@ internal sealed class SightView : UserControl
         Grid.SetColumn(lineAt, 1);
         grid.Children.Add(lineAt);
 
-        _canvas.Children.Add(
-            new ScrollViewer
-            {
-                Content = grid,
-                HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
-                VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-                Background = null,
-            }
-        );
+        return new ScrollViewer
+        {
+            Content = grid,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            Background = null,
+        };
     }
 
     /// <summary>Draws a diff as a list of coloured lines.</summary>
     /// <param name="diff">The diff.</param>
-    private void ShowDiff(SightDiffDocument diff)
+    /// <returns>The control that draws it.</returns>
+    private Control ShowDiff(SightDiffDocument diff)
     {
         if (diff.Lines.Count == 0)
         {
-            _canvas.Children.Add(
-                Notice(Icons.ArrowsLeftRight, "rorolala_sight.diff.same", "rorolala_sight.diff.same_hint")
+            return Notice(
+                Icons.ArrowsLeftRight,
+                "rorolala_sight.diff.same",
+                "rorolala_sight.diff.same_hint"
             );
-
-            return;
         }
 
         var panel = new StackPanel { Spacing = 0 };
@@ -411,14 +488,12 @@ internal sealed class SightView : UserControl
             panel.Children.Add(DiffLine(line));
         }
 
-        _canvas.Children.Add(
-            new ScrollViewer
-            {
-                Content = panel,
-                HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
-                VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-            }
-        );
+        return new ScrollViewer
+        {
+            Content = panel,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+        };
     }
 
     /// <summary>Draws one diff line, with its sign and its colour.</summary>
@@ -495,12 +570,16 @@ internal sealed class SightView : UserControl
 
     /// <summary>Draws a decoded picture, with the tools that move, enlarge and turn it.</summary>
     /// <param name="picture">The picture.</param>
-    private void ShowPicture(Bitmap picture)
+    /// <returns>The control that draws it, with its tools.</returns>
+    private Control ShowPicture(Bitmap picture)
     {
         var surface = new SightImageStage(_host, picture);
+        var root = new Grid();
 
-        _canvas.Children.Add(surface);
-        _canvas.Children.Add(ImageTools(surface));
+        root.Children.Add(surface);
+        root.Children.Add(ImageTools(surface));
+
+        return root;
     }
 
     /// <summary>The tool dock under a picture: the two quarter turns, upright, and the view put back.</summary>
@@ -559,7 +638,8 @@ internal sealed class SightView : UserControl
 
     /// <summary>Draws a model, and lets a drag orbit it.</summary>
     /// <param name="mesh">The mesh.</param>
-    private void ShowModel(SightMesh mesh)
+    /// <returns>The control that draws it.</returns>
+    private Control ShowModel(SightMesh mesh)
     {
         _mesh = mesh;
         _yaw = 0.7f;
@@ -610,8 +690,8 @@ internal sealed class SightView : UserControl
 
         _meshStage = stage;
         _meshImage = image;
-        _canvas.Children.Add(stage);
-        RenderModel();
+
+        return stage;
     }
 
     /// <summary>Renders the model at the pane's size, dropping a render a newer drag outran.</summary>

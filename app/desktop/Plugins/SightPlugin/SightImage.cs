@@ -68,7 +68,11 @@ internal sealed class SightImage : ISightPreviewer
             return new Bitmap(stream);
         });
 
-        cancel.ThrowIfCancellationRequested();
+        if (cancel.IsCancellationRequested)
+        {
+            picture.Dispose();
+            throw new OperationCanceledException(cancel);
+        }
 
         return new SightImageDocument(picture, request.Primary.Extension.ToUpperInvariant());
     }
