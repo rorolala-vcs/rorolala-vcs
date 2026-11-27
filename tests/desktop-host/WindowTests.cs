@@ -1816,6 +1816,33 @@ public sealed class WindowTests
         return null;
     }
 
+    /// <summary>A key pressed in a window is held until it comes up, which is what a question waits for.</summary>
+    /// <remarks>
+    /// What this is for is the record a question is put against: a key that is down holds the question back,
+    /// because the toolkit on Wayland repeats a key held when a modal window opened for as long as that
+    /// window is up (see `KeysDown`).
+    /// </remarks>
+    [Fact]
+    public void AWindowHoldsTheKeysThatAreDown()
+    {
+        var (services, _) = Windows();
+
+        services.Windows.OpenMain();
+
+        var main = services.Windows.Main;
+
+        Assert.NotNull(main);
+        Assert.False(services.Keys.Held, "the keyboard was held before anything was pressed");
+
+        main.KeyPress(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, null);
+
+        Assert.True(services.Keys.Held, "a key that went down was not held");
+
+        main.KeyRelease(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, null);
+
+        Assert.False(services.Keys.Held, "a key that came up was still held");
+    }
+
     /// <summary>
     /// A host whose windows are real ones, so that what a dock ends up drawn in can be asked.
     /// </summary>

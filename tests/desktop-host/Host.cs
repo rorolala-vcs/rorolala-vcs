@@ -33,6 +33,7 @@ internal static class Host
         var popups = new PopupService(notifications);
         var notices = new NotificationCenter();
         var preference = new PreferenceConfiguration();
+        var keys = new KeysDown();
 
         // A window is drawn with a picture the platform makes, and a headless test has no platform and
         // no window: nothing here is drawn with one, so there is nothing to hand on, to a dialog or
@@ -42,7 +43,7 @@ internal static class Host
         // The shell is made before the object it is put in, because a dialog is shown on the window the shell
         // names, which is the one place both sides agree on.
         var shell = new Shell();
-        var dialogs = new Dialogs(shell, i18n, icon, notices);
+        var dialogs = new Dialogs(shell, i18n, icon, notices, keys, log);
 
         var docks = new DockManager(new DockRegistry(), i18n, log, popups);
         var layouts = new UiLayouts(log);
@@ -70,6 +71,7 @@ internal static class Host
             Preference = preference,
             Settings = new SettingRegistry(preference),
             Shell = shell,
+            Keys = keys,
             Menu = new MenuRegistry(),
             ContextMenus = new ContextMenuRegistry(),
             DockMenus = dockMenus,

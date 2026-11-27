@@ -264,6 +264,27 @@ public partial class MainWindow : Window
             RoutingStrategies.Tunnel
         );
 
+        // Which keys are down is what a question put from one waits for (see `KeysDown`). Read on the way
+        // down and whether or not a dock answered the key, since what is being recorded is the keyboard
+        // rather than this window's reading of it, and nothing here handles a key: the press goes on to
+        // whatever was going to answer it.
+        AddHandler(
+            InputElement.KeyDownEvent,
+            (_, key) => _services.Keys.Down(key.Key),
+            RoutingStrategies.Tunnel,
+            handledEventsToo: true
+        );
+        AddHandler(
+            InputElement.KeyUpEvent,
+            (_, key) => _services.Keys.Up(key.Key),
+            RoutingStrategies.Tunnel,
+            handledEventsToo: true
+        );
+
+        // A release that happens after the keyboard went to another window is delivered to that window, so
+        // this one forgets what it still had down rather than keeping a key down for the rest of the run.
+        Deactivated += (_, _) => _services.Keys.Clear();
+
         // What each of the window's buttons says and what it is drawn as. The buttons are the frame's,
         // see the look, which builds them out of the program's own pictures, and what is said here is the
         // part of them the host owns: the words a reader hears them by, which are translated, and the

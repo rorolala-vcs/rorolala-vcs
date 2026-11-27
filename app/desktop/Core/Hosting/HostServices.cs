@@ -86,6 +86,9 @@ internal sealed class HostServices
     /// <summary>The window the shell's own commands act on.</summary>
     public required Shell Shell { get; init; }
 
+    /// <summary>Which keys are down, which is what a question put from a key waits for.</summary>
+    public required KeysDown Keys { get; init; }
+
     /// <summary>The top-level menus and their items.</summary>
     public required MenuRegistry Menu { get; init; }
 
