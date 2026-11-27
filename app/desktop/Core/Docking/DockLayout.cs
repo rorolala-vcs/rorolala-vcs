@@ -1,6 +1,5 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
-using RorolalaDesktop.Configuration;
 using RorolalaDesktop.Hosting;
 using RorolalaDesktop.Logging;
 
@@ -278,12 +277,13 @@ internal sealed class DockLayout
 }
 
 /// <summary>
-/// Reads and writes the dock layout.
+/// Reads and writes the dock layouts.
 /// </summary>
 /// <remarks>
-/// The layout is a convenience rather than a contract: a file that is not there, or will not read, is started
-/// over and the user is told, but nothing stops. Losing a layout is not losing work, and a stop over it would
-/// be worse than a fresh arrangement.
+/// A layout is a convenience rather than a contract: a file that is not there, or will not read, is answered
+/// with the starting arrangement by the slot that asked for it, and the user is told of a file that would not
+/// read, but nothing stops. Losing an arrangement is not losing work, and a stop over it would be worse than a
+/// fresh one.
 /// </remarks>
 internal static class LayoutStore
 {
@@ -315,88 +315,12 @@ internal static class LayoutStore
         },
     };
 
-    /// <summary>Reads the layout, answering a fresh one when there is none to read.</summary>
-    /// <remarks>
-    /// The version is read before the layout is: a file written by an earlier build states one, and what it
-    /// states decides whether the rest of it is worth reading at all. This program reads version three and
-    /// version two, which is the same tree without the windows of docks' own; a version one file records a
-    /// placement and four pixel widths, which cannot be turned into a tree without inventing a window size, so
-    /// an old file is left where it is, reported once, and replaced by the next save.
-    /// </remarks>
-    /// <param name="log">Where a file that would not read, or is of another version, is reported.</param>
-    /// <returns>What was read, or a fresh layout.</returns>
-    public static DockLayout Load(LogService log)
-    {
-        var path = ConfigPaths.Layout;
-
-        if (!File.Exists(path))
-        {
-            return DockLayout.Starting();
-        }
-
-        try
-        {
-            var text = File.ReadAllText(path);
-            var version = VersionOf(text);
-
-            if (version is not (2 or DockLayout.SchemaVersion))
-            {
-                log.Record(
-                    LogLevel.Warn,
-                    Core.Source,
-                    version is { } stated
-                        ? $"the dock layout is version {stated}, which this program does not read, so the starting arrangement is used"
-                        : "the dock layout states no version, so the starting arrangement is used"
-                );
-
-                return DockLayout.Starting();
-            }
-
-            var layout = JsonSerializer.Deserialize<DockLayout>(text, Reading);
-
-            if (layout is null)
-            {
-                return DockLayout.Starting();
-            }
-
-            // A version two file has no windows, and that is the whole of its migration: a dock in a window of
-            // its own was not written down by the program that made it, so there is nothing to move in.
-            if (version == 2)
-            {
-                log.Record(
-                    LogLevel.Debug,
-                    Core.Source,
-                    "the dock layout was version 2 and is written as version 3 on the next save"
-                );
-            }
-
-            layout.Version = DockLayout.SchemaVersion;
-
-            // A hand-edited file is normalized rather than trusted: it may hold an empty group, a dock
-            // twice, an id nothing else agrees with, or a ratio of exactly one. What can be repaired is;
-            // what cannot threw above and started over.
-            DockTree.Normalize(layout);
-
-            return layout;
-        }
-        catch (Exception error)
-            when (error is IOException or JsonException or UnauthorizedAccessException)
-        {
-            log.Record(
-                LogLevel.Warn,
-                "kernel",
-                $"the dock layout could not be read and was started over: {error.Message}"
-            );
-
-            return DockLayout.Starting();
-        }
-    }
-
     /// <summary>Reads one layout file, answering nothing when it cannot be read.</summary>
     /// <remarks>
-    /// A preset is written by hand or saved by an earlier run, so it is read the way a saved layout is: the
-    /// version first, then the tree, then normalized. A file that cannot be read is reported and left where it
-    /// is, because the preset directory is not the program's to replace.
+    /// A layout is written by an earlier run, so it is read as it was saved: the version first, then the tree,
+    /// then normalized. A file that is not there is not a failure, since a slot is written only when its
+    /// arrangement is, and a file that cannot be read is reported and left where it is for the next save to
+    /// replace.
     /// </remarks>
     /// <param name="path">The file to read.</param>
     /// <param name="log">Where a file that would not read is reported.</param>
@@ -406,6 +330,11 @@ internal static class LayoutStore
         ArgumentNullException.ThrowIfNull(path);
         ArgumentNullException.ThrowIfNull(log);
 
+        if (!File.Exists(path))
+        {
+            return null;
+        }
+
         try
         {
             var text = File.ReadAllText(path);
@@ -417,8 +346,8 @@ internal static class LayoutStore
                     LogLevel.Warn,
                     Core.Source,
                     version is { } stated
-                        ? $"the layout preset `{path}` is version {stated}, which this program does not read"
-                        : $"the layout preset `{path}` states no version"
+                        ? $"the layout `{path}` is version {stated}, which this program does not read"
+                        : $"the layout `{path}` states no version"
                 );
 
                 return null;
@@ -442,25 +371,34 @@ internal static class LayoutStore
             log.Record(
                 LogLevel.Warn,
                 Core.Source,
-                $"the layout preset `{path}` could not be read: {error.Message}"
+                $"the layout `{path}` could not be read: {error.Message}"
             );
 
             return null;
         }
     }
 
-    /// <summary>Writes the layout.</summary>
+    /// <summary>Writes one layout file.</summary>
+    /// <remarks>
+    /// The directory is made here rather than by every caller, because a slot's directory does not exist until
+    /// the first arrangement is written to it, and an empty slot is the ordinary state of a fresh install.
+    /// </remarks>
     /// <param name="log">Where a file that could not be written is reported.</param>
+    /// <param name="path">The file to write.</param>
     /// <param name="layout">What to write.</param>
-    public static void Save(LogService log, DockLayout layout)
+    public static void Save(LogService log, string path, DockLayout layout)
     {
+        ArgumentNullException.ThrowIfNull(path);
+        ArgumentNullException.ThrowIfNull(layout);
+
         try
         {
-            System.IO.Directory.CreateDirectory(ConfigPaths.Root);
-            File.WriteAllText(
-                ConfigPaths.Layout,
-                JsonSerializer.Serialize(layout, Writing)
-            );
+            if (Path.GetDirectoryName(path) is { Length: > 0 } folder)
+            {
+                System.IO.Directory.CreateDirectory(folder);
+            }
+
+            File.WriteAllText(path, JsonSerializer.Serialize(layout, Writing));
         }
         catch (Exception error)
             when (error is IOException or UnauthorizedAccessException)
@@ -468,7 +406,7 @@ internal static class LayoutStore
             log.Record(
                 LogLevel.Warn,
                 "kernel",
-                $"the dock layout could not be written: {error.Message}"
+                $"the layout `{path}` could not be written: {error.Message}"
             );
         }
     }

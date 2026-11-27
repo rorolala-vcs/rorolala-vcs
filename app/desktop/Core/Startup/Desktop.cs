@@ -119,7 +119,7 @@ internal sealed class Desktop
         // docks go, not the docks themselves. Read on this thread rather than one of its own, because the log
         // a file that will not read is reported to is the window's own collection, and a file this small is
         // not worth a thread to lose that.
-        _layout = LayoutStore.Load(_services.Log);
+        _layout = _services.Layouts.LoadCurrent();
 
         _services.Windows.OpenMain();
 
@@ -240,11 +240,16 @@ internal sealed class Desktop
                 // The layout is restored once every dock is registered, since a saved layout addresses docks
                 // by name and a name nothing answers to is dropped. The main window's tree is restored first:
                 // a dock in a window of its own was never in that tree, and restoring it first would put it
-                // there for a moment.
+                // there for a moment. Nothing is written while this runs: the slot's file is written when the
+                // arrangement changes, and being restored into the window is not a change to it.
                 var layout = _layout ?? DockLayout.Starting();
 
-                _services.Docks.Restore(layout);
-                _services.Windows.RestoreWindows(layout.Windows);
+                using (_services.Layouts.Quiet())
+                {
+                    _services.Docks.Restore(layout);
+                    _services.Windows.RestoreWindows(layout.Windows);
+                }
+
                 break;
 
             default:
@@ -255,13 +260,8 @@ internal sealed class Desktop
         }
     }
 
-    /// <summary>Writes the main window's tree and the windows of docks' own as one layout.</summary>
-    private void SaveLayout()
-    {
-        var layout = _services.Docks.Snapshot();
-        layout.Windows = [.. _services.Windows.SnapshotWindows()];
-        LayoutStore.Save(_services.Log, layout);
-    }
+    /// <summary>Writes the main window's tree and the windows of docks' own as the slot in force.</summary>
+    private void SaveLayout() => _services.Layouts.Save(_services.SnapshotLayout());
 
     /// <summary>Makes the shared services, all over one deduplication service.</summary>
     private HostServices Services()
@@ -295,6 +295,7 @@ internal sealed class Desktop
         var theme = making.Service;
 
         var docks = new DockManager(new DockRegistry(), i18n, log, popups);
+        var layouts = new UiLayouts(log);
         var menus = new MenuRegistry();
         var warned = log.For(Core.Source);
         var dockMenus = new DockMenuRegistry(warned.Warn);
@@ -332,6 +333,7 @@ internal sealed class Desktop
             DockMenus = dockMenus,
             Navigation = new NavigationRegistry(),
             Docks = docks,
+            Layouts = layouts,
             OpenHooks = openHooks,
             OpenPipeline = new OpenPipeline(openHooks, warned),
             FileChanges = new FileChanges(),

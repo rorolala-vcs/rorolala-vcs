@@ -709,20 +709,18 @@ public sealed class DockTests
         DataHome.Clean();
         var log = new LogService(new NotificationService());
         var layout = DockLayout.Starting();
+        var path = ConfigPaths.LayoutSlot(1);
 
         Assert.IsType<LayoutSplit>(layout.Root).Ratio = 1.0 / 3;
 
-        LayoutStore.Save(log, layout);
+        LayoutStore.Save(log, path, layout);
 
-        var read = LayoutStore.Load(log);
+        var read = LayoutStore.Read(path, log);
 
+        Assert.NotNull(read);
         Assert.Equal(1.0 / 3, Assert.IsType<LayoutSplit>(read.Root).Ratio, 6);
         Assert.Equal(DockLayout.SchemaVersion, read.Version);
-        Assert.Contains(
-            "\"_version\": 3",
-            File.ReadAllText(ConfigPaths.Layout),
-            StringComparison.Ordinal
-        );
+        Assert.Contains("\"_version\": 3", File.ReadAllText(path), StringComparison.Ordinal);
     }
 
     /// <summary>A version two layout has no windows and is read as a version three layout.</summary>
@@ -730,8 +728,10 @@ public sealed class DockTests
     public void AVersionTwoLayoutStillLoads()
     {
         DataHome.Clean();
+        var path = ConfigPaths.LayoutSlot(1);
+
         Given(
-            ConfigPaths.Layout,
+            path,
             """
             {
               "_version": 2,
@@ -749,8 +749,9 @@ public sealed class DockTests
         );
 
         var log = new LogService(new NotificationService());
-        var layout = LayoutStore.Load(log);
+        var layout = LayoutStore.Read(path, log);
 
+        Assert.NotNull(layout);
         Assert.Equal(DockLayout.SchemaVersion, layout.Version);
         Assert.Empty(layout.Windows);
         Assert.Equal("it.dock.only", Assert.Single(Assert.IsType<LayoutGroup>(layout.Root).Docks).DockNameId);
@@ -761,10 +762,13 @@ public sealed class DockTests
     public void AVersionOneLayoutIsDiscardedAndTheStartingLayoutIsUsed()
     {
         DataHome.Clean();
-        Given(ConfigPaths.Layout, """{"_version": 1, "leftWidth": 258, "docks": []}""");
-        var log = new LogService(new NotificationService());
+        var path = ConfigPaths.LayoutSlot(1);
 
-        var layout = LayoutStore.Load(log);
+        Given(path, """{"_version": 1, "leftWidth": 258, "docks": []}""");
+        var log = new LogService(new NotificationService());
+        var layouts = new UiLayouts(log);
+
+        var layout = layouts.Load(1);
 
         Assert.Equal(
             DockLayout.StartingRatio,
@@ -773,7 +777,7 @@ public sealed class DockTests
         Assert.Contains(log.Entries, entry => entry.Level == LogLevel.Warn);
 
         // Left where it was: what replaces it is the next save, not this read.
-        Assert.Contains("\"_version\": 1", File.ReadAllText(ConfigPaths.Layout), StringComparison.Ordinal);
+        Assert.Contains("\"_version\": 1", File.ReadAllText(path), StringComparison.Ordinal);
     }
 
     /// <summary>A layout of a version this program does not know starts over rather than being guessed at.</summary>
@@ -781,10 +785,13 @@ public sealed class DockTests
     public void AnUnknownVersionStartsOver()
     {
         DataHome.Clean();
-        Given(ConfigPaths.Layout, """{"_version": 99, "root": null}""");
-        var log = new LogService(new NotificationService());
+        var path = ConfigPaths.LayoutSlot(1);
 
-        var layout = LayoutStore.Load(log);
+        Given(path, """{"_version": 99, "root": null}""");
+        var log = new LogService(new NotificationService());
+        var layouts = new UiLayouts(log);
+
+        var layout = layouts.Load(1);
 
         Assert.NotNull(layout.Root);
         Assert.Contains(log.Entries, entry => entry.Level == LogLevel.Warn);
@@ -809,8 +816,10 @@ public sealed class DockTests
     public void AHandEditedFileWithAnEmptyGroupIsNormalized()
     {
         DataHome.Clean();
+        var path = ConfigPaths.LayoutSlot(1);
+
         Given(
-            ConfigPaths.Layout,
+            path,
             """
             {
               "_version": 2,
@@ -832,8 +841,9 @@ public sealed class DockTests
         );
         var log = new LogService(new NotificationService());
 
-        var layout = LayoutStore.Load(log);
+        var layout = LayoutStore.Read(path, log);
 
+        Assert.NotNull(layout);
         var group = Assert.IsType<LayoutGroup>(layout.Root);
         Assert.Equal("g-2", group.Id);
         Assert.Equal(0, group.Active);
@@ -845,10 +855,13 @@ public sealed class DockTests
     public void ALayoutThatWillNotReadStartsOver()
     {
         DataHome.Clean();
-        Given(ConfigPaths.Layout, "{ not json");
-        var log = new LogService(new NotificationService());
+        var path = ConfigPaths.LayoutSlot(1);
 
-        var layout = LayoutStore.Load(log);
+        Given(path, "{ not json");
+        var log = new LogService(new NotificationService());
+        var layouts = new UiLayouts(log);
+
+        var layout = layouts.Load(1);
 
         Assert.NotNull(layout.Root);
         Assert.Contains(log.Entries, entry => entry.Level == LogLevel.Warn);
@@ -859,8 +872,10 @@ public sealed class DockTests
     public void ALayoutWithAnUnknownNodeKindStartsOver()
     {
         DataHome.Clean();
+        var path = ConfigPaths.LayoutSlot(1);
+
         Given(
-            ConfigPaths.Layout,
+            path,
             """
             {
               "_version": 2,
@@ -870,11 +885,80 @@ public sealed class DockTests
             """
         );
         var log = new LogService(new NotificationService());
+        var layouts = new UiLayouts(log);
 
-        var layout = LayoutStore.Load(log);
+        var layout = layouts.Load(1);
 
         Assert.NotNull(layout.Root);
         Assert.Contains(log.Entries, entry => entry.Level == LogLevel.Warn);
+    }
+
+    /// <summary>The first slot is in force until a setting says another, and a fresh install writes nothing.</summary>
+    [Fact]
+    public void TheFirstSlotIsInForceAndNothingIsWrittenUntilItChanges()
+    {
+        DataHome.Clean();
+        var layouts = new UiLayouts(new LogService(new NotificationService()));
+
+        Assert.Equal(1, layouts.Current);
+        Assert.False(File.Exists(ConfigPaths.CurrentLayout));
+        Assert.False(File.Exists(ConfigPaths.LayoutSlot(1)));
+    }
+
+    /// <summary>Choosing a slot writes it down, and the next run reads it.</summary>
+    [Fact]
+    public void TheSlotInForceIsWrittenWhenItChanges()
+    {
+        DataHome.Clean();
+        var log = new LogService(new NotificationService());
+        var layouts = new UiLayouts(log);
+
+        layouts.Select(3);
+
+        Assert.Equal(3, layouts.Current);
+        Assert.Equal(3, new UiLayouts(log).Current);
+        Assert.True(File.Exists(ConfigPaths.CurrentLayout));
+    }
+
+    /// <summary>A slot with no file opens the starting arrangement and is left empty until something is saved.</summary>
+    [Fact]
+    public void AnEmptySlotOpensTheStartingArrangementAndStaysEmpty()
+    {
+        DataHome.Clean();
+        var layouts = new UiLayouts(new LogService(new NotificationService()));
+
+        var layout = layouts.Load(2);
+
+        Assert.Equal(
+            DockLayout.StartingRatio,
+            Assert.IsType<LayoutSplit>(layout.Root).Ratio
+        );
+        Assert.False(File.Exists(ConfigPaths.LayoutSlot(2)));
+    }
+
+    /// <summary>A save writes the slot in force, and a held save writes nothing.</summary>
+    [Fact]
+    public void ASaveWritesTheSlotInForceAndAHeldSaveWritesNothing()
+    {
+        DataHome.Clean();
+        var log = new LogService(new NotificationService());
+        var layouts = new UiLayouts(log);
+
+        layouts.Select(4);
+        layouts.Save(DockLayout.Starting());
+
+        Assert.True(File.Exists(ConfigPaths.LayoutSlot(4)));
+        Assert.False(File.Exists(ConfigPaths.LayoutSlot(1)));
+
+        using (layouts.Quiet())
+        {
+            layouts.Save(new DockLayout());
+        }
+
+        var read = LayoutStore.Read(ConfigPaths.LayoutSlot(4), log);
+
+        Assert.NotNull(read);
+        Assert.IsType<LayoutSplit>(read.Root);
     }
 
     /// <summary>Registering one name id twice is refused, so two docks cannot share a name.</summary>

@@ -1,5 +1,6 @@
 using RorolalaDesktop.Configuration;
 using RorolalaDesktop.Contract;
+using RorolalaDesktop.Docking;
 using RorolalaDesktop.Logging;
 using RorolalaDesktop.Notifications;
 using RorolalaDesktop.Previews;
@@ -108,6 +109,23 @@ internal sealed class HostServices
 
     /// <summary>The dock registrations and the docks that are open.</summary>
     public required Docking.DockManager Docks { get; init; }
+
+    /// <summary>The five layout slots, and which of them the window is working in.</summary>
+    public required UiLayouts Layouts { get; init; }
+
+    /// <summary>The arrangement on screen now, as it is written to the slot in force.</summary>
+    /// <remarks>
+    /// The docks and the windows of docks' own are one arrangement, even though two services hold them: a
+    /// layout restored without its windows is a different arrangement from the one the user left.
+    /// </remarks>
+    /// <returns>What to save.</returns>
+    public DockLayout SnapshotLayout()
+    {
+        var layout = Docks.Snapshot();
+        layout.Windows = [.. Windows.SnapshotWindows()];
+
+        return layout;
+    }
 
     /// <summary>The open hooks.</summary>
     public required OpenHookRegistry OpenHooks { get; init; }

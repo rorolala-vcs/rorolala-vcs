@@ -45,6 +45,7 @@ internal static class Host
         var dialogs = new Dialogs(shell, i18n, icon, notices);
 
         var docks = new DockManager(new DockRegistry(), i18n, log, popups);
+        var layouts = new UiLayouts(log);
         var dockMenus = new DockMenuRegistry();
         var icons = new IconLibrary();
 
@@ -74,6 +75,7 @@ internal static class Host
             DockMenus = dockMenus,
             Navigation = new NavigationRegistry(),
             Docks = docks,
+            Layouts = layouts,
             OpenHooks = openHooks,
             OpenPipeline = new OpenPipeline(openHooks, log.For("tests")),
             IconBadges = new IconBadgeRegistry(),

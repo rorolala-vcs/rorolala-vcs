@@ -23,10 +23,10 @@
          X11 and Wayland both draw one unless they are told not to, and the request only takes effect on
          a window that extended into its decorations.
 
-         The top row is one line: the menu, the layout tabs and the window's own buttons. Its height is the
-         height the decorations are told to reserve, which the window says in code rather than here, one
-         number for every window, so that the row of a window that is one dock is the row of the main window,
-         and the look is what draws the row and the buttons. -->
+         The top row is one line: the menu, the shelf of layout slots and dock buttons, and the window's own
+         buttons. Its height is the height the decorations are told to reserve, which the window says in code
+         rather than here, one number for every window, so that the row of a window that is one dock is the row
+         of the main window, and the look is what draws the row and the buttons. -->
     <!-- Named because the covering the window is made with is laid over everything it holds, and there is
          nowhere but the top of this one for it to go: it is added in code, and only for a window that is
          opened while the host is still being assembled. -->
@@ -47,12 +47,13 @@
             <Border x:Name="TitleBar" Classes="title-bar" DockPanel.Dock="Top">
                 <!-- The room the window's own buttons take is reserved by the row's own padding, which the look
                      states, rather than by laying them out here: the frame draws them over the row, so a button
-                     that was a child of it would be a second one. What is left is the menu's and the layout tabs'.
+                     that was a child of it would be a second one. What is left is the menu's and the shelf's.
 
-                     The name of the one dock a window holds is added to this panel in code, because only the
-                     window knows whether it is one, and it is put over the menu rather than beside it, since a
-                     dock's name belongs in the room the row keeps clear of its menus. -->
-                <Grid x:Name="TitleRow" ColumnDefinitions="Auto,*">
+                     The shelf is added to the middle column in code, because a window of one dock has none and
+                     what it holds is built from the docks the plugins registered. The menu takes the left or
+                     the right column by the frame's style. The name of the one dock a window holds is added to
+                     this panel in code as well, because only the window knows whether it is one. -->
+                <Grid x:Name="TitleRow" ColumnDefinitions="Auto,*,Auto">
                     <StackPanel
                         x:Name="MenuGroup"
                         Grid.Column="0"
@@ -75,7 +76,11 @@
              inset by the room the frame's own buttons take on one side and the menu on the other, and a title
              inset the same way is a title that is off the window's centre. Only the words take a press; the
              rest of the layer passes one through to the row. -->
-        <Grid x:Name="WindowTitleLayer" VerticalAlignment="Top" IsVisible="False">
+        <Grid
+            x:Name="WindowTitleLayer"
+            VerticalAlignment="Top"
+            IsVisible="False"
+        >
             <TextBlock
                 x:Name="WindowCaption"
                 Classes="window-title"

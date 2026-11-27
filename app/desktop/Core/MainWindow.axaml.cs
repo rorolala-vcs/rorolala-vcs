@@ -1,3 +1,4 @@
+using System.Globalization;
 using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
@@ -31,7 +32,7 @@ using ShapePath = Avalonia.Controls.Shapes.Path;
 namespace RorolalaDesktop;
 
 /// <summary>
-/// A window of the program: the row its menu, its layout tabs and its own buttons share, and the dock area
+/// A window of the program: the row its menu, its shelf and its own buttons share, and the dock area
 /// below it.
 /// </summary>
 /// <remarks>
@@ -79,12 +80,15 @@ public partial class MainWindow : Window
     /// <summary>How much of the toolbar size the menu's mark takes.</summary>
     private const double MenuGlyphScale = 0.8;
 
-    /// <summary>How wide a layout tab's word may grow before it is cut.</summary>
+    /// <summary>How wide and tall one tool of the title row's shelf is, which the slots and the docks share.</summary>
     /// <remarks>
-    /// The strip is the row's own and the window's buttons are drawn over its right end, so a preset named at
-    /// length gives way rather than taking the room those buttons reserve.
+    /// One number rather than two that have to agree: the five layout slots and every dock's window are the
+    /// same square, so a reader counts along the row without the cells changing size at the docks.
     /// </remarks>
-    private const double LayoutTabWidth = 160;
+    private const double ToolSize = 28;
+
+    /// <summary>How wide the line between two dock tools is.</summary>
+    private const double ToolGap = 1;
 
     /// <summary>The label key of the menu the registered docks appear under.</summary>
     private const string WindowMenu = "menu.window";
@@ -147,12 +151,25 @@ public partial class MainWindow : Window
     /// <summary>The menus the title row's button opens.</summary>
     private readonly MenuFlyout _menus = new() { Placement = PlacementMode.BottomEdgeAlignedLeft };
 
-    /// <summary>The layout tabs the main window's row carries, in the order it shows them.</summary>
+    /// <summary>The five slot buttons the title row carries, by the slot each chooses.</summary>
+    private readonly List<(int Slot, Button Button)> _layoutSlots = [];
+
+    /// <summary>The dock buttons the title row carries, by the registration each opens and the cell that holds it.</summary>
+    private readonly List<(DockRegistration Registration, Button Button, Control Cell)> _dockTools = [];
+
+    /// <summary>The strip the dock buttons stand in, or nothing for a window of one dock.</summary>
     /// <remarks>
-    /// Held because the tab whose arrangement is in force is the one the row marks as current, and the mark
-    /// follows a switch rather than a click: a preset that could not be read leaves the row as it was.
+    /// The strip fills the row between the layout slots and the frame's own buttons, and the docks stand in it
+    /// as the slots do: one square each, rather than a cell of the row's width. What does not fit is left out
+    /// and said with dots, since the <c>Window</c> menu lists every dock the row had to leave out.
     /// </remarks>
-    private readonly List<(LayoutPreset Preset, Button Tab)> _layoutTabs = [];
+    private StackPanel? _dockStrip;
+
+    /// <summary>The cell at the strip's end that says more docks exist than the row shows, or nothing.</summary>
+    private Control? _overflowCell;
+
+    /// <summary>The line before that cell, which is left out when no dock stands before it.</summary>
+    private Border? _overflowLine;
 
     /// <summary>
     /// The drag the name of the one dock this window holds has begun, if it has begun one.
@@ -286,6 +303,19 @@ public partial class MainWindow : Window
             new DynamicResourceExtension(RorolalaDesktop.Contract.PaletteKeys.Front);
         MenuButton.Content = MenuGlyph();
 
+        // The macOS frame draws its own edge over the last few pixels of the row, so the button is kept clear of
+        // it rather than being clipped by the frame it sits in.
+        if (Program.WindowStyle == Theming.WindowStyle.Mac)
+        {
+            MenuButton.Margin = new Thickness(0, 0, 8, 0);
+        }
+
+        MenuButton.Click += (_, _) => _menus.ShowAt(MenuButton);
+        ToolTip.SetTip(MenuButton, _services.I18n.Get("window.menu"));
+        // The row's tools all answer the pointer at once, and the menu is one of them.
+        ToolTip.SetShowDelay(MenuButton, 0);
+        AutomationProperties.SetName(MenuButton, _services.I18n.Get("window.menu"));
+
         // Under a macOS frame the three lights are at the left; under a tiling one there are none. Both leave the
         // menu at the right, and a Windows frame, whose three marks are at the right, leaves it at the left.
         var (menuColumn, menuSide) = TitlePlacement(Program.WindowStyle);
@@ -293,33 +323,11 @@ public partial class MainWindow : Window
         Grid.SetColumn(MenuGroup, menuColumn);
         MenuGroup.HorizontalAlignment = menuSide;
 
-        // The macOS frame draws its own edge over the last few pixels of the row, so the button is kept clear of
-        // it rather than being clipped by the frame it sits in.
-        if (Program.WindowStyle == Theming.WindowStyle.Mac)
+        // The main window's row carries the five layout slots and a button for every registered dock: what
+        // the row offers is the arrangement and the windows, and a window of one dock has neither to switch.
+        if (_dock is null)
         {
-            MenuButton.Margin = new Thickness(0, 0, 8, 0);
-        }
-        MenuButton.Click += (_, _) => _menus.ShowAt(MenuButton);
-        ToolTip.SetTip(MenuButton, _services.I18n.Get("window.menu"));
-        AutomationProperties.SetName(MenuButton, _services.I18n.Get("window.menu"));
-
-        // The main window's row offers the preset layouts as tabs: a preset is a place the work moves to, and a
-        // row of them is one press away rather than a submenu. A window of one dock has no arrangement of its
-        // own to switch, so its row carries the dock's title instead, see `Caption`.
-        if (_dock is null && LayoutTabStrip() is { } tabs)
-        {
-            // The menu is at the left on every frame but the macOS one and the tiling one, where the window's
-            // own controls are at the left or absent, so the tabs stand at the row's left end there and beside
-            // the menu under Windows.
-            if (menuColumn == 0)
-            {
-                MenuGroup.Children.Add(tabs);
-            }
-            else
-            {
-                Grid.SetColumn(tabs, 0);
-                TitleRow.Children.Add(tabs);
-            }
+            AddTools();
         }
 
         BuildMenu();
@@ -387,7 +395,7 @@ public partial class MainWindow : Window
         {
             if (_key is null)
             {
-                LayoutStore.Save(_services.Log, _services.Docks.Snapshot());
+                _services.Layouts.Save(_services.SnapshotLayout());
             }
         };
 
@@ -432,94 +440,366 @@ public partial class MainWindow : Window
     }
 
     /// <summary>
-    /// The preset layouts as the row's tabs, or nothing when no preset is laid beside the program.
+    /// Builds the shelf the main window's row carries: the five layout slots, and the strip of docks.
     /// </summary>
     /// <remarks>
-    /// A tab switches the whole arrangement rather than one dock, which is why it stands in the window's own row
-    /// instead of in the Window menu: the presets are the places the work moves between, and a row of them is
-    /// read at a glance.
-    /// <para>
-    /// A tab has a dock tab's shape, but the one whose arrangement is in force is filled with the row's own
-    /// sunken ground rather than the bright fill a chosen dock tab takes: a layout is current for the window,
-    /// not open over it. The fill is opaque so that it covers the line along the row's foot.
-    /// </para>
+    /// The slots stand at the row's start and the docks fill what is left, because the slots are a fixed five
+    /// and the docks are however many the plugins registered: a strip that spread the slots over the whole row
+    /// would make the five harder to tell from the windows, and a strip that left the docks to the end would be
+    /// a menu rather than a shelf. The row's height is the shelf's, so a tool's ground is the whole of a cell.
     /// </remarks>
-    /// <returns>The strip, or nothing when there are no presets.</returns>
-    private Control? LayoutTabStrip()
+    private void AddTools()
     {
-        if (LayoutPresets.All() is not { Count: > 0 } presets)
+        var slots = new StackPanel
         {
-            return null;
-        }
+            Orientation = Orientation.Horizontal,
+            Spacing = 4,
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(8, 0, 4, 0),
+        };
 
-        var headers = new StackPanel { Orientation = Orientation.Horizontal };
-
-        // The row is already the strip's ground, so the strip carries no fill and no line of its own: a second
-        // line under it would double the row's own edge.
-        var strip = new Border { Child = headers };
-
-        for (var at = 0; at < presets.Count; at++)
+        for (var slot = 1; slot <= UiLayouts.Slots; slot++)
         {
-            var preset = presets[at];
+            var number = slot.ToString(CultureInfo.InvariantCulture);
 
-            var name = new TextBlock
+            var label = new TextBlock
             {
-                Text = preset.Name,
+                Text = number,
+                FontSize = 11,
+                FontWeight = FontWeight.SemiBold,
+                HorizontalAlignment = HorizontalAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Center,
-                TextTrimming = TextTrimming.CharacterEllipsis,
-                MaxWidth = LayoutTabWidth,
             };
 
-            var tab = new Button
-            {
-                Content = name,
-                Classes = { DockArea.TitleClass, RorolalaTheme.LayoutTabClass },
-                Padding = new Thickness(12, 0),
-                VerticalAlignment = VerticalAlignment.Stretch,
-                VerticalContentAlignment = VerticalAlignment.Center,
-            };
+            var button = ShelfButton(label, number, tip: null);
+            var chosen = slot;
 
-            // The edge a tab carries is the one on its left, and a strip closed on both ends is what the row
-            // reads as: the first tab keeps its line, so the strip has an edge where it starts rather than
-            // running into the row it stands in.
-            tab.Classes.Set(DockArea.TrailingClass, at == presets.Count - 1);
-            tab.Click += (_, _) => SwitchTo(preset, tab);
-            AutomationProperties.SetName(tab, preset.Name);
+            button.Width = ToolSize;
+            button.Height = ToolSize;
+            button.VerticalAlignment = VerticalAlignment.Center;
+            button.Click += (_, _) => SwitchTo(chosen);
 
-            headers.Children.Add(tab);
-            _layoutTabs.Add((preset, tab));
+            _layoutSlots.Add((slot, button));
+            slots.Children.Add(button);
         }
 
-        return strip;
+        var divider = new Border
+        {
+            Width = 1,
+            VerticalAlignment = VerticalAlignment.Stretch,
+            Margin = new Thickness(8, 6, 8, 6),
+        };
+        divider[!Border.BackgroundProperty] = new DynamicResourceExtension(
+            RorolalaDesktop.Contract.PaletteKeys.Splitter
+        );
+
+        _dockStrip = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            VerticalAlignment = VerticalAlignment.Center,
+            // The strip is what the row has room for, so a turn of the window's edge is heard before the
+            // docks are let go of: a cell drawn past the strip would be drawn over the frame's own buttons.
+            ClipToBounds = true,
+        };
+        _dockStrip.SizeChanged += (_, _) => FitTools();
+
+        var shelf = new Grid
+        {
+            ColumnDefinitions = new ColumnDefinitions("Auto,Auto,*"),
+            VerticalAlignment = VerticalAlignment.Stretch,
+        };
+
+        Grid.SetColumn(slots, 0);
+        Grid.SetColumn(divider, 1);
+        Grid.SetColumn(_dockStrip, 2);
+        shelf.Children.Add(slots);
+        shelf.Children.Add(divider);
+        shelf.Children.Add(_dockStrip);
+
+        Grid.SetColumn(shelf, 1);
+        TitleRow.Children.Add(shelf);
+
+        RefreshTools();
     }
 
-    /// <summary>
-    /// Replaces the arrangement with the one a preset names.
-    /// </summary>
+    /// <summary>Fills the shelf's dock strip from the registrations, and puts every tool's state in step.</summary>
     /// <remarks>
-    /// The windows of docks' own are closed before the main window's docks are let go, so what each held is
-    /// brought back or discarded by the window's own rule rather than left naming a window that is about to
-    /// go. The arrangement chosen here is written on the next save like any other, since it is where the user
-    /// is working from then on.
+    /// A dock that names no picture, or one the library does not hold, is left out rather than drawn as an
+    /// empty cell: the shelf is a row of windows, and a cell that opens nothing is worse than one dock that has
+    /// to be reached from the <c>Window</c> menu.
+    /// <para>
+    /// Every dock is built, whether or not the row is wide enough for it: the width is known only once the row
+    /// is measured, and rebuilding the strip on every turn of a window's edge would lose the buttons under the
+    /// pointer. What the width decides is only which of them are shown, see <see cref="FitTools"/>.
+    /// </para>
     /// </remarks>
-    /// <param name="preset">The preset that was chosen.</param>
-    /// <param name="tab">The tab that asked for it, which is marked as current once the arrangement is.</param>
-    private void SwitchTo(LayoutPreset preset, Button tab)
+    private void BuildTools()
     {
-        if (LayoutStore.Read(preset.Path, _services.Log) is not { } layout)
+        if (_dockStrip is not { } strip)
         {
             return;
         }
 
-        _services.Windows.CloseDetached();
-        _services.Docks.Unload();
-        _services.Docks.Restore(layout);
-        _services.Windows.RestoreWindows(layout.Windows);
+        strip.Children.Clear();
+        _dockTools.Clear();
+        _overflowCell = null;
+        _overflowLine = null;
 
-        foreach (var (_, one) in _layoutTabs)
+        var at = 0;
+
+        foreach (var registration in _services.Docks.Registrations)
         {
-            one.Classes.Set(RorolalaTheme.LayoutTabCurrentClass, ReferenceEquals(one, tab));
+            if (
+                registration.IconKey is not { Length: > 0 } key
+                || _services.Icons.Find(key) is not { } picture
+            )
+            {
+                continue;
+            }
+
+            var cell = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                VerticalAlignment = VerticalAlignment.Center,
+            };
+
+            if (at > 0)
+            {
+                cell.Children.Add(ToolLine());
+            }
+
+            var name = _services.Docks.Text(registration.DisplayNameKey);
+            var button = ShelfButton(Marks.Tab(picture, "title-shelf-mark"), name, name);
+            var dock = registration;
+
+            button.Width = ToolSize;
+            button.Height = ToolSize;
+            button.VerticalAlignment = VerticalAlignment.Center;
+            button.Click += (_, _) =>
+            {
+                if (_services.Docks.Activate(dock) is { } opened)
+                {
+                    opened.View.View.Focus();
+                }
+            };
+
+            cell.Children.Add(button);
+            strip.Children.Add(cell);
+
+            _dockTools.Add((registration, button, cell));
+            at++;
         }
+
+        var overflowLine = ToolLine();
+        var dots = new TextBlock
+        {
+            Text = "...",
+            Width = ToolSize,
+            TextAlignment = TextAlignment.Center,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
+            FontSize = 11,
+        };
+        dots[!TextBlock.ForegroundProperty] = new DynamicResourceExtension(
+            RorolalaDesktop.Contract.PaletteKeys.Muted
+        );
+
+        var overflow = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            VerticalAlignment = VerticalAlignment.Center,
+            IsVisible = false,
+            Children = { overflowLine, dots },
+        };
+
+        strip.Children.Add(overflow);
+        _overflowCell = overflow;
+        _overflowLine = overflowLine;
+
+        FitTools();
+        RefreshTools();
+    }
+
+    /// <summary>Shows the docks the row has room for, and ends the row in dots when it has room for no more.</summary>
+    /// <remarks>
+    /// A dock is a square and a line, the same as a layout slot, and what is left of the row after the last
+    /// cell is simply empty: the row is a shelf of windows, not a strip stretched to the width of the window.
+    /// The dots take one square of their own and stand where the first dock the row cannot show would have
+    /// been, so a reader sees that the row holds more than it shows and reaches for the <c>Window</c> menu.
+    /// </remarks>
+    private void FitTools()
+    {
+        if (_dockStrip is not { } strip || _overflowCell is not { } overflow)
+        {
+            return;
+        }
+
+        var available = strip.Bounds.Width;
+        var total = _dockTools.Count;
+
+        if (available <= 0 || total == 0)
+        {
+            ShowTools(total, overflow, overflowLine: false);
+
+            return;
+        }
+
+        var all = ToolSize + ((total - 1) * (ToolSize + ToolGap));
+
+        if (all <= available)
+        {
+            ShowTools(total, overflow, overflowLine: false);
+
+            return;
+        }
+
+        var fit = 0;
+        var used = 0.0;
+
+        for (var at = 0; at < total; at++)
+        {
+            var cell = ToolSize + (at > 0 ? ToolGap : 0);
+
+            // The dots take a line of their own whenever a dock stands before them, and a square when none
+            // does: the room they need is what the last dock has to leave.
+            if (used + cell + ToolSize + ToolGap > available)
+            {
+                break;
+            }
+
+            used += cell;
+            fit++;
+        }
+
+        ShowTools(fit, overflow, overflowLine: fit > 0);
+    }
+
+    /// <summary>Shows a number of the strip's docks, and the dots where the rest begin.</summary>
+    /// <param name="shown">How many docks are shown, from the strip's start.</param>
+    /// <param name="overflow">The cell that says more exist.</param>
+    /// <param name="overflowLine">Whether a dock stands before the dots.</param>
+    private void ShowTools(int shown, Control overflow, bool overflowLine)
+    {
+        for (var at = 0; at < _dockTools.Count; at++)
+        {
+            _dockTools[at].Cell.IsVisible = at < shown;
+        }
+
+        overflow.IsVisible = shown < _dockTools.Count;
+
+        if (_overflowLine is { } line)
+        {
+            line.IsVisible = overflowLine;
+        }
+    }
+
+    /// <summary>The line between two tools of the strip, which is one square tall.</summary>
+    /// <returns>The line.</returns>
+    private static Border ToolLine()
+    {
+        var line = new Border
+        {
+            Width = ToolGap,
+            Height = ToolSize,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        line[!Border.BackgroundProperty] = new DynamicResourceExtension(
+            RorolalaDesktop.Contract.PaletteKeys.Splitter
+        );
+
+        return line;
+    }
+
+    /// <summary>Puts each tool's ground to the answer it stands for.</summary>
+    /// <remarks>
+    /// A layout slot is on while it is the slot in force, and a dock is on while it is there: a toggle dock
+    /// that is shown, and a dock that is made anew while any instance of it exists. The two are one look and
+    /// two questions, which is why the answer is read here rather than kept beside the button.
+    /// </remarks>
+    private void RefreshTools()
+    {
+        foreach (var (slot, button) in _layoutSlots)
+        {
+            button.Classes.Set(RorolalaTheme.TitleShelfOnClass, slot == _services.Layouts.Current);
+        }
+
+        foreach (var (registration, button, _) in _dockTools)
+        {
+            var there =
+                registration.OpenMode == DockOpenMode.Toggle
+                    ? IsShown(registration.DockNameId)
+                    : _services.Docks.Instances.Any(instance =>
+                        string.Equals(instance.DockNameId, registration.DockNameId, StringComparison.Ordinal)
+                    );
+
+            button.Classes.Set(RorolalaTheme.TitleShelfOnClass, there);
+        }
+    }
+
+    /// <summary>Replaces the arrangement with the one a slot holds, saving the one being left first.</summary>
+    /// <remarks>
+    /// The save is taken before anything is closed, because closing the windows of the outgoing arrangement
+    /// sends its docks back to the main window, and what would be read back afterwards is no longer what the
+    /// user left. The restore itself writes nothing: the docks pass through states that belong to neither
+    /// slot, and the arrangement of the slot being entered is written when it changes or the program closes.
+    /// </remarks>
+    /// <param name="slot">The slot that was chosen.</param>
+    private void SwitchTo(int slot)
+    {
+        if (slot == _services.Layouts.Current)
+        {
+            return;
+        }
+
+        var layout = _services.Layouts.Load(slot);
+
+        _services.Layouts.Save(_services.SnapshotLayout());
+
+        using (_services.Layouts.Quiet())
+        {
+            _services.Windows.CloseDetached();
+            _services.Docks.Unload();
+            _services.Docks.Restore(layout);
+            _services.Windows.RestoreWindows(layout.Windows);
+            _services.Layouts.Select(slot);
+        }
+
+        RefreshTools();
+    }
+
+    /// <summary>One tool of the row's shelf: a layout's number or a dock's picture, with its ground as its state.</summary>
+    /// <param name="content">What it draws.</param>
+    /// <param name="name">What it is called, for a reader that cannot see it.</param>
+    /// <param name="tip">What the pointer resting on it says, or nothing where the word says all of it.</param>
+    /// <returns>The button.</returns>
+    private static Button ShelfButton(Control content, string name, string? tip)
+    {
+        var button = new Button
+        {
+            Content = content,
+            Classes = { RorolalaTheme.TitleShelfClass },
+            Padding = new Thickness(0),
+            BorderThickness = new Thickness(0),
+            CornerRadius = new CornerRadius(0),
+            HorizontalContentAlignment = HorizontalAlignment.Center,
+            VerticalContentAlignment = VerticalAlignment.Center,
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            VerticalAlignment = VerticalAlignment.Stretch,
+            Cursor = new Cursor(StandardCursorType.Hand),
+        };
+
+        AutomationProperties.SetName(button, name);
+
+        if (tip is { Length: > 0 })
+        {
+            ToolTip.SetTip(button, tip);
+            // A tool's name is the row's own word for the window, and a reader who has stopped on the mark
+            // has already asked it: waiting before answering would be time spent on a question nobody asked.
+            ToolTip.SetShowDelay(button, 0);
+        }
+
+        return button;
     }
 
     /// <summary>
@@ -886,18 +1166,18 @@ public partial class MainWindow : Window
     /// <summary>Where the menu stands in the title row, by the frame's style.</summary>
     /// <remarks>
     /// A macOS frame draws its three lights at the window's left corner and a tiling one draws none, so in both
-    /// the menu keeps the right end and the layout tabs take the left. A Windows frame keeps its three marks at
-    /// the right, so the menu stands at the left with the tabs beside it. The title is not placed by this: it is
+    /// the menu keeps the right end and the shelf takes the left. A Windows frame keeps its three marks at the
+    /// right, so the menu stands at the left with the shelf beside it. The title is not placed by this: it is
     /// centred over the whole window rather than laid out in the row the frame insets.
     /// </remarks>
     /// <param name="style">The frame's style.</param>
-    /// <returns>The menu's column and side.</returns>
+    /// <returns>The menu's column and side, in a row of three columns.</returns>
     internal static (int MenuColumn, HorizontalAlignment MenuSide) TitlePlacement(
         Theming.WindowStyle style
     ) =>
         style == Theming.WindowStyle.Windows
             ? (0, HorizontalAlignment.Left)
-            : (1, HorizontalAlignment.Right);
+            : (2, HorizontalAlignment.Right);
 
     /// <summary>
     /// Ends the covering this window was made with, once the work behind it is done.
@@ -1058,6 +1338,10 @@ public partial class MainWindow : Window
 
             _menus.Items.Add(menu);
         }
+
+        // The shelf is filled from the same registrations the Window menu is, and built again with it: the
+        // window is made before the plugins register, so the first menu has no docks to put on the shelf.
+        BuildTools();
     }
 
     /// <summary>Makes one item, running its command when chosen.</summary>
@@ -1199,19 +1483,20 @@ public partial class MainWindow : Window
     }
 
     /// <summary>
-    /// Keeps the menu in step with the docks, and writes the layout they came to.
+    /// Keeps the menu and the shelf in step with the docks, and writes the arrangement to the slot in force.
     /// </summary>
     /// <remarks>
-    /// The layout is written by the main window alone: what it holds is where the main window's regions are
-    /// and which docks are in them, and a window of a dock's own has neither to say.
+    /// The arrangement is written by the main window alone: what it holds is where the main window's regions
+    /// are and which docks are in them, and a window of a dock's own has neither to say.
     /// </remarks>
     private void DocksChanged()
     {
         RefreshDocks();
+        RefreshTools();
 
         if (_key is null)
         {
-            LayoutStore.Save(_services.Log, _services.Docks.Snapshot());
+            _services.Layouts.Save(_services.SnapshotLayout());
         }
     }
 

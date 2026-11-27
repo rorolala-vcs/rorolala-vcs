@@ -183,18 +183,18 @@ public sealed class DockIconTests
         );
     }
 
-    /// <summary>The menu and the layout tabs share the row with the frame's controls.</summary>
+    /// <summary>The menu and the title row's shelf share the row with the frame's controls.</summary>
     [Fact]
     public void TheMenuStandsOnTheSideTheFrameLeavesFree()
     {
         var mac = MainWindow.TitlePlacement(WindowStyle.Mac);
 
-        Assert.Equal(1, mac.MenuColumn);
+        Assert.Equal(2, mac.MenuColumn);
         Assert.Equal(HorizontalAlignment.Right, mac.MenuSide);
 
         var tiling = MainWindow.TitlePlacement(WindowStyle.TilingWm);
 
-        Assert.Equal(1, tiling.MenuColumn);
+        Assert.Equal(2, tiling.MenuColumn);
         Assert.Equal(HorizontalAlignment.Right, tiling.MenuSide);
 
         var windows = MainWindow.TitlePlacement(WindowStyle.Windows);

@@ -1,3 +1,4 @@
+using System.Globalization;
 using Rorolala;
 
 namespace RorolalaDesktop.Configuration;
@@ -23,8 +24,11 @@ internal static class ConfigPaths
     /// <summary>The file name the look's three settings are kept in.</summary>
     private const string ThemeFile = "theme.json";
 
-    /// <summary>The file name the dock layout is kept in.</summary>
-    private const string LayoutFile = "layout.json";
+    /// <summary>The directory the five dock layouts are kept in.</summary>
+    private const string LayoutsFolder = "ui_layouts";
+
+    /// <summary>The file name the layout in force is kept in, inside the layouts directory.</summary>
+    private const string CurrentLayoutFile = "current.json";
 
     /// <summary>The directory the program writes its configuration to.</summary>
     public static string Root { get; } = UserDataPaths.Desktop;
@@ -38,8 +42,28 @@ internal static class ConfigPaths
     /// <summary>Where the look's three settings are kept.</summary>
     public static string Theme => Path.Combine(Root, ThemeFile);
 
-    /// <summary>Where the dock layout is kept.</summary>
-    public static string Layout => Path.Combine(Root, LayoutFile);
+    /// <summary>Where the five dock layouts are kept.</summary>
+    public static string Layouts => Path.Combine(Root, LayoutsFolder);
+
+    /// <summary>Where one of the five dock layouts is kept.</summary>
+    /// <remarks>
+    /// A slot is numbered rather than named: the five are the same five the title row offers, and a name a
+    /// person chose would be a second thing for the title row to show for a button that shows a number.
+    /// </remarks>
+    /// <param name="slot">Which slot, from one to five.</param>
+    /// <returns>The file the slot is written to.</returns>
+    public static string LayoutSlot(int slot) =>
+        Path.Combine(
+            Layouts,
+            string.Create(CultureInfo.InvariantCulture, $"{slot}.json")
+        );
+
+    /// <summary>Where the slot the window is working in is kept.</summary>
+    /// <remarks>
+    /// Apart from the five slot files, because it is a setting about them rather than one of them: a slot is
+    /// written only when the arrangement is, and which one is in force is written when it changes.
+    /// </remarks>
+    public static string CurrentLayout => Path.Combine(Layouts, CurrentLayoutFile);
 
     /// <summary>
     /// The directory a plugin keeps what it can make again in.

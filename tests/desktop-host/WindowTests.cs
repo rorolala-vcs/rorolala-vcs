@@ -711,7 +711,7 @@ public sealed class WindowTests
                 .OfType<Button>()
                 .First(button => (ToolTip.GetTip(button) as string) == "window.drag");
 
-            Assert.Equal(1, Grid.GetColumn(group));
+            Assert.Equal(2, Grid.GetColumn(group));
             Assert.Equal(HorizontalAlignment.Right, group.HorizontalAlignment);
             Assert.Equal([handle, menu], group.Children.OfType<Button>());
             Assert.NotNull(handle.Content);

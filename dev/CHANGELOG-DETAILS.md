@@ -312,15 +312,19 @@ Closing the last dock of a group takes the group with it, and the groups beside 
 
 The regions are placed as rectangles on the arrangement layer a drag already uses, because the tree places a region by a share and a share cannot be eased. The tree is drawn again when they arrive, at the rectangles they arrived at, so nothing jumps at the end. A look that draws no travel keeps the change instant, and the movement is not played while a drag, a dock flying back to its region, or another fill-in owns the regions.
 
-### 20. [`app`] [`RorolalaDesktop`] [`font`] Draw the desktop programs in Noto Sans
+### 20. [`app`] [`RorolalaDesktop`] [`docking`] Keep five layouts and dock switches in the title row
+
+The title row no longer carries the preset layouts laid beside the program. It carries five layout slots and a button for every registered dock, each the size of a slot and standing in one row: a tool is filled with the elevated ground while its answer is on and the sunken one while it is off, and a dock's button names the dock as soon as the pointer reaches it. A row that cannot hold every dock ends in dots, and the Window menu lists the docks it left out. A layout is kept in `ui_layouts/<slot>.json` under the user data directory, and the slot in force in `ui_layouts/current.json`, which starts at one. A slot with no file opens the starting arrangement and is written when the arrangement next changes or the program closes. The arrangement in force is saved before another slot is opened, and each slot keeps its own docks and its own windows of docks, so a switch restores both. A dock whose open mode is `New` makes another instance on every press, as the Window menu does. The old `layout.json` and the `layout-presets` directory are left where they are and are no longer read.
+
+### 21. [`app`] [`RorolalaDesktop`] [`font`] Draw the desktop programs in Noto Sans
 
 The Desktop program, the launcher and the crash window are set in Noto Sans, which travels with them rather than being taken from the machine. `cargo dev fonts` fetches the pinned set into `THIRD_PARTY/Fonts/NotoSans`, and an export lays the same directory under `build/bin/desktop/THIRD_PARTY/Fonts/NotoSans` with the SIL Open Font License, so a package carries the face and its terms. The Version Graph's own drawing reads the same family.
 
-### 21. [`app`] [`RorolalaDesktop`] [`menu`] Show the layout presets as tabs in the title row
+### 22. [`app`] [`RorolalaDesktop`] [`menu`] Show the layout presets as tabs in the title row
 
 The title row carries one tab per layout preset, and a press switches the arrangement and marks that tab as current. The presets ship as `File`, `VCS`, `Git`, `Settings` and `Terminal` in that order: `VCS` keeps the second version control arrangement, and the first is removed. The `Layout` menu and the `Rorolala` name with the starting directory are no longer drawn. The menu button now stands at the right under macOS and a tiling window manager, and the `Window` menu and the plugins' menus stay in its flyout.
 
-### 22. [`app`] [`RorolalaDesktop`] [`plugins`] Show entries that are not on disk as pending, in progress or lost
+### 23. [`app`] [`RorolalaDesktop`] [`plugins`] Show entries that are not on disk as pending, in progress or lost
 
 The File System plugin keeps a catalogue of virtual entries: a path that is not on disk but is shown
 in its directory, in the list, the grid and the folder tree. A pending entry is drawn faded under an
@@ -339,21 +343,21 @@ read on, because a ring is bound to the entry behind it: a proportion written fr
 worker made that binding throw, which ended a bring that had already carried everything and told the
 user the run had not finished while the work was there.
 
-### 23. [`app`] [`RorolalaDesktop`] [`plugins`] [`file-system`] Draw file icons on a plate with a row of badges on the corner
+### 24. [`app`] [`RorolalaDesktop`] [`plugins`] [`file-system`] Draw file icons on a plate with a row of badges on the corner
 
 A file's icon now stands on a rounded plate: the `Mid` ground with a `Splitter` line, the icon inset so the plate reads as its frame, and a preview embedded inside it when there is one. The entry's type icon takes the plate's bottom right at four tenths of the tile once a preview is there.
 
 A tagged contribution now stands on the look's face tinted with its own colour: the ground is `Bright` with 35% of the mark's colour laid over it, the picture is drawn in that colour lifted on the dark look and deepened on the light one, and a 1px ring of the ground taken towards white or black with the look replaces the shadow. A mark that names the ink of its picture, the tree's park, keeps a bead of its own colour and that ink instead. The badges of a tile stand in one row along the top right corner rather than on an arc about it, the first at the left and the last past the corner; four fit across the icon a grid opens at and five at the largest zoom, and what does not fit is dropped. A tree row keeps the row it already had, and the listing's larger selected frame is unchanged.
 
-### 24. [`app`] [`RorolalaDesktop`] [`plugins`] [`file-system`] Draw the file listing with the Adwaita icon set by default
+### 25. [`app`] [`RorolalaDesktop`] [`plugins`] [`file-system`] Draw the file listing with the Adwaita icon set by default
 
 A configuration that has never chosen an icon set now draws entries with GNOME's Adwaita theme. The set travels beside the program with `pure-style`, and `cargo dev adwaita` fetches its pictures at release 51.0 before an export. The repository carries the set's own `icon-theme.toml` and not the pictures: the SVGs, the GNU LGPL v3 text and the release stamp are fetched with it. A configuration that already names a set keeps it, the system's own icons remain an option, and `pure-style` is unchanged.
 
-### 25. [`app`] [`RorolalaDesktop`] [`plugins`] [`file-system`] Round a thumbnail's corners and keep its type at the corner
+### 26. [`app`] [`RorolalaDesktop`] [`plugins`] [`file-system`] Round a thumbnail's corners and keep its type at the corner
 
 A grid tile that shows a file's own preview now cuts the thumbnail's corners round and draws the entry's type icon at its bottom right, at four tenths of the tile. A tile with no preview keeps the type icon at the whole tile, and the contribution badges keep their arc at the top right.
 
-### 26. [`app`] [`RorolalaDesktop`] [`plugins`] [`file-system`] Type a name in a bubble under its row
+### 27. [`app`] [`RorolalaDesktop`] [`plugins`] [`file-system`] Type a name in a bubble under its row
 
 Renaming a row in a directory listing or in the folder tree opens a field in a bubble under the name
 rather than a box standing in the name's place. The row is not rebuilt for the edit, so the name
@@ -364,7 +368,7 @@ a field that lost the keyboard took what it held.
 At most one bubble is on screen, and it holds the keyboard, so the dock's shortcuts wait while a name
 is being typed.
 
-### 27. [`app`] [`RorolalaDesktop`] [`plugins`] [`file-system`] Wash the rows a colour reaches and tint the icon it is given to
+### 28. [`app`] [`RorolalaDesktop`] [`plugins`] [`file-system`] Wash the rows a colour reaches and tint the icon it is given to
 
 A colour a plugin gives a directory is now a ground rather than a line. The Folder Tree washes each row the
 colour reaches: the folder it was given to at one strength, and the rows under it more lightly, so a marked
@@ -381,7 +385,7 @@ draws, and the words keep their own ink.
 The park a rola-tree wears stands on the look's Mid and draws its picture in the look's Front rather than in the
 tree's own colour: the colour belongs to the rows the tree marks, and the park says what the folder is.
 
-### 28. [`app`] [`RorolalaDesktop`] [`plugins`] [`file-system`] Watch the directories on screen and refresh only what a change reached
+### 29. [`app`] [`RorolalaDesktop`] [`plugins`] [`file-system`] Watch the directories on screen and refresh only what a change reached
 
 A change another program makes to the files is now noticed by the directories on screen, and only what it
 reached is read and drawn again. The File System plugin watches each directory a location or an open tree step
@@ -398,7 +402,7 @@ their own timer.
 readings gain `Forget(directory)`, which drops the reading for that directory and the directories holding it and
 keeps its neighbours. A watcher buffer that overflows is answered with a change across the board.
 
-### 29. [`app`] [`RorolalaDesktop`] [`plugins`] [`file-system`] Wrap a tile's name under it and let its line grow
+### 30. [`app`] [`RorolalaDesktop`] [`plugins`] [`file-system`] Wrap a tile's name under it and let its line grow
 
 A grid tile's name is now wrapped under the picture rather than cut off with an ellipsis: what does not fit
 in the width of the icon is carried onto the next line, and a name with no break in it is broken where the
@@ -407,29 +411,29 @@ the line it stands on is as tall as its tallest tile, so one long name makes its
 pictures of the line on one row. A table row is one line high and keeps its names cut off at the end, since
 a row of two lines is not a row.
 
-### 30. [`app`] [`RorolalaDesktop`] [`plugins`] [`rorolala-vcs`] Archive an upstream entry with Delete in the rola@ view, and remove it for good with Shift+Delete
+### 31. [`app`] [`RorolalaDesktop`] [`plugins`] [`rorolala-vcs`] Archive an upstream entry with Delete in the rola@ view, and remove it for good with Shift+Delete
 
 The upstream view's `Delete` now archives what is chosen: the row's path, and every entry path under it when the row is a folder, are moved under `@/removed/` in the Vault's own Layout, so the entries stay and read as deprecated. An account that holds nothing may archive, which is the difference from the removal that cannot be taken back.
 
 `Shift+Delete` is that removal, and it stays the holder's: the command line refuses it for an entry this account does not hold, and the place offers nothing it knows will be refused. Both gestures ask first, as every delete does. The delete menu states both, as `Soft delete` and `Delete permanently`, so the permanent one is named rather than hidden behind a modifier. A place that states its own removals no longer shows the browser's single delete item beside them.
 
-### 31. [`app`] [`RorolalaDesktop`] [`plugins`] [`rorolala-vcs`] Go on offline when the Vault cannot be reached
+### 32. [`app`] [`RorolalaDesktop`] [`plugins`] [`rorolala-vcs`] Go on offline when the Vault cannot be reached
 
 The Overview already fetches the Vault's Layout once a minute. Its transport failure, the command line's status 152, is now read as the Vault being unreachable, and the window uses that instead of an offline control: a bring, a variant join and a retrack go on from the fetched copy and the Workspace's store, while a sync, an ownership move and a content fetch are refused at once with a notice rather than waiting on a leg known to fail. The next fetch that reaches the Vault turns the online path back on. A fetch that failed for any other reason, an account that is not here or a Workspace that names no Vault, leaves the state as it was.
 
-### 32. [`app`] [`RorolalaDesktop`] [`plugins`] [`rorolala-vcs`] Read the ignore rules and the operations in the Workspace dock
+### 33. [`app`] [`RorolalaDesktop`] [`plugins`] [`rorolala-vcs`] Read the ignore rules and the operations in the Workspace dock
 
 The Workspace dock now holds the project as two panes: the ignore rules on the left, as the list of a file and as the file's own text, and the operations the Workspace recorded on the right, with what each run changed and an Undo for the newest one. The rules are the Workspace's own file, edited in place: a pattern is a row, a run of `#` lines is one note that is dragged, edited and deleted whole, and the order of the rows is the order the loader applies them in. The rules a Vault handed down are shown above, read only, and a base no Workspace holds still says so in the line it always said.
 
 The log is the stack `rola undo` pops, read through the C ABI: a row is one run, opening it shows the effects the journal recorded, and Undo puts back the newest run and drops it from the stack. The dock's header reads both again, the log reads itself again when a run writes to it, and a change to a rule is told to every view of the work, since turning a rule off is an entry that appears and turning it on is one that goes.
 
-### 33. [`app`] [`RorolalaDesktop`] [`plugins`] [`rorolala-vcs`] [`version-graph`] Fetch a version's content from the Version Graph's node menu
+### 34. [`app`] [`RorolalaDesktop`] [`plugins`] [`rorolala-vcs`] [`version-graph`] Fetch a version's content from the Version Graph's node menu
 
 A right-click on a node of the Version Graph now offers the content the node is made of, under the Fetch category: `This version's blobs` brings the content the node's variant points at, and `All versions' blobs` also the chain of the version it is based on. Both items wear the download picture, and an item whose content is already here is not pressable, since a fetch of it would carry nothing.
 
 The run is `rola fetch --with` with the node's variant as its word, so a node below the top is fetched exactly as it is rather than as the version its entry is at now, and a tree comes with the files its structure names. Nothing is written into the work: what follows a run is the graph read again with those versions' content marked as held here, including when the graph stands on the whole work.
 
-### 34. [`app`] [`RorolalaDesktop`] [`plugins`] [`rorolala-vcs`] [`version-graph`] Read one file's versions as a list in the Version Graph
+### 35. [`app`] [`RorolalaDesktop`] [`plugins`] [`rorolala-vcs`] [`version-graph`] Read one file's versions as a list in the Version Graph
 
 The Version Graph's corner holds a third switch, Compat view, that reads the graph of the one chosen file as a list rather than as a field of cards: one row per version, newest first, with its entry pills, the lane it stands on, its message, creator, whether its content is held here, its version and variant hashes, and its number. A draft the file holds stands above the version it would be recorded on, a variant the chain merges in stands on a lane of its own, and a variant nothing merges in stands on a broken lane above the version it is based on.
 
@@ -437,14 +441,14 @@ The switch is always pressable, and the list keeps the file it was last about wh
 
 When upstream records another version of the same file, the two chains are read as one list: upstream's first and on the leftmost line, the file's own chain as the branch beside it, and the history the two share under the version they parted at drawn straight and faded. Every version the file's chain gives rise to is listed, including a future version no entry names: a chain of them keeps the line straight, a fork gives the line to its first chain and puts the rest on a lane that comes back into the version they left, and a branch's own forks do the same from the branch.
 
-### 35. [`app`] [`RorolalaDesktop`] [`plugins`] [`rorolala-vcs`] [`version-graph`] Show the whole Version Graph again from its corner
+### 36. [`app`] [`RorolalaDesktop`] [`plugins`] [`rorolala-vcs`] [`version-graph`] Show the whole Version Graph again from its corner
 
 The Version Graph's corner holds a second button under the hover switch: the show-all button clears
 the chosen file and draws the whole work again. It gives the same answer as a press on empty drawing,
 for a reader who wants every lane back without finding a patch of ground to click, and a tooltip
 names it.
 
-### 36. [`app`] [`RorolalaDesktop`] [`plugins`] [`sight`] Add the Sight preview plugin to the Desktop
+### 37. [`app`] [`RorolalaDesktop`] [`plugins`] [`sight`] Add the Sight preview plugin to the Desktop
 
 The Desktop ships a new plugin, Sight, whose dock previews the file the File System plugin has
 chosen. The dock holds only four things: the preview, a previewer button and an info button in the
@@ -477,7 +481,7 @@ a file whose content changed is read again.
 The plugin depends on the File System plugin alone, so it reaches neither the Vault nor the C ABI,
 and a diff is between two chosen files rather than through Rorolala's history.
 
-### 37. [`app`] [`RorolalaDesktop`] [`ROLALauncher`] [`theme`] Follow the look's file while the other program is open
+### 38. [`app`] [`RorolalaDesktop`] [`ROLALauncher`] [`theme`] Follow the look's file while the other program is open
 
 The Desktop program and the launcher are drawn from one `theme.json`, and each read it when it started: a
 colour or a day/night choice made beside a window that was already open was seen only by the next run of it.
@@ -491,7 +495,7 @@ watch whose directory is not there yet follows nothing.
 The launcher's colours were already the Desktop's: it compiles the same configuration and theme sources, and its
 settings write the same file. What was missing was the live half.
 
-### 38. [`app`] [`RorolalaDesktop`] [`theme`] Draw the program's motion at the level the look states
+### 39. [`app`] [`RorolalaDesktop`] [`theme`] Draw the program's motion at the level the look states
 
 `theme.json` now states a `motion` level, and the Appearance section of the Preference dock offers it beside the variant: `full` draws every movement, `reduced` keeps the short fades and removes travel, and `off` makes every change arrive at once. The choice applies as it is made, including the transitions the look put in its styles.
 
@@ -507,7 +511,7 @@ What the pointer is aimed at is taken once for the drag and kept, since a room o
 
 A plugin draws its own surfaces from the same statement through `IPluginHost.Motion`, so a plugin's animation follows the one setting rather than keeping a duration of its own.
 
-### 39. [`app`] [`RorolalaDesktop`] [`theme`] State the light look's semantic colours in the bright set
+### 40. [`app`] [`RorolalaDesktop`] [`theme`] State the light look's semantic colours in the bright set
 
 The light look now states its twelve semantic colours in the bright set the dark look states, rather
 than in darker shades chosen to be read as words on a light ground. A state is no longer coloured by
@@ -517,11 +521,11 @@ window is in. The two variants' fields remain in `theme.json` for anyone who wan
 stated apart; a file that names none draws both in the one set, and the light set is stated as the
 dark one so the two cannot drift.
 
-### 40. [`app`] [`RorolalaVCSPlugin`] [`overview`] Narrow the Overview's track to ticked rows
+### 41. [`app`] [`RorolalaVCSPlugin`] [`overview`] Narrow the Overview's track to ticked rows
 
 The To track group draws a box in the left room of every row a track can record. A box is invisible until the pointer reaches that room, stays visible while it is ticked, and fades with the program's motion: reduced motion keeps the fade and motion off removes it. Ticking any box turns the group's button from TRACK ALL into TRACK SELECTED, widens it to hold the word, and records only the ticked paths. A tick that no longer names a recordable row is dropped with the reading, and the button returns to every file the group holds.
 
-### 41. [`librorolala`] [`history`] Export the history operations over the C ABI
+### 42. [`librorolala`] [`history`] Export the history operations over the C ABI
 
 `rola_write_collapse`, `rola_write_cut`, `rola_write_undo_plan`, `rola_write_undo`, `rola_write_tweak` and `rola_write_tweak_cancel` make the history commands callable from C and from C#, and `rola_history_operations` lists what a Workspace recorded, newest first. Each call runs the same `librorolala` workflow the command runs, and refuses with the same reasons: an operation that stands only in part is answered with `stop` or `continue` chosen by the caller, since an ABI has no question to ask, and a file that changed after an operation is refused unless the request carries `force`.
 
@@ -529,23 +533,23 @@ The To track group draws a box in the left room of every row a track can record.
 
 The operations `rola_history_operations` answers now carry the changes each run recorded, one `RolaHistoryChange` per effect: the kind of thing that changed, the path before and after when it moved, and one word for what became of it. A reader that draws a log no longer reads the journal's format, so the two cannot disagree about what a run did.
 
-### 42. [`librorolala`] [`write`] Export the content fetch as rola_write_fetch_with
+### 43. [`librorolala`] [`write`] Export the content fetch as rola_write_fetch_with
 
 `librorolala` carries the fetch of named entries' content as one workflow, `FetchWithRequest::fetch_with`, and the C ABI exports it as `rola_write_fetch_with`. It reads the Layout a fetch left, syncs the index only when a named version is not in the local one, and brings each version's content, and the whole chain when asked. The command line and a C# caller enter the same function, so the order they read and fetch in cannot drift.
 
-### 43. [`librorolala`] [`write`] Move the Layout, storage and index writes into librorolala
+### 44. [`librorolala`] [`write`] Move the Layout, storage and index writes into librorolala
 
 The write workflows behind `rola layout path` and `rola layout entry` now live in `librorolala::write`: storage puts and extracts, Layout batches, path bind, unbind, move and switch, entry write, remove, owner changes, description changes, preference changes and version changes, the tree cache rebuild, VCS index object writes, file version writes, single file tracking, single path retracking and alignment in a Workspace or a Vault, content fetching, and the sync plan and its carry, the collecting planning and sweep, the checkout cache writes, restores and forgets, and store and index repacking. The tree's own writes live there too: `tree init`, `tree add`, `tree rm`, `tree reset` and `tree write-desc`. The command line and the C ABI call the same functions, so their order, their checks and their failures cannot drift.
 
 The five whole workflows are there as well: `write::ownership` plans and applies a hold or a giveup, `write::bring` resolves references, brings entries in and merges a variant, `write::track` plans a recording and applies the messages in one batch, `write::align` runs every alignment mode, and `write::retrack` moves a recording. A shared request layer resolves the Workspace, the account, the Vault name and address, and the candidate Vaults from values rather than from a command's resources. The C ABI exports the one-shot flows as JSON requests and answers: `rola_write_bring` for both the bring of entries and the variant merge, `rola_write_retrack`, `rola_write_align` for the whole workflow with the single-entry form renamed `rola_write_align_entry`, `rola_write_ownership_plan`, `rola_write_ownership_apply`, `rola_write_track_plan` and `rola_write_track_apply`, each taking a `RolaProgress` and a `RolaCancellation`. The sync workflow is a request-shaped plan and apply as well: the plan fetches the Vault's Layout before reading it, a plan holding a blocked entry is refused before anything is written, and both check the caller's cancellation between entries.
 
-### 44. [`librorolala`] [`write`] [`layout`] Write a fetched Vault copy and fork an entry
+### 45. [`librorolala`] [`write`] [`layout`] Write a fetched Vault copy and fork an entry
 
 `rola_write_layout_move_fetched` and `rola_write_layout_remove_fetched_entry` move a path or remove an entry in the fetched copy of a Vault's own Layout, making the Vault's action first and writing the copy only to what it answered. `LayoutWriter` gained `MoveFetched`, `RemoveFetchedEntry` and `SwitchEntry`, the last carrying the entry's preference along with its version, owner and description. The desktop's low-level Layout commands no longer start `rola`.
 
 The archive a soft delete makes is a change of its own as well: `LayoutOp::SoftDeletePath` moves a path under `@/removed/<date>/`, dated in UTC, and `rola_write_layout_apply` carries it as the `RolaWriteLayoutOp_SoftDeletePath` tag. A caller names the path it has and never the archive's convention, which is why `rola_write_layout_soft_delete_path` and `rola_write_layout_soft_delete_fetched` exist rather than a caller computing a target: the second asks the Vault to make the move and writes the copy to what it answered, as the other two fetched writes do. `LayoutWriter` gained `SoftDelete` and `SoftDeleteFetched`, `VaultWriter` gained `SoftDelete`, and the C++ layer states the change as `LayoutOpKind::soft_delete_path`.
 
-### 45. [`modules`] [`rola-sharp`] Add the C# bindings
+### 46. [`modules`] [`rola-sharp`] Add the C# bindings
 
 `RolaSharp` is the C# bindings: a generated `RorolalaBinding`, the `Scope` family over users, daemons, Workspaces, Vaults, Layouts, stores, VCS indexes, statuses, trees, ownership, inverse indexes, version graphs, books and ignore rules, and the writers over storage, Layouts, the tree cache, VCS indexes, file versions, one file's tracking and one path's retracking, and store and index packing. The read side no longer writes the tree cache; the write side calls the same `librorolala` workflows as the command line. Workspace and Vault scopes can be opened from any nested directory. The tree scope answers a tree's mark as well as its status: the Layout entry id, whether a description is staged and what it says. The user scope reads the userdata name the assembly was built for, which is `release` unless the build names another, and takes a name explicitly when a caller wants one; `Home` is gone, because the name rather than the user's home is what it reads.
 
@@ -553,7 +557,7 @@ The writers over the whole workflows are there too: `Bring`, `BringVariant`, `Re
 
 `RolaPaths` now answers the file a Workspace keeps its own ignore rules in and the directory a fetch leaves a Vault's rules in, both read from the constants the library exports rather than spelled in the bindings.
 
-### 46. [`modules`] [`rola-sharp`] [`history`] Run the history operations from RolaSharp
+### 47. [`modules`] [`rola-sharp`] [`history`] Run the history operations from RolaSharp
 
 `HistoryWriter` folds a chain, cuts it, applies a sheet to it and puts back what the last recorded operations changed, and `OperationLogScope` reads the operations a Workspace recorded, newest first, with `UnreadableCount` for a file that did not read. `UndoPlan` reads the stack and says how each operation stands without writing anything, so a caller that asks its own way can ask first, and `UndoPartial` says what an operation that stands only in part means to it.
 
@@ -561,7 +565,7 @@ The writer is one over a Workspace the caller has already read, as every other w
 
 `RecordedOperation` carries what its run changed as `RecordedChange` records, so a caller that shows a log reads the effects the journal recorded rather than the journal's format.
 
-### 47. [`modules`] [`storage`] Bind a Workspace, a Vault or a git-rola project to separate stores
+### 48. [`modules`] [`storage`] Bind a Workspace, a Vault or a git-rola project to separate stores
 
 The store a Workspace, a Vault or a `git-rola` project writes content to is a set of stores rather
 than one directory. `workspace.toml` takes `[default] storages`, `vault.toml` takes
@@ -584,7 +588,7 @@ many chunks is read from whichever store holds each of them in the order they ar
 bring` and `git rola update` build a runtime that can open a socket again, so fetching content from a
 Vault no longer panics.
 
-### 48. [`modules`] [`storage`] [`fsck`] Answer whether a store holds together
+### 49. [`modules`] [`storage`] [`fsck`] Answer whether a store holds together
 
 `RorolalaStorage::fsck` answers with an `FsckReport`: the findings of a check
 that reads the layout first and content only when `FsckOptions::full` asks it
@@ -593,7 +597,7 @@ manifests that do not read, and contents whose chunks are missing. The full
 check reads every key the store names and checks it against its key. Nothing is
 repaired.
 
-### 49. [`utils`] [`constants`] [`abi`] State the ABI version and pin every transparent layout
+### 50. [`utils`] [`constants`] [`abi`] State the ABI version and pin every transparent layout
 
 The C header now states the version of the ABI it describes, as `ROROLALA_ABI_VERSION`, `ROROLALA_ABI_VERSION_MAJOR`, `ROROLALA_ABI_VERSION_MINOR` and `ROROLALA_ABI_VERSION_PATCH`, and the library exports the same number as `ROLA_ABI_VERSION`.
 
