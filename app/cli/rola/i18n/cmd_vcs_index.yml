@@ -280,7 +280,7 @@ vcs_index_lookback:
              __--no-creator__                Do not show the creator of each version
              __--no-message__                Do not show what each version says
              __--max-message-length__ <N>    How many characters of a message are
-                                     shown before it is cut short, 64 by default
+                                         shown before it is cut short, 64 by default
              __--show-unjoined-variants__    Draw the variants that have not been joined too
              __--json__                      Output as JSON
     zh-CN: |

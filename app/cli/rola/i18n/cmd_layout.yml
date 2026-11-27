@@ -472,7 +472,7 @@ cmd_layout_path:
         **Usage**: rola layout path [[GREEN]]__change-uuid__[[/]] <PATH> <UUID>
         **Flags**:
              __--layout__ <NAME[@VAULT]>    Change the path in that Layout
-                                    Write `truth@VAULT` to point at the Vault's Layout
+                                        Write `truth@VAULT` to point at the Vault's Layout
              __--vault__ __-v__                 Switch to editing the Vault's Layout
              __--offline__                  Do not reach the Vault, using only what was fetched locally
 
