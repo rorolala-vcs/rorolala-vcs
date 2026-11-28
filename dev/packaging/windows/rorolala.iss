@@ -169,13 +169,16 @@ Name: "full"; Description: "{cm:Custom}"; Flags: iscustom
 ; A name with a backslash in it is a part of the tree the page draws: a part is written under its group,
 ; and it cannot be ticked while its group is clear. The second group is not nested under the first because
 ; there is no install without the required parts, which is the dependency that would be drawn otherwise.
-Name: "required"; Description: "{cm:Required}"; Flags: fixed
+; `fixed` only stops a reader changing a part; what turns the part on is the type it names, and
+; Setup ignores the custom type for every part that is not fixed. A fixed part that names no type
+; therefore starts cleared and cannot be ticked, so every required part names `full`.
+Name: "required"; Description: "{cm:Required}"; Types: full; Flags: fixed
 
-Name: "required\rola"; Description: "{cm:Rola}"; Flags: fixed
-Name: "required\daemon"; Description: "{cm:Daemon}"; Flags: fixed
-Name: "required\lib"; Description: "{cm:Lib}"; Flags: fixed
-Name: "required\path"; Description: "{cm:Path}"; Flags: fixed
-Name: "required\git"; Description: "{cm:Git}"; Flags: fixed
+Name: "required\rola"; Description: "{cm:Rola}"; Types: full; Flags: fixed
+Name: "required\daemon"; Description: "{cm:Daemon}"; Types: full; Flags: fixed
+Name: "required\lib"; Description: "{cm:Lib}"; Types: full; Flags: fixed
+Name: "required\path"; Description: "{cm:Path}"; Types: full; Flags: fixed
+Name: "required\git"; Description: "{cm:Git}"; Types: full; Flags: fixed
 
 Name: "extras"; Description: "{cm:Extras}"
 Name: "extras\desktop"; Description: "{cm:Desktop}"
@@ -703,7 +706,10 @@ function PrepareToInstall(var NeedsRestart: Boolean): String;
 begin
   Result := '';
 
-  if not RuntimeInstalled then
+  { The question is about the Desktop program alone, so a reader who left that part out is not asked
+    it: the command line programs need no runtime, and a required-only install must not be stopped
+    by a question about a part it does not carry. }
+  if not RuntimeInstalled and WizardIsComponentSelected('extras\desktop') then
   begin
     if WizardSilent then
       Log('the .NET Desktop Runtime {#DotnetMajor} was not found: the Desktop program will not start until it is installed')
