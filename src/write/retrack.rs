@@ -3996,6 +3996,73 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
+    /// Two paths may record one version: a retrack moves the record of the path it names, and the
+    /// version it moves to is free to be one another path already records. Only a `Uuid` is unique in
+    /// a Layout, which is why a switch to another entry's `Uuid` is the refusal beside this one.
+    #[test]
+    fn two_paths_may_record_the_same_version() {
+        let dir =
+            std::env::temp_dir().join(format!("rola-cov-retrack-shared-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        Workspace::create(&dir).unwrap();
+        let workspace = Workspace::locate(&dir).unwrap();
+        fs::write(dir.join("a.txt"), b"one").unwrap();
+        let first = track_file(
+            &workspace,
+            &dir,
+            "a.txt",
+            "alice",
+            "first",
+            TrackOptions::default(),
+        )
+        .unwrap();
+        fs::write(dir.join("b.txt"), b"other").unwrap();
+        let second = track_file(
+            &workspace,
+            &dir,
+            "b.txt",
+            "alice",
+            "other",
+            TrackOptions::default(),
+        )
+        .unwrap();
+        assert_ne!(first.version, second.version);
+
+        let request = RetrackInput {
+            common: crate::write::request::WriteCommon {
+                workspace: dir.display().to_string(),
+                ..Default::default()
+            },
+            file: "b.txt".to_owned(),
+            record: first.version.hex(),
+            only_index: true,
+            deny_jump: false,
+            fork: false,
+        };
+        let answer = retrack_at(&request, &WriteProgress::new(), &Cancellation::new())
+            .expect("the record of b.txt moves to the version a.txt records");
+        assert!(answer.changed());
+        assert_eq!(answer.version(), first.version.hex());
+
+        // Both entries stand on one version, and each keeps its own `Uuid`.
+        let layout = workspace.layout().unwrap();
+        let at = layout
+            .id_of(&rorolala_layout::LayoutPath::new("a.txt").unwrap())
+            .unwrap();
+        let other = layout
+            .id_of(&rorolala_layout::LayoutPath::new("b.txt").unwrap())
+            .unwrap();
+        assert_ne!(at, other);
+        assert_eq!(layout.entry(at).unwrap().version(), *first.version.digest());
+        assert_eq!(
+            layout.entry(other).unwrap().version(),
+            *first.version.digest()
+        );
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
     /// The entry a target names is refused when this Layout already names it under another path.
     #[test]
     fn an_entry_named_under_another_path_is_refused() {

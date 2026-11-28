@@ -594,37 +594,26 @@ internal sealed partial class VersionGraphView
 
     /// <summary>The file a card stands for, as the program names it.</summary>
     /// <remarks>
-    /// A card may name several local entries, and the one the graph is standing on is the file a menu is about:
-    /// a retrack that moved another file's record would leave the graph where it stood, which reads as a run that
-    /// did nothing. A card that does not name the chosen file is a card the reader opened for something else, and
-    /// its own first live entry is then the file to act on.
+    /// The file the drawing is centred on is what a retrack or a join is about, whatever local entry the card
+    /// happens to name: two local entries may record one version, and a card that already has one is no reason to
+    /// leave the chosen file where it is. A drawing centred on several files, or on none, leaves the card's own
+    /// live local entry as the file the menu acts on.
     /// </remarks>
     /// <param name="card">The card.</param>
     /// <returns>The file, or nothing when neither the card nor the choice names one.</returns>
     private string? TargetFor(GraphCard card)
     {
-        if (_root is not { Length: > 0 } root)
+        if (Considered() is [var centred])
         {
-            return _target is { Length: > 0 } unnamed ? RecordTarget(unnamed) : _target;
+            return RecordTarget(centred.Path);
         }
 
         if (
-            _target is { Length: > 0 } standing
-            && FocusOf([standing], root) is [var focus]
-            && card.Entries.Any(entry =>
-                entry.Side == "local"
-                && string.Equals(
-                    VariantGraphDrawing.Normalize(entry.Path),
-                    VariantGraphDrawing.Normalize(focus.Path),
-                    StringComparison.Ordinal
-                )
-            )
+            _root is { Length: > 0 } root
+            && card.Entries.FirstOrDefault(entry =>
+                entry.Side == "local" && !entry.Deprecated
+            ) is { } entry
         )
-        {
-            return RecordTarget(standing);
-        }
-
-        if (card.Entries.FirstOrDefault(entry => entry.Side == "local" && !entry.Deprecated) is { } entry)
         {
             return RecordTarget(Path.Combine(root, entry.Path));
         }

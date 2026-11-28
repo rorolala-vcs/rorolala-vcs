@@ -12,14 +12,15 @@ This document records all Changelog entries for Rorolala VCS starting from 0.1.0
 4. [`app`] [`rola`] [`tree`] Read a short hash in the tree commands that name a version. [See details](dev/CHANGELOG-DETAILS.md#4-app-rola-tree-read-a-short-hash-in-the-tree-commands-that-name-a-version)
 5. [`app`] [`RorolalaDesktop`] [`docking`] Give a dock's header strip back when the dock leaves its group. [See details](dev/CHANGELOG-DETAILS.md#5-app-rorolaladesktop-docking-give-a-docks-header-strip-back-when-the-dock-leaves-its-group)
 6. [`app`] [`RorolalaDesktop`] [`hosting`] Ask a question once, after the keys that asked it are up. [See details](dev/CHANGELOG-DETAILS.md#6-app-rorolaladesktop-hosting-ask-a-question-once-after-the-keys-that-asked-it-are-up)
-7. [`app`] [`RorolalaDesktop`] [`plugins`] [`file-system`] Ask a row again when the answers behind it were let go of. [See details](dev/CHANGELOG-DETAILS.md#7-app-rorolaladesktop-plugins-file-system-ask-a-row-again-when-the-answers-behind-it-were-let-go-of)
-8. [`app`] [`RorolalaDesktop`] [`plugins`] [`file-system`] Stand a place's tile on the plate a file's stands on. [See details](dev/CHANGELOG-DETAILS.md#8-app-rorolaladesktop-plugins-file-system-stand-a-places-tile-on-the-plate-a-files-stands-on)
-9. [`app`] [`RorolalaDesktop`] [`plugins`] [`file-system`] [`icons`] Give a tile the room its badges stand in. [See details](dev/CHANGELOG-DETAILS.md#9-app-rorolaladesktop-plugins-file-system-icons-give-a-tile-the-room-its-badges-stand-in)
-10. [`app`] [`RorolalaDesktop`] [`theme`] Square the top-level menu's corners. [See details](dev/CHANGELOG-DETAILS.md#10-app-rorolaladesktop-theme-square-the-top-level-menus-corners)
-11. [`librorolala`] [`fetch`] Let a bring finish offline from content the store already holds. [See details](dev/CHANGELOG-DETAILS.md#11-librorolala-fetch-let-a-bring-finish-offline-from-content-the-store-already-holds)
-12. [`librorolala`] [`write`] [`sync`] Write a tree's work when a sync pulls its version. [See details](dev/CHANGELOG-DETAILS.md#12-librorolala-write-sync-write-a-trees-work-when-a-sync-pulls-its-version)
-13. [`librorolala`] [`write`] [`track`] Refuse a tree another account holds, as a file is refused. [See details](dev/CHANGELOG-DETAILS.md#13-librorolala-write-track-refuse-a-tree-another-account-holds-as-a-file-is-refused)
-14. [`modules`] [`rola-sharp`] Locate accounts and members without a Vault. [See details](dev/CHANGELOG-DETAILS.md#14-modules-rola-sharp-locate-accounts-and-members-without-a-vault)
+7. [`app`] [`RorolalaDesktop`] [`plugins`] Follow the chosen file across the tree, the listing and the Version Graph. [See details](dev/CHANGELOG-DETAILS.md#7-app-rorolaladesktop-plugins-follow-the-chosen-file-across-the-tree-the-listing-and-the-version-graph)
+8. [`app`] [`RorolalaDesktop`] [`plugins`] [`file-system`] Ask a row again when the answers behind it were let go of. [See details](dev/CHANGELOG-DETAILS.md#8-app-rorolaladesktop-plugins-file-system-ask-a-row-again-when-the-answers-behind-it-were-let-go-of)
+9. [`app`] [`RorolalaDesktop`] [`plugins`] [`file-system`] Stand a place's tile on the plate a file's stands on. [See details](dev/CHANGELOG-DETAILS.md#9-app-rorolaladesktop-plugins-file-system-stand-a-places-tile-on-the-plate-a-files-stands-on)
+10. [`app`] [`RorolalaDesktop`] [`plugins`] [`file-system`] [`icons`] Give a tile the room its badges stand in. [See details](dev/CHANGELOG-DETAILS.md#10-app-rorolaladesktop-plugins-file-system-icons-give-a-tile-the-room-its-badges-stand-in)
+11. [`app`] [`RorolalaDesktop`] [`theme`] Square the top-level menu's corners. [See details](dev/CHANGELOG-DETAILS.md#11-app-rorolaladesktop-theme-square-the-top-level-menus-corners)
+12. [`librorolala`] [`fetch`] Let a bring finish offline from content the store already holds. [See details](dev/CHANGELOG-DETAILS.md#12-librorolala-fetch-let-a-bring-finish-offline-from-content-the-store-already-holds)
+13. [`librorolala`] [`write`] [`sync`] Write a tree's work when a sync pulls its version. [See details](dev/CHANGELOG-DETAILS.md#13-librorolala-write-sync-write-a-trees-work-when-a-sync-pulls-its-version)
+14. [`librorolala`] [`write`] [`track`] Refuse a tree another account holds, as a file is refused. [See details](dev/CHANGELOG-DETAILS.md#14-librorolala-write-track-refuse-a-tree-another-account-holds-as-a-file-is-refused)
+15. [`modules`] [`rola-sharp`] Locate accounts and members without a Vault. [See details](dev/CHANGELOG-DETAILS.md#15-modules-rola-sharp-locate-accounts-and-members-without-a-vault)
 
 ## Optimized
 
