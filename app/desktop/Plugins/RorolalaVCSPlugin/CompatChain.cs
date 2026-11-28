@@ -234,6 +234,14 @@ internal sealed class CompatChain
         var relevant = Relevant(drawing, onSpine);
         var children = Children(drawing, relevant);
 
+        // A variant a merge records is the top of a lane of its own rather than a step of the chain it is
+        // based on: the merge line has to reach it on that lane, and a chain that ran through it would leave
+        // the merge no column to stand in.
+        var joined = drawing
+            .Cards.Where(card => card.Join is { Length: > 0 })
+            .Select(card => card.Join!)
+            .ToHashSet(StringComparer.Ordinal);
+
         // The line is the chain the reader is following: upstream's when it holds a version the file's
         // own chain does not, and the file's own chain otherwise. It runs from the newest version of that
         // chain, through the file's record, and down its past.
@@ -320,6 +328,7 @@ internal sealed class CompatChain
                         !seen.Contains(child.Hash)
                         && !emitted.Contains(child.Hash)
                         && !lineSet.Contains(child.Hash)
+                        && !joined.Contains(child.Hash)
                     )
                 is { } next
             )
