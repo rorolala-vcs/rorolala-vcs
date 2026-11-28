@@ -166,6 +166,110 @@ async fn main() {
         &format!("it ended with {:?}: {}", said.code, said.stderr.trim()),
     );
 
+    // A one-way run carries one half. Each direction is checked with an object written after the
+    // full sync, so that direction alone has something to carry.
+    let up_only = workspace_index
+        .write(Version::new_bare_version([0x41; 32], 0))
+        .await
+        .expect("the Workspace's up-only object");
+    let down_only = vault_index
+        .write(Version::new_bare_version([0x42; 32], 0))
+        .await
+        .expect("the Vault's down-only object");
+
+    let said = run(&mut client(
+        &workspace,
+        &data,
+        &[
+            "vcs-index",
+            "sync-all",
+            VAULT_NAME,
+            "--up-only",
+            "--confirm",
+            "--json",
+        ],
+    ));
+
+    checked.wants(
+        "a one-way index sync up is made",
+        said.success(),
+        &format!("it ended with {:?}: {}", said.code, said.stderr.trim()),
+    );
+    checked.wants(
+        "an up-only run carries only the up direction",
+        said.stderr.contains("\"direction\":\"up\"")
+            && !said.stderr.contains("\"direction\":\"down\""),
+        &format!("it said on stderr {:?}", said.stderr.trim()),
+    );
+    checked.wants(
+        "the Vault holds what the up-only run carried",
+        holds(&vault_index, &[up_only]).await,
+        "the object the up-only run carried is not on the Vault",
+    );
+    checked.wants(
+        "the Workspace did not take what only the Vault held",
+        !holds(&workspace_index, &[down_only]).await,
+        "an up-only run brought the Vault's object down",
+    );
+
+    let after_up = workspace_index
+        .write(Version::new_bare_version([0x43; 32], 0))
+        .await
+        .expect("the second Workspace-only object");
+
+    let said = run(&mut client(
+        &workspace,
+        &data,
+        &[
+            "vcs-index",
+            "sync-all",
+            VAULT_NAME,
+            "--down-only",
+            "--confirm",
+            "--json",
+        ],
+    ));
+
+    checked.wants(
+        "a one-way index sync down is made",
+        said.success(),
+        &format!("it ended with {:?}: {}", said.code, said.stderr.trim()),
+    );
+    checked.wants(
+        "a down-only run carries only the down direction",
+        said.stderr.contains("\"direction\":\"down\"")
+            && !said.stderr.contains("\"direction\":\"up\""),
+        &format!("it said on stderr {:?}", said.stderr.trim()),
+    );
+    checked.wants(
+        "the Workspace holds what the down-only run brought",
+        holds(&workspace_index, &[down_only]).await,
+        "the object the down-only run brought is not on the Workspace",
+    );
+    checked.wants(
+        "the Vault did not take what only the Workspace held",
+        !holds(&vault_index, &[after_up]).await,
+        "a down-only run carried the Workspace's object up",
+    );
+
+    // A run naming both directions is refused before it reaches the Vault.
+    let said = run(&mut client(
+        &workspace,
+        &data,
+        &[
+            "vcs-index",
+            "sync-all",
+            VAULT_NAME,
+            "--up-only",
+            "--down-only",
+        ],
+    ));
+    checked.wants(
+        "a run naming both directions is refused",
+        said.code == Some(231),
+        &format!("it ended with {:?}: {}", said.code, said.stderr.trim()),
+    );
+
     serving.stop();
     checked.report();
 }

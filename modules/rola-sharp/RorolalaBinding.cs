@@ -1916,6 +1916,30 @@ internal enum RolaDaemonChainKind : int
 }
 
 /// <summary>
+/// Which way a full sync may carry.
+///
+/// A `RolaDaemonSyncDirection` the caller fills. The enumerators follow declaration order:
+/// `RolaDaemonSyncDirection_Both` is 0, `RolaDaemonSyncDirection_Up` is 1, and
+/// `RolaDaemonSyncDirection_Down` is 2. A zeroed request is therefore `Both`, which is what a
+/// caller had before the direction existed.
+/// </summary>
+internal enum RolaDaemonSyncDirection : int
+{
+    /// <summary>
+    /// Both directions: each side ends up holding everything the other had.
+    /// </summary>
+    RolaDaemonSyncDirection_Both = 0,
+    /// <summary>
+    /// Only what the Workspace holds goes up, and the Vault is the side that changes.
+    /// </summary>
+    RolaDaemonSyncDirection_Up = 1,
+    /// <summary>
+    /// Only what the Vault holds comes down, and the Workspace is the side that changes.
+    /// </summary>
+    RolaDaemonSyncDirection_Down = 2,
+}
+
+/// <summary>
 /// The name the Workspace keeps this Vault's rules under.
 ///
 /// A `RolaDaemonFetchIgnoreRulesRequest` the caller fills. `name` is borrowed for the call and
@@ -2115,8 +2139,9 @@ internal struct RolaDaemonRequestOwnershipRequest
 /// <summary>
 /// The ask a full sync is handed.
 ///
-/// A `RolaDaemonSyncAllRequest` the caller fills. `ask` is borrowed for the call and released by the
-/// caller; an empty `ask` leaves both ends on the default window.
+/// A `RolaDaemonSyncAllRequest` the caller fills. `ask` and `direction` are borrowed or copied for
+/// the call and released by the caller; an empty `ask` leaves both ends on the default window, and
+/// `direction` names which halves may cross.
 /// </summary>
 [StructLayout(LayoutKind.Sequential)]
 internal struct RolaDaemonSyncAllRequest
@@ -2125,6 +2150,10 @@ internal struct RolaDaemonSyncAllRequest
     /// How much the sending side reads at once, `c:&lt;n&gt;`, or empty for the default.
     /// </summary>
     public nint ask;
+    /// <summary>
+    /// Which halves may cross.
+    /// </summary>
+    public RolaDaemonSyncDirection direction;
 }
 
 /// <summary>
@@ -2140,6 +2169,20 @@ internal struct RolaDaemonSyncHashesRequest
     /// The units to carry, and the `c:&lt;n&gt;` ask, as a listing prints them.
     /// </summary>
     public nint units;
+}
+
+/// <summary>
+/// The direction a full index sync is handed.
+///
+/// A `RolaDaemonSyncIndexAllRequest` the caller fills. `direction` names which halves may cross.
+/// </summary>
+[StructLayout(LayoutKind.Sequential)]
+internal struct RolaDaemonSyncIndexAllRequest
+{
+    /// <summary>
+    /// Which halves may cross.
+    /// </summary>
+    public RolaDaemonSyncDirection direction;
 }
 
 /// <summary>
@@ -4268,6 +4311,9 @@ internal static partial class RorolalaBinding
     internal static extern void free_rola_daemon_chain_kind(nint value);
 
     [DllImport("rorolala", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+    internal static extern void free_rola_daemon_sync_direction(nint value);
+
+    [DllImport("rorolala", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
     internal static extern void free_rola_daemon_ownership_outcome(nint value);
 
     [DllImport("rorolala", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
@@ -5856,7 +5902,7 @@ internal static partial class RorolalaBinding
     /// - `Err`: `RolaActionError *`, owned; release it with `free_rola_action_error`
     /// </summary>
     [DllImport("rorolala", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
-    internal static extern RorolalaResult rola_daemon_action_sync_index_all(nint workspace, nint account, nint target);
+    internal static extern RorolalaResult rola_daemon_action_sync_index_all(nint workspace, nint account, nint target, nint request);
 
     /// <summary>
     /// Runs the [`ActionListRemote`](crate::ActionListRemote) action, blocking until it has.

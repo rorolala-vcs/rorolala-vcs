@@ -78,6 +78,10 @@ struct DaemonRemove {
 // Which outcome a move reached.
 enum class DaemonPathMove { moved, missing, taken, malformed };
 
+// Which way a full sync may carry. `both` is what a caller that names no direction gets,
+// and the value a zeroed request means.
+enum class DaemonSyncDirection { both, up, down };
+
 namespace detail {
 
 inline DaemonOwnershipKind ownership_kind_of(RolaDaemonOwnershipKind kind) {
@@ -157,6 +161,19 @@ inline DaemonPathMove path_move_of(RolaDaemonPathMoveKind kind) {
     return DaemonPathMove::malformed;
 }
 
+inline RolaDaemonSyncDirection sync_direction_of(DaemonSyncDirection direction) {
+    switch (direction) {
+    case DaemonSyncDirection::both:
+        return RolaDaemonSyncDirection_Both;
+    case DaemonSyncDirection::up:
+        return RolaDaemonSyncDirection_Up;
+    case DaemonSyncDirection::down:
+        return RolaDaemonSyncDirection_Down;
+    }
+
+    return RolaDaemonSyncDirection_Both;
+}
+
 // The outcomes are read out while the batch is alive, so what a caller holds has
 // no handle behind it.
 inline std::vector<DaemonOwnership> read_ownerships(const RolaDaemonOwnerships *handle) {
@@ -219,9 +236,11 @@ public:
     DaemonRequester &operator=(const DaemonRequester &) = delete;
     ~DaemonRequester() = default;
 
-    std::expected<void, Error> sync_all(std::string_view ask) {
+    std::expected<void, Error> sync_all(
+        std::string_view ask, DaemonSyncDirection direction = DaemonSyncDirection::both) {
         const std::string text{ask};
-        RolaDaemonSyncAllRequest request{.ask = text.c_str()};
+        RolaDaemonSyncAllRequest request{
+            .ask = text.c_str(), .direction = detail::sync_direction_of(direction)};
 
         auto answer = rola::take<raw::daemon_action_sync_all>(
             raw::daemon_action_sync_all(workspace(), native_account(), target_.c_str(), &request));
@@ -231,9 +250,14 @@ public:
         return {};
     }
 
-    std::expected<void, Error> sync_index_all() {
+    std::expected<void, Error> sync_index_all(
+        DaemonSyncDirection direction = DaemonSyncDirection::both) {
+        RolaDaemonSyncIndexAllRequest request{
+            .direction = detail::sync_direction_of(direction)};
+
         auto answer = rola::take<raw::daemon_action_sync_index_all>(
-            raw::daemon_action_sync_index_all(workspace(), native_account(), target_.c_str()));
+            raw::daemon_action_sync_index_all(
+                workspace(), native_account(), target_.c_str(), &request));
         if (!answer) {
             return std::unexpected{detail::from(answer.error().get())};
         }

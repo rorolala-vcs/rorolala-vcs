@@ -21,6 +21,9 @@ fetch:
     no_ignore_rules:
       en: Fetch only the Layout, leaving the Vault's ignore rules unfetched
       zh-CN: 只取回布局，不取保险库的忽略规则
+    no_index:
+      en: Bring the Layout without the full index sync
+      zh-CN: 只取回布局，不做全量索引同步
 
   with_result:
     en: "Fetched the content of %{count} entries"

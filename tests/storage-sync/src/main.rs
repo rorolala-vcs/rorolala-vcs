@@ -241,6 +241,110 @@ async fn main() {
         "the big content did not read back",
     );
 
+    // A one-way run carries one half. Each direction is checked with a key written after the full
+    // sync, so that direction alone has something to carry.
+    let up_only = workspace_store
+        .write_object(b"a content the up-only run carries", Codec::Raw)
+        .await
+        .expect("the Workspace's up-only object");
+    let down_only = vault_store
+        .write_object(b"a content the down-only run brings", Codec::Raw)
+        .await
+        .expect("the Vault's down-only object");
+
+    let said = run(&mut client(
+        &workspace,
+        &data,
+        &[
+            "storage",
+            "sync-all",
+            VAULT_NAME,
+            "--up-only",
+            "--confirm",
+            "--json",
+        ],
+    ));
+
+    checked.wants(
+        "a one-way sync up is made",
+        said.success(),
+        &format!("it ended with {:?}: {}", said.code, said.stderr.trim()),
+    );
+    checked.wants(
+        "an up-only run carries only the up direction",
+        said.stderr.contains("\"direction\":\"up\"")
+            && !said.stderr.contains("\"direction\":\"down\""),
+        &format!("it said on stderr {:?}", said.stderr.trim()),
+    );
+    checked.wants(
+        "the Vault holds what the up-only run carried",
+        holds(&vault_store, &[up_only]).await,
+        "the key the up-only run carried is not on the Vault",
+    );
+    checked.wants(
+        "the Workspace did not take what only the Vault held",
+        !holds(&workspace_store, &[down_only]).await,
+        "an up-only run brought the Vault's key down",
+    );
+
+    let after_up = workspace_store
+        .write_object(b"a content written after the up-only run", Codec::Raw)
+        .await
+        .expect("the second Workspace-only object");
+
+    let said = run(&mut client(
+        &workspace,
+        &data,
+        &[
+            "storage",
+            "sync-all",
+            VAULT_NAME,
+            "--down-only",
+            "--confirm",
+            "--json",
+        ],
+    ));
+
+    checked.wants(
+        "a one-way sync down is made",
+        said.success(),
+        &format!("it ended with {:?}: {}", said.code, said.stderr.trim()),
+    );
+    checked.wants(
+        "a down-only run carries only the down direction",
+        said.stderr.contains("\"direction\":\"down\"")
+            && !said.stderr.contains("\"direction\":\"up\""),
+        &format!("it said on stderr {:?}", said.stderr.trim()),
+    );
+    checked.wants(
+        "the Workspace holds what the down-only run brought",
+        holds(&workspace_store, &[down_only]).await,
+        "the key the down-only run brought is not on the Workspace",
+    );
+    checked.wants(
+        "the Vault did not take what only the Workspace held",
+        !holds(&vault_store, &[after_up]).await,
+        "a down-only run carried the Workspace's key up",
+    );
+
+    // A run naming both directions is refused before it reaches the Vault.
+    let said = run(&mut client(
+        &workspace,
+        &data,
+        &[
+            "storage",
+            "sync-all",
+            VAULT_NAME,
+            "--up-only",
+            "--down-only",
+        ],
+    ));
+    checked.wants(
+        "a run naming both directions is refused",
+        said.code == Some(231),
+        &format!("it ended with {:?}: {}", said.code, said.stderr.trim()),
+    );
+
     serving.stop();
     checked.report();
 }

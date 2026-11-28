@@ -234,6 +234,58 @@ async fn main() {
     ))
     .expect_success();
 
+    // A fetch brings the Vault's whole index down unless `--no-index` says not to, and it is a pull:
+    // what only this Workspace's index holds stays here.
+    let origin_only = vault_index
+        .write(Creator::try_from("only the origin").expect("a creator"))
+        .await
+        .expect("the origin's object");
+    let second_index = VCSIndex::create(second.join(".rola/index"));
+    let second_only = second_index
+        .write(Creator::try_from("only the second workspace").expect("a creator"))
+        .await
+        .expect("the second Workspace's object");
+
+    let said = run(&mut client(&second, &data, &["fetch", "--no-index"]));
+    let copy = locate_workspace(&second)
+        .expect("the second Workspace")
+        .readonly_layout_copy(ORIGIN, "truth");
+    checked.wants(
+        "a fetch without the index still brings the Layout",
+        said.success() && copy.is_some(),
+        &format!("it ended with {:?}: {}", said.code, said.stderr.trim()),
+    );
+    checked.wants(
+        "a fetch told --no-index leaves the origin's index object out",
+        !second_index
+            .object_keys()
+            .await
+            .expect("the second index answers")
+            .contains(&origin_only),
+        "the origin's object arrived without the index sync",
+    );
+
+    let said = run(&mut client(&second, &data, &["fetch"]));
+    checked.wants(
+        "a fetch brings the origin's whole index down",
+        said.success()
+            && second_index
+                .object_keys()
+                .await
+                .expect("the second index answers")
+                .contains(&origin_only),
+        &format!("it ended with {:?}: {}", said.code, said.stderr.trim()),
+    );
+    checked.wants(
+        "a fetch does not carry this Workspace's index up",
+        !vault_index
+            .object_keys()
+            .await
+            .expect("the origin index answers")
+            .contains(&second_only),
+        "the second Workspace's object reached the origin",
+    );
+
     // A hash names an object of the index: a variant names the content it points at, and a version
     // the variant it fixes. The local check says whether that content is here, before and after.
     let said = run(&mut client(

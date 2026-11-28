@@ -3,29 +3,57 @@ _version: 2
 storage_sync_all:
   help:
     en: |
-        # Make the stores at both ends hold the same keys
-        **Usage**: rola storage [[GREEN]]__sync-all__[[/]] [VAULT]
-        **Flags**:
-             __--confirm__    Confirm in advance that both stores will be changed
-             __--offline__    This command needs to reach the Vault, and does not run when offline
+      # Make the stores at both ends hold the same keys
+      **Usage**: rola storage [[GREEN]]__sync-all__[[/]] [VAULT] [--up-only | --down-only]
+      **Flags**:
+           __--up-only__      Send only what the Workspace's store holds, leaving the Vault's alone
+           __--down-only__    Bring only what the Vault's store holds, leaving the Workspace's alone
+           __--confirm__      Confirm in advance that the stores will be changed
+           __--offline__      This command needs to reach the Vault, and does not run when offline
     zh-CN: |
-        # 让两端的仓库持有相同的密钥
-        **用法**：rola storage [[GREEN]]__sync-all__[[/]] [保险库]
-        **标识**：
-             __--confirm__    预先确认两个仓库都会被改动
-             __--offline__    本命令需要访问保险库，离线时不执行
+      # 让两端的仓库持有相同的密钥
+      **用法**：rola storage [[GREEN]]__sync-all__[[/]] [保险库] [--up-only | --down-only]
+      **标识**：
+           __--up-only__      只发送本地仓库持有的内容，不改动保险库的仓库
+           __--down-only__    只取回保险库仓库持有的内容，不改动本地仓库
+           __--confirm__      预先确认仓库会被改动
+           __--offline__      本命令需要访问保险库，离线时不执行
 
   cmd_storage_sync_all_description:
     en: Make the stores at both ends hold the same keys
     zh-CN: 让两端的仓库持有相同的密钥
 
+  complete:
+    up_only:
+      en: Send only what the Workspace's store holds
+      zh-CN: 只发送本地仓库持有的内容
+    down_only:
+      en: Bring only what the Vault's store holds
+      zh-CN: 只取回保险库仓库持有的内容
+
   confirm:
     en: "Both stores will be changed, so that each holds all the content the other holds. Continue? [y/n] "
     zh-CN: "两个仓库都会被改动，使各自持有对方所持有的全部内容。是否继续？[y/n] "
 
+  confirm_up:
+    en: "The Vault's store will be changed, so that it holds every key the Workspace's store has. Continue? [y/n] "
+    zh-CN: "保险库的仓库将被改动，使其持有本地仓库现有的全部密钥。是否继续？[y/n] "
+
+  confirm_down:
+    en: "The Workspace's store will be changed, so that it holds every key the Vault's store has. Continue? [y/n] "
+    zh-CN: "本地仓库将被改动，使其持有保险库仓库现有的全部密钥。是否继续？[y/n] "
+
   result_synced:
     en: "The stores at both ends now hold the same keys"
     zh-CN: 两端仓库现在持有相同的密钥
+
+  result_synced_up:
+    en: "The Vault's store now holds every key the Workspace's store had"
+    zh-CN: 保险库的仓库现在持有本地仓库原有的全部密钥
+
+  result_synced_down:
+    en: "The Workspace's store now holds every key the Vault's store had"
+    zh-CN: 本地仓库现在持有保险库仓库原有的全部密钥
 
   result_declined:
     en: "Nothing was changed: the sync was not confirmed"

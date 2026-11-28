@@ -20,7 +20,7 @@ use crate::Next;
 use crate::complete::{filling_flag, layout_names, offer, positional, typing_flag, vault_names};
 use crate::exit_codes::EC_HELP;
 use crate::layout::cmd_layout_fetch::{
-    ARG_NO_IGNORE_RULES, ARG_RECURSIVE, ARG_SHALLOW, ARG_WITH, state,
+    ARG_NO_IGNORE_RULES, ARG_NO_INDEX, ARG_RECURSIVE, ARG_SHALLOW, ARG_WITH, state,
 };
 
 #[help(buffer)]
@@ -53,6 +53,7 @@ pub fn complete_fetch(
                 ARG_RECURSIVE: t!("fetch.complete.recursive"),
                 ARG_SHALLOW: t!("fetch.complete.shallow"),
                 ARG_NO_IGNORE_RULES: t!("fetch.complete.no_ignore_rules"),
+                ARG_NO_INDEX: t!("fetch.complete.no_index"),
             },
         );
     }
@@ -79,7 +80,9 @@ pub fn complete_fetch(
 /// The same command as [`rola layout fetch`](crate::layout::cmd_layout_fetch), reached by a shorter
 /// name: `VAULT` names the Vault to reach, and naming none reaches for the one the Workspace
 /// reaches for by default. The copy is written under `.rola/cache/readonly-layouts/<VAULT>/` and
-/// replaces whatever was there.
+/// replaces whatever was there. The Vault's whole version control index is brought down into
+/// `.rola/index/` after the Layout and its ignore rules, so the copy's versions are readable here;
+/// `--no-index` leaves the index as it is. A fetch reads, so the index moves one way only.
 ///
 /// `--with` brings the content of the entries its words name, `--shallow` (the default) taking the
 /// version each entry is at and `--recursive` the whole chain behind it. A word that names no entry
@@ -110,7 +113,8 @@ pub fn complete_fetch(
 pub fn fetch(args: EntryFetch) -> Next {
     // UNWRAP: Picking cannot fail: a flag is a flag and a positional that is absent is `None`, and
     // naming none is what lets the Workspace's own choice be the one that is reached for.
-    let (no_ignore_rules, layout, with, recursive, shallow, named, unmatched): (
+    let (no_ignore_rules, no_index, layout, with, recursive, shallow, named, unmatched): (
+        Flag,
         Flag,
         Option<String>,
         Vec<String>,
@@ -120,6 +124,7 @@ pub fn fetch(args: EntryFetch) -> Next {
         _,
     ) = args
         .pick(ARG_NO_IGNORE_RULES)
+        .pick(ARG_NO_INDEX)
         .pick(crate::layout::ARG_LAYOUT)
         .pick(ARG_WITH)
         .pick(ARG_RECURSIVE)
@@ -132,7 +137,15 @@ pub fn fetch(args: EntryFetch) -> Next {
         return next;
     }
 
-    match state(named, no_ignore_rules, layout, with, recursive, shallow) {
+    match state(
+        named,
+        no_ignore_rules,
+        no_index,
+        layout,
+        with,
+        recursive,
+        shallow,
+    ) {
         Ok(state) => state.into(),
         Err(next) => next,
     }

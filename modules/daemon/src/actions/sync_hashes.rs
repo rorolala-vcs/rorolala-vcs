@@ -12,6 +12,7 @@ use rorolala_storage::Key;
 use rorolala_utils_lazyffi::lazyffi;
 use serde::{Deserialize, Serialize};
 
+use super::SyncDirection;
 use super::sync_all::local_stores;
 use super::sync_storage::{
     DEFAULT_WINDOW, Side, Unit, UnitKind, carry_blob, grant, split_ask, sync_units,
@@ -91,7 +92,15 @@ impl Action for ActionSyncHashes {
         // exactly as a full sync hands them in.
         let workspace = OnlyWorkspace::new(&ctx, || local.clone());
         let vault = OnlyVault::new(&ctx, || local.clone());
-        sync_units(&mut ctx, workspace, vault, Both::new(required), window).await?;
+        sync_units(
+            &mut ctx,
+            workspace,
+            vault,
+            Both::new(required),
+            window,
+            SyncDirection::Both,
+        )
+        .await?;
 
         Ok(granted.to_string())
     }

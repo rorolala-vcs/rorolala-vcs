@@ -51,6 +51,8 @@ use rorolala_storage::{
 };
 use rorolala_utils_progress::{Direction, Task};
 
+use super::SyncDirection;
+
 /// Which side a key is being carried to.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Side {
@@ -173,7 +175,9 @@ impl Unit {
 /// answers, so the two ends reach the same list in the same order without either being told.
 ///
 /// `window` is how many of a content's chunks the side that sends a direction keeps in flight, see
-/// [`DEFAULT_WINDOW`].
+/// [`DEFAULT_WINDOW`]. `direction` says which halves may cross: `Up` carries only what the
+/// Workspace holds, `Down` only what the Vault holds, and `Both` is what a full sync means when
+/// neither side is to be left behind.
 ///
 /// # Errors
 ///
@@ -189,6 +193,7 @@ pub async fn sync_storage(
     vault: OnlyVault<StorageSet>,
     required_keys: Both<Vec<Key>>,
     window: usize,
+    direction: SyncDirection,
 ) -> Result<(), ActionError> {
     let units = required_keys
         .into_inner()
@@ -196,7 +201,7 @@ pub async fn sync_storage(
         .map(Unit::whole)
         .collect();
 
-    sync_units(ctx, workspace, vault, Both::new(units), window).await
+    sync_units(ctx, workspace, vault, Both::new(units), window, direction).await
 }
 
 /// Makes two stores hold the same units.
@@ -212,6 +217,10 @@ pub async fn sync_storage(
 /// number: a caller asking a Vault to send it content asks with the same one, and the Vault holds it
 /// to what it serves.
 ///
+/// `direction` narrows which halves are carried. Both ends are given the same value before they
+/// exchange presence, so a half this value does not name is empty on both sides rather than one side
+/// waiting for the other.
+///
 /// # Errors
 ///
 /// Returns what [`sync_storage`] does.
@@ -221,6 +230,7 @@ pub(crate) async fn sync_units(
     vault: OnlyVault<StorageSet>,
     required: Both<Vec<Unit>>,
     window: usize,
+    direction: SyncDirection,
 ) -> Result<(), ActionError> {
     // Whichever side this is, it named the store it has; the other wrapper is empty.
     let local = workspace
@@ -263,18 +273,26 @@ pub(crate) async fn sync_units(
     // rather than one that fills up to a length it did not know it had.
     let progress = ctx.progress();
 
-    let up: Vec<&Unit> = units
-        .iter()
-        .enumerate()
-        .filter(|(at, _)| workspace_holds.held(*at) && !vault_holds.held(*at))
-        .map(|(_, unit)| unit)
-        .collect();
-    let down: Vec<&Unit> = units
-        .iter()
-        .enumerate()
-        .filter(|(at, _)| vault_holds.held(*at) && !workspace_holds.held(*at))
-        .map(|(_, unit)| unit)
-        .collect();
+    let up: Vec<&Unit> = if direction.moves_up() {
+        units
+            .iter()
+            .enumerate()
+            .filter(|(at, _)| workspace_holds.held(*at) && !vault_holds.held(*at))
+            .map(|(_, unit)| unit)
+            .collect()
+    } else {
+        Vec::new()
+    };
+    let down: Vec<&Unit> = if direction.moves_down() {
+        units
+            .iter()
+            .enumerate()
+            .filter(|(at, _)| vault_holds.held(*at) && !workspace_holds.held(*at))
+            .map(|(_, unit)| unit)
+            .collect()
+    } else {
+        Vec::new()
+    };
 
     let mut everything = progress.begin(
         "",
@@ -1965,7 +1983,8 @@ mod exchange_tests {
     use crate::test_support::{run, scratch, session};
 
     use super::{
-        Side, Unit, UnitKind, carry_frame, carry_frame_into, store_failed, sync_storage, sync_units,
+        Side, SyncDirection, Unit, UnitKind, carry_frame, carry_frame_into, store_failed,
+        sync_storage, sync_units,
     };
 
     /// The two stores a sync runs between, with a Workspace and a Vault beside them.
@@ -2029,8 +2048,16 @@ mod exchange_tests {
                     workspace_side.there,
                     up,
                     2,
+                    SyncDirection::Both,
                 ),
-                sync_storage(&mut vault_ctx, vault_side.here, vault_side.there, down, 2),
+                sync_storage(
+                    &mut vault_ctx,
+                    vault_side.here,
+                    vault_side.there,
+                    down,
+                    2,
+                    SyncDirection::Both,
+                ),
             )
         });
 
@@ -2045,7 +2072,113 @@ mod exchange_tests {
         let _ = fs::remove_dir_all(dir);
     }
 
-    /// Every way a unit can be carried is one more shape of the same direction.
+    /// A run told `Up` carries the Workspace's half and leaves the Vault's where it is.
+    #[test]
+    fn a_sync_carries_only_the_direction_it_is_given() {
+        let (dir, workspace, vault, workspace_set, vault_set) = pair("sync-up-only");
+
+        let from_workspace =
+            run(workspace_set.write_object(b"from the workspace", Codec::Raw)).unwrap();
+        let from_vault = run(vault_set.write_object(b"from the vault", Codec::Raw)).unwrap();
+
+        let (client, server) = session();
+        let mut workspace_ctx = ActionContext::new_workspace_ctx(Account::default())
+            .with_current_workspace(&workspace)
+            .with_channel(client);
+        let mut vault_ctx = ActionContext::new_vault_ctx(Member::default())
+            .with_current_vault(&vault)
+            .with_channel(server);
+
+        let workspace_side = sides(&workspace_ctx, &workspace_set, &vault_set);
+        let vault_side = sides(&vault_ctx, &workspace_set, &vault_set);
+        let (here, there) = run(async {
+            tokio::join!(
+                sync_storage(
+                    &mut workspace_ctx,
+                    workspace_side.here,
+                    workspace_side.there,
+                    Both::new(vec![from_workspace, from_vault]),
+                    2,
+                    SyncDirection::Up,
+                ),
+                sync_storage(
+                    &mut vault_ctx,
+                    vault_side.here,
+                    vault_side.there,
+                    Both::new(vec![from_workspace, from_vault]),
+                    2,
+                    SyncDirection::Up,
+                ),
+            )
+        });
+
+        here.unwrap();
+        there.unwrap();
+
+        let held = run(vault_set.contains_keys(&[from_workspace, from_vault])).unwrap();
+        assert!(held.held(0), "the Workspace's key went up");
+        assert!(held.held(1), "the Vault kept its own key");
+
+        let held = run(workspace_set.contains_keys(&[from_workspace, from_vault])).unwrap();
+        assert!(held.held(0), "the Workspace kept its own key");
+        assert!(!held.held(1), "the Vault's key did not come down");
+
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    /// A run told `Down` carries the Vault's half and leaves the Workspace's where it is.
+    #[test]
+    fn a_down_only_sync_carries_only_what_the_vault_holds() {
+        let (dir, workspace, vault, workspace_set, vault_set) = pair("sync-down-only");
+
+        let from_workspace =
+            run(workspace_set.write_object(b"from the workspace", Codec::Raw)).unwrap();
+        let from_vault = run(vault_set.write_object(b"from the vault", Codec::Raw)).unwrap();
+
+        let (client, server) = session();
+        let mut workspace_ctx = ActionContext::new_workspace_ctx(Account::default())
+            .with_current_workspace(&workspace)
+            .with_channel(client);
+        let mut vault_ctx = ActionContext::new_vault_ctx(Member::default())
+            .with_current_vault(&vault)
+            .with_channel(server);
+
+        let workspace_side = sides(&workspace_ctx, &workspace_set, &vault_set);
+        let vault_side = sides(&vault_ctx, &workspace_set, &vault_set);
+        let (here, there) = run(async {
+            tokio::join!(
+                sync_storage(
+                    &mut workspace_ctx,
+                    workspace_side.here,
+                    workspace_side.there,
+                    Both::new(vec![from_workspace, from_vault]),
+                    2,
+                    SyncDirection::Down,
+                ),
+                sync_storage(
+                    &mut vault_ctx,
+                    vault_side.here,
+                    vault_side.there,
+                    Both::new(vec![from_workspace, from_vault]),
+                    2,
+                    SyncDirection::Down,
+                ),
+            )
+        });
+
+        here.unwrap();
+        there.unwrap();
+
+        let held = run(workspace_set.contains_keys(&[from_workspace, from_vault])).unwrap();
+        assert!(held.held(0), "the Workspace kept its own key");
+        assert!(held.held(1), "the Vault's key came down");
+
+        let held = run(vault_set.contains_keys(&[from_workspace, from_vault])).unwrap();
+        assert!(!held.held(0), "the Workspace's key did not go up");
+        assert!(held.held(1), "the Vault kept its own key");
+
+        let _ = fs::remove_dir_all(dir);
+    }
     #[test]
     fn a_unit_of_each_kind_is_carried_the_way_it_is_named() {
         let (dir, workspace, vault, workspace_set, vault_set) = pair("sync-kinds");
@@ -2101,13 +2234,15 @@ mod exchange_tests {
                     workspace_side.there,
                     Both::new(units.clone()),
                     2,
+                    SyncDirection::Both,
                 ),
                 sync_units(
                     &mut vault_ctx,
                     vault_side.here,
                     vault_side.there,
                     Both::new(units),
-                    2
+                    2,
+                    SyncDirection::Both,
                 ),
             )
         });
@@ -2146,6 +2281,7 @@ mod exchange_tests {
                     workspace_side.there,
                     Both::new(vec![absent]),
                     1,
+                    SyncDirection::Both,
                 ),
                 sync_storage(
                     &mut vault_ctx,
@@ -2153,6 +2289,7 @@ mod exchange_tests {
                     vault_side.there,
                     Both::new(vec![absent]),
                     1,
+                    SyncDirection::Both,
                 ),
             )
         });

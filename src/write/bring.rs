@@ -27,7 +27,10 @@ use rorolala_workspace::{Merging, Pending, Workspace};
 use serde::Deserialize;
 use uuid::Uuid;
 
-use crate::daemon::{FetchLayoutRequest, action_fetch_layout, action_sync_index_all_async};
+use crate::daemon::{
+    FetchLayoutRequest, SyncDirection, SyncIndexAllRequest, action_fetch_layout,
+    action_sync_index_all_async,
+};
 use crate::fetch::Sources;
 use crate::write::checkout::Checkout;
 use crate::write::layout::cached_copy;
@@ -240,6 +243,9 @@ impl BringRequest {
                     &workspace,
                     &account,
                     reached.address.to_string(),
+                    SyncIndexAllRequest {
+                        direction: SyncDirection::Both,
+                    },
                     progress.clone(),
                 ))
                 .map_err(|error| WriteError::Action {
@@ -940,6 +946,9 @@ fn pull_index(
             workspace,
             &account,
             reached.address.to_string(),
+            SyncIndexAllRequest {
+                direction: SyncDirection::Both,
+            },
             progress.clone(),
         ))
         .map_err(|error| {

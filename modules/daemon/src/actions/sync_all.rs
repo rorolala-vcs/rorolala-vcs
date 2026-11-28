@@ -9,7 +9,10 @@ use rorolala_storage::{Blake3Hash, Key, StorageSet};
 use rorolala_utils_lazyffi::lazyffi;
 use serde::{Deserialize, Serialize};
 
-use super::sync_storage::{DEFAULT_WINDOW, Side, carry_blob, grant, split_ask, sync_storage};
+use super::SyncDirection;
+use super::sync_storage::{
+    DEFAULT_WINDOW, Side, carry_blob, carry_value, grant, split_ask, sync_storage,
+};
 
 /// An Action that makes the Workspace's store and the Vault's hold the same keys.
 ///
@@ -25,9 +28,9 @@ use super::sync_storage::{DEFAULT_WINDOW, Side, carry_blob, grant, split_ask, sy
 ///
 /// The trait names an input and what to sync is not the caller's to say, since a full sync is
 /// everything either side holds. What it carries is the ask for how much the sending side reads at
-/// once, `c:<n>`, the same token [`sync-hashes`](crate::ActionSyncHashes) reads: the ask belongs to
-/// the Workspace, so it crosses to the Vault first, and both ends work the window out from it.
-/// Nothing else in it is read.
+/// once, `c:<n>`, the same token [`sync-hashes`](crate::ActionSyncHashes) reads, and the direction
+/// the run may carry. Both belong to the Workspace, so both cross to the Vault first, and both ends
+/// work out what crosses from them. Nothing else in it is read.
 ///
 /// # Output
 ///
@@ -39,13 +42,16 @@ pub struct ActionSyncAll;
 ///
 /// # FFI
 ///
-/// A `RolaDaemonSyncAllRequest` the caller fills. `ask` is borrowed for the call and released by the
-/// caller; an empty `ask` leaves both ends on the default window.
+/// A `RolaDaemonSyncAllRequest` the caller fills. `ask` and `direction` are borrowed or copied for
+/// the call and released by the caller; an empty `ask` leaves both ends on the default window, and
+/// `direction` names which halves may cross.
 #[lazyffi(export = RolaDaemonSyncAllRequest, input)]
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct SyncAllRequest {
     /// How much the sending side reads at once, `c:<n>`, or empty for the default.
     pub ask: String,
+    /// Which halves may cross.
+    pub direction: SyncDirection,
 }
 
 impl Action for ActionSyncAll {
@@ -70,10 +76,18 @@ impl Action for ActionSyncAll {
         // The store this side has: the Workspace's on the Workspace, the Vault's on the Vault.
         let local = local_stores(&ctx)?;
 
-        // How much the caller wants read at once is its own word, so it crosses to the Vault first:
-        // the window is the sending side's number, and each side sends one direction of a full sync.
-        let here = input.into_inner().map(|request| request.ask);
-        let to_vault = here.clone().map(String::into_bytes);
+        // How much the caller wants read at once is its own word, and the direction is the caller's
+        // too, so both cross to the Vault first: the window is the sending side's number, and each
+        // side sends one direction of a full sync. The direction is read before anything says what
+        // either side holds, so both ends filter the same halves.
+        let (direction, ask) = input.into_inner().map_or_else(
+            || (SyncDirection::default(), None),
+            |request| (request.direction, Some(request.ask)),
+        );
+        let arrived = carry_value(&mut ctx, Side::Vault, direction).await?;
+        let direction = arrived.unwrap_or(direction);
+
+        let to_vault = ask.map(String::into_bytes);
         let arrived = carry_blob(&mut ctx, Side::Vault, to_vault.clone()).await?;
         let text = arrived
             .or(to_vault)
@@ -131,7 +145,15 @@ impl Action for ActionSyncAll {
         let workspace = OnlyWorkspace::new(&ctx, || local.clone());
         let vault = OnlyVault::new(&ctx, || local.clone());
 
-        sync_storage(&mut ctx, workspace, vault, Both::new(required), window).await
+        sync_storage(
+            &mut ctx,
+            workspace,
+            vault,
+            Both::new(required),
+            window,
+            direction,
+        )
+        .await
     }
 }
 
@@ -261,6 +283,7 @@ mod exchange_tests {
     use crate::test_support::{run, scratch, session};
 
     use super::{ActionSyncAll, SyncAllRequest};
+    use crate::SyncDirection;
 
     /// What only the Workspace holds is on the Vault by the time both sides return.
     #[test]
@@ -302,11 +325,70 @@ mod exchange_tests {
             )
         });
 
-        here.unwrap();
-        there.unwrap();
+        there.expect("the Vault side answers");
+        here.expect("the Workspace side answers");
 
         let held = run(vault_set.contains_keys(&[key])).unwrap();
         assert!(held.held(0), "the Vault took what the Workspace held");
+
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// A run told `Down` takes what the Vault holds and leaves what the Workspace holds alone.
+    #[test]
+    fn a_down_only_sync_leaves_the_workspace_holding_its_own() {
+        let dir = scratch("sync-all-down");
+        let workspace_root = dir.join("workspace");
+        Workspace::create(&workspace_root).unwrap();
+        let workspace = Workspace::locate(&workspace_root).unwrap();
+        let vault_root = dir.join("vault");
+        Vault::create(&vault_root).unwrap();
+        let vault = Vault::locate(&vault_root).unwrap();
+
+        let workspace_store = RorolalaStorage::create(dir.join("workspace-store"));
+        let workspace_set = StorageSet::sole(workspace_store.clone());
+        let vault_store = RorolalaStorage::create(dir.join("vault-store"));
+        let vault_set = StorageSet::sole(vault_store.clone());
+
+        let mine = dir.join("mine.bin");
+        std::fs::write(&mine, b"a content only the workspace holds").unwrap();
+        let from_workspace = run(store_file(&workspace_store, &mine)).unwrap();
+
+        let theirs = dir.join("theirs.bin");
+        std::fs::write(&theirs, b"a content only the vault holds").unwrap();
+        let from_vault = run(store_file(&vault_store, &theirs)).unwrap();
+
+        let (client, server) = session();
+        let workspace_ctx = ActionContext::new_workspace_ctx(Account::default())
+            .with_current_workspace(&workspace)
+            .with_local_stores(&workspace_set)
+            .with_channel(client);
+        let vault_ctx = ActionContext::new_vault_ctx(Member::default())
+            .with_current_vault(&vault)
+            .with_local_stores(&vault_set)
+            .with_channel(server);
+
+        let asked = SyncAllRequest {
+            ask: String::new(),
+            direction: SyncDirection::Down,
+        };
+        let (here, there) = run(async {
+            tokio::join!(
+                ActionSyncAll::process(OnlyWorkspace::from(Some(asked)), workspace_ctx),
+                ActionSyncAll::process(OnlyWorkspace::<SyncAllRequest>::from(None), vault_ctx),
+            )
+        });
+
+        here.unwrap();
+        there.unwrap();
+
+        let held = run(workspace_set.contains_keys(&[from_workspace, from_vault])).unwrap();
+        assert!(held.held(0), "the Workspace kept its own key");
+        assert!(held.held(1), "the Vault's key came down");
+
+        let held = run(vault_set.contains_keys(&[from_workspace, from_vault])).unwrap();
+        assert!(!held.held(0), "the Workspace's key did not go up");
+        assert!(held.held(1), "the Vault kept its own key");
 
         let _ = std::fs::remove_dir_all(dir);
     }

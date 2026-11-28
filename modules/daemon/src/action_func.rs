@@ -107,9 +107,10 @@ pub async fn action_sync_index_all_async(
     workspace: &Workspace,
     account: &Account,
     target: String,
+    input: SyncIndexAllRequest,
     progress: Progress,
 ) -> Result<(), ActionError> {
-    proc_action::<ActionSyncIndexAll>(workspace, account, target, (), progress).await
+    proc_action::<ActionSyncIndexAll>(workspace, account, target, input, progress).await
 }
 
 /// Runs the [`ActionSyncIndexAll`](crate::ActionSyncIndexAll) action, blocking until it has.
@@ -130,9 +131,10 @@ pub fn action_sync_index_all(
     workspace: &Workspace,
     account: &Account,
     target: String,
+    request: &SyncIndexAllRequest,
 ) -> Result<(), ActionError> {
     let runtime = tokio::runtime::Runtime::new()?;
-    runtime.block_on(action_sync_index_all_async(workspace, account, target, Progress::silent()))
+    runtime.block_on(action_sync_index_all_async(workspace, account, target, request.clone(), Progress::silent()))
 }
 
 /// Runs the [`ActionListRemote`](crate::ActionListRemote) action on the input it is handed, taken

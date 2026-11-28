@@ -23,7 +23,10 @@
     clippy::too_many_lines
 )]
 
-use librorolala::daemon::{FetchLayoutRequest, action_fetch_layout, action_sync_index_all_async};
+use librorolala::daemon::{
+    FetchLayoutRequest, SyncDirection, SyncIndexAllRequest, action_fetch_layout,
+    action_sync_index_all_async,
+};
 use librorolala::fetch::Sources;
 use librorolala::protocol::ActionError;
 use librorolala::workspace::Workspace;
@@ -585,6 +588,9 @@ fn pull(
         held,
         account,
         target.to_owned(),
+        SyncIndexAllRequest {
+            direction: SyncDirection::Both,
+        },
         reporting.progress(),
     ))?;
 

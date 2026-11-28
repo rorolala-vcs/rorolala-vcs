@@ -47,7 +47,7 @@ use rorolala_workspace::Workspace;
 use serde::Deserialize;
 use uuid::Uuid;
 
-use crate::daemon::action_sync_index_all_async;
+use crate::daemon::{SyncDirection, SyncIndexAllRequest, action_sync_index_all_async};
 use crate::fetch::Sources;
 use crate::layout_read::{self, LayoutReadError};
 use crate::protocol::ActionError;
@@ -328,6 +328,9 @@ impl FetchWithRequest {
                     &workspace,
                     &account,
                     reached.address.to_string(),
+                    SyncIndexAllRequest {
+                        direction: SyncDirection::Down,
+                    },
                     progress.clone(),
                 ))
                 .map_err(FetchWithRefusal::Action)?;

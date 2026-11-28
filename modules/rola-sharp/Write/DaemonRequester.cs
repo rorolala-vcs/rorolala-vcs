@@ -54,11 +54,17 @@ public sealed class DaemonRequester
 
     /// <summary>Runs the sync-all action.</summary>
     /// <param name="ask">How much the sending side reads at once, `c:N`, or empty for the default.</param>
-    public void SyncAll(string ask)
+    /// <param name="direction">Which halves may cross, both ways by default.</param>
+    public void SyncAll(
+        string ask,
+        DaemonSyncDirection direction = DaemonSyncDirection.Both
+    )
     {
         var target = Utf8(_target);
         var text = Utf8(ask);
-        var request = Pinned(new RolaDaemonSyncAllRequest { ask = text });
+        var request = Pinned(
+            new RolaDaemonSyncAllRequest { ask = text, direction = SyncDirectionOf(direction) }
+        );
         try
         {
             AnswerVoid(
@@ -79,21 +85,27 @@ public sealed class DaemonRequester
     }
 
     /// <summary>Runs the sync-index-all action.</summary>
-    public void SyncIndexAll()
+    /// <param name="direction">Which halves may cross, both ways by default.</param>
+    public void SyncIndexAll(DaemonSyncDirection direction = DaemonSyncDirection.Both)
     {
         var target = Utf8(_target);
+        var request = Pinned(
+            new RolaDaemonSyncIndexAllRequest { direction = SyncDirectionOf(direction) }
+        );
         try
         {
             AnswerVoid(
                 RorolalaBinding.rola_daemon_action_sync_index_all(
                     _workspace.Handle,
                     _account.Handle,
-                    target
+                    target,
+                    request
                 )
             );
         }
         finally
         {
+            Marshal.FreeCoTaskMem(request);
             Marshal.FreeCoTaskMem(target);
         }
     }
@@ -768,6 +780,15 @@ public sealed class DaemonRequester
             _ => throw new ArgumentOutOfRangeException(nameof(kind)),
         };
 
+    private static RolaDaemonSyncDirection SyncDirectionOf(DaemonSyncDirection direction) =>
+        direction switch
+        {
+            DaemonSyncDirection.Both => RolaDaemonSyncDirection.RolaDaemonSyncDirection_Both,
+            DaemonSyncDirection.Up => RolaDaemonSyncDirection.RolaDaemonSyncDirection_Up,
+            DaemonSyncDirection.Down => RolaDaemonSyncDirection.RolaDaemonSyncDirection_Down,
+            _ => throw new ArgumentOutOfRangeException(nameof(direction)),
+        };
+
     private static string? AnswerText(RorolalaResult answer)
     {
         if (answer.tag is RorolalaResultTag.RorolalaResult_Err)
@@ -925,4 +946,17 @@ public enum DaemonPathMove
 
     /// <summary>A path is not one a remote Layout may name.</summary>
     Malformed,
+}
+
+/// <summary>Which way a full sync may carry.</summary>
+public enum DaemonSyncDirection
+{
+    /// <summary>Both directions: each side ends up holding everything the other had.</summary>
+    Both,
+
+    /// <summary>Only what the Workspace holds goes up.</summary>
+    Up,
+
+    /// <summary>Only what the Vault holds comes down.</summary>
+    Down,
 }

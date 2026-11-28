@@ -1,0 +1,11 @@
+_version: 2
+
+error:
+  direction:
+    err_direction_both:
+      en: "`--up-only` and `--down-only` cannot be given together"
+      zh-CN: "`--up-only` 与 `--down-only` 不能同时给出"
+
+    err_direction_both_help:
+      en: Name at most one of them, or neither to sync both ways
+      zh-CN: 请只给出其中一个，或都不给出以双向同步

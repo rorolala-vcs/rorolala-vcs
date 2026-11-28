@@ -19,7 +19,8 @@ use rorolala_workspace::Workspace;
 use uuid::Uuid;
 
 use crate::daemon::{
-    EntryWrite, RemoteCreate, RemoteSet, action_sync_index_all_async, action_write_remote_entries,
+    EntryWrite, RemoteCreate, RemoteSet, SyncDirection, SyncIndexAllRequest,
+    action_sync_index_all_async, action_write_remote_entries,
 };
 use crate::fetch::Sources;
 use crate::write::bring::write_worktree;
@@ -500,6 +501,9 @@ fn sync_index(carry: &Carry<'_>, options: Options, progress: &Progress) -> Resul
             carry.workspace,
             carry.account,
             carry.target.to_string(),
+            SyncIndexAllRequest {
+                direction: SyncDirection::Both,
+            },
             progress.clone(),
         ))
         .map_err(|error| error.to_string())

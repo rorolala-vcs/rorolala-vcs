@@ -12,13 +12,17 @@ use rorolala_errors::BincodeError;
 use rorolala_protocol::{Action, ActionContext, ActionError, Both, OnlyVault, OnlyWorkspace};
 use rorolala_storage::{Blake3Hash, Key, Presence, StorageBackend as _, TransferableBackend as _};
 use rorolala_utils_constants::{VAULT_INDEX_DIR, WORKSPACE_INDEX_DIR};
+use rorolala_utils_lazyffi::lazyffi;
 use rorolala_utils_location::Locate;
 use rorolala_utils_progress::Task;
 use rorolala_vcs::{VCSIndex, VCSIndexError};
+use serde::{Deserialize, Serialize};
 
+use super::SyncDirection;
 use super::sync_storage::{
-    Outgoing, Packet, Side, Taken, carry_blob, carry_blob_moving, carry_frame, direction, flush,
-    opposite, packet_unread, push, reach_the_other_end, read_taken, say_taken, sending,
+    Outgoing, Packet, Side, Taken, carry_blob, carry_blob_moving, carry_frame, carry_value,
+    direction, flush, opposite, packet_unread, push, reach_the_other_end, read_taken, say_taken,
+    sending,
 };
 
 /// An Action that makes the Workspace's index and the Vault's hold the same objects.
@@ -32,9 +36,9 @@ use super::sync_storage::{
 ///
 /// # Input
 ///
-/// The trait names an input and this action reads none: what to sync is not the caller's to say,
-/// since a full sync is everything either side holds. What crosses is the empty string, and nothing
-/// of it is read.
+/// The input carries the direction the run may carry. It belongs to the Workspace, so it crosses to
+/// the Vault before either side says what it holds, and both ends filter the same halves. Nothing
+/// else in it is read.
 ///
 /// # Output
 ///
@@ -42,11 +46,23 @@ use super::sync_storage::{
 /// what happened says it in its own words.
 pub struct ActionSyncIndexAll;
 
+/// The direction a full index sync is handed.
+///
+/// # FFI
+///
+/// A `RolaDaemonSyncIndexAllRequest` the caller fills. `direction` names which halves may cross.
+#[lazyffi(export = RolaDaemonSyncIndexAllRequest, input)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct SyncIndexAllRequest {
+    /// Which halves may cross.
+    pub direction: SyncDirection,
+}
+
 impl Action for ActionSyncIndexAll {
     /// The index sync is id 2: what a peer asks for after the store's.
     const ID: u32 = 2;
 
-    type Input = ();
+    type Input = SyncIndexAllRequest;
     type Output = ();
 
     /// Works out what a full sync of the indexes is, and has the two carry it out.
@@ -56,9 +72,17 @@ impl Action for ActionSyncIndexAll {
     /// Returns [`ActionError::MissingValue`] if this side was handed neither a Workspace nor a
     /// Vault to work on, and whatever the exchange fails with, see `sync_index`.
     async fn process(
-        _: OnlyWorkspace<Self::Input>,
+        input: OnlyWorkspace<Self::Input>,
         mut ctx: ActionContext<'_>,
     ) -> Result<Self::Output, ActionError> {
+        // The direction belongs to the caller, so it crosses to the Vault first: both ends must
+        // filter the same halves, or one side would wait for a direction the other never sends.
+        let here = input
+            .into_inner()
+            .map_or_default(|request| request.direction);
+        let arrived = carry_value(&mut ctx, Side::Vault, here).await?;
+        let direction = arrived.unwrap_or(here);
+
         // The index this side has: the Workspace's on the Workspace, the Vault's on the Vault.
         let local = local_index(&ctx)?;
 
@@ -102,7 +126,7 @@ impl Action for ActionSyncIndexAll {
         let workspace = OnlyWorkspace::new(&ctx, || local.clone());
         let vault = OnlyVault::new(&ctx, || local.clone());
 
-        sync_index(&mut ctx, workspace, vault, Both::new(required)).await
+        sync_index(&mut ctx, workspace, vault, Both::new(required), direction).await
     }
 }
 
@@ -126,13 +150,14 @@ pub(crate) fn local_index(ctx: &ActionContext<'_>) -> Result<VCSIndex, ActionErr
     Err(ActionError::MissingValue)
 }
 
-/// Makes two indexes hold the same keys.
+/// Makes two indexes hold the keys the direction carries.
 ///
 /// It is the same exchange [`sync_storage`](super::sync_storage) runs, each side says which of the
 /// keys it holds, the answers cross, and then every key one side holds and the other does not is
-/// carried over, the Workspace's first, with the carrying shaped for what an index object is: an
-/// object is one object and is never cut, so a whole packet of them crosses in one value, and what
-/// the taker receives it writes as one pack rather than a file apiece.
+/// carried over in the halves `direction` names, the Workspace's first, with the carrying shaped for
+/// what an index object is: an object is one object and is never cut, so a whole packet of them
+/// crosses in one value, and what the taker receives it writes as one pack rather than a file
+/// apiece.
 ///
 /// # Errors
 ///
@@ -147,6 +172,7 @@ async fn sync_index(
     workspace: OnlyWorkspace<VCSIndex>,
     vault: OnlyVault<VCSIndex>,
     required_keys: Both<Vec<Key>>,
+    direction: SyncDirection,
 ) -> Result<(), ActionError> {
     // Whichever side this is, it named the index it has; the other wrapper is empty.
     let local = workspace
@@ -183,18 +209,24 @@ async fn sync_index(
 
     let progress = ctx.progress();
 
-    let up: Vec<&Key> = keys
-        .iter()
-        .enumerate()
-        .filter(|(at, _)| workspace_holds.held(*at) && !vault_holds.held(*at))
-        .map(|(_, key)| key)
-        .collect();
-    let down: Vec<&Key> = keys
-        .iter()
-        .enumerate()
-        .filter(|(at, _)| vault_holds.held(*at) && !workspace_holds.held(*at))
-        .map(|(_, key)| key)
-        .collect();
+    let up: Vec<&Key> = if direction.moves_up() {
+        keys.iter()
+            .enumerate()
+            .filter(|(at, _)| workspace_holds.held(*at) && !vault_holds.held(*at))
+            .map(|(_, key)| key)
+            .collect()
+    } else {
+        Vec::new()
+    };
+    let down: Vec<&Key> = if direction.moves_down() {
+        keys.iter()
+            .enumerate()
+            .filter(|(at, _)| vault_holds.held(*at) && !workspace_holds.held(*at))
+            .map(|(_, key)| key)
+            .collect()
+    } else {
+        Vec::new()
+    };
 
     let mut everything = progress.begin(
         "",
@@ -480,7 +512,8 @@ mod exchange_tests {
     use rorolala_vcs::{VCSIndex, VCSIndexObject, Version};
     use rorolala_workspace::Workspace;
 
-    use super::ActionSyncIndexAll;
+    use super::{ActionSyncIndexAll, SyncIndexAllRequest};
+    use crate::SyncDirection;
 
     fn scratch(label: &str) -> PathBuf {
         static NEXT: AtomicUsize = AtomicUsize::new(0);
@@ -548,8 +581,14 @@ mod exchange_tests {
 
         let (here, there) = run(async {
             tokio::join!(
-                ActionSyncIndexAll::process(OnlyWorkspace::from(Some(())), workspace_ctx),
-                ActionSyncIndexAll::process(OnlyWorkspace::from(Some(())), vault_ctx),
+                ActionSyncIndexAll::process(
+                    OnlyWorkspace::from(Some(SyncIndexAllRequest::default())),
+                    workspace_ctx
+                ),
+                ActionSyncIndexAll::process(
+                    OnlyWorkspace::<SyncIndexAllRequest>::from(None),
+                    vault_ctx
+                ),
             )
         });
 
@@ -558,6 +597,68 @@ mod exchange_tests {
 
         let held = run(workspace_index.object_keys()).unwrap();
         assert!(held.contains(&written));
+
+        let _ = std::fs::remove_dir_all(&workspace_root);
+        let _ = std::fs::remove_dir_all(&vault_root);
+    }
+
+    /// A run told `Down` takes what the Vault's index holds and leaves the Workspace's alone.
+    #[test]
+    fn a_down_only_index_sync_leaves_the_workspace_holding_its_own() {
+        let workspace_root = scratch("down-workspace");
+        Workspace::create(&workspace_root).unwrap();
+        let workspace = Workspace::locate(&workspace_root).unwrap();
+        let workspace_index = VCSIndex::create(workspace_root.join(WORKSPACE_INDEX_DIR));
+
+        let vault_root = scratch("down-vault");
+        Vault::create(&vault_root).unwrap();
+        let vault = Vault::locate(&vault_root).unwrap();
+        let vault_index = VCSIndex::create(vault_root.join(VAULT_INDEX_DIR));
+
+        let here_only =
+            run(workspace_index.write(VCSIndexObject::Version(Version::root()))).unwrap();
+        let there_only = run(vault_index.write(VCSIndexObject::Version(
+            Version::new_bare_version([0x33; 32], 0),
+        )))
+        .unwrap();
+
+        let (client, server) = session();
+        let workspace_ctx = ActionContext::new_workspace_ctx(Account::default())
+            .with_current_workspace(&workspace)
+            .with_channel(client);
+        let vault_ctx = ActionContext::new_vault_ctx(Member::default())
+            .with_current_vault(&vault)
+            .with_channel(server);
+
+        let asked = SyncIndexAllRequest {
+            direction: SyncDirection::Down,
+        };
+        let (here, there) = run(async {
+            tokio::join!(
+                ActionSyncIndexAll::process(OnlyWorkspace::from(Some(asked)), workspace_ctx),
+                ActionSyncIndexAll::process(
+                    OnlyWorkspace::<SyncIndexAllRequest>::from(None),
+                    vault_ctx
+                ),
+            )
+        });
+
+        here.expect("the Workspace side answers");
+        there.expect("the Vault side answers");
+
+        let held = run(workspace_index.object_keys()).unwrap();
+        assert!(
+            held.contains(&here_only),
+            "the Workspace kept its own object"
+        );
+        assert!(held.contains(&there_only), "the Vault's object came down");
+
+        let held = run(vault_index.object_keys()).unwrap();
+        assert!(
+            !held.contains(&here_only),
+            "the Workspace's object did not go up"
+        );
+        assert!(held.contains(&there_only), "the Vault kept its own object");
 
         let _ = std::fs::remove_dir_all(&workspace_root);
         let _ = std::fs::remove_dir_all(&vault_root);

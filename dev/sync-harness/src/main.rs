@@ -50,7 +50,7 @@ use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
 use rorolala_auth::{Account, Member};
-use rorolala_daemon::{DEFAULT_WINDOW, sync_storage};
+use rorolala_daemon::{DEFAULT_WINDOW, SyncDirection, sync_storage};
 use rorolala_protocol::{ActionContext, Both, OnlyVault, OnlyWorkspace};
 use rorolala_storage::{
     Key, Lockable as _, RorolalaStorage, StorageBackend as _, StorageSet, TransferableBackend as _,
@@ -280,6 +280,7 @@ async fn rounds(source: &RorolalaStorage, keys: &[Key], setting: &Setting) -> La
                 workspace_other,
                 Both::new(asked),
                 DEFAULT_WINDOW,
+                SyncDirection::Both,
             ),
             sync_storage(
                 &mut vault,
@@ -287,6 +288,7 @@ async fn rounds(source: &RorolalaStorage, keys: &[Key], setting: &Setting) -> La
                 vault_local,
                 Both::new(also_asked),
                 DEFAULT_WINDOW,
+                SyncDirection::Both,
             ),
         );
         let elapsed = phase.started.elapsed();
@@ -370,6 +372,7 @@ async fn again(
             workspace_other,
             Both::new(keys.to_vec()),
             DEFAULT_WINDOW,
+            SyncDirection::Both,
         ),
         sync_storage(
             &mut last.vault,
@@ -377,6 +380,7 @@ async fn again(
             vault_local,
             Both::new(keys.to_vec()),
             DEFAULT_WINDOW,
+            SyncDirection::Both,
         ),
     );
 

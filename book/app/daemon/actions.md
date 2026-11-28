@@ -15,8 +15,8 @@ The number beside each action is its id. A caller outside Rust names an action b
 | ID | Action | What it does | Reached by |
 | --- | --- | --- | --- |
 | 0 | `handshake` | Exchanges the name the caller gives with the Vault's name and description. | `rola vault handshake` |
-| 1 | `sync-all` | Makes the two stores hold the same keys, everything either side holds. | `rola storage sync-all` |
-| 2 | `sync-index-all` | Makes the two version indexes hold the same objects. | `rola vcs-index sync-all`, and every fetch that needs an index |
+| 1 | `sync-all` | Makes the two stores hold the same keys, everything either side holds, or one direction of it. | `rola storage sync-all` |
+| 2 | `sync-index-all` | Makes the two version indexes hold the same objects, or one direction of them. | `rola vcs-index sync-all`, and `rola fetch`, which brings the index down after the Layout |
 | 6 | `ls-remote` | Lists what the other end's store holds, whole objects or cut contents. | `rola storage ls-remote-storaged`, `storage ls-remote-manifests` |
 | 7 | `sync-hashes` | Makes the two stores hold the named keys. | `rola storage sync-hashes`, and fetching one object |
 | 8 | `ls-remote-index` | Lists what the other end's index holds, variants, versions or text objects. | `rola vcs-index ls-remote-variants`, `ls-remote-versions`, `ls-remote-str` |
@@ -57,6 +57,8 @@ These actions make both sides hold the same thing:
 - `sync-all` asks for a full store sync. Each side says which keys it holds, and everything only one side holds crosses, in the Workspace's direction first and then the Vault's.
 - `sync-hashes` is the same carrying narrowed to the keys the caller names. Fetching one object, or one set of objects, uses this rather than the full sync.
 - `sync-index-all` does the same for the version index. An index object is one object and is never cut, so it crosses as its bytes, with none of the manifest and chunks a piece of content may need.
+
+Both full syncs take a direction. `up` carries only what the Workspace holds, `down` only what the Vault holds, and `both` is the default. The direction crosses to the Vault before either side says what it holds, so both ends carry the same halves.
 
 Nothing here is "upload" or "download". A run says what each side holds, and the difference travels. A key that names chunked content carries its manifest and then each chunk it names, so the receiving store keeps the chunks it was given rather than cutting the content again.
 

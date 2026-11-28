@@ -4,6 +4,10 @@
 //! which `Uuid`, and who holds it. A Workspace cannot work in it, it is elsewhere, so what it
 //! fetches is a copy, kept under the name the Vault was bound by and read rather than worked in.
 //!
+//! The Vault's index comes with the copy, since a version the copy names is only a meaning the
+//! index can read; `--no-index` leaves the index as it is. The index moves one way only, because a
+//! fetch reads.
+//!
 //! What the copy names is versions, and a version is only a meaning once its content is here. So
 //! the same command takes `--with`, which reads the words it is given as entries of the Layout and
 //! brings the content of the versions those entries are at. The work itself is the library's, see
@@ -17,8 +21,10 @@
 #![allow(clippy::trivially_copy_pass_by_ref)]
 
 use librorolala::daemon::{
-    FetchIgnoreRulesRequest, FetchLayoutRequest, action_fetch_ignore_rules, action_fetch_layout,
+    FetchIgnoreRulesRequest, FetchLayoutRequest, SyncDirection, SyncIndexAllRequest,
+    action_fetch_ignore_rules, action_fetch_layout, action_sync_index_all_async,
 };
+use librorolala::protocol::ActionError;
 use librorolala::write::fetch_with::{
     FetchWithMissing, FetchWithRefusal, FetchWithRequest, FetchWithSource,
     HashMiss as FetchHashMiss,
@@ -93,6 +99,7 @@ pub fn complete_layout_fetch(
                 ARG_RECURSIVE: t!("fetch.complete.recursive"),
                 ARG_SHALLOW: t!("fetch.complete.shallow"),
                 ARG_NO_IGNORE_RULES: t!("fetch.complete.no_ignore_rules"),
+                ARG_NO_INDEX: t!("fetch.complete.no_index"),
             },
         );
     }
@@ -116,6 +123,9 @@ pub fn complete_layout_fetch(
 
 /// Fetch only the Layout, leaving the Vault's ignore rules unfetched.
 pub const ARG_NO_IGNORE_RULES: PickerArg<'static, Flag> = arg![no_ignore_rules: Flag];
+
+/// Fetch only the Layout and its ignore rules, leaving the Vault's index alone.
+pub const ARG_NO_INDEX: PickerArg<'static, Flag> = arg![no_index: Flag];
 
 /// The entries whose content comes with the Layout, by path, directory or `Uuid`.
 pub const ARG_WITH: PickerArg<'static, Vec<String>> = arg![with: Vec<String>];
@@ -143,6 +153,10 @@ pub const ARG_SHALLOW: PickerArg<'static, Flag> = arg![shallow: Flag];
 /// `--layout` names the Layout the path words are read in, and a run that names `truth@VAULT` there
 /// need not name the Vault again.
 ///
+/// The Vault's whole version control index is brought down into `.rola/index/` after the Layout and
+/// its ignore rules, so the copy's versions are readable here; `--no-index` leaves the index as it
+/// is. A fetch reads, so the index moves one way only.
+///
 /// # Errors
 ///
 /// Every way this can fail is one the part that knows reports for itself, and `routeify` carries
@@ -164,7 +178,8 @@ pub const ARG_SHALLOW: PickerArg<'static, Flag> = arg![shallow: Flag];
 pub fn layout_fetch(args: EntryLayoutFetch) -> Next {
     // UNWRAP: Picking cannot fail: a flag is a flag and a positional that is absent is `None`, and
     // naming none is what lets the Workspace's own choice be the one that is reached for.
-    let (no_ignore_rules, layout, with, recursive, shallow, named, unmatched): (
+    let (no_ignore_rules, no_index, layout, with, recursive, shallow, named, unmatched): (
+        Flag,
         Flag,
         Option<String>,
         Vec<String>,
@@ -174,6 +189,7 @@ pub fn layout_fetch(args: EntryLayoutFetch) -> Next {
         _,
     ) = args
         .pick(ARG_NO_IGNORE_RULES)
+        .pick(ARG_NO_INDEX)
         .pick(crate::layout::ARG_LAYOUT)
         .pick(ARG_WITH)
         .pick(ARG_RECURSIVE)
@@ -186,7 +202,15 @@ pub fn layout_fetch(args: EntryLayoutFetch) -> Next {
         return next;
     }
 
-    match state(named, no_ignore_rules, layout, with, recursive, shallow) {
+    match state(
+        named,
+        no_ignore_rules,
+        no_index,
+        layout,
+        with,
+        recursive,
+        shallow,
+    ) {
         Ok(state) => state.into(),
         Err(next) => next,
     }
@@ -199,6 +223,7 @@ pub fn layout_fetch(args: EntryLayoutFetch) -> Next {
 pub fn state(
     vault: Option<String>,
     no_ignore_rules: Flag,
+    no_index: Flag,
     layout: Option<String>,
     with: Vec<String>,
     recursive: Flag,
@@ -231,6 +256,7 @@ pub fn state(
     Ok(StateLayoutFetch::new(
         vault,
         matches!(no_ignore_rules, Flag::Active),
+        matches!(no_index, Flag::Active),
         layout,
         with,
         matches!(recursive, Flag::Active),
@@ -239,15 +265,18 @@ pub fn state(
 
 /// The state of fetching a Vault's Layout.
 ///
-/// Which Vault is reached, whether its ignore rules come with it, which Layout the words are read
-/// in, and what content comes beside it is the whole of what is said: naming none reaches for the
-/// one the Workspace reaches for by default, and the rules are fetched unless the run said not to.
+/// Which Vault is reached, whether its ignore rules and its index come with it, which Layout the
+/// words are read in, and what content comes beside it is the whole of what is said: naming none
+/// reaches for the one the Workspace reaches for by default, and the rules and the index are
+/// fetched unless the run said not to.
 #[derive(Grouped)]
 pub struct StateLayoutFetch {
     /// The Vault to reach, or nothing when the Workspace's own choice is reached for.
     vault: Option<String>,
     /// Whether the Vault's ignore rules are left unfetched.
     no_ignore_rules: bool,
+    /// Whether the Vault's index is left unfetched.
+    no_index: bool,
     /// The Layout the words are read in, or nothing for the one being worked in.
     layout: Option<String>,
     /// The entries whose content comes with the copy.
@@ -264,6 +293,7 @@ impl StateLayoutFetch {
     pub const fn new(
         vault: Option<String>,
         no_ignore_rules: bool,
+        no_index: bool,
         layout: Option<String>,
         with: Vec<String>,
         recursive: bool,
@@ -271,6 +301,7 @@ impl StateLayoutFetch {
         Self {
             vault,
             no_ignore_rules,
+            no_index,
             layout,
             with,
             recursive,
@@ -329,6 +360,26 @@ pub fn handle_layout_fetch(
             target.to_string(),
             &FetchIgnoreRulesRequest { name: name.clone() },
         )?;
+    }
+
+    // The index is what names the versions the copy records, so it comes down whole unless the run
+    // asked to leave it as it is. A fetch reads, so the index moves one way only: what this
+    // Workspace holds and the Vault does not stays here rather than going up.
+    if !state.no_index {
+        let reporting = Reporting::start(*progress);
+        let runtime =
+            tokio::runtime::Runtime::new().map_err(|error| ActionError::Io(error.into()))?;
+        let outcome = runtime.block_on(action_sync_index_all_async(
+            held,
+            &account,
+            target.to_string(),
+            SyncIndexAllRequest {
+                direction: SyncDirection::Down,
+            },
+            reporting.progress(),
+        ));
+        reporting.finish();
+        outcome?;
     }
 
     // What is named is the place the copy is kept rather than the generation this run wrote: a

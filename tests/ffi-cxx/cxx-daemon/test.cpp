@@ -53,13 +53,16 @@ int main() {
         // Nothing listens at port 1, so the action fails before it exchanges anything.
         rola::DaemonRequester requester{*reading, *account, "tcp://127.0.0.1:1"};
 
-        auto asked = requester.sync_index_all();
+        auto asked = requester.sync_index_all(rola::DaemonSyncDirection::both);
         want(!asked.has_value(), "a Vault nothing listens at refuses the action");
         if (!asked) {
             want(asked.error().kind() != rola::ErrorKind::none, "the refusal names a kind");
         }
 
-        auto synced = requester.sync_all("all");
+        auto down = requester.sync_index_all(rola::DaemonSyncDirection::down);
+        want(!down.has_value(), "a one-way index sync reaches the same refusal");
+
+        auto synced = requester.sync_all("all", rola::DaemonSyncDirection::both);
         want(!synced.has_value(), "a request reaches the same refusal");
     }
 

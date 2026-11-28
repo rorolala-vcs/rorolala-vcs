@@ -303,12 +303,12 @@ mod tests {
         ActionHandshake, BringRemoteIndexRequest, FetchIgnoreRulesRequest, FetchLayoutRequest,
         GiveupOwnershipRequest, ListRemoteIndexRequest, ListRemoteRequest, ReadRemoteIndexRequest,
         RemoveRemotePathRequest, RequestOwnershipRequest, SyncAllRequest, SyncHashesRequest,
-        action_bring_remote_index, action_create_remote_entry, action_fetch_ignore_rules,
-        action_fetch_layout, action_giveup_ownership, action_handshake, action_list_remote,
-        action_list_remote_index, action_move_remote_path, action_read_remote_index,
-        action_remove_remote_path, action_request_ownership, action_set_remote_version,
-        action_sync_all, action_sync_hashes, action_sync_index_all, action_write_remote_entries,
-        build_action_registry, do_action_with, proc_action,
+        SyncIndexAllRequest, action_bring_remote_index, action_create_remote_entry,
+        action_fetch_ignore_rules, action_fetch_layout, action_giveup_ownership, action_handshake,
+        action_list_remote, action_list_remote_index, action_move_remote_path,
+        action_read_remote_index, action_remove_remote_path, action_request_ownership,
+        action_set_remote_version, action_sync_all, action_sync_hashes, action_sync_index_all,
+        action_write_remote_entries, build_action_registry, do_action_with, proc_action,
     };
     use crate::wire;
 
@@ -492,7 +492,12 @@ mod tests {
             target.clone(),
             "world".to_owned(),
         ));
-        refused(action_sync_index_all(&workspace, &account, target.clone()));
+        refused(action_sync_index_all(
+            &workspace,
+            &account,
+            target.clone(),
+            &SyncIndexAllRequest::default(),
+        ));
         refused(action_list_remote(
             &workspace,
             &account,
