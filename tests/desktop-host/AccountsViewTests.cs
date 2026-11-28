@@ -4,6 +4,7 @@ using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Avalonia.Headless;
 using Avalonia.Threading;
+using Avalonia.Interactivity;
 using Avalonia.VisualTree;
 
 using FileSystemPlugin;
@@ -87,11 +88,30 @@ public sealed class AccountsViewTests
                     )
             );
 
-            // The plus opens a name bubble that is the field alone: Enter makes the pair and Escape
-            // leaves it, and no button stands beside the field.
-            var bubble = Assert.IsType<Flyout>(add.Flyout);
+            // The plus opens a name bubble in the window's own layer rather than a flyout, so the
+            // field belongs to the window's input context and a Chinese composition can be typed
+            // in it. The bubble is the field alone: Enter makes the pair and Escape leaves it, and
+            // no button stands beside the field.
+            Assert.Null(add.Flyout);
 
-            Assert.IsType<TextBox>(bubble.Content);
+            add.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+
+            var watermark = RolaI18N.Get("rorolala_vcs.accounts.name_watermark");
+            PumpUntil(() =>
+                window.GetVisualDescendants()
+                    .OfType<TextBox>()
+                    .Any(box =>
+                        string.Equals(box.PlaceholderText, watermark, StringComparison.Ordinal)
+                    )
+            );
+
+            var field = Assert.Single(
+                window.GetVisualDescendants().OfType<TextBox>(),
+                box => string.Equals(box.PlaceholderText, watermark, StringComparison.Ordinal)
+            );
+            var presenter = Assert.IsType<FlyoutPresenter>(field.Parent);
+
+            Assert.Same(field, presenter.Content);
 
             // The account in use is the row with the mark beside its name and the green Use among
             // its actions: the three square buttons are the use, the export and the removal.
