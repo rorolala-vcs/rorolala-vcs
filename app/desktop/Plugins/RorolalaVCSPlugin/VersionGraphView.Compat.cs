@@ -373,11 +373,13 @@ internal sealed partial class VersionGraphView
 
             if (line.Open)
             {
+                var origin = main + (line.OpenLane * RailPitch);
+                var source = x >= origin ? origin + RailGap : origin - RailGap;
                 var curve = new StreamGeometry();
 
                 using (var shape = curve.Open())
                 {
-                    shape.BeginFigure(new Point(main + RailGap, mid), false);
+                    shape.BeginFigure(new Point(source, mid), false);
                     shape.QuadraticBezierTo(new Point(x, mid), new Point(x, mid + 10));
                     shape.EndFigure(false);
                 }
@@ -400,6 +402,10 @@ internal sealed partial class VersionGraphView
                 }
 
                 context.DrawGeometry(null, above, curve);
+            }
+            else if (line.Arrive)
+            {
+                context.DrawLine(above, new Point(x, top), new Point(x, mid - RailGap));
             }
             else if (line.Node)
             {

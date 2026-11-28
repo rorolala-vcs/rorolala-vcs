@@ -43,6 +43,8 @@ internal enum CompatRailKind
 /// <param name="Close">Whether it comes from this lane above into the line's node.</param>
 /// <param name="BelowKind">The ink its lower half is drawn in, when that is not its own.</param>
 /// <param name="CloseLane">The lane the closing curve comes into, which is the node it joins.</param>
+/// <param name="OpenLane">The lane the opening curve leaves, which is the node it comes from.</param>
+/// <param name="Arrive">Whether it runs from the row's top edge to the node it enters from above.</param>
 internal sealed record CompatLaneLine(
     int Lane,
     CompatRailKind Kind,
@@ -53,7 +55,9 @@ internal sealed record CompatLaneLine(
     bool Open,
     bool Close,
     CompatRailKind? BelowKind = null,
-    int CloseLane = 0
+    int CloseLane = 0,
+    int OpenLane = 0,
+    bool Arrive = false
 );
 
 /// <summary>One version of the chosen file's chain, as the compat list draws it.</summary>
@@ -367,6 +371,50 @@ internal sealed class CompatChain
             _ = rowOfHash.TryAdd(order[index].Card.Hash, index);
         }
 
+        // A recorded merge is one line from the node of the card that records it into the node of the variant
+        // it merged in. The merged variant already stands on a lane, and the merge takes that lane from above
+        // the variant's own line: the lane is kept from the merge row down, so the line runs straight into the
+        // node instead of stepping sideways across the rows below it.
+        foreach (var work in order)
+        {
+            if (
+                work.Card.Kind != GraphCardKind.Variant
+                || work.Card.Join is not { } join
+                || !rowOfHash.TryGetValue(work.Card.Hash, out var from)
+                || !rowOfHash.TryGetValue(join, out var to)
+                || from >= to
+            )
+            {
+                continue;
+            }
+
+            var target = order[to].Group;
+
+            // The lane a branch stands on is kept from the merge row down, so the merge line and the
+            // branch's own line are one lane through the node they meet at. A parent's lane is kept with
+            // its child's, and a parent is always placed before the branch it holds.
+            for (
+                var held = target;
+                held is not null && held.BlockStart > from;
+                held = held.Parent
+            )
+            {
+                held.BlockStart = from;
+            }
+
+            groups.Add(
+                new Group(order[to].Card, parent: null)
+                {
+                    BlockStart = from,
+                    Start = from,
+                    Merge = true,
+                    LaneOf = target,
+                    Dashed = work.Card.Pending,
+                    Ink = work.Card.Pending ? CompatRailKind.Modify : CompatRailKind.Primary,
+                }
+            );
+        }
+
         foreach (var group in groups)
         {
             group.JoinRow = rowOfHash.TryGetValue(group.Join.Hash, out var at) ? at : -1;
@@ -382,15 +430,19 @@ internal sealed class CompatChain
             // the branches above a version do not take the lane that version is about to stand on.
             foreach (var group in groups.Where(group => group.BlockStart == index))
             {
-                var lane = (group.Parent?.Lane ?? 0) + 1;
-
-                while (used.Contains(lane))
+                if (!group.Merge)
                 {
-                    lane++;
+                    var lane = (group.Parent?.Lane ?? 0) + 1;
+
+                    while (used.Contains(lane))
+                    {
+                        lane++;
+                    }
+
+                    used.Add(lane);
+                    group.Lane = lane;
                 }
 
-                used.Add(lane);
-                group.Lane = lane;
                 active.Add(group);
             }
 
@@ -425,13 +477,15 @@ internal sealed class CompatChain
                     continue;
                 }
 
+                var lane = group.Merge ? group.LaneOf?.Lane ?? 0 : group.Lane;
+
                 if (ReferenceEquals(group, work.Group))
                 {
                     lanes.Add(
                         new CompatLaneLine(
-                            group.Lane,
-                            CompatRailKind.Primary,
-                            Dashed: false,
+                            lane,
+                            group.Ink,
+                            Dashed: group.Dashed,
                             Node: true,
                             Above: index > group.Start,
                             Below: group.JoinRow != index,
@@ -440,13 +494,47 @@ internal sealed class CompatChain
                         )
                     );
                 }
+                else if (group.Merge && group.Start == index)
+                {
+                    // A merge leaves the node of the card that records it and runs down the merged variant's
+                    // own lane, which is the lane the line enters that variant's node on.
+                    lanes.Add(
+                        new CompatLaneLine(
+                            lane,
+                            group.Ink,
+                            Dashed: group.Dashed,
+                            Node: false,
+                            Above: false,
+                            Below: true,
+                            Open: true,
+                            Close: false,
+                            OpenLane: work.Group?.Lane ?? 0
+                        )
+                    );
+                }
+                else if (group.Merge && group.JoinRow == index)
+                {
+                    lanes.Add(
+                        new CompatLaneLine(
+                            lane,
+                            group.Ink,
+                            Dashed: group.Dashed,
+                            Node: false,
+                            Above: true,
+                            Below: false,
+                            Open: false,
+                            Close: false,
+                            Arrive: true
+                        )
+                    );
+                }
                 else if (group.JoinRow == index)
                 {
                     lanes.Add(
                         new CompatLaneLine(
-                            group.Lane,
-                            CompatRailKind.Primary,
-                            Dashed: false,
+                            lane,
+                            group.Ink,
+                            Dashed: group.Dashed,
                             Node: false,
                             Above: false,
                             Below: false,
@@ -460,9 +548,9 @@ internal sealed class CompatChain
                 {
                     lanes.Add(
                         new CompatLaneLine(
-                            group.Lane,
-                            CompatRailKind.Primary,
-                            Dashed: false,
+                            lane,
+                            group.Ink,
+                            Dashed: group.Dashed,
                             Node: false,
                             Above: true,
                             Below: true,
@@ -495,7 +583,11 @@ internal sealed class CompatChain
 
             foreach (var group in active.Where(group => group.JoinRow == index).ToList())
             {
-                _ = used.Remove(group.Lane);
+                if (!group.Merge)
+                {
+                    _ = used.Remove(group.Lane);
+                }
+
                 _ = active.Remove(group);
             }
         }
@@ -798,6 +890,18 @@ internal sealed class CompatChain
 
         /// <summary>The version it comes back into.</summary>
         internal GraphCard Join { get; }
+
+        /// <summary>Whether it is a recorded merge rather than a branch's own chain.</summary>
+        internal bool Merge { get; init; }
+
+        /// <summary>The lane a merge takes, which is the lane the variant it merged in stands on.</summary>
+        internal Group? LaneOf { get; init; }
+
+        /// <summary>Whether its line is drawn broken, which a merge in progress is.</summary>
+        internal bool Dashed { get; init; }
+
+        /// <summary>The ink its line is drawn in.</summary>
+        internal CompatRailKind Ink { get; init; } = CompatRailKind.Primary;
 
         /// <summary>The lane it sits above, or nothing when it is a branch of the line.</summary>
         internal Group? Parent { get; }

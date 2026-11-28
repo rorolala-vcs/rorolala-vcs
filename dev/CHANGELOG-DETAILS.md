@@ -481,6 +481,8 @@ The switch is always pressable, and the list keeps the file it was last about wh
 
 When upstream records another version of the same file, the two chains are read as one list: upstream's first and on the leftmost line, the file's own chain as the branch beside it, and the history the two share under the version they parted at drawn straight and faded. Every version the file's chain gives rise to is listed, including a future version no entry names: a chain of them keeps the line straight, a fork gives the line to its first chain and puts the rest on a lane that comes back into the version they left, and a branch's own forks do the same from the branch.
 
+A version that records a merge draws the variant it merged in as a line from its own node down the lane that variant stands on: the line leaves the version's node, runs straight beside the rows between the two, and enters the variant's node from above, which is the edge the cards draw between them. A merge in progress draws the line broken, in the ink a record still waiting is drawn in.
+
 ### 40. [`app`] [`RorolalaDesktop`] [`plugins`] [`rorolala-vcs`] [`version-graph`] Show the whole Version Graph again from its corner
 
 The Version Graph's corner holds a second button under the hover switch: the show-all button clears
