@@ -483,6 +483,8 @@ When upstream records another version of the same file, the two chains are read 
 
 A version that records a merge draws the variant it merged in as a lane of its own beside the chain that variant is based on: the merge is a line from the version's node down that lane, and it enters the variant's node from above. A merge in progress draws the line broken, in the ink a record still waiting is drawn in.
 
+The rail tells the branches apart by colour: the line is the primary, and each branch beside it takes the accent and the three status colours in turn, coming back to the primary after the fifth.
+
 ### 40. [`app`] [`RorolalaDesktop`] [`plugins`] [`rorolala-vcs`] [`version-graph`] Show the whole Version Graph again from its corner
 
 The Version Graph's corner holds a second button under the hover switch: the show-all button clears

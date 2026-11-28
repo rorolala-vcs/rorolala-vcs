@@ -358,13 +358,13 @@ internal sealed partial class VersionGraphView
         foreach (var line in row.Lanes)
         {
             var x = main + (line.Lane * RailPitch);
-            var above = new Pen(new SolidColorBrush(CompatRailInk(ink, line.Kind)), RailLine)
+            var above = new Pen(new SolidColorBrush(CompatRailInk(ink, line.Kind, line.Lane)), RailLine)
             {
                 LineCap = PenLineCap.Round,
                 DashStyle = line.Dashed ? RailDash : null,
             };
             var below = line.BelowKind is { } under
-                ? new Pen(new SolidColorBrush(CompatRailInk(ink, under)), RailLine)
+                ? new Pen(new SolidColorBrush(CompatRailInk(ink, under, line.Lane)), RailLine)
                 {
                     LineCap = PenLineCap.Round,
                     DashStyle = line.Dashed ? RailDash : null,
@@ -435,7 +435,7 @@ internal sealed partial class VersionGraphView
             }
 
             var x = main + (line.Lane * RailPitch);
-            var ring = new Pen(new SolidColorBrush(CompatRailInk(ink, line.Kind)), RailStroke)
+            var ring = new Pen(new SolidColorBrush(CompatRailInk(ink, line.Kind, line.Lane)), RailStroke)
             {
                 DashStyle = line.Dashed ? RailRingDash : null,
             };
@@ -1075,12 +1075,34 @@ internal sealed partial class VersionGraphView
     /// <summary>What a lane or a node of a kind is drawn in.</summary>
     /// <param name="ink">The colours in force.</param>
     /// <param name="kind">The kind.</param>
+    /// <param name="lane">The lane it stands on, which tells one branch from another.</param>
     /// <returns>The colour.</returns>
-    private Color CompatRailInk(GraphInk ink, CompatRailKind kind) => kind switch
+    private Color CompatRailInk(GraphInk ink, CompatRailKind kind, int lane) => kind switch
     {
         CompatRailKind.Modify => _palette.Semantic.Modify,
         CompatRailKind.Error => _palette.Semantic.Error,
         CompatRailKind.Behind => GraphTint.Mix(ink.Primary, ink.Ground, 0.62),
+        _ => CompatBranchInk(ink, lane),
+    };
+
+    /// <summary>
+    /// The colour a branch is drawn in, cycling through the five colours a branch is told apart by.
+    /// </summary>
+    /// <remarks>
+    /// The line itself is the first colour and each branch beside it takes the next, in the order the look
+    /// states them: the primary, the accent, then the three status colours. A lane past the fifth comes back
+    /// to the first, since the colours are how a reader tells one branch from another and not a meaning of
+    /// its own.
+    /// </remarks>
+    /// <param name="ink">The colours in force.</param>
+    /// <param name="lane">The lane the branch stands on; zero is the line itself.</param>
+    /// <returns>The colour.</returns>
+    private Color CompatBranchInk(GraphInk ink, int lane) => (lane % 5) switch
+    {
+        1 => _palette.Accent,
+        2 => _palette.Semantic.StatusAlpha,
+        3 => _palette.Semantic.StatusBeta,
+        4 => _palette.Semantic.StatusDelta,
         _ => ink.Primary,
     };
 
