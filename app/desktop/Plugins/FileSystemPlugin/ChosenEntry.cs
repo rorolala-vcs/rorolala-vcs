@@ -24,6 +24,17 @@ public static class ChosenEntry
     public static event Action? Changed;
 
     /// <summary>
+    /// Raised when a file is clicked again while it is already the one, which is a choice the reader made
+    /// afresh even though the answer did not move.
+    /// </summary>
+    /// <remarks>
+    /// What is drawn from the choice may have moved since the last click, a view of the whole work put up in
+    /// the meantime, so a reader who clicks the file again is asking for it and not for nothing. The catalogues
+    /// keep their answers the same and this is what says the click happened anyway.
+    /// </remarks>
+    public static event Action? Repeated;
+
+    /// <summary>
     /// Says that a listing's entry was clicked, which is the file now being asked about.
     /// </summary>
     /// <remarks>
@@ -40,8 +51,10 @@ public static class ChosenEntry
             return;
         }
 
-        if (Current is { } known && string.Equals(known.Path, entry.Path, StringComparison.Ordinal))
+        if (Current is { } known && Pathing.Same(known.Path, entry.Path))
         {
+            Repeated?.Invoke();
+
             return;
         }
 
@@ -102,7 +115,7 @@ public static class ChosenDirectory
             return;
         }
 
-        if (Current is { } known && string.Equals(known.Path, entry.Path, StringComparison.Ordinal))
+        if (Current is { } known && Pathing.Same(known.Path, entry.Path))
         {
             return;
         }
@@ -215,7 +228,7 @@ public static class ChosenFiles
 
         for (var at = 0; at < left.Count; at++)
         {
-            if (!string.Equals(left[at].Path, right[at].Path, StringComparison.Ordinal))
+            if (!Pathing.Same(left[at].Path, right[at].Path))
             {
                 return false;
             }
@@ -303,7 +316,7 @@ public static class ChosenEntries
 
         for (var at = 0; at < left.Count; at++)
         {
-            if (!string.Equals(left[at].Path, right[at].Path, StringComparison.Ordinal))
+            if (!Pathing.Same(left[at].Path, right[at].Path))
             {
                 return false;
             }

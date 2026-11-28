@@ -3,6 +3,7 @@ using Avalonia.Input.Platform;
 using Avalonia.Threading;
 using FileSystemPlugin;
 using RolaSharp;
+using RolaSharp.Write;
 using RorolalaDesktop.Contract;
 using RorolalaDesktop.I18n;
 using RorolalaDesktop.Menus;
@@ -522,7 +523,7 @@ internal sealed partial class VersionGraphView
 
         _ = Task.Run(() =>
         {
-            var (done, said) = RetrackCommand.Fork(directory, path, _fetch.Offline);
+            var (done, said, _) = RetrackCommand.Fork(directory, path, _fetch.Offline);
 
             Dispatcher.UIThread.Post(() =>
             {
@@ -562,7 +563,7 @@ internal sealed partial class VersionGraphView
 
         _ = Task.Run(() =>
         {
-            var (done, said) = RetrackCommand.Run(directory, file, uuid, onlyIndex, force, _fetch.Offline);
+            var (done, said, _) = RetrackCommand.Run(directory, file, uuid, onlyIndex, force, _fetch.Offline);
 
             Dispatcher.UIThread.Post(() =>
             {
@@ -592,16 +593,38 @@ internal sealed partial class VersionGraphView
     }
 
     /// <summary>The file a card stands for, as the program names it.</summary>
+    /// <remarks>
+    /// A card may name several local entries, and the one the graph is standing on is the file a menu is about:
+    /// a retrack that moved another file's record would leave the graph where it stood, which reads as a run that
+    /// did nothing. A card that does not name the chosen file is a card the reader opened for something else, and
+    /// its own first live entry is then the file to act on.
+    /// </remarks>
     /// <param name="card">The card.</param>
     /// <returns>The file, or nothing when neither the card nor the choice names one.</returns>
     private string? TargetFor(GraphCard card)
     {
+        if (_root is not { Length: > 0 } root)
+        {
+            return _target is { Length: > 0 } unnamed ? RecordTarget(unnamed) : _target;
+        }
+
         if (
-            _root is { Length: > 0 } root
-            && card.Entries.FirstOrDefault(entry =>
-                entry.Side == "local" && !entry.Deprecated
-            ) is { } entry
+            _target is { Length: > 0 } standing
+            && FocusOf([standing], root) is [var focus]
+            && card.Entries.Any(entry =>
+                entry.Side == "local"
+                && string.Equals(
+                    VariantGraphDrawing.Normalize(entry.Path),
+                    VariantGraphDrawing.Normalize(focus.Path),
+                    StringComparison.Ordinal
+                )
+            )
         )
+        {
+            return RecordTarget(standing);
+        }
+
+        if (card.Entries.FirstOrDefault(entry => entry.Side == "local" && !entry.Deprecated) is { } entry)
         {
             return RecordTarget(Path.Combine(root, entry.Path));
         }
@@ -919,7 +942,7 @@ internal sealed partial class VersionGraphView
 
         _ = Task.Run(() =>
         {
-            var (done, said) = RetrackCommand.Run(directory, file, version, onlyIndex, force, _fetch.Offline);
+            var (done, said, result) = RetrackCommand.Run(directory, file, version, onlyIndex, force, _fetch.Offline);
 
             Dispatcher.UIThread.Post(() =>
             {
@@ -943,6 +966,30 @@ internal sealed partial class VersionGraphView
                 // A sync writes the copy a fetch brings, so the copy read here is marked behind rather than
                 // fetched beside the run: the loop's next fetch brings it over and reads the graph again.
                 _fetch.MarkDirty(directory, Refresh);
+
+                // A run that ended well may still have moved nothing, which is a version already recorded. The
+                // drawing staying where it was is that answer, and the reader is told why rather than left to
+                // wonder whether the click was heard. A tree's answer carries no such field, so only a path is
+                // told apart here.
+                if (result is { Kind: RetrackKind.Path, Changed: false })
+                {
+                    _dialogs.Notify(
+                        new Notification(
+                            NotificationLevel.Warning,
+                            RolaI18N.Get("rorolala_vcs.version_graph.retrack_unmoved_title"),
+                            () =>
+                                new TextBlock
+                                {
+                                    Text = RolaI18N.Get(
+                                        "rorolala_vcs.version_graph.retrack_unmoved",
+                                        Path.GetFileName(file)
+                                    ),
+                                    TextWrapping = Avalonia.Media.TextWrapping.Wrap,
+                                    MaxWidth = 420,
+                                }
+                        )
+                    );
+                }
             });
         });
     }

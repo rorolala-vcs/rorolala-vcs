@@ -425,6 +425,7 @@ internal sealed class DirectoryControl : UserControl
             // cut made in one is faded in the next one drawn rather than only in the one it was made in.
             logical.Changed += RepaintPlace;
             ChosenFiles.Cleared += ClearedSelection;
+            ChosenEntries.Changed += SelectionChanged;
             Watch(Location);
 
             // The constructor has already drawn what this location held. Drawing again on the way into
@@ -433,17 +434,24 @@ internal sealed class DirectoryControl : UserControl
             // what the comparison says.
             if (
                 !Equals(_drawnPlace, Location.Place)
-                || _drawnAt != Location.Current
+                || _drawnAt is not { } drawnAt
+                || !Pathing.Same(drawnAt, Location.Current)
                 || !ReferenceEquals(_drawn, Location.Shown)
             )
             {
                 Draw();
             }
+
+            // A dock that comes back to a choice made while it was closed shows the file the program is on, the
+            // way the tree beside it does. The listing drawn above is made with that choice (see `Wanted`), so
+            // this answers the dock that was not drawn again.
+            SelectionChanged();
         };
         DetachedFromVisualTree += (_, _) =>
         {
             logical.Changed -= RepaintPlace;
             ChosenFiles.Cleared -= ClearedSelection;
+            ChosenEntries.Changed -= SelectionChanged;
             Watch(null);
         };
 
@@ -1215,8 +1223,85 @@ internal sealed class DirectoryControl : UserControl
     private void ClearedSelection()
     {
         ChosenDirectory.Clear();
-        _view?.Choose([]);
+        _view?.Choose([], tell: false);
     }
+
+    /// <summary>
+    /// Puts the choice another view made into this listing, so that the two views of one work agree.
+    /// </summary>
+    /// <remarks>
+    /// The tree and a directory listing show the same files, and a file chosen in one is the file being
+    /// worked on in both. Nothing is published back: the catalogue is the one answer the two views share, and
+    /// a view that answered it with what it had just been told would be a view talking to itself.
+    /// <para>
+    /// What is shown here is what this directory holds. A choice of something else is nothing this listing can
+    /// draw, and the selection it was wearing goes with it, since the program is standing on another file now.
+    /// </para>
+    /// </remarks>
+    private void SelectionChanged()
+    {
+        if (_view is not { } view || Location.Place is not null)
+        {
+            return;
+        }
+
+        var shown = Wanted();
+
+        if (
+            shown.Length == view.Chosen().Count
+            && shown
+                .Select(entry => entry.Path)
+                .SequenceEqual(view.Chosen().Select(entry => entry.Path), PathComparer)
+        )
+        {
+            return;
+        }
+
+        view.Choose(shown, tell: false);
+    }
+
+    /// <summary>The entries the program's choice holds that this listing shows.</summary>
+    /// <remarks>
+    /// The choice is one for the program, and a listing can only draw what it holds: what is chosen in another
+    /// directory is nothing this listing shows, and a selection it was wearing goes with it, since the program is
+    /// standing on another file now. The way up is not a choice of this directory under another name, so it is
+    /// left out.
+    /// </remarks>
+    /// <returns>The entries, in the order the choice holds them.</returns>
+    private Entry[] Wanted() =>
+        [
+            .. ChosenEntries
+                .Current.Where(entry => !Browser.IsUp(entry.Path))
+                .Where(entry => ShownHere(entry))
+                .Select(entry =>
+                    Location.Shown.FirstOrDefault(item => Pathing.Same(item.Path, entry.Path))
+                )
+                .OfType<Entry>(),
+        ];
+
+    /// <summary>
+    /// Whether an entry is one this listing shows, which its place in the directory says.
+    /// </summary>
+    /// <remarks>
+    /// The computer a Windows listing may stand on holds the drives, whose spelling has no directory holding them:
+    /// a drive root is held by the computer itself.
+    /// </remarks>
+    /// <param name="entry">The entry to consider.</param>
+    /// <returns>Whether the entry would be a row of this listing.</returns>
+    private bool ShownHere(Entry entry)
+    {
+        if (Browser.IsComputer(Location.Current))
+        {
+            return Path.GetPathRoot(entry.Path) is { Length: > 0 } root
+                && Pathing.Same(root, entry.Path);
+        }
+
+        return Path.GetDirectoryName(entry.Path) is { Length: > 0 } at && Pathing.Same(at, Location.Current);
+    }
+
+    /// <summary>What tells two paths for a choice apart, by the comparison the platform names them with.</summary>
+    private static StringComparer PathComparer =>
+        OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
 
     /// <summary>
     /// Takes a turn of the wheel with control held as a step of zoom.
@@ -1378,8 +1463,8 @@ internal sealed class DirectoryControl : UserControl
         // What was chosen goes with it, for the same reason the tree keeps what was open: a read that found the
         // files it found before is not a reason to stop working with them. Only within one
         // directory, stepping elsewhere is a different listing, and its choice starts empty.
-        var sameDirectory = _drawnAt == Location.Current;
-        var chosen = sameDirectory ? _view?.Chosen() ?? [] : [];
+        var sameDirectory = _drawnAt is { } drawnAt && Pathing.Same(drawnAt, Location.Current);
+        var chosen = Wanted();
 
         // The listing is a new answer about a new directory, but the arrangement around it is the same
         // one: the same rows, the same scroller, and the same place in the dock. A view of the same kind
@@ -1468,11 +1553,13 @@ internal sealed class DirectoryControl : UserControl
         // says so because nothing changed in the view that was just made: said here, but only when the
         // keyboard was in the view being replaced or the dock itself walked elsewhere, so that a dock
         // refreshing behind another one does not take the choice away from the listing being worked in.
+        //
+        // A directory chosen elsewhere is a choice of the place being walked into, not one this listing can
+        // draw: its own choice is empty, and saying so would take the place away from the tree and the graph
+        // that are standing on it.
         if (
-            seating
-            || showed
-            || chosen.Count > 0
-            || (_drawn is not null && _drawnAt != Location.Current)
+            (seating || showed || chosen.Length > 0 || SteppedAway())
+            && !(drawn.Chosen().Count == 0 && SteppedIntoChoice())
         )
         {
             ChosenEntries.Publish(drawn.Chosen());
@@ -1514,15 +1601,14 @@ internal sealed class DirectoryControl : UserControl
 
         if (
             showing is not { } path
-            || !string.Equals(Path.GetDirectoryName(path), Location.Current, StringComparison.Ordinal)
+            || Path.GetDirectoryName(path) is not { Length: > 0 } holding
+            || !Pathing.Same(holding, Location.Current)
         )
         {
             return false;
         }
 
-        var entry = Location.Shown.FirstOrDefault(item =>
-            string.Equals(item.Path, path, StringComparison.Ordinal)
-        );
+        var entry = Location.Shown.FirstOrDefault(item => Pathing.Same(item.Path, path));
 
         // A path whose file is gone, or which a hide rule leaves out of the listing, is shown by its directory alone:
         // what the user asked for is where it is, and a dock that refused to move over a row it cannot draw would be
@@ -1543,6 +1629,29 @@ internal sealed class DirectoryControl : UserControl
 
         return true;
     }
+
+    /// <summary>Whether the dock itself walked to another directory, which a listing's cleared choice is said for.</summary>
+    /// <returns>Whether the drawn directory is not the one being looked at now.</returns>
+    private bool SteppedAway() =>
+        _drawn is not null
+        && !(_drawnAt is { } drawnAt && Pathing.Same(drawnAt, Location.Current));
+
+    /// <summary>
+    /// Whether the choice is the place being walked into, which its listing cannot show as a chosen row.
+    /// </summary>
+    /// <remarks>
+    /// A directory chosen in the tree is a choice of a place, and the listing of that place shows what is in
+    /// it rather than the place itself. Walking into it is not walking away from the choice, so the choice
+    /// stays for the tree and the graph that draw it.
+    /// </remarks>
+    /// <returns>Whether the chosen directory is this one or holds it.</returns>
+    private bool SteppedIntoChoice() =>
+        ChosenDirectory.Current is { } place
+        && (
+            Pathing.Same(place.Path, Location.Current)
+            || Pathing.Inside(Location.Current, place.Path)
+            || (Browser.IsComputer(Location.Current) && ShownHere(place))
+        );
 
     /// <summary>Says that a path asked to be shown is nowhere, and leaves the dock where the user left it.</summary>
     /// <param name="path">The path.</param>

@@ -689,6 +689,12 @@ internal abstract class EntryView<TItem> : EntryView
     /// <summary>Where the pointer or the keyboard last landed, which is what a range and an open begin at.</summary>
     private int _lead = -1;
 
+    /// <summary>
+    /// Whether the choice is being put in by another view rather than made here, so that it is not published
+    /// back to the catalogue the two views share.
+    /// </summary>
+    private bool _adopting;
+
     /// <summary>The letters typed since the last pause, and when the last of them was typed.</summary>
     private string _typed = string.Empty;
     private DateTime _typedAt = DateTime.MinValue;
@@ -850,7 +856,17 @@ internal abstract class EntryView<TItem> : EntryView
         // does with a choice, the Version Graph's track, is about the files chosen rather than about
         // the one clicked. Every way a choice moves goes through the toolkit's selection, so this one
         // answer covers a click, a frame, the keyboard, and a listing rebuilt with the choice it had.
-        List.Selection.SelectionChanged += (_, _) => source.Chosen(Chosen());
+        //
+        // A choice applied from another view is not said back to it: two views of one work would then
+        // each answer the other for as long as either drew, and the catalogue is already what the two
+        // agree on (see `Choose`).
+        List.Selection.SelectionChanged += (_, _) =>
+        {
+            if (!_adopting)
+            {
+                source.Chosen(Chosen());
+            }
+        };
 
         // The menu on the space around the entries. An entry carries one of its own, and the toolkit
         // takes the nearest, so this one is the empty space by construction.
@@ -1669,31 +1685,41 @@ internal abstract class EntryView<TItem> : EntryView
     /// whose entries have changed is not the place to report which of them went.
     /// </remarks>
     /// <param name="chosen">What was chosen, in the order it was.</param>
-    public void Choose(IReadOnlyList<TItem> chosen)
+    /// <param name="tell">
+    /// Whether the choice is this listing's to publish, which is false when another view chose it and this
+    /// one is only being brought into step.
+    /// </param>
+    public void Choose(IReadOnlyList<TItem> chosen, bool tell = true)
     {
-        if (chosen.Count == 0)
-        {
-            return;
-        }
+        ArgumentNullException.ThrowIfNull(chosen);
 
         var last = -1;
 
-        using (List.Selection.BatchUpdate())
+        _adopting = !tell;
+
+        try
         {
-            List.Selection.Clear();
-
-            foreach (var item in chosen)
+            using (List.Selection.BatchUpdate())
             {
-                var at = Index(item);
+                List.Selection.Clear();
 
-                if (at < 0)
+                foreach (var item in chosen)
                 {
-                    continue;
-                }
+                    var at = Index(item);
 
-                List.Selection.Select(at);
-                last = at;
+                    if (at < 0)
+                    {
+                        continue;
+                    }
+
+                    List.Selection.Select(at);
+                    last = at;
+                }
             }
+        }
+        finally
+        {
+            _adopting = false;
         }
 
         if (last >= 0)

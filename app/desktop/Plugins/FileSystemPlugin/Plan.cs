@@ -256,12 +256,33 @@ internal static class Pathing
     public static bool Exists(string path) => File.Exists(path) || Directory.Exists(path);
 
     /// <summary>Whether two paths name the same place.</summary>
-    public static bool Same(string one, string other) =>
-        string.Equals(Full(one), Full(other), Comparison);
+    /// <remarks>
+    /// The empty path names the computer a Windows tree is rooted at, and it is compared as the word it is: a
+    /// place with no path has no full path to be made of it.
+    /// </remarks>
+    public static bool Same(string one, string other)
+    {
+        ArgumentNullException.ThrowIfNull(one);
+        ArgumentNullException.ThrowIfNull(other);
+
+        return one.Length == 0 || other.Length == 0
+            ? string.Equals(one, other, StringComparison.Ordinal)
+            : string.Equals(Full(one), Full(other), Comparison);
+    }
 
     /// <summary>Whether a path sits inside a directory, at any depth.</summary>
-    public static bool Inside(string path, string directory) =>
-        Full(path).StartsWith(Full(directory) + Path.DirectorySeparatorChar, Comparison);
+    /// <remarks>
+    /// The empty path is the computer, which holds no path of its own: nothing is inside it by its spelling.
+    /// </remarks>
+    public static bool Inside(string path, string directory)
+    {
+        ArgumentNullException.ThrowIfNull(path);
+        ArgumentNullException.ThrowIfNull(directory);
+
+        return path.Length > 0
+            && directory.Length > 0
+            && Full(path).StartsWith(Full(directory) + Path.DirectorySeparatorChar, Comparison);
+    }
 
     /// <summary>
     /// The comparison the platform names paths with, so two spellings of one path compare equal

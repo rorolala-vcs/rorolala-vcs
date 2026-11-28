@@ -344,7 +344,20 @@ internal sealed partial class VersionGraphView : Control
     /// into the one read it means, and lets what the browser let go of be gone before the work is read
     /// again.
     /// </remarks>
-    private readonly DispatcherTimer _settle = new() { Interval = TimeSpan.FromMilliseconds(140) };
+    private readonly DispatcherTimer _settle = new() { Interval = SettleDelay };
+
+    /// <summary>How long a change to the files waits for the burst to end before the work is read again.</summary>
+    private static readonly TimeSpan SettleDelay = TimeSpan.FromMilliseconds(140);
+
+    /// <summary>
+    /// How long a choice waits before the work is read again.
+    /// </summary>
+    /// <remarks>
+    /// Shorter than a change to the files: a choice is one answer about one file and arrives once, so there is no
+    /// burst to let end, and the graph is what the click is for. The read itself still runs off the window's
+    /// thread.
+    /// </remarks>
+    private static readonly TimeSpan ChoiceDelay = TimeSpan.FromMilliseconds(45);
 
     /// <summary>The frame timer that eases a change of scale or place into view.</summary>
     private readonly DispatcherTimer _glide = new() { Interval = TimeSpan.FromMilliseconds(15) };
@@ -429,6 +442,16 @@ internal sealed partial class VersionGraphView : Control
 
     /// <summary>The file the current drawing stands on, when the choice names exactly one.</summary>
     private string? _target;
+
+    /// <summary>
+    /// A path a pill named while the Workspace's root was not known yet, kept until a reading names it.
+    /// </summary>
+    /// <remarks>
+    /// A graph may be drawn before the status reading that names the root has landed, and the local pills it
+    /// draws name paths relative to that root. A click is what the reader asked for, so it is kept rather than
+    /// dropped, and the root's arrival is what makes it something that can be shown.
+    /// </remarks>
+    private string? _waiting;
 
     /// <summary>Where the Workspace the drawing was read of is rooted, when it was read.</summary>
     private string? _root;
@@ -607,6 +630,7 @@ internal sealed partial class VersionGraphView : Control
         // outlives every dock, and a dock that was closed has no reason to be told what was clicked.
         _chosenCount = ChosenFiles.Current.Count;
         ChosenEntry.Changed += EntryChanged;
+        ChosenEntry.Repeated += EntryClicked;
         ChosenDirectory.Changed += EntryChanged;
         ChosenFiles.Changed += ChoiceChanged;
         BaseDirectory.Changed += Refresh;
@@ -625,6 +649,7 @@ internal sealed partial class VersionGraphView : Control
     protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
     {
         ChosenEntry.Changed -= EntryChanged;
+        ChosenEntry.Repeated -= EntryClicked;
         ChosenDirectory.Changed -= EntryChanged;
         ChosenFiles.Changed -= ChoiceChanged;
         BaseDirectory.Changed -= Refresh;
@@ -636,6 +661,7 @@ internal sealed partial class VersionGraphView : Control
         // A read that was in flight is no longer this view's to draw.
         _generation++;
         _again = false;
+        _waiting = null;
         _settle.Stop();
         _glide.Stop();
         _hoverGlide.Stop();
@@ -711,6 +737,29 @@ internal sealed partial class VersionGraphView : Control
         }
 
         _settle.Stop();
+        _settle.Interval = SettleDelay;
+        _settle.Start();
+    }
+
+    /// <summary>
+    /// Says that the choice moved, which is read sooner than a change to the files.
+    /// </summary>
+    /// <remarks>
+    /// A selection is one answer and arrives once, while a change to the files arrives from the browser, from
+    /// whoever made it and from the watch, and is worth letting settle first. The two still share the one read
+    /// in flight, so a selection made while a read is going is read after it rather than beside it.
+    /// </remarks>
+    private void RefreshSelection()
+    {
+        if (!Dispatcher.UIThread.CheckAccess())
+        {
+            Dispatcher.UIThread.Post(RefreshSelection);
+
+            return;
+        }
+
+        _settle.Stop();
+        _settle.Interval = ChoiceDelay;
         _settle.Start();
     }
 
@@ -720,7 +769,21 @@ internal sealed partial class VersionGraphView : Control
     private void EntryChanged()
     {
         _retained = false;
-        Refresh();
+        RefreshSelection();
+    }
+
+    /// <summary>
+    /// Says that the file the program is on was clicked again, which is a choice of it afresh.
+    /// </summary>
+    /// <remarks>
+    /// A click on the file already chosen is not a new answer for the catalogues, and the drawing may have moved
+    /// away from it in the meantime: the whole work after the corner's switch, say. The click is what says the
+    /// reader wants this file, so the graph comes to it rather than leaving the drawing where it was.
+    /// </remarks>
+    private void EntryClicked()
+    {
+        _retained = false;
+        RefreshSelection();
     }
 
     /// <summary>
@@ -747,7 +810,7 @@ internal sealed partial class VersionGraphView : Control
         }
 
         _chosenCount = count;
-        Refresh();
+        RefreshSelection();
     }
 
     /// <summary>Reads what <see cref="Refresh"/> said to wait for.</summary>
@@ -936,6 +999,10 @@ internal sealed partial class VersionGraphView : Control
 
         var files = entries.Select(entry => entry.Path).ToArray();
 
+        // Read on the window's thread, and carried into the reading: the root the last read named is where a
+        // graph may stand while the status reading that names it again has not landed.
+        var known = _root;
+
         _ = Task.Run(() =>
         {
             VariantGraphReading? graph = null;
@@ -949,6 +1016,15 @@ internal sealed partial class VersionGraphView : Control
             {
                 var status = _statuses.Reading(directory);
                 root = status?.Root;
+
+                // The reading that names the root may be on its way, and the root the last read named still holds
+                // this directory: standing on it keeps the graph on the file the reader chose rather than falling
+                // back to the whole work for the moment before the status lands.
+                if (root is null && known is { Length: > 0 } && Under(known, directory))
+                {
+                    root = known;
+                }
+
                 var focus = FocusOf(files, root);
 
                 emphasized = focus.Count > 0;
@@ -1029,6 +1105,14 @@ internal sealed partial class VersionGraphView : Control
                     UpdateCursor();
                     InvalidateVisual();
                     TrackableChanged?.Invoke(this, EventArgs.Empty);
+                }
+
+                if (_waiting is { } waiting && _root is { Length: > 0 })
+                {
+                    // A pill pressed before the root was known: the reading that named it is what makes the
+                    // click something that can be shown, so it is carried out now.
+                    _waiting = null;
+                    ShowLocal(waiting);
                 }
 
                 if (current && _again)
@@ -1808,29 +1892,65 @@ internal sealed partial class VersionGraphView : Control
     /// <param name="hover">What was pressed.</param>
     private void RevealOnClick(Hover hover)
     {
-        if (hover.Card is not { } card || _root is not { Length: > 0 } root)
+        if (hover.Card is not { } card)
         {
             return;
         }
 
-        string? path = hover.Part switch
+        string? relative = hover.Part switch
         {
+            // A deprecated entry is named under the Layout's removed prefix, and the file it stands for is the path
+            // the mark is stripped from: a showing has nothing to do with where the old record sits.
             HoverPart.EntryPill when hover.Chip?.Entry is { Side: "local" } entry
-                => Path.Combine(root, entry.Path),
-            HoverPart.FilePill when card.Draft is { } draft => Path.Combine(root, draft.Path),
+                => VariantGraphDrawing.Normalize(entry.Path),
+            HoverPart.FilePill when card.Draft is { } draft => draft.Path,
             _ => null,
         };
 
-        if (path is null)
+        if (relative is not null)
         {
+            ShowLocal(relative);
+        }
+    }
+
+    /// <summary>
+    /// Makes the file a local pill names the file the program is on, and shows it in a directory dock.
+    /// </summary>
+    /// <remarks>
+    /// A press on a pill is a command to work on that file, not only a way to look at where it is: what it names
+    /// becomes the choice before the dock is asked to show it, so a dock that cannot select it, one whose hide
+    /// rules leave it out or whose directory has gone, still leaves the graph standing on the file the reader
+    /// pressed rather than where it was.
+    /// </remarks>
+    /// <param name="relative">The path the pill names, relative to the Workspace's root.</param>
+    private void ShowLocal(string relative)
+    {
+        if (_root is not { Length: > 0 } root)
+        {
+            // The reading that names the root is still on its way, and a path relative to a root is nothing
+            // that can be shown without it: the click waits for the reading rather than doing nothing.
+            _waiting = relative;
+            Refresh();
+
             return;
         }
+
+        var path = Path.Combine(root, relative);
+        var kind = Directory.Exists(path) ? EntryKind.Directory : EntryKind.File;
+        var entry = new Entry(path, kind);
+
+        ChosenEntry.Publish(entry);
+        ChosenEntries.Publish([entry]);
+
+        _everything = false;
+        _retained = false;
+        RefreshSelection();
 
         _windows.Reveal(
             new DockRequest(
                 global::FileSystemPlugin.FileSystemPlugin.DirectoryDockNameId,
                 path,
-                Select: Directory.Exists(path)
+                Select: kind is EntryKind.Directory
             )
         );
     }

@@ -66,8 +66,12 @@ internal static class RetrackCommand
     /// <param name="directory">Where the work is rooted, and where the run is made.</param>
     /// <param name="file">The path whose entry is to be given a fresh `Uuid`.</param>
     /// <param name="offline">Whether the Vault could be reached at the last fetch.</param>
-    /// <returns>Whether it ended well, and what to say when it did not.</returns>
-    public static (bool Done, string Said) Fork(string directory, string file, bool offline)
+    /// <returns>Whether it ended well, what to say when it did not, and what the run came to.</returns>
+    public static (bool Done, string Said, RetrackResult? Result) Fork(
+        string directory,
+        string file,
+        bool offline
+    )
     {
         ArgumentNullException.ThrowIfNull(directory);
         ArgumentNullException.ThrowIfNull(file);
@@ -86,8 +90,8 @@ internal static class RetrackCommand
     /// <param name="onlyIndex">Whether the record moves and the file on disk is left alone.</param>
     /// <param name="force">Whether unrecorded changes are to be discarded.</param>
     /// <param name="offline">Whether the Vault could be reached at the last fetch.</param>
-    /// <returns>Whether it ended well, and what to say when it did not.</returns>
-    public static (bool Done, string Said) Run(
+    /// <returns>Whether it ended well, what to say when it did not, and what the run came to.</returns>
+    public static (bool Done, string Said, RetrackResult? Result) Run(
         string directory,
         string file,
         string target,
@@ -103,11 +107,14 @@ internal static class RetrackCommand
         return Run(directory, Request(file, target, onlyIndex, force) with { Offline = offline });
     }
 
-    /// <summary>Runs one retrack request, answering whether it ended well and what it said.</summary>
+    /// <summary>Runs one retrack request, answering whether it ended well and what it came to.</summary>
     /// <param name="directory">Where the work is rooted, and where the run is made.</param>
     /// <param name="request">What the run is to do.</param>
-    /// <returns>Whether it ended well, and what to say when it did not.</returns>
-    private static (bool Done, string Said) Run(string directory, RetrackRequest request)
+    /// <returns>Whether it ended well, what to say when it did not, and what the run came to.</returns>
+    private static (bool Done, string Said, RetrackResult? Result) Run(
+        string directory,
+        RetrackRequest request
+    )
     {
         ArgumentNullException.ThrowIfNull(request);
 
@@ -116,22 +123,22 @@ internal static class RetrackCommand
             using var workspace = WorkspaceScope.Open(directory);
             workspace.Read();
 
-            new WorkspaceWriter(workspace).Retrack(request);
+            var result = new WorkspaceWriter(workspace).Retrack(request);
 
-            return (true, string.Empty);
+            return (true, string.Empty, result);
         }
         catch (RolaWriteError error)
         {
-            return (false, Sync.Told(error));
+            return (false, Sync.Told(error), null);
         }
         catch (RolaReadError error)
             when (error.Kind is RolaReadErrorKind.NoWorkspace or RolaReadErrorKind.Unavailable)
         {
-            return (false, RolaI18N.Get("rorolala_vcs.not_a_workspace"));
+            return (false, RolaI18N.Get("rorolala_vcs.not_a_workspace"), null);
         }
         catch (Exception error) when (error is not OutOfMemoryException)
         {
-            return (false, error.Message);
+            return (false, error.Message, null);
         }
     }
 }

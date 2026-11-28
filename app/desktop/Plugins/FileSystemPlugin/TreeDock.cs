@@ -125,6 +125,7 @@ internal sealed class TreeControl : UserControl
             _browser.Changed += UpdateOwed;
             _browser.Reread += AgainOwed;
             _browser.Shared.TouchedIn += ChangedIn;
+            ChosenEntries.Changed += SelectionChanged;
 
             // The constructor has already built the tree once. Building it again on the way into the
             // window would replace the rows the reader is about to see for the same rows, which is a
@@ -133,12 +134,17 @@ internal sealed class TreeControl : UserControl
             {
                 Draw();
             }
+            else if (_content.Content is TreeBrowser tree)
+            {
+                tree.ShowSelection(Shared());
+            }
         };
         DetachedFromVisualTree += (_, _) =>
         {
             _browser.Changed -= UpdateOwed;
             _browser.Reread -= AgainOwed;
             _browser.Shared.TouchedIn -= ChangedIn;
+            ChosenEntries.Changed -= SelectionChanged;
         };
 
         // Taken on the way down, like the keys a listing answers: F5 is a key the dock answers wherever in it the
@@ -172,6 +178,35 @@ internal sealed class TreeControl : UserControl
 
         Draw();
     }
+
+    /// <summary>
+    /// Puts the choice another view made on the tree's rows, so that the two views of one work agree.
+    /// </summary>
+    /// <remarks>
+    /// A file chosen in a directory listing is the file being worked on, and the tree is another view of the
+    /// same files. The steps that hold it are opened so that its row exists to choose; nothing is said back to
+    /// the catalogue, which is the one answer both views read (see <see cref="TreeBrowser.ShowSelection"/>).
+    /// </remarks>
+    private void SelectionChanged()
+    {
+        if (_content.Content is TreeBrowser tree)
+        {
+            tree.ShowSelection(Shared());
+        }
+    }
+
+    /// <summary>The chosen paths that this tree can show, which is what it is rooted over.</summary>
+    /// <returns>The paths, in the order the choice holds them.</returns>
+    private IReadOnlyList<string> Shared() =>
+        [
+            .. ChosenEntries
+                .Current.Select(entry => entry.Path)
+                .Where(path =>
+                    Browser.IsComputer(_browser.BaseDir)
+                    || Pathing.Same(path, _browser.BaseDir)
+                    || Pathing.Inside(path, _browser.BaseDir)
+                ),
+        ];
 
     /// <summary>Says that what the tree is worth may have changed, once for the frame.</summary>
     private void UpdateOwed() => Frame.Post(Update);
@@ -353,7 +388,11 @@ internal sealed class TreeControl : UserControl
         var tree = new TreeBrowser(_host, _browser, _browser.BaseDir, _actions, _clip, _listing);
         tree.StepChanged += Stepped;
         _content.Content = tree;
-        tree.Reopen(opened, was?.Chosen());
+        tree.Reopen(opened, null);
+
+        // The choice is put on the rows once the tree is made, rather than handed to `Reopen`: a step holding the
+        // chosen row may be one that was not open, and what opens it is the showing (see `ShowSelection`).
+        tree.ShowSelection(Shared());
 
         if (keepScroll)
         {
@@ -534,6 +573,21 @@ internal sealed class TreeBrowser : UserControl
     private bool _selecting;
 
     /// <summary>
+    /// The paths another view chose, while the steps holding them are still being opened.
+    /// </summary>
+    /// <remarks>
+    /// A step holds what it read, so a file in a folder that was never opened has no row to choose until the
+    /// folder is. What is wanted is kept rather than dropped, and each reading that lands asks again.
+    /// </remarks>
+    private IReadOnlyList<string>? _wanted;
+
+    /// <summary>Which ask for <see cref="_wanted"/> is the current one, so that an older turn stops looking.</summary>
+    private int _wanting;
+
+    /// <summary>How many turns are left to look for wanted rows whose steps are still being read.</summary>
+    private int _wantingLeft;
+
+    /// <summary>
     /// Whether the press landed on a step already in a multiple choice, which a drag carries whole.
     /// </summary>
     /// <remarks>
@@ -629,6 +683,15 @@ internal sealed class TreeBrowser : UserControl
     /// ends for a directory this view is not drawing at all, one made in another dock's location, say.
     /// </remarks>
     private const int Tries = 6;
+
+    /// <summary>
+    /// How many turns a wanted row is looked for while the steps holding it are read.
+    /// </summary>
+    /// <remarks>
+    /// The same handful as a box is given, for the same reason: opening a step reads it a moment later, and a
+    /// choice asked for forever would be a loop for a path this tree does not draw at all.
+    /// </remarks>
+    private const int WantedTries = 6;
 
     /// <summary>
     /// The class a step's name wears, which is the one a listing's name wears.
@@ -1894,7 +1957,7 @@ internal sealed class TreeBrowser : UserControl
 
         for (var at = 0; at < rows.Count; at++)
         {
-            if (string.Equals(rows[at].Tag as string, path, StringComparison.Ordinal))
+            if (rows[at].Tag is string here && Pathing.Same(here, path))
             {
                 return at;
             }
@@ -1916,7 +1979,7 @@ internal sealed class TreeBrowser : UserControl
 
         for (var at = 0; at < left.Count; at++)
         {
-            if (!string.Equals(left[at], right[at], StringComparison.Ordinal))
+            if (!Pathing.Same(left[at], right[at]))
             {
                 return false;
             }
@@ -1947,7 +2010,7 @@ internal sealed class TreeBrowser : UserControl
     {
         foreach (var item in items.OfType<TreeViewItem>())
         {
-            if (item.Tag is string here && string.Equals(here, path, StringComparison.Ordinal))
+            if (item.Tag is string here && Pathing.Same(here, path))
             {
                 return item;
             }
@@ -2001,6 +2064,140 @@ internal sealed class TreeBrowser : UserControl
     }
 
     /// <summary>
+    /// Puts the choice another view made on the rows that show it.
+    /// </summary>
+    /// <remarks>
+    /// The tree and a directory listing are two views of one work, and a file chosen in either is the file being
+    /// worked on in both. A step holds what it read, so the steps holding what is wanted are opened first; a row
+    /// whose step is still being read is looked for again on the next turns (see <see cref="SettleSelection"/>).
+    /// <para>
+    /// Nothing is said back to the catalogue: it is the one answer the two views read, and a view that answered it
+    /// with what it had just been told would be two views talking to each other for as long as either drew.
+    /// </para>
+    /// </remarks>
+    /// <param name="paths">The chosen paths, in the order the other view shows them.</param>
+    public void ShowSelection(IReadOnlyList<string> paths)
+    {
+        ArgumentNullException.ThrowIfNull(paths);
+
+        var wanted = paths
+            .Where(path =>
+                Browser.IsComputer(_root)
+                || Pathing.Same(path, _root)
+                || Pathing.Inside(path, _root)
+            )
+            .ToArray();
+
+        if (_wanted is null && Same(_chosen, wanted))
+        {
+            return;
+        }
+
+        _wanted = wanted;
+        _wanting++;
+        _wantingLeft = WantedTries;
+
+        OpenSteps(wanted);
+        SettleSelection(_wanting);
+    }
+
+    /// <summary>Opens the steps that hold the wanted rows, outermost first.</summary>
+    /// <param name="paths">The paths whose steps are to be open.</param>
+    private void OpenSteps(IReadOnlyList<string> paths)
+    {
+        // The root is opened first: it holds every step below it, and the computer a Windows tree may be rooted
+        // at is not a directory any path is spelled inside of.
+        if (Find(_tree.Items, _root) is { IsExpanded: false } top)
+        {
+            top.IsExpanded = true;
+        }
+
+        var atComputer = Browser.IsComputer(_root);
+
+        foreach (var path in paths)
+        {
+            var chain = new List<string>();
+
+            for (
+                var at = Path.GetDirectoryName(path);
+                at is { Length: > 0 }
+                    && (atComputer || Pathing.Same(at, _root) || Pathing.Inside(at, _root));
+                at = Path.GetDirectoryName(at)
+            )
+            {
+                chain.Add(at);
+
+                if (!atComputer && Pathing.Same(at, _root))
+                {
+                    break;
+                }
+            }
+
+            chain.Reverse();
+
+            foreach (var step in chain)
+            {
+                if (Find(_tree.Items, step) is { } item && !item.IsExpanded)
+                {
+                    item.IsExpanded = true;
+                }
+            }
+        }
+    }
+
+    /// <summary>
+    /// Chooses the wanted rows that are drawn, and asks again while a step holding one is still being read.
+    /// </summary>
+    /// <remarks>
+    /// A row that is not drawn is either one a step has not read yet or one that is not there at all, and the tree
+    /// cannot tell the two apart: opening a step reads it a moment later, so a few turns are spent looking before
+    /// what is missing is taken as gone.
+    /// </remarks>
+    /// <param name="token">Which ask this is, so that an overtaken one stops looking.</param>
+    private void SettleSelection(int token)
+    {
+        if (token != _wanting || _wanted is not { } wanted)
+        {
+            return;
+        }
+
+        // A step whose reading landed since the last ask has rows now, and the step holding the wanted row may
+        // be one of them: opening again here is what carries the walk down to a file several steps deep.
+        OpenSteps(wanted);
+
+        var found = wanted.Select(path => Find(_tree.Items, path)).OfType<TreeViewItem>().ToArray();
+        var chosen = found.Select(item => item.Tag as string).OfType<string>().ToArray();
+
+        _selecting = true;
+
+        try
+        {
+            _tree.SelectedItems?.Clear();
+
+            foreach (var item in found)
+            {
+                item.IsSelected = true;
+            }
+        }
+        finally
+        {
+            _selecting = false;
+        }
+
+        _chosen = chosen;
+        _anchor = chosen.Length > 0 ? IndexOf(chosen[0]) : -1;
+
+        if (found.Length == wanted.Count || --_wantingLeft < 0)
+        {
+            _wanted = null;
+
+            return;
+        }
+
+        Dispatcher.UIThread.Post(() => SettleSelection(token), DispatcherPriority.Background);
+    }
+
+    /// <summary>
     /// Chooses a step, which is what the clipboard's keys act on.
     /// </summary>
     /// <remarks>
@@ -2016,7 +2213,7 @@ internal sealed class TreeBrowser : UserControl
     /// <param name="path">The step to choose.</param>
     private void Choose(string path)
     {
-        if (_chosen.Count != 1 || !string.Equals(_chosen[0], path, StringComparison.Ordinal))
+        if (_chosen.Count != 1 || !Pathing.Same(_chosen[0], path))
         {
             SelectOnly(path);
         }
@@ -2647,6 +2844,13 @@ internal sealed class TreeBrowser : UserControl
         // What a rebuild is to bring back is opened as the reading holding it lands: what is under a step is
         // not known until it has been read, and a step asked for before then has no row to find.
         Resume(landed: true);
+
+        // A row another view chose may be one this reading has just made, and the tree is the one answer the
+        // two views show: looked for again here rather than left to the next change (see `SettleSelection`).
+        if (_wanted is not null)
+        {
+            SettleSelection(_wanting);
+        }
     }
 
     /// <summary>

@@ -329,6 +329,14 @@ rorolala_vcs:
     retrack_failed:
       en: The file could not be retracked
       zh-CN: 未能重新追踪该文件
+    # What a run that ended well but moved nothing says: the file already records the version that was
+    # asked for, so the drawing stays where it was and the reader is told why.
+    retrack_unmoved_title:
+      en: The version did not move
+      zh-CN: 版本没有变化
+    retrack_unmoved:
+      en: "`%{file}` already records that version."
+      zh-CN: "`%{file}` 已经记录该版本。"
 
     # What a right-click on a node offers beside moving the record: bringing the content the node
     # is made of here, either the one version or every version of the file's chain, without writing

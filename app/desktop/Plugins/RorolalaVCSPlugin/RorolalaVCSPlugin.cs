@@ -87,6 +87,15 @@ public sealed class RorolalaVCSPlugin : IRolaPlugin
         host.Files.ChangedIn += trees.Forget;
         host.Files.ChangedIn += ownership.Forget;
 
+        // This plugin's own runs say that the files may have changed without naming a directory, because a
+        // Layout write moves a version pointer anywhere in the work: what a retrack, a track or an align
+        // settles is a path the run was not asked about, so every reading is let go of rather than the one
+        // under the run's own directory. A drawing that kept a reading from before the run would show the
+        // work as it stood, which is a version that seems not to have moved.
+        host.Files.Changed += statuses.Forget;
+        host.Files.Changed += trees.Forget;
+        host.Files.Changed += ownership.Forget;
+
         RorolalaLocks.Declare(host, statuses, ownership, trees);
         RorolalaTreeColumns.Declare(trees);
 
