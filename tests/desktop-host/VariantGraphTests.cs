@@ -621,7 +621,7 @@ public sealed class VariantGraphTests
         // entry in the Layout, which is what a switch takes as its target.
         Given(workspace, "layout", "path", "remove", "other.txt");
 
-        var (done, said) = RetrackCommand.Run(
+        var (done, said, _) = RetrackCommand.Run(
             workspace,
             Path.Combine(workspace, "art.txt"),
             other.Uuid,

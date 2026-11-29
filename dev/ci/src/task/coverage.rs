@@ -173,10 +173,10 @@ fn write_report(workspace: &Workspace, environment: &[(&str, &OsStr)]) -> Result
 
 /// Runs `cargo llvm-cov report` over the manifest, with the report environment and `extra`.
 fn report(manifest: &Path, environment: &[(&str, &OsStr)], extra: &[&OsStr]) -> Result<(), Error> {
+    // `report` rejects `--workspace`; it already collects every workspace member the manifest names.
     let mut arguments: Vec<OsString> = vec![
         OsString::from("llvm-cov"),
         OsString::from("report"),
-        OsString::from("--workspace"),
         OsString::from("--manifest-path"),
         manifest.as_os_str().to_owned(),
         OsString::from("--ignore-filename-regex"),
