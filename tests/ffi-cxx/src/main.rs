@@ -12,7 +12,7 @@
 //! directory with a program in it.
 //!
 //! The library is built here rather than waited for, since the release programs do not depend on
-//! the `rororala-ffi` crate, and a header without the library beside it proves nothing.
+//! the `rorolala-ffi` crate, and a header without the library beside it proves nothing.
 
 use std::env;
 use std::fs;
@@ -236,12 +236,12 @@ fn modules(suite: &Path) -> Vec<String> {
 
 /// Builds the library the header describes, answering whether it could.
 ///
-/// The release programs the gate builds do not depend on the `rororala-ffi` crate, so the artifact
+/// The release programs the gate builds do not depend on the `rorolala-ffi` crate, so the artifact
 /// a C++ caller links is not one anything else asks for; it is asked for here instead. A build that
 /// already holds is cargo's to notice, so this costs nothing on a second run.
 fn builds(root: &Path, checked: &mut Checked) -> bool {
     let built = Command::new(cargo())
-        .args(["build", "--release", "--all-features", "-p", "rororala-ffi"])
+        .args(["build", "--release", "--all-features", "-p", "rorolala-ffi"])
         .current_dir(root)
         .output();
 
@@ -301,7 +301,7 @@ fn prepares(root: &Path, header: &Path, include: &Path, checked: &mut Checked) -
         .arg("--bin")
         .arg("cpp-bindgen")
         .arg("--")
-        .arg(header)
+        .arg(include.join("rorolala.h"))
         .arg(include.join("rola_plus_plus").join("gen"))
         .arg("--umbrella")
         .arg(

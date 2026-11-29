@@ -101,7 +101,9 @@ int main(void) {
 
     /* A key nothing is stored under is told apart from a store that cannot be read. */
     const char *missing = "blake3:1111111111111111111111111111111111111111111111111111111111111111";
-    RorolalaResult absent = rola_storage_extract(workspace, missing, target);
+    char absent_target[512];
+    snprintf(absent_target, sizeof absent_target, "%s/absent.bin", scratch);
+    RorolalaResult absent = rola_storage_extract(workspace, missing, absent_target);
     want(absent.tag == RorolalaResult_Err, "a key nothing is stored under is a failure");
     if (absent.tag == RorolalaResult_Err) {
         const RolaStorageError *error = absent.payload;
@@ -139,12 +141,15 @@ int main(void) {
     RorolalaResult bound = rola_workspace_storage_bind(workspace, store);
     want(bound.tag == RorolalaResult_Ok, "a store is bound to the Workspace");
     if (bound.tag == RorolalaResult_Ok) {
-        const char *json = bound.payload;
-        want(json != NULL && strstr(json, "\"bound_workspace\":true") != NULL,
-             "the answer says the Workspace was bound");
-        want(json != NULL && strstr(json, "\"reverse_recorded\":true") != NULL,
-             "the answer says the store recorded the Workspace");
-        free_string(bound.payload);
+        RolaWriteStorageBind *record = bound.payload;
+        want(record != NULL, "the answer is the binding's record");
+        if (record != NULL) {
+            want(rola_write_storage_bind_bound_workspace(record),
+                 "the answer says the Workspace was bound");
+            want(rola_write_storage_bind_reverse_recorded(record),
+                 "the answer says the store recorded the Workspace");
+            free_rola_write_storage_bind(record);
+        }
     } else {
         free_rola_write_error(bound.payload);
     }

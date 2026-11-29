@@ -85,7 +85,7 @@ int main(void) {
     RorolalaResult made = rola_workspace_create(dir);
     want(made.tag == RorolalaResult_Ok, "a Workspace is made");
 
-    char path[512];
+    char path[sizeof dir + 16];
     snprintf(path, sizeof path, "%s/a.txt", dir);
     write_file(path, "one");
     track(dir, "a.txt", "first");

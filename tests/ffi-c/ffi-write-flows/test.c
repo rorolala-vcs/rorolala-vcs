@@ -48,6 +48,8 @@ int main(void) {
     }
 
     char dir[512];
+    char keys[sizeof dir + 16];
+    char path[sizeof keys + 16];
     snprintf(dir, sizeof dir, "%s/rola-ffi-write-flows-%ld", tmp, (long)getpid());
     remove_tree(dir);
 #ifdef _WIN32
@@ -85,7 +87,6 @@ int main(void) {
     }
     free_rola_write_error(refused.payload);
 
-    char path[1024];
     snprintf(path, sizeof path, "%s/a.txt", dir);
     FILE *file = fopen(path, "wb");
     want(file != NULL, "a.txt is made");
@@ -304,7 +305,6 @@ int main(void) {
      * enough for a recording: the creator is a name, not a signature. The key comes only now, so the
      * checks above still see a Workspace without an account.
      */
-    char keys[1024];
     snprintf(keys, sizeof keys, "%s/.rola/auth", dir);
 #ifdef _WIN32
     want(mkdir(keys) == 0 || errno == EEXIST, "the account key directory is made");
