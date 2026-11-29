@@ -84,6 +84,12 @@ internal sealed class Browser : IDisposable
     /// <summary>What a listing shows of it, which is those entries with the way up before them.</summary>
     private IReadOnlyList<Entry> _shown;
 
+    /// <summary>The read whose answer is still the one to draw, which every ask moves past.</summary>
+    private int _reading;
+
+    /// <summary>Whether this location has been let go of, so a read that lands after it is dropped.</summary>
+    private bool _disposed;
+
     /// <summary>
     /// The directories whose hide rules are being read, so that one read is asked for once.
     /// </summary>
@@ -136,8 +142,9 @@ internal sealed class Browser : IDisposable
         }
         else
         {
-            _entries = Read(directory);
-            _shown = Stage(directory, _entries);
+            _entries = [];
+            _shown = [];
+            Begin(directory);
         }
 
         // A listing follows the shared answers wherever it is, so this location has to be told when they
@@ -221,9 +228,44 @@ internal sealed class Browser : IDisposable
     ///, including the computer, whose entries are the drives and are read by nothing else.
     /// </remarks>
     /// <param name="directory">The directory to read, or the computer.</param>
-    public static IReadOnlyList<Entry> Read(string directory)
+    public static IReadOnlyList<Entry> Read(string directory) => Listing(directory);
+
+    /// <summary>
+    /// What a directory holds, as names and kinds, without reading a rule or building an entry.
+    /// </summary>
+    /// <remarks>
+    /// Kept to what the filesystem answers, because this runs off the window's thread: a hide rule, a virtual
+    /// entry and the staging that joins them belong to the window, and reaching for them here would be a read
+    /// that could not be made where it is asked for. The computer is the drives, which are directories to a
+    /// reader and are enumerated as such.
+    /// </remarks>
+    /// <param name="directory">The directory to read, or the computer.</param>
+    /// <returns>What it holds, in no particular order.</returns>
+    internal static IReadOnlyList<(string Path, string Name, bool Directory)> Scan(string directory)
     {
-        return IsComputer(directory) ? Drives() : Listing(directory);
+        try
+        {
+            if (IsComputer(directory))
+            {
+                return
+                [
+                    .. System.IO.DriveInfo
+                        .GetDrives()
+                        .Select(drive => (drive.Name, drive.Name, true)),
+                ];
+            }
+
+            return
+            [
+                .. new DirectoryInfo(directory)
+                    .EnumerateFileSystemInfos()
+                    .Select(info => (info.FullName, info.Name, info is DirectoryInfo)),
+            ];
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            return [];
+        }
     }
 
     /// <summary>Raised whenever where the browser is looking, or what the tree is rooted at, changes.</summary>
@@ -530,8 +572,46 @@ internal sealed class Browser : IDisposable
             return;
         }
 
-        _entries = Read(_current);
-        _shown = Stage(_current, _entries);
+        Begin(_current);
+    }
+
+    /// <summary>Reads a directory off the window's thread, and draws what it holds when the read lands.</summary>
+    /// <remarks>
+    /// The directory is enumerated where the work is, and what the window does with the answer is posted back to
+    /// it: the hide rules, the virtual entries and the staging are the window's, and a listing built on a thread
+    /// that does not run them would be a second answer beside the one the tree holds. A read that has been
+    /// replaced by a later one is dropped by its token rather than drawn.
+    /// </remarks>
+    /// <param name="directory">The directory to read.</param>
+    private void Begin(string directory)
+    {
+        var token = ++_reading;
+
+        _ = Task.Run(() =>
+        {
+            var scanned = Scan(directory);
+
+            Dispatcher.UIThread.Post(() => Land(token, directory, scanned));
+        });
+    }
+
+    /// <summary>Draws a read that has landed, unless it has been replaced or the location has been let go of.</summary>
+    /// <param name="token">The claim the read was made under.</param>
+    /// <param name="directory">The directory it read.</param>
+    /// <param name="scanned">What the directory held.</param>
+    private void Land(
+        int token,
+        string directory,
+        IReadOnlyList<(string Path, string Name, bool Directory)> scanned
+    )
+    {
+        if (_disposed || token != _reading || !Same(directory, _current))
+        {
+            return;
+        }
+
+        _entries = Listing(scanned);
+        _shown = Stage(directory, _entries);
 
         // The files may have changed, which is when a rule or a repository may have appeared: what could not be read
         // before is asked for again.
@@ -539,7 +619,7 @@ internal sealed class Browser : IDisposable
 
         // Said here rather than left to the views: what a view was told and what it drew are two different
         // answers to "did that change reach it", and a report of one that did not cannot tell them apart.
-        _log.Info($"read `{_current}` again: {_shown.Count} entries");
+        _log.Info($"read `{directory}` again: {_shown.Count} entries");
 
         Changed?.Invoke();
         Reread?.Invoke();
@@ -644,6 +724,9 @@ internal sealed class Browser : IDisposable
     /// </remarks>
     public void Dispose()
     {
+        _disposed = true;
+        _reading++;
+
         _shared.Changed -= Restage;
         _shared.Touched -= Refresh;
         _shared.Redrawn -= Redraw;
@@ -771,9 +854,8 @@ internal sealed class Browser : IDisposable
         // and is held as it is.
         _current = IsComputer(directory) ? directory : Path.GetFullPath(directory);
         Watching();
-        _entries = Read(_current);
-        _shown = Stage(_current, _entries);
         Changed?.Invoke();
+        Begin(_current);
     }
 
     /// <summary>
@@ -836,6 +918,8 @@ internal sealed class Browser : IDisposable
         // What the catalogue shows of this directory is added after the hiding: a virtual entry is not a thing
         // on disk, so no rule of what to hide has anything to say about it. A real entry of the same path is
         // already here and wins, in the spelling the platform compares paths by.
+        var added = false;
+
         if (!IsComputer(directory))
         {
             foreach (var virtualEntry in VirtualEntries.In(directory))
@@ -846,9 +930,15 @@ internal sealed class Browser : IDisposable
                 }
 
                 staged.Add(virtualEntry.Entry);
+                added = true;
             }
 
-            staged.Sort(Compare);
+            // The listing arrives in the order it is read in, so a staging that added nothing keeps that
+            // order: sorting it again would spend a comparison and two file names per entry for no change.
+            if (added)
+            {
+                staged.Sort(Compare);
+            }
         }
 
         var arranged = staged.ToArray();
@@ -968,29 +1058,6 @@ internal sealed class Browser : IDisposable
     }
 
     /// <summary>
-    /// The drives a computer has, which is all the computer holds.
-    /// </summary>
-    /// <remarks>
-    /// Every drive is listed, ready or not: one that cannot be read shows as empty, which is what a
-    /// reader is looking for anyway, and hiding an empty drive would hide the one about to be used.
-    /// </remarks>
-    private static IReadOnlyList<Entry> Drives()
-    {
-        try
-        {
-            return System.IO.DriveInfo
-                .GetDrives()
-                .Select(drive => new Entry(drive.Name, EntryKind.Directory))
-                .OrderBy(drive => drive.Path, StringComparer.OrdinalIgnoreCase)
-                .ToArray();
-        }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
-        {
-            return [];
-        }
-    }
-
-    /// <summary>
     /// What a directory holds, or nothing when it could not be read.
     /// </summary>
     /// <remarks>
@@ -998,26 +1065,22 @@ internal sealed class Browser : IDisposable
     /// where they are and move on, and a browser that stopped on every unreadable directory would be
     /// unusable as root.
     /// </remarks>
-    private static IReadOnlyList<Entry> Listing(string directory)
-    {
-        try
-        {
-            var entries = new List<Entry>();
+    private static IReadOnlyList<Entry> Listing(string directory) => Listing(Scan(directory));
 
-            foreach (var path in System.IO.Directory.EnumerateFileSystemEntries(directory))
-            {
-                entries.Add(new Entry(path, KindOf(path)));
-            }
-
-            entries.Sort(Compare);
-
-            return entries;
-        }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
-        {
-            return [];
-        }
-    }
+    /// <summary>The entries a scan is drawn as, directories first and each kind by name.</summary>
+    /// <param name="scanned">What the directory holds.</param>
+    /// <returns>The entries in the order a listing shows them.</returns>
+    private static IReadOnlyList<Entry> Listing(
+        IReadOnlyList<(string Path, string Name, bool Directory)> scanned
+    ) =>
+        [
+            .. scanned
+                .OrderByDescending(entry => entry.Directory)
+                .ThenBy(entry => entry.Name, StringComparer.OrdinalIgnoreCase)
+                .Select(entry =>
+                    new Entry(entry.Path, entry.Directory ? EntryKind.Directory : EntryKind.File)
+                ),
+        ];
 
     /// <summary>Directories before files, then by name the way a listing reads.</summary>
     private static int Compare(Entry left, Entry right)

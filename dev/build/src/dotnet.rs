@@ -275,6 +275,9 @@ pub fn run_integration_suites(
 /// in the build tree. `self_contained` decides whether the .NET runtime travels with it: a developer's
 /// export leaves it to the machine, and a package that has to run after one install carries it.
 ///
+/// The managed code is published ready to run for the runtime identifier, so the startup path is not read
+/// as IL and compiled on every launch. It is a publish setting rather than a change to the program.
+///
 /// # Errors
 ///
 /// Reports the restore, the publish, or a copy's own failure.
@@ -289,7 +292,10 @@ pub fn publish_desktop(
     let destination = into.to_string_lossy().into_owned();
     let contained = if self_contained { "true" } else { "false" };
 
-    restore(workspace, &[&project, "-r", &rid])?;
+    restore(
+        workspace,
+        &[&project, "-r", &rid, "-p:PublishReadyToRun=true"],
+    )?;
     Tool::dotnet().run_with_env(
         &userdata_env(userdata_name),
         [
@@ -302,6 +308,7 @@ pub fn publish_desktop(
             &rid,
             "--self-contained",
             contained,
+            "-p:PublishReadyToRun=true",
             "-o",
             &destination,
         ],

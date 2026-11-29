@@ -150,7 +150,15 @@ The Version Graph computes the counts and the hover's lineage when the drawing o
 
 Nothing about what is drawn changes: the same tiles, the same cards, the same words and the same colours, at the same places and the same scroll extents.
 
-### 4. [`app`] [`RorolalaDesktop`] [`plugins`] [`file-system`] Redraw a dock once for a change instead of once per event
+### 4. [`app`] [`RorolalaDesktop`] Make dock dragging and startup do less work
+
+A dock's room is now written once and the region slides to it with a render transform, so the 220 ms answer no longer measures the file list, graph or terminal under it on every frame. The five drop points are cached for the group under the pointer, and the crossing grips are skipped while a drag is arranging the layout. A dock picked up on a large display is pictured at no more than eight million pixels.
+
+The File System plugin enumerates a directory on a worker and draws it on the window's thread, for a listing, a navigation or a tree step alike. The scan reads names and kinds in one pass, and it no longer asks the platform whether each entry is a directory or parses a path for every comparison.
+
+Plugin discovery reads each assembly's reference table before loading it, so a plugin's private dependencies are no longer mapped and reflected. The Desktop program is published ready to run for its runtime identifier, so the startup path is not compiled on every launch.
+
+### 5. [`app`] [`RorolalaDesktop`] [`plugins`] [`file-system`] Redraw a dock once for a change instead of once per event
 
 The File System plugin's directory dock and folder tree hand what a change asks for to one queue,
 `Frame`, which runs it once at the end of the turn. Several events raised by one step, one read or
@@ -163,19 +171,19 @@ to. What an eye, a hide rule or a badge strip says is redrawn only when the answ
 
 The navigation bar asks for one toolbar update per turn as well.
 
-### 5. [`app`] [`RorolalaDesktop`] [`plugins`] [`rorolala-vcs`] Leave the views alone when a background fetch changes nothing
+### 6. [`app`] [`RorolalaDesktop`] [`plugins`] [`rorolala-vcs`] Leave the views alone when a background fetch changes nothing
 
 A background fetch that brings the Vault's Layout already here no longer tells the listing and the readings that the files changed. The run fingerprints the copy's generation pointer and the fetched ignore rules before and after the exchange; when both are the same, the view is left as it is. A foreground change still reads once its next fetch ends, and a refresh the user asked for still reads when it finishes.
 
-### 6. [`modules`] [`daemon`] [`sync_storage`] Read a content's chunks with the window in flight again
+### 7. [`modules`] [`daemon`] [`sync_storage`] Read a content's chunks with the window in flight again
 
 A sync's sending side read a chunked content one chunk at a time, opening every pack afresh for each of them, after the window it was granted stopped being passed down. The chunks are once again read through one batch per store with that many reads in flight, in the manifest's order, and the sending side no longer hashes what the receiving side checks on arrival. This is the carrying every command that moves content goes through, `rola bring`, `rola sync`, `rola align`, `rola retrack` and `rola fetch` included.
 
-### 7. [`modules`] [`storage`] [`content`] Publish a content into packs instead of a file apiece
+### 8. [`modules`] [`storage`] [`content`] Publish a content into packs instead of a file apiece
 
 A store publishing another store's content wrote one file for each chunk, and read each chunk through a batch of its own. The content is now read through one batch of the source and written through one batch of the target, so a content of ten thousand chunks is two packs rather than ten thousand files.
 
-### 8. [`modules`] [`storage`] [`read`] Read content through memory mappings instead of copying it
+### 9. [`modules`] [`storage`] [`read`] Read content through memory mappings instead of copying it
 
 A content is read as the ranges of the packs it sits in rather than as a copy of them: a chunk stored as it is is handed on as the range it occupies, and only a chunk a codec has to undo becomes a buffer of its own. `fsck --full` checks each content against its key without putting it in one buffer first, a transfer writes those ranges straight into its frames, and a file being written is mapped instead of read whole, so a large material costs the pages that are hashed and not a second copy of itself.
 

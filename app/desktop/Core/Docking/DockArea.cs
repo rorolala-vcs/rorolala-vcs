@@ -349,8 +349,21 @@ internal sealed class DockArea : UserControl
     /// <summary>The room a dragged dock would take, drawn while the regions are making room for it.</summary>
     private readonly Rectangle _incoming = new() { IsVisible = false, Classes = { IncomingClass } };
 
-    /// <summary>What a region moves with while the layout is arranged, which is the drag itself and nothing else.</summary>
-    private readonly Transitions _arrangeTravel = new()
+    /// <summary>What an arranged region slides with, which moves it without measuring what it holds.</summary>
+    private readonly Transitions _arrangeSlide = new()
+    {
+        Motion.Travel(TranslateTransform.XProperty, Motion.Panel),
+        Motion.Travel(TranslateTransform.YProperty, Motion.Panel),
+    };
+
+    /// <summary>What an arranged region fades with, which is the whole of a region that has no room.</summary>
+    private readonly Transitions _arrangeFade = new()
+    {
+        Motion.Fade(Visual.OpacityProperty, Motion.State),
+    };
+
+    /// <summary>What the room a drop would make moves and grows with, which is an empty shape and costs no layout.</summary>
+    private readonly Transitions _incomingTravel = new()
     {
         Motion.Travel(Canvas.LeftProperty, Motion.Panel),
         Motion.Travel(Canvas.TopProperty, Motion.Panel),
@@ -362,6 +375,20 @@ internal sealed class DockArea : UserControl
     /// <summary>What the area is arranged to show, or nothing while it is drawn as the layout stands.</summary>
     private Arrangement? _arranged;
 
+    /// <summary>The shift each arranged region carries, which is where it is drawn between two rooms.</summary>
+    /// <remarks>
+    /// The room a region takes is a size as well as a place, and writing the size again on every frame of an ease
+    /// measures everything the region holds. The rooms are therefore written once, and what the eye follows is this
+    /// shift, which the toolkit draws without measuring anything.
+    /// </remarks>
+    private readonly Dictionary<string, TranslateTransform> _shifts = new(StringComparer.Ordinal);
+
+    /// <summary>The room each arranged region was last placed in, which is where its next slide starts.</summary>
+    private readonly Dictionary<string, Rect> _boxes = new(StringComparer.Ordinal);
+
+    /// <summary>The newest slide each region was given, so that a superseded one does not land.</summary>
+    private readonly Dictionary<string, int> _moves = new(StringComparer.Ordinal);
+
     /// <summary>
     /// The rectangles the groups stand in while a drag is being answered, taken once and kept.
     /// </summary>
@@ -372,6 +399,15 @@ internal sealed class DockArea : UserControl
     /// reaches the area and dropped when the layout is drawn again, which is the only thing that may move them.
     /// </remarks>
     private Dictionary<string, Rect>? _aim;
+
+    /// <summary>The group the drop points were last worked out for, and how they were aimed.</summary>
+    private Rect? _pointLeaf;
+
+    /// <summary>Whether the points last worked out were inset, which is what a moving layout asks for.</summary>
+    private bool _pointInset;
+
+    /// <summary>The points last worked out, which a pointer moving inside one group asks for over and over.</summary>
+    private IReadOnlyList<DockPointShape> _pointShapes = [];
 
     /// <summary>The way back to the layout as it stands, while the regions are returning to it.</summary>
     private DispatcherTimer? _recede;
@@ -1913,6 +1949,16 @@ internal sealed class DockArea : UserControl
             return;
         }
 
+        // A region is placed as a rectangle while a drag arranges the layout, so the seams the grips were read
+        // from are not where the layout puts them. The layer is taken down with the controls it holds, and both
+        // are drawn again from the layout once the movement has ended (see `Reset`).
+        if (Moving)
+        {
+            _crossLayer.IsVisible = false;
+
+            return;
+        }
+
         var spots = new List<(Point Center, List<SplitPart> Splits)>();
         var columns = _splits.Where(part => part.Split.Axis == DockAxis.Columns).ToList();
         var rows = _splits.Where(part => part.Split.Axis == DockAxis.Rows).ToList();
@@ -3090,7 +3136,7 @@ internal sealed class DockArea : UserControl
     /// <param name="approach">What the drag has come to.</param>
     /// <param name="at">The point, in the area's coordinates.</param>
     /// <returns>What a drop there would do, or nothing when it is not on a point.</returns>
-    private static DockSide? SideAt(Approach approach, Point at)
+    private DockSide? SideAt(Approach approach, Point at)
     {
         if (approach.Edge is { } edge)
         {
@@ -3123,7 +3169,19 @@ internal sealed class DockArea : UserControl
     /// </remarks>
     /// <param name="leaf">The rectangle of the group.</param>
     /// <returns>The aim, the centre first.</returns>
-    internal static IReadOnlyList<DockPointShape> Aim(Rect leaf) => Shapes(leaf, ShowsRoom);
+    internal IReadOnlyList<DockPointShape> Aim(Rect leaf)
+    {
+        var inset = ShowsRoom;
+
+        if (_pointLeaf is not { } known || known != leaf || _pointInset != inset)
+        {
+            _pointLeaf = leaf;
+            _pointInset = inset;
+            _pointShapes = Shapes(leaf, inset);
+        }
+
+        return _pointShapes;
+    }
 
     /// <summary>The place a drop on one of a group's points would put the dock.</summary>
     /// <param name="approach">What the drag has come to.</param>
@@ -3445,6 +3503,10 @@ internal sealed class DockArea : UserControl
 
         _arrange.Background = Brushes.Transparent;
 
+        _shifts.Clear();
+        _boxes.Clear();
+        _moves.Clear();
+
         // The seams of the layout as it stands are not the seams of the one a drop would make, and they hang over
         // the docks: left up, they would be drawn through the room that is opening and behind the groups moving.
         foreach (var part in _splits)
@@ -3472,6 +3534,13 @@ internal sealed class DockArea : UserControl
             panel.Transitions = null;
             panel.Opacity = 1;
 
+            var shift = new TranslateTransform();
+
+            panel.RenderTransform = shift;
+            _shifts[id] = shift;
+            _boxes[id] = box;
+            _moves[id] = 0;
+
             // A group that is moving is a surface rather than a hole in the ground: two groups pass over one
             // another while the room opens, and a face that is the ground's own colour is what makes the one in
             // front the one that is read. At rest the face is the area's, which is why the region has none then.
@@ -3496,15 +3565,20 @@ internal sealed class DockArea : UserControl
     /// <summary>Turns the transitions on for the groups that are arranged, which is after they have been placed.</summary>
     private void Wear()
     {
-        foreach (var region in _regions.Values)
+        foreach (var (id, region) in _regions)
         {
             if (ReferenceEquals(region.Panel.Parent, _arrange))
             {
-                region.Panel.Transitions = _arrangeTravel;
+                region.Panel.Transitions = _arrangeFade;
+
+                if (_shifts.TryGetValue(id, out var shift))
+                {
+                    shift.Transitions = _arrangeSlide;
+                }
             }
         }
 
-        _incoming.Transitions = _arrangeTravel;
+        _incoming.Transitions = _incomingTravel;
     }
 
     /// <summary>Places every region where the arrangement puts it, which is what moves them there.</summary>
@@ -3540,7 +3614,7 @@ internal sealed class DockArea : UserControl
 
             if (rooms.TryGetValue(id, out var box))
             {
-                Place(panel, box);
+                Slide(id, panel, box);
                 panel.Opacity = 1;
 
                 continue;
@@ -3550,6 +3624,70 @@ internal sealed class DockArea : UserControl
             // it stands and faded, since a region that is nowhere is not one to be moved anywhere.
             panel.Opacity = 0;
         }
+    }
+
+    /// <summary>Puts one arranged region at a room, easing the place and writing the size once.</summary>
+    /// <remarks>
+    /// A size is a layout input: writing it again on every frame measures the whole region, and a file list or a
+    /// graph does its work again on every frame of a 220 ms ease. The room is therefore written once, and the
+    /// distance between the old room and the new one is carried by the region's shift, which the toolkit draws
+    /// without measuring anything.
+    /// <para>
+    /// A slide that is interrupted is not restarted from the room it was aiming at but from the shift it has
+    /// reached, which is why the shift is read before the room is written. The token is what keeps a superseded
+    /// target from landing after the one that replaced it.
+    /// </para>
+    /// </remarks>
+    /// <param name="id">The group the region stands for.</param>
+    /// <param name="panel">The region's panel.</param>
+    /// <param name="box">The room it is to take.</param>
+    private void Slide(string id, Control panel, Rect box)
+    {
+        var old = _boxes.TryGetValue(id, out var was) ? was : box;
+
+        if (!_shifts.TryGetValue(id, out var shift))
+        {
+            Place(panel, box);
+            _boxes[id] = box;
+
+            return;
+        }
+
+        var dx = shift.X + old.X - box.X;
+        var dy = shift.Y + old.Y - box.Y;
+        var token = _moves.GetValueOrDefault(id) + 1;
+        var sliding = shift.Transitions is not null;
+
+        _moves[id] = token;
+
+        shift.Transitions = null;
+        Place(panel, box);
+
+        // A slide that is not worn yet, which is the area being drawn again under a drag, is placed at once
+        // rather than easing from a room that is no longer the layout's.
+        shift.X = sliding ? dx : 0;
+        shift.Y = sliding ? dy : 0;
+        _boxes[id] = box;
+
+        if (!sliding)
+        {
+            return;
+        }
+
+        shift.Transitions = _arrangeSlide;
+
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (
+                _moves.TryGetValue(id, out var newest)
+                && newest == token
+                && ReferenceEquals(panel.Parent, _arrange)
+            )
+            {
+                shift.X = 0;
+                shift.Y = 0;
+            }
+        });
     }
 
     /// <summary>Gives up the room a drag was making, showing the layout as it stands again.</summary>
@@ -3587,7 +3725,7 @@ internal sealed class DockArea : UserControl
 
             if (rooms.TryGetValue(id, out var box))
             {
-                Place(panel, box);
+                Slide(id, panel, box);
             }
 
             panel.Opacity = 1;
@@ -3635,6 +3773,10 @@ internal sealed class DockArea : UserControl
         _recede = null;
         _arranged = null;
 
+        _shifts.Clear();
+        _boxes.Clear();
+        _moves.Clear();
+
         _incoming.IsVisible = false;
         _arrange.Background = null;
         _crossLayer.IsVisible = true;
@@ -3647,6 +3789,7 @@ internal sealed class DockArea : UserControl
         foreach (var region in _regions.Values)
         {
             region.Panel.Transitions = null;
+            region.Panel.RenderTransform = null;
             region.Panel.Background = Brushes.Transparent;
             region.Panel.Opacity = 1;
             region.Panel.Width = double.NaN;

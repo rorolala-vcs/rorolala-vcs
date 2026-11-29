@@ -1,4 +1,6 @@
 using System.Reflection;
+using System.Reflection.Metadata;
+using System.Reflection.PortableExecutable;
 using RorolalaDesktop.Configuration;
 using RorolalaDesktop.Contract;
 using RorolalaDesktop.Hosting;
@@ -207,6 +209,11 @@ internal sealed class PluginManager
                 .OrderBy(path => path, StringComparer.Ordinal)
         )
         {
+            if (!References(file))
+            {
+                continue;
+            }
+
             var assembly = Read(file);
             var plugin = assembly is null ? null : Make(assembly, file);
 
@@ -227,6 +234,59 @@ internal sealed class PluginManager
         }
 
         _discovered = discovered;
+    }
+
+    /// <summary>Whether an assembly names the plugin contract among the assemblies it references.</summary>
+    /// <remarks>
+    /// A private dependency laid beside a plugin is not a plugin, and loading it only to learn that pays for mapping
+    /// it and walking every type it holds. The reference table answers the same question without loading the
+    /// file. A file that is not a readable assembly is left to <see cref="Read"/>, so that it is reported where
+    /// every unreadable file is reported.
+    /// </remarks>
+    /// <param name="file">The file to read.</param>
+    /// <returns>Whether it may state a plugin.</returns>
+    private static bool References(string file)
+    {
+        try
+        {
+            using var stream = File.OpenRead(file);
+            using var reader = new PEReader(stream);
+
+            if (!reader.HasMetadata)
+            {
+                return true;
+            }
+
+            var metadata = reader.GetMetadataReader();
+
+            foreach (var handle in metadata.AssemblyReferences)
+            {
+                var reference = metadata.GetAssemblyReference(handle);
+
+                if (
+                    string.Equals(
+                        metadata.GetString(reference.Name),
+                        "RorolalaDesktop.Contract",
+                        StringComparison.Ordinal
+                    )
+                )
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+        catch (Exception error)
+            when (error
+                    is BadImageFormatException
+                        or InvalidOperationException
+                        or IOException
+                        or UnauthorizedAccessException
+            )
+        {
+            return true;
+        }
     }
 
     /// <summary>Loads one file as an assembly, reporting one that cannot be read.</summary>

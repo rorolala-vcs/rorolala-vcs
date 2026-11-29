@@ -36,6 +36,14 @@ internal sealed class DockDrag
     /// </remarks>
     private const double Slip = 4;
 
+    /// <summary>The most pixels a lifted picture may hold, which bounds one allocation on a large display.</summary>
+    /// <remarks>
+    /// A dock is pictured in device pixels, and a wide one at a high scale is a bitmap large enough to be felt
+    /// when it is taken. The picture is drawn at 0.7 of its size, so a cap well above the common case costs
+    /// nothing visible and keeps the one allocation bounded.
+    /// </remarks>
+    private const double MaxLiftPixels = 8_000_000;
+
     /// <summary>The dock as it looked when it was picked up, or nothing while no drag of this host's is on.</summary>
     private static RenderTargetBitmap? _picture;
 
@@ -47,6 +55,15 @@ internal sealed class DockDrag
 
     /// <summary>The dock a drag of this host's is carrying, or nothing while none is on.</summary>
     private static DockInstance? _source;
+
+    /// <summary>The payload last read, and the dock it was read as, so a long drag parses it once.</summary>
+    private static DockManager? _carriedDocks;
+
+    /// <summary>The payload the cached dock was read from.</summary>
+    private static string? _carriedPayload;
+
+    /// <summary>The dock the cached payload named, or nothing when it named none.</summary>
+    private static DockInstance? _carriedInstance;
 
     /// <summary>Raised when a dock is picked up or let go of, which is when a region empties or fills its place.</summary>
     public static event EventHandler? LiftedChanged;
@@ -173,14 +190,37 @@ internal sealed class DockDrag
 
         if (data?.TryGetValue(Dock) is not { } payload)
         {
+            Forget();
+
             return null;
         }
 
-        var parts = payload.Split(Between);
+        if (
+            ReferenceEquals(docks, _carriedDocks)
+            && string.Equals(payload, _carriedPayload, StringComparison.Ordinal)
+        )
+        {
+            return _carriedInstance;
+        }
 
-        return parts.Length == 2 && int.TryParse(parts[1], out var ordinal)
+        var parts = payload.Split(Between);
+        var instance = parts.Length == 2 && int.TryParse(parts[1], out var ordinal)
             ? docks.InstanceOf(parts[0], ordinal)
             : null;
+
+        _carriedDocks = docks;
+        _carriedPayload = payload;
+        _carriedInstance = instance;
+
+        return instance;
+    }
+
+    /// <summary>Drops what the last payload was read as, which the end of a drag does.</summary>
+    internal static void Forget()
+    {
+        _carriedDocks = null;
+        _carriedPayload = null;
+        _carriedInstance = null;
     }
 
     /// <summary>
@@ -208,6 +248,8 @@ internal sealed class DockDrag
         finally
         {
             _source = null;
+
+            Forget();
 
             LiftedChanged?.Invoke(null, EventArgs.Empty);
         }
@@ -249,9 +291,13 @@ internal sealed class DockDrag
         }
 
         var scaling = TopLevel.GetTopLevel(view)?.RenderScaling ?? 1;
+        var width = bounds.Width * scaling;
+        var height = bounds.Height * scaling;
+        var area = width * height;
+        var shrink = area > MaxLiftPixels ? Math.Sqrt(MaxLiftPixels / area) : 1;
         var pixels = new PixelSize(
-            Math.Max(1, (int)Math.Ceiling(bounds.Width * scaling)),
-            Math.Max(1, (int)Math.Ceiling(bounds.Height * scaling))
+            Math.Max(1, (int)Math.Ceiling(width * shrink)),
+            Math.Max(1, (int)Math.Ceiling(height * shrink))
         );
 
         var picture = new RenderTargetBitmap(pixels, new Vector(96 * scaling, 96 * scaling));

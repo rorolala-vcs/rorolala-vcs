@@ -664,6 +664,15 @@ internal sealed class TreeBrowser : UserControl
     /// <summary>The height to put back after a reread, while a restore is waiting.</summary>
     private Vector? _scrollToKeep;
 
+    /// <summary>The steps a whole read of the tree is to open once the root's rows are drawn.</summary>
+    private IReadOnlyList<string>? _refreshOpened;
+
+    /// <summary>The steps a whole read is to choose again once the rows under them are drawn.</summary>
+    private IReadOnlyList<string>? _refreshChosen;
+
+    /// <summary>How many readings are on their way, so a whole read is not put back before they have landed.</summary>
+    private int _pending;
+
     /// <summary>The bubble a step's name is being typed in, while one is, and nothing otherwise.</summary>
     /// <remarks>
     /// The bubble stands under the name rather than in its place: the row is not rebuilt for an edit, and the
@@ -1331,7 +1340,7 @@ internal sealed class TreeBrowser : UserControl
         // is closed before it can be told it is open, or a step that is already open is not opened at all. A
         // step that was never opened is opened the once, and one that is empty, which a step with only a
         // placeholder in it is, is not opened onto nothing.
-        var holds = HoldsAny(into);
+        var holds = Children(into).Count > 0;
 
         step.IsExpanded = false;
 
@@ -1491,6 +1500,20 @@ internal sealed class TreeBrowser : UserControl
                 _listing.Chosen([.. _chosen.Select(Being)]);
             }
         }
+
+        if (_refreshing && _opening.Count == 0 && _pending == 0)
+        {
+            _refreshing = false;
+
+            if (_refreshChosen is { } chosen)
+            {
+                _refreshChosen = null;
+
+                ChooseOnceDrawn(chosen);
+            }
+
+            RestoreScroll();
+        }
     }
 
     /// <summary>
@@ -1539,51 +1562,45 @@ internal sealed class TreeBrowser : UserControl
 
         _stale.Clear();
         UnwatchingAll();
-        _refreshing = true;
 
-        try
-        {
-            if (_tree.Items.OfType<TreeViewItem>().FirstOrDefault() is not { } root)
-            {
-                return;
-            }
-
-            Read(root, _root);
-
-            // What the base holds is settled again with the rows: a base that was empty when it was first read is
-            // a base that may have been given something since, and the word over the tree is about what it holds
-            // now rather than about what it held then. It is also the row that says whether the base can be opened
-            // at all, which a base read as empty is drawn without.
-            Settle(root, _root, root.Items.Count > 0);
-            Reopen(opened, chosen: null);
-        }
-        finally
+        if (_tree.Items.OfType<TreeViewItem>().FirstOrDefault() is not { } root)
         {
             _refreshing = false;
+            _refreshOpened = null;
+            _refreshChosen = null;
+
+            return;
         }
 
-        if (chosen.Count > 0)
+        // The rows are not here until the root's reading lands, so what is to be put back is kept for that
+        // landing rather than taken from a tree that is about to be emptied.
+        _refreshOpened = opened;
+        _refreshChosen = chosen.Count > 0 ? chosen : null;
+        _refreshing = true;
+
+        Read(root, _root);
+    }
+
+    /// <summary>Puts the height the reader had back, once the rows and the choice are there.</summary>
+    private void RestoreScroll()
+    {
+        if (_scrollToKeep is not { } offset)
         {
-            ChooseOnceDrawn(chosen);
+            return;
         }
 
-        // The same tree read again is the same rows in the same places: the reader stays at the height
-        // they had scrolled to, after the rows and the choice have been put back.
-        if (_scrollToKeep is { } offset)
-        {
-            Dispatcher.UIThread.Post(
-                () =>
+        Dispatcher.UIThread.Post(
+            () =>
+            {
+                if (_tree.GetVisualDescendants().OfType<ScrollViewer>().FirstOrDefault() is { } now)
                 {
-                    if (_tree.GetVisualDescendants().OfType<ScrollViewer>().FirstOrDefault() is { } now)
-                    {
-                        now.Offset = offset;
-                    }
+                    now.Offset = offset;
+                }
 
-                    _scrollToKeep = null;
-                },
-                DispatcherPriority.Render
-            );
-        }
+                _scrollToKeep = null;
+            },
+            DispatcherPriority.Render
+        );
     }
 
     /// <summary>
@@ -2693,31 +2710,32 @@ internal sealed class TreeBrowser : UserControl
         // has something under it gets a child that is never shown, so that it can be opened at all;
         // it is replaced the first time the step is. What it holds is also what says whether there is
         // anything worth offering to close under it (see Header).
-        if (HideRegistry.Ready(_root))
-        {
-            Settle(item, path, HoldsAny(path));
-        }
-        else
-        {
-            // The mark is worn until the rules have been read, and what the rows are is not said before then:
-            // a step holding nothing loses it again when the answer is in. A step that is opened in the
-            // meantime is left alone, because what its rows are is the reading's to say.
-            Waiting(item);
-            item.Header = Header(new Entry(path, EntryKind.Directory), item, () => Collapse(item));
+        //
+        // The mark is worn until the rules have been read, and what the rows are is not said before then:
+        // a step holding nothing loses it again when the answer is in. A step that is opened in the
+        // meantime is left alone, because what its rows are is the reading's to say.
+        Waiting(item);
+        item.Header = Header(new Entry(path, EntryKind.Directory), item, () => Collapse(item));
 
-            _ = Task.Run(() =>
+        var holds = Claim(path);
+
+        _ = Task.Run(() =>
+        {
+            if (!HideRegistry.Ready(_root))
             {
                 HideRegistry.Prepare(_root);
+            }
 
-                Dispatcher.UIThread.Post(() =>
+            var scanned = Browser.Scan(path);
+
+            Dispatcher.UIThread.Post(() =>
+            {
+                if (Current(path, holds))
                 {
-                    if (!read)
-                    {
-                        Settle(item, path, HoldsAny(path));
-                    }
-                });
+                    Settle(item, path, HoldsAny(path, scanned));
+                }
             });
-        }
+        });
 
         item.Expanded += (_, _) =>
         {
@@ -2741,31 +2759,7 @@ internal sealed class TreeBrowser : UserControl
 
             read = true;
 
-            var token = Claim(path);
-
-            if (HideRegistry.Ready(_root))
-            {
-                Read(item, path);
-
-                return;
-            }
-
-            // The rules a reading is made by are a repository's, and reading them is a program run: it is made
-            // off the thread the rows are drawn on, and the rows are made when it is done.
-            Waiting(item);
-
-            _ = Task.Run(() =>
-            {
-                HideRegistry.Prepare(_root);
-
-                Dispatcher.UIThread.Post(() =>
-                {
-                    if (Current(path, token))
-                    {
-                        Read(item, path);
-                    }
-                });
-            });
+            Read(item, path);
         };
 
         item.Collapsed += (_, _) =>
@@ -2820,7 +2814,12 @@ internal sealed class TreeBrowser : UserControl
         item.Items.Add(new TreeViewItem { Header = new TextBlock { Text = "\u2026", Classes = { "faint" } } });
     }
 
-    /// <summary>Reads the directories under a step and draws them as the steps they are.</summary>
+    /// <summary>Reads the directories under a step off the window's thread, and draws them when the read lands.</summary>
+    /// <remarks>
+    /// The rules a reading is made by are a repository's, and reading them is a program run: it is made off the
+    /// thread the rows are drawn on, and the rows are made when it is done. The rows are cleared first, with the
+    /// mark that says a reading is going, because what is under the step is about to be another row.
+    /// </remarks>
     /// <param name="item">The step's own row.</param>
     /// <param name="path">The directory to read.</param>
     private void Read(TreeViewItem item, string path)
@@ -2830,7 +2829,52 @@ internal sealed class TreeBrowser : UserControl
         // Every row under the step is about to be another row, so what each level does is worked out again.
         _shapes = null;
 
-        foreach (var child in Children(path))
+        Waiting(item);
+
+        var token = Claim(path);
+
+        _pending++;
+
+        _ = Task.Run(() =>
+        {
+            if (!HideRegistry.Ready(_root))
+            {
+                HideRegistry.Prepare(_root);
+            }
+
+            var scanned = Browser.Scan(path);
+
+            Dispatcher.UIThread.Post(() =>
+            {
+                _pending--;
+
+                if (Current(path, token))
+                {
+                    Draw(item, path, scanned);
+                }
+            });
+        });
+    }
+
+    /// <summary>Draws what a reading of a step holds, and opens what a rebuild is to bring back.</summary>
+    /// <remarks>
+    /// Every row under the step is made here, on the window's thread, because what the scan found is filtered,
+    /// ordered and joined to what the catalogue shows there. The step's own mark is settled with the rows: a step
+    /// that lost its last row loses the expander with it, and one that gained a row gains it.
+    /// </remarks>
+    /// <param name="item">The step's own row.</param>
+    /// <param name="path">The directory the scan was made in.</param>
+    /// <param name="scanned">What the directory held, as the filesystem answered.</param>
+    private void Draw(
+        TreeViewItem item,
+        string path,
+        IReadOnlyList<(string Path, string Name, bool Directory)> scanned
+    )
+    {
+        item.Items.Clear();
+        _shapes = null;
+
+        foreach (var child in EntriesFrom(path, scanned))
         {
             // A directory is a step, which opens onto its own entries; a file is where the walking stops. A
             // directory the tree only shows is where the walking stops too: there is nothing under it to read.
@@ -2841,14 +2885,26 @@ internal sealed class TreeBrowser : UserControl
             );
         }
 
+        Settle(item, path, item.Items.Count > 0);
+
         // What a rebuild is to bring back is opened as the reading holding it lands: what is under a step is
         // not known until it has been read, and a step asked for before then has no row to find.
-        Resume(landed: true);
+        if (Pathing.Same(path, _root) && _refreshOpened is { } opened)
+        {
+            _refreshOpened = null;
+            Reopen(opened, chosen: null);
+        }
+        else
+        {
+            Resume(landed: true);
+        }
 
         // A row another view chose may be one this reading has just made, and the tree is the one answer the
-        // two views show: looked for again here rather than left to the next change (see `SettleSelection`).
+        // two views show: the steps holding it are opened as their rows arrive, and it is looked for again here
+        // rather than left to the next change (see `SettleSelection`).
         if (_wanted is not null)
         {
+            OpenSteps(_wanted);
             SettleSelection(_wanting);
         }
     }
@@ -3872,32 +3928,19 @@ internal sealed class TreeBrowser : UserControl
         }
     }
 
-    /// <summary>Whether a directory holds any directory the rules leave showing.</summary>
+    /// <summary>Whether a directory holds any entry the rules leave showing.</summary>
     /// <remarks>
-    /// Read to the first entry rather than counted to the last: the whole of a large directory is not
-    /// worth reading to answer what one entry already answers. What is skipped is what a listing would
-    /// leave out, so a step whose only steps under it are hidden is a step without an expander rather than
-    /// one that opens onto nothing. The computer is the exception, holding nothing but the few drives,
-    /// which are read outright.
+    /// The scan is what the filesystem answered and is made off the window's thread; the rules belong here, where
+    /// the rows are made, so what is counted is what a listing of this step would draw. A step whose only steps
+    /// under it are hidden is a step without an expander rather than one that opens onto nothing.
     /// </remarks>
-    /// <param name="path">The directory the step stands for.</param>
-    private bool HoldsAny(string path)
-    {
-        if (Browser.IsComputer(path))
-        {
-            return Children(path).Count > 0;
-        }
-
-        try
-        {
-            // A directory holding nothing but files still opens onto them, which is what a file tree is for.
-            return Children(path).Count > 0;
-        }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
-        {
-            return false;
-        }
-    }
+    /// <param name="path">The directory the scan was made in.</param>
+    /// <param name="scanned">What the directory holds.</param>
+    /// <returns>Whether it holds an entry the tree shows.</returns>
+    private bool HoldsAny(
+        string path,
+        IReadOnlyList<(string Path, string Name, bool Directory)> scanned
+    ) => EntriesFrom(path, scanned).Count > 0;
 
     /// <summary>The entries directly under one that are shown, or the drives when it is the computer.</summary>
     /// <remarks>
@@ -3906,10 +3949,7 @@ internal sealed class TreeBrowser : UserControl
     /// to the next.
     /// </remarks>
     /// <param name="path">The directory to read.</param>
-    private IReadOnlyList<Entry> Children(string path) =>
-        Browser.IsComputer(path)
-            ? [.. Browser.Read(path).Where(entry => Shown(entry.Path)).OrderBy(entry => entry.Kind).ThenBy(entry => entry.Path, StringComparer.OrdinalIgnoreCase)]
-            : Entries(path);
+    private IReadOnlyList<Entry> Children(string path) => EntriesFrom(path, Browser.Scan(path));
 
     /// <summary>
     /// The directories directly under one that are shown, then the files, or nothing when it cannot be read.
@@ -3918,39 +3958,54 @@ internal sealed class TreeBrowser : UserControl
     /// A file is a row as a directory is: the tree is a view of what is under a place rather than of the places
     /// under it, and a folder whose only content is files still opens onto them. What is skipped is what a listing
     /// would leave out, so the tree and the directory beside it show the same entries.
+    /// <para>
+    /// The scan is what the filesystem answered and carries no rule and no virtual entry, since it is read off the
+    /// window's thread. Both belong here, where the rows are made, and the names the scan carried are what the two
+    /// kinds are ordered by rather than a path parsed again for every comparison.
+    /// </para>
     /// </remarks>
-    /// <param name="path">The directory to read.</param>
+    /// <param name="path">The directory the scan was made in.</param>
+    /// <param name="scanned">What the directory holds, as the filesystem answered.</param>
     /// <returns>The entries, directories first.</returns>
-    private IReadOnlyList<Entry> Entries(string path)
+    private IReadOnlyList<Entry> EntriesFrom(
+        string path,
+        IReadOnlyList<(string Path, string Name, bool Directory)> scanned
+    )
     {
         try
         {
-            IEnumerable<Entry> directories = System.IO.Directory
-                .EnumerateDirectories(path)
-                .Where(Shown)
-                .OrderBy(directory => Path.GetFileName(directory), StringComparer.OrdinalIgnoreCase)
-                .Select(directory => new Entry(directory, EntryKind.Directory));
-
-            IEnumerable<Entry> files = System.IO.Directory
-                .EnumerateFiles(path)
-                .Where(Shown)
-                .OrderBy(file => Path.GetFileName(file), StringComparer.OrdinalIgnoreCase)
-                .Select(file => new Entry(file, EntryKind.File));
+            var shown = scanned.Where(entry => Shown(entry.Path)).ToArray();
 
             // What the catalogue shows of this directory is added after the hiding, for the reason a listing
             // stages it there: it is not on disk, so no rule has anything to say about it. It is read with the
             // real entries so that the two kinds stay in the order a tree reads them.
-            var virtualEntries = VirtualEntries.In(path).Select(entry => entry.Entry).ToArray();
+            var virtualEntries = Browser.IsComputer(path)
+                ? Array.Empty<Entry>()
+                : VirtualEntries.In(path).Select(entry => entry.Entry).ToArray();
 
-            return
-            [
-                .. directories
-                    .Concat(virtualEntries.Where(entry => entry.Kind is EntryKind.Directory))
-                    .OrderBy(entry => Path.GetFileName(entry.Path), StringComparer.OrdinalIgnoreCase),
-                .. files
-                    .Concat(virtualEntries.Where(entry => entry.Kind is EntryKind.File))
-                    .OrderBy(entry => Path.GetFileName(entry.Path), StringComparer.OrdinalIgnoreCase),
-            ];
+            var directories = shown
+                .Where(entry => entry.Directory)
+                .Select(entry => (entry.Name, Entry: new Entry(entry.Path, EntryKind.Directory)))
+                .Concat(
+                    virtualEntries
+                        .Where(entry => entry.Kind is EntryKind.Directory)
+                        .Select(entry => (Path.GetFileName(entry.Path), entry))
+                )
+                .OrderBy(entry => entry.Item1, StringComparer.OrdinalIgnoreCase)
+                .Select(entry => entry.Item2);
+
+            var files = shown
+                .Where(entry => !entry.Directory)
+                .Select(entry => (entry.Name, Entry: new Entry(entry.Path, EntryKind.File)))
+                .Concat(
+                    virtualEntries
+                        .Where(entry => entry.Kind is EntryKind.File)
+                        .Select(entry => (Path.GetFileName(entry.Path), entry))
+                )
+                .OrderBy(entry => entry.Item1, StringComparer.OrdinalIgnoreCase)
+                .Select(entry => entry.Item2);
+
+            return [.. directories, .. files];
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         {
