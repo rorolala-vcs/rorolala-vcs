@@ -1,110 +1,79 @@
-<p align="center">
-  <img src="./res/icons/readme-banner-small.png" alt="Rorolala" width="100%">
-</p>
+# **ROLA**
 
-本文章提供了多种语言：[English](./README.md) | [中文](./README_zh_CN.md)
+<img src="https://img.shields.io/github/v/release/rorolala-vcs/rorolala-vcs?style=for-the-badge" alt="GitHub release"/><img src="https://img.shields.io/github/actions/workflow/status/rorolala-vcs/rorolala-vcs/ci.yml?style=for-the-badge" alt="CI status"/>
 
-<h2 style="display: flex; align-items: center; gap: 8px; flex-wrap: nowrap;">RorolalaVCS<img src="https://img.shields.io/github/stars/rorolala-vcs/rorolala-vcs?style=plastic" alt="GitHub stars"><img src="https://img.shields.io/github/forks/rorolala-vcs/rorolala-vcs?style=plastic" alt="GitHub forks"/><img src="https://img.shields.io/github/v/release/rorolala-vcs/rorolala-vcs?style=plastic" alt="GitHub release"/><img src="https://img.shields.io/github/actions/workflow/status/rorolala-vcs/rorolala-vcs/ci.yml?style=plastic" alt="CI status"/></h2>
+一个用于管理和协作二进制美术资产的版本控制系统。
 
-`ROLA` 是一款为 **艺术创作和多人协作** 设计的版本控制系统，它设计出来的目的是为了 **让游戏、影视项目** 可以更灵活地生产和管理二进制资产数据：
+---
 
-- 在 `ROLA` 中，你的工作目录被称作 **"工作区 (Workspace)"**，工作区可以任意地带入 (Bring) 上游中的 **单体素材文件** 或 **被作为整体管理的树文件**，他们由自身的 **独立版本链** 所管理。
+语言: [English](./README.md) | [中文](./README_zh_CN.md)
 
-- 你可以自由地在本地修改文件内容，但只有该文件的 **所有者** 才能真正移动版本：**“放心，GUI 会告诉你是否可以修改该文件的。”**
+## 介绍
 
-### 1. 本地存储
+在 `ROLA` 中，每个目录、文件都被 **单独版本化**，因此它更适合管理相互独立的美术资产，而非需要整体一致的代码仓库。
 
-- 你的本地工作区内，会增量存储上游的 **所有索引**：它们很小，所以可以快速辅助你找到所需的索引。
+而在并发控制方面，`ROLA` 使用 **所有权机制** 代替常见的 **租约、锁** 系统，每个条目由持有者长期持有和维护。
 
-- 当你真正要建立该文件时，才会因为块缺失向上游请求下载缺失的部分，这保证了 **你不会下载到你不需要的内容**。
+## 安装
 
-### 2. 管理粒度
+- `ROLA` 每个版本都提供预构建的安装包，你可以直接[下载](https://github.com/rorolala-vcs/rorolala-vcs/releases/latest)，变更日志请查看 [CHANGELOG.md](./CHANGELOG.md)
 
-`ROLA` 采用了混合的版本控制粒度：你可以将单个文件作为版本链，也可以将整个目录作为版本链，这使得依赖相对路径的资产可以被局部可复现，而那些无路径依赖的资产可以细粒度管理。
+- 若你需要更早期的版本，请访问[历史版本](https://github.com/rorolala-vcs/rorolala-vcs/releases)
 
-### 3. 远程协议
+**安装完成后**，你的计算机应当会多出 `rola` 命令行程序，若安装了桌面端，还会多出 `ROLALauncher` 和 `ROLADaemon` 两个程序
 
-`ROLA` 提供了两种传输协议：`ssh` 协议和 `rola://` 协议，其中 `rola` 协议是专门为 `rola-daemon` 服务端程序设计的，它可以很方便地管理服务器上的资产保险库 (Vault)
+**rola**: 命令行程序，用于在终端操作 `rola` 工作区、保险库
 
-## 下载和安装
-
-`ROLA` 在 [GitHub](https://github.com/rorolala-vcs/rorolala-vcs) 提供了完整的预构建版本，你可以直接 [下载最新构建版本](https://github.com/rorolala-vcs/rorolala-vcs/releases/latest)
-
-或者，你也可以查看并 [下载历史版本](https://github.com/rorolala-vcs/rorolala-vcs/releases)。
-
-### 桌面端
-
-安装完成后，你可以在系统中找到 `ROLALauncher` 启动入口，在这里你可以连接 **保险库并创建工作区**；进入工作区后，你可以带入素材、修改它们，并创建版本以同步给其他人：
+**ROLALauncher**: 桌面端启动器，管理项目、保险库等，开启项目后如下：
 
 <p align="center">
   <img src="./res/screenshots/rola-desktop-0.4.0.png" style="width: 100%;" alt="ROLADesktop">
 </p>
-
-### 命令行使用
-
-```bash
-# 查看帮助
-~> rola --help
-
-# 创建工作区
-~> mkdir my-workspace && cd my-workspace
-~/my-workspace> rola init
-
-# 在工作区内连接到仓库
-~/my-workspace> rola bind rola://your-vault.com/default
-```
-
-## 服务端部署
-
-`ROLA` 要使用，你需要一台服务器或其他可以被访问的设备，且必须安装了 `rola-daemon`。
-
-### 1. 创建远程仓库
-
-`ROLA` 需要一个空目录创建 `Vault` 来存储数据：
-
-```bash
-# 创建 my-vault/ 目录，并在内部初始化 Rola Vault
-rola create --vault my-vault
-
-# 注册该 Vault，名为 `default`（rola 协议必选）
-cd my-vault && rola-daemon register default
-```
-
-### 2. 启动服务端
-
-若要支持 `rola` 协议，需要保持 `rola-daemon` 的启动，你可以使用 `systemd` 来管理，或者自主运行 `rola-daemon` 进程：
-
-```bash
-# 1. 直接运行 rola-daemon
-rola-daemon
-
-# 2. systemd 启动 rolad.service
-systemctl --user enable --now rolad.service
-```
-
-如果你使用的是 `Windows Server` 或其他 `Windows` 系统，也可以直接运行 `rola-daemon-gui.exe` 来快速管理和启动客户端：
-
-<p align="center">
-  <img src="./res/screenshots/windows-daemon-gui.png" style="width: 80%;" alt="Windows daemon GUI">
-</p>
-
-在 Linux 桌面上，你也可以使用由 `GTK4` 绘制的 `rola-daemon-gui` 启动：
+**ROLADaemon**: 服务端的图形界面包装，用于启动和关闭服务端
 
 <p align="center">
   <img src="./res/screenshots/gtk-daemon-gui.png" style="width: 80%;" alt="GTK daemon GUI">
 </p>
+## 设置服务端
 
-**之后**，其他用户便可以直接使用如下格式的链接来连接到 `rola://` 协议的仓库
+**1. 服务端二进制**
 
-```text
-rola://your.domain:port/namespace
+要设置自己的服务器，只需要在服务端运行随包携带的 `rola-daemon` 二进制程序即可。
 
-# 例如
-rola://my-rola-vault.com/default
-rola://my-rola-vault.com:7717/default
+```bash
+$ rola daemon
 ```
 
-## 许可证
+**2. 握手和验证**
+
+要让其他人也能连接，需要在当前用户内存储一份与对方同名的公钥至如下路径
+
+```toml
+win = "C:\Users\{{USER}}\AppData\Local\rola\release\keys"
+linux = "/home/{{USER}}/.local/share/rola/release/keys"
+```
+
+**3. 创建并注册保险库**
+
+在权限可达的范围内，用 `rola init` 来创建保险库用于存储内容
+
+```bash
+$ mkdir vault && cd vault
+$ rola init --vault
+$ rola daemon register {{YOUR_NAME_SPACE}}
+```
+
+> [!Note]
+>
+> 在 `{{YOUR_NAME_SPACE}}` 处填写您的命名空间，后续将可以使用 `rola://address/namespace` 来连接至保险库
+>
+> **注意：**`rola-daemon` 的默认端口是 7717，可通过 `--port` 设置
+
+## 贡献
+
+我们非常欢迎贡献，你可以阅读 [CONTRIBUTING.md](./CONTRIBUTING.md) 详细了解！
+
+## 开源许可
 
 本项目基于 **MIT 许可证** 发布。
 
