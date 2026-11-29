@@ -65,10 +65,10 @@ Desktop interfaces iterate more slowly than the browser. When layout, density, h
 
 Choose the location by phase:
 
-- Planning phase: write to `__PLAN_<name>/__prototype/index.html`.
+- Planning phase: write to `todo/plan-<name>/__prototype/index.html`.
 - Implementation phase: write to `__ui_prototype_<name>/index.html` in the project root.
 
-Replace `<name>` with a short kebab-case label describing the interface. Temporary paths start with `__` and stay inside the project root; the user deletes them once the design is settled.
+Replace `<name>` with a short kebab-case label describing the interface. The planning path sits in the plan's directory, which `/todo/` ignores; the implementation path starts with `__` and is ignored too. The user deletes them once the design is settled.
 
 ### Start from the panel template
 

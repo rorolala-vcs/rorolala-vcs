@@ -13,7 +13,7 @@ all of them.
 ## Copy it
 
 ```sh
-cp dev/tmpls/desktop-prototype/index.html __PLAN_<name>/__prototype/index.html
+cp dev/tmpls/desktop-prototype/index.html todo/plan-<name>/__prototype/index.html
 ```
 
 In the implementation phase the location is `__ui_prototype_<name>/index.html`. The `ui-design`

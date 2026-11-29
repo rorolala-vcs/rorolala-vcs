@@ -1,6 +1,6 @@
 ---
 name: work
-description: Execute an existing plan from `__PLAN_<name>/README.md` end to end. Confirms which plan with the user, checks that the `work-on` branch exists and that `base-commit` still matches the starting commit, reports drift in the files and interfaces the plan names, then implements the steps and runs the plan's checks. Use only when the user asks to start the work, implement a plan or carry out a named plan, and confirms which plan.
+description: Execute an existing plan from `todo/plan-<name>/README.md` end to end. Confirms which plan with the user, checks that the `work-on` branch exists and that `base-commit` still matches the starting commit, reports drift in the files and interfaces the plan names, then implements the steps and runs the plan's checks. `python dev/todo/todo.py list plan` lists the plans. Use only when the user asks to start the work, implement a plan or carry out a named plan, and confirms which plan.
 ---
 
 # Work
@@ -17,28 +17,24 @@ ask before reading the plan for execution.
 
 ## Shell variants
 
-`git` and `cargo` take the same arguments in every shell. The blocks that differ are given twice, and
-the notes below cover the rest. In `pwsh` 7 and Windows PowerShell 5.1, the exit code of a native
-command is `$LASTEXITCODE`; `$?` is a boolean there. Windows PowerShell 5.1 has no `&&`, so run
-chained lines one at a time. Quote an argument that contains braces, because `{` opens a script block
-in PowerShell.
+`git`, `cargo` and `python dev/todo/todo.py` take the same arguments in every shell. The blocks that
+differ are given twice, and the notes below cover the rest. In `pwsh` 7 and Windows PowerShell 5.1,
+the exit code of a native command is `$LASTEXITCODE`; `$?` is a boolean there. Windows PowerShell 5.1
+has no `&&`, so run chained lines one at a time. Quote an argument that contains braces, because `{`
+opens a script block in PowerShell.
 
 ## Step 1: identify the plan
 
 When the user did not name one, or the name is vague, list the plans and ask:
 
 ```sh
-ls -d __PLAN_*
+python dev/todo/todo.py list plan
 ```
 
-```powershell
-Get-ChildItem -Directory -Filter '__PLAN_*'
-```
-
-Read each frontmatter and show one line per plan:
+The script prints one line per plan with its path, base, date, branch and open question count:
 
 ```text
-__PLAN_chunking-registry    base 4f3a9c1 (2026-11-20)    work-on wip/chunking-registry    open questions: none
+todo/plan-chunking-registry    base 4f3a9c1 (2026-11-20)    work-on wip/chunking-registry    open questions: none
 ```
 
 Ask which one, with the choices and their cost. Do not pick the newest, or the only one, on your own.

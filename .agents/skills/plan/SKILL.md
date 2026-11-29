@@ -1,6 +1,6 @@
 ---
 name: plan
-description: Draft and iterate an implementation plan under `__PLAN_<name>/README.md` without touching code. The README frontmatter records `base-commit`, `date` and `work-on`, and the body is numbered steps a fresh session can run without asking anything. Use when the user asks for a plan, a draft, a design or a restructuring proposal, or asks for a change that must not touch code.
+description: Draft and iterate an implementation plan under `todo/plan-<name>/README.md` without touching code. `python dev/todo/todo.py new-plan <name>` writes the skeleton, whose frontmatter records `base-commit`, `date` and `work-on` and whose body is numbered steps a fresh session can run without asking anything. Use when the user asks for a plan, a draft, a design or a restructuring proposal, or asks for a change that must not touch code.
 ---
 
 # Plan
@@ -16,17 +16,16 @@ phrase: any request shaped as "decide first, write later" belongs here.
 
 ## Shell variants
 
-Most commands here are `git` or `cargo` calls, which take the same arguments in every shell. The two
-that change follow. In `pwsh` 7 and Windows PowerShell 5.1, `$?` is a boolean; the exit code of a
-native command is `$LASTEXITCODE`.
+Most commands here are `git`, `cargo` or `python dev/todo/todo.py` calls, which take the same
+arguments in every shell. The one that changes follows. In `pwsh` 7 and Windows PowerShell 5.1, `$?`
+is a boolean; the exit code of a native command is `$LASTEXITCODE`.
 
-| Need             | `sh`             | `pwsh` 7                                      | Windows PowerShell 5.1                        |
-| ---------------- | ---------------- | --------------------------------------------- | --------------------------------------------- |
-| Today's date     | `date +%F`       | `Get-Date -Format 'yyyy-MM-dd'`               | `Get-Date -Format 'yyyy-MM-dd'`               |
-| Plan directories | `ls -d __PLAN_*` | `Get-ChildItem -Directory -Filter '__PLAN_*'` | `Get-ChildItem -Directory -Filter '__PLAN_*'` |
+| Need         | `sh`       | `pwsh` 7                        | Windows PowerShell 5.1          |
+| ------------ | ---------- | ------------------------------- | ------------------------------- |
+| Today's date | `date +%F` | `Get-Date -Format 'yyyy-MM-dd'` | `Get-Date -Format 'yyyy-MM-dd'` |
 
 `git rev-parse`, `git add -f` and the rest of the `git` calls in this skill are written once and work
-in all three shells.
+in all three shells. The Python script runs the same way in all three.
 
 ## Non-negotiables
 
@@ -45,8 +44,9 @@ in all three shells.
 2. Run `cargo worktree-check` for the branch and the short hash. Add `--fetch` when the plan will
    branch from `main`, so `base-commit` is the hash the user will see next.
 3. Search the official repository for an existing issue, as the `worktree-check` skill describes.
-4. Look for an existing plan: `ls -d __PLAN_*` in the project root. When one covers the same subject,
-   read it and extend or replace it with the user's agreement. Two plans for one change will drift.
+4. Look for an existing plan: `python dev/todo/todo.py list plan` from the repository root. When one
+   covers the same subject, read it and extend or replace it with the user's agreement. Two plans
+   for one change will drift.
 5. Load `project-orientation` when the area is new to you, and read the READMEs of the crates the plan
    touches.
 6. Ask what the request leaves open before drafting: the goal, the accepted breakage, the branch name
@@ -54,16 +54,39 @@ in all three shells.
 
 ## Where the plan lives
 
-`__PLAN_<name>/README.md` in the project root, with `<name>` a short kebab-case subject such as
-`__PLAN_chunking-registry`. Supporting files may sit beside it (`NOTES.md`, a sketch, a measured
-table). `README.md` is the entry and must stand alone.
+`todo/plan-<name>/README.md`, with `<name>` a short kebab-case subject such as
+`todo/plan-chunking-registry`. Supporting files may sit beside it (`NOTES.md`, a sketch, a measured
+table), and a Desktop prototype goes in `__prototype/` there. `README.md` is the entry and must
+stand alone.
 
-`__*` is gitignored, so a plan is a local document. Say so when the user expects it in the
-repository; adding it takes `git add -f`.
+`/todo/` is gitignored, so a plan is a local document. Say so when the user expects it in the
+repository; adding it takes `git add -f todo/plan-<name>/README.md`.
+
+## Creating the plan
+
+Write the skeleton from the repository root:
+
+```sh
+python dev/todo/todo.py new-plan chunking-registry --work-on wip/chunking-registry
+```
+
+The script validates the name as kebab-case and refuses a directory that already exists. It writes
+the frontmatter, with `base-commit` from `git rev-parse --short=7 HEAD`, `date` from the local
+clock, and `work-on` from `--work-on`, which defaults to `wip/<name>`; pass `fix/<name>` for a fix.
+It then prints the README path, holding the shape below with the goal, the decisions and the steps
+left for you to write.
+
+List the plans that already exist, with the base, the branch and the number of open questions:
+
+```sh
+python dev/todo/todo.py list plan
+python dev/todo/todo.py list plan --json
+```
 
 ## The frontmatter
 
-Every plan starts with these three keys and nothing above them:
+Every plan starts with these three keys and nothing above them. The script writes the block; edit a
+value only through the rules below.
 
 ```markdown
 ---
@@ -167,7 +190,7 @@ Iterate until the done test passes, then say the plan is ready and what `work` w
 
 ## The done test
 
-The plan is ready when a session that reads only `__PLAN_<name>/README.md` can:
+The plan is ready when a session that reads only `todo/plan-<name>/README.md` can:
 
 - name the branch it works on, from the frontmatter;
 - run every step in order without a question;

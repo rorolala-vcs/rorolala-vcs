@@ -15,14 +15,15 @@ Each tool is a workspace of its own rather than a member of the root one.
 - A report: `dev/project-orientation` lists what each area is, `dev/ask-contributing` lists what
   each area offers a contributor, and `dev/worktree-check` reports the state of the repository
   before an edit.
+- A working note: `dev/todo` creates and lists the plans and audits under `todo/`.
 - The packaging assets under `dev/packaging`, and the changelog recorded in `dev/CHANGELOG-DETAILS.md`
   through `cargo changelog`.
 
 ## What it needs
 
-- Rust 1.85 or newer and `git`.
-- Python 3 for `dev/project-orientation/list.py`, `dev/ask-contributing/list.py` and
-  `dev/git-logo/fetch.py`, which also uses `curl`.
+- Rust 1.98 or newer and `git`.
+- Python 3 for `dev/project-orientation/list.py`, `dev/ask-contributing/list.py`,
+  `dev/todo/todo.py` and `dev/git-logo/fetch.py`, which also uses `curl`.
 - Node.js 20 or newer for `cargo dev cli-help-editor`.
 - Inno Setup 6.7.3 for the Windows installer, and nFPM 2.48.0 with appimagetool 1.9.1 for the Linux
   packages. A build downloads none of them: each is looked for under `.cache/toolchains` and then on
