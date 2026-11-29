@@ -154,7 +154,7 @@ Nothing about what is drawn changes: the same tiles, the same cards, the same wo
 
 A dock's room is now written once and the region slides to it with a render transform, so the 220 ms answer no longer measures the file list, graph or terminal under it on every frame. The five drop points are cached for the group under the pointer, and the crossing grips are skipped while a drag is arranging the layout. A dock picked up on a large display is pictured at no more than eight million pixels.
 
-The File System plugin enumerates a directory on a worker and draws it on the window's thread, for a listing, a navigation or a tree step alike. The scan reads names and kinds in one pass, and it no longer asks the platform whether each entry is a directory or parses a path for every comparison.
+The File System plugin enumerates a directory on a worker and draws it on the window's thread, for a listing, a navigation or a tree step alike. The scan reads names and kinds in one pass, and it no longer asks the platform whether each entry is a directory or parses a path for every comparison. Moving to another directory, or choosing another row in the directory already shown, leaves the tree as it is; it is read again only when the files change.
 
 Plugin discovery reads each assembly's reference table before loading it, so a plugin's private dependencies are no longer mapped and reflected. The Desktop program is published ready to run for its runtime identifier, so the startup path is not compiled on every launch.
 

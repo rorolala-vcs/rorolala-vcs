@@ -3150,9 +3150,12 @@ internal sealed class TreeBrowser : UserControl
                     step.IsExpanded = true;
                 }
 
-                _browser.Go(path);
+                if (!_browser.Here(path))
+                {
+                    _browser.Go(path);
+                }
             }
-            else if (Path.GetDirectoryName(path) is { Length: > 0 } directory)
+            else if (Path.GetDirectoryName(path) is { Length: > 0 } directory && !_browser.Here(directory))
             {
                 // A file is not a place to go: what a click on one takes the location to is the directory it is
                 // in, which is the half of walking a file has. Opening the file is the second click's.

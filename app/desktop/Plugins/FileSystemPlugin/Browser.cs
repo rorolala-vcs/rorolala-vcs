@@ -144,7 +144,7 @@ internal sealed class Browser : IDisposable
         {
             _entries = [];
             _shown = [];
-            Begin(directory);
+            Begin(directory, reread: false);
         }
 
         // A listing follows the shared answers wherever it is, so this location has to be told when they
@@ -405,6 +405,16 @@ internal sealed class Browser : IDisposable
     /// </remarks>
     public IReadOnlyList<Entry> Shown => _shown;
 
+    /// <summary>Whether a directory is the one this location is looking at, asked without reading it.</summary>
+    /// <remarks>
+    /// A view that walks to a directory a press names asks this first: going to where the location already is
+    /// reads the directory again, which is what an address typed unchanged asks for, but a press on a row that is
+    /// already here is a choice rather than a reading.
+    /// </remarks>
+    /// <param name="directory">The directory to ask about.</param>
+    /// <returns>Whether it is the one being looked at.</returns>
+    public bool Here(string directory) => Same(directory, Current);
+
     /// <summary>
     /// Switches which directory is being looked at.
     /// </summary>
@@ -572,7 +582,7 @@ internal sealed class Browser : IDisposable
             return;
         }
 
-        Begin(_current);
+        Begin(_current, reread: true);
     }
 
     /// <summary>Reads a directory off the window's thread, and draws what it holds when the read lands.</summary>
@@ -583,7 +593,8 @@ internal sealed class Browser : IDisposable
     /// replaced by a later one is dropped by its token rather than drawn.
     /// </remarks>
     /// <param name="directory">The directory to read.</param>
-    private void Begin(string directory)
+    /// <param name="reread">Whether the files behind it may have changed, which a tree reads under its steps for.</param>
+    private void Begin(string directory, bool reread)
     {
         var token = ++_reading;
 
@@ -591,7 +602,7 @@ internal sealed class Browser : IDisposable
         {
             var scanned = Scan(directory);
 
-            Dispatcher.UIThread.Post(() => Land(token, directory, scanned));
+            Dispatcher.UIThread.Post(() => Land(token, directory, scanned, reread));
         });
     }
 
@@ -599,10 +610,12 @@ internal sealed class Browser : IDisposable
     /// <param name="token">The claim the read was made under.</param>
     /// <param name="directory">The directory it read.</param>
     /// <param name="scanned">What the directory held.</param>
+    /// <param name="reread">Whether the files behind it may have changed.</param>
     private void Land(
         int token,
         string directory,
-        IReadOnlyList<(string Path, string Name, bool Directory)> scanned
+        IReadOnlyList<(string Path, string Name, bool Directory)> scanned,
+        bool reread
     )
     {
         if (_disposed || token != _reading || !Same(directory, _current))
@@ -622,7 +635,14 @@ internal sealed class Browser : IDisposable
         _log.Info($"read `{directory}` again: {_shown.Count} entries");
 
         Changed?.Invoke();
-        Reread?.Invoke();
+
+        // A move is a new place rather than a change to the one the tree is rooted over: the steps the tree holds
+        // are about the base and are not made wrong by the browser looking somewhere else. Only a refresh says the
+        // files behind them may have moved, which is what a tree reads again for.
+        if (reread)
+        {
+            Reread?.Invoke();
+        }
     }
 
     /// <summary>
@@ -855,7 +875,7 @@ internal sealed class Browser : IDisposable
         _current = IsComputer(directory) ? directory : Path.GetFullPath(directory);
         Watching();
         Changed?.Invoke();
-        Begin(_current);
+        Begin(_current, reread: false);
     }
 
     /// <summary>
