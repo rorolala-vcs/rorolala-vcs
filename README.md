@@ -22,18 +22,20 @@ For concurrency control, `ROLA` uses an **ownership mechanism** instead of the c
 
 **After installation**, your computer should have the `rola` command-line program, and if you installed the desktop client, the `ROLALauncher` and `ROLADaemon` programs as well.
 
-**rola**: Command-line program for operating `rola` workspaces and vaults from the terminal.
+**`rola`**: Command-line program for operating `rola` workspaces and vaults from the terminal.
 
-**ROLALauncher**: Desktop launcher for managing projects, vaults, and more. After opening a project, it looks like this:
+**`ROLALauncher`**: Desktop launcher for managing projects, vaults, and more. After opening a project, it looks like this:
 
 <p align="center">
   <img src="./res/screenshots/rola-desktop-0.4.0.png" style="width: 100%;" alt="ROLADesktop">
 </p>
-**ROLADaemon**: A graphical wrapper around the server, used to start and stop the server.
+
+**`ROLADaemon`**: A graphical wrapper around the server, used to start and stop the server.
 
 <p align="center">
   <img src="./res/screenshots/gtk-daemon-gui.png" style="width: 80%;" alt="GTK daemon GUI">
 </p>
+
 ## Setup Server
 
 **1. Server binary**

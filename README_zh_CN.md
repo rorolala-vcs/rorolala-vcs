@@ -22,18 +22,20 @@
 
 **安装完成后**，你的计算机应当会多出 `rola` 命令行程序，若安装了桌面端，还会多出 `ROLALauncher` 和 `ROLADaemon` 两个程序
 
-**rola**: 命令行程序，用于在终端操作 `rola` 工作区、保险库
+**`rola`**: 命令行程序，用于在终端操作 `rola` 工作区、保险库
 
-**ROLALauncher**: 桌面端启动器，管理项目、保险库等，开启项目后如下：
+**`ROLALauncher`**: 桌面端启动器，管理项目、保险库等，开启项目后如下：
 
 <p align="center">
   <img src="./res/screenshots/rola-desktop-0.4.0.png" style="width: 100%;" alt="ROLADesktop">
 </p>
-**ROLADaemon**: 服务端的图形界面包装，用于启动和关闭服务端
+
+**`ROLADaemon`**: 服务端的图形界面包装，用于启动和关闭服务端
 
 <p align="center">
   <img src="./res/screenshots/gtk-daemon-gui.png" style="width: 80%;" alt="GTK daemon GUI">
 </p>
+
 ## 设置服务端
 
 **1. 服务端二进制**
