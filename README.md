@@ -37,8 +37,9 @@ Alternatively, you can browse and [download previous versions](https://github.co
 After installation, you can find the `ROLALauncher` entry in your system, where you can **connect to a vault and create a workspace**; once inside a workspace, you can bring in assets, modify them, and create versions to sync with others:
 
 <p align="center">
-  <img src="./res/screenshots/rola-desktop-0.2.0.png" style="width: 100%;" alt="ROLADesktop">
+  <img src="./res/screenshots/rola-desktop-0.4.0.png" style="width: 100%;" alt="ROLADesktop">
 </p>
+
 
 ### Command line usage
 

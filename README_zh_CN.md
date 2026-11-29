@@ -37,7 +37,7 @@
 安装完成后，你可以在系统中找到 `ROLALauncher` 启动入口，在这里你可以连接 **保险库并创建工作区**；进入工作区后，你可以带入素材、修改它们，并创建版本以同步给其他人：
 
 <p align="center">
-  <img src="./res/screenshots/rola-desktop-0.2.0.png" style="width: 100%;" alt="ROLADesktop">
+  <img src="./res/screenshots/rola-desktop-0.4.0.png" style="width: 100%;" alt="ROLADesktop">
 </p>
 
 ### 命令行使用
