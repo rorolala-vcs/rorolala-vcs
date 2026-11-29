@@ -116,7 +116,7 @@ rorolala-version-search = { path = "modules/version-search" }
 rorolala-workspace = { path = "modules/workspace" }
 
 # CLI Framework
-mingling = { git = "https://github.com/mingling-rs/mingling", rev = "aee0cad566c567530d4379d43b6c479b276791a2", features = [
+mingling = { version = "0.6.0", features = [
     "picker",
     "comp",
     "pathf",

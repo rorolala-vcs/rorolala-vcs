@@ -67,7 +67,7 @@ The banned symbols apply to every newly written sentence, wherever it is written
 
 ## Dependencies and other projects
 
-- The CLI framework mingling lives at https://github.com/mingling-rs/mingling; it is taken from a git revision on the 0.6 branch, not the crates.io release, and the revision and features are written in the root `Cargo.toml`.
+- The CLI framework mingling lives at https://github.com/mingling-rs/mingling; it is taken from the crates.io release, version 0.6.0, and the version and features are written in the root `Cargo.toml`.
 - Framework problems (hooks, picking, completion, rendering, argument parsing) are fixed in mingling, with an entry in its `CHANGELOG.md`. A detour in `rola` only means hitting it again at the next upgrade.
 - Dependencies are added through `[workspace.dependencies]`, new crates are registered in `members`. `tests/` is a separate workspace with its own lock file.
 

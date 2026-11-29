@@ -19,8 +19,7 @@ it. This page says what a contribution here looks like and what the machine need
 
 ## What it needs
 
-- Rust 1.85 or newer. The workspace is edition 2024, and `git` is needed because `mingling` is taken
-  from a git revision.
+- Rust 1.97 or newer. The workspace is edition 2024.
 - On Windows, the MSVC build tools and the Windows SDK, which compile the resource script each
   program links its icon from.
 - For the desktop program, the launcher and the C# binding, the .NET SDK that `global.json` pins,

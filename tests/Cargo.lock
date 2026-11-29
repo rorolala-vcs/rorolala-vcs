@@ -1438,7 +1438,8 @@ dependencies = [
 [[package]]
 name = "mingling"
 version = "0.6.0"
-source = "git+https://github.com/mingling-rs/mingling?rev=aee0cad566c567530d4379d43b6c479b276791a2#aee0cad566c567530d4379d43b6c479b276791a2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4bd5d8d33a4a2cdd50f74d15aa452d884a2f05cb08f3e8481d3310dbb147b7c4"
 dependencies = [
  "arg-picker",
  "mingling_core",
@@ -1449,7 +1450,8 @@ dependencies = [
 [[package]]
 name = "mingling_core"
 version = "0.6.0"
-source = "git+https://github.com/mingling-rs/mingling?rev=aee0cad566c567530d4379d43b6c479b276791a2#aee0cad566c567530d4379d43b6c479b276791a2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0b1a10d30ac6923df7e345bc1f4f576a2984eb9e2b8533755f2f0d22f8cf5ff2"
 dependencies = [
  "just_fmt 0.2.1",
  "might_be_async",
@@ -1460,7 +1462,8 @@ dependencies = [
 [[package]]
 name = "mingling_macros"
 version = "0.6.0"
-source = "git+https://github.com/mingling-rs/mingling?rev=aee0cad566c567530d4379d43b6c479b276791a2#aee0cad566c567530d4379d43b6c479b276791a2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1e66a749251311f0efa5ac9ffdd5d6eda0cb9d37c74b80dc1650a979d9e82cda"
 dependencies = [
  "just_fmt 0.2.1",
  "just_template",
@@ -1473,7 +1476,8 @@ dependencies = [
 [[package]]
 name = "mingling_pathf"
 version = "0.6.0"
-source = "git+https://github.com/mingling-rs/mingling?rev=aee0cad566c567530d4379d43b6c479b276791a2#aee0cad566c567530d4379d43b6c479b276791a2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "07532ebbfeb555911f6546e2783a9430af171d87fc6968cec38af5fa31c66f81"
 dependencies = [
  "cargo_metadata",
  "just_fmt 0.2.1",

@@ -28,7 +28,7 @@ python dev/ask-contributing/list.py app modules
 The sections name what each area needs. These are the ones that apply almost everywhere:
 
 - Rust 1.97 or newer. The workspace is edition 2024.
-- `git`. `mingling` is taken from a git revision rather than the crates.io release.
+- `git`, which checks out the repository and runs the read-only commands of `cargo worktree-check`.
 - `curl`, which fetches the pinned Noto Sans set the desktop programs are drawn in.
 - On Windows, the MSVC build tools and the Windows SDK.
 - The .NET SDK that `global.json` pins, for the desktop program, the launcher and the C# binding.
