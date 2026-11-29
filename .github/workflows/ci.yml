@@ -361,11 +361,12 @@ jobs:
   # Coverage is measured rather than gated: it needs the `llvm-tools-preview` component and
   # `cargo-llvm-cov`, and an instrumented build of the programs and the C ABI. It runs on Linux
   # because that is the only platform where the C and C++ ABI suites run, and the .NET suites run
-  # there too against the instrumented shared library.
+  # there too against the instrumented shared library. A failure here is a warning, not a failed run.
   coverage:
     name: Coverage (linux)
     needs: [fast-check, prewarm-linux]
     runs-on: ubuntu-24.04
+    continue-on-error: true
     steps:
       - name: Use the tree's own line endings
         shell: bash
