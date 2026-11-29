@@ -84,7 +84,7 @@ fn main() {
 
         checked.wants(
             &format!("the `{module}` C++ program compiles and answers"),
-            answers(&include, &bin, &source, &executable, &fixture),
+            answers(&include, suite, &bin, &source, &executable, &fixture),
             "",
         );
     }
@@ -380,6 +380,7 @@ const SCRATCH_VARIABLE: &str = "ROLA_SCRATCH";
 /// the same source works from a checkout in any directory.
 fn answers(
     include: &Path,
+    suite: &Path,
     bin: &Path,
     source: &Path,
     executable: &Path,
@@ -391,6 +392,7 @@ fn answers(
         .arg("-Wextra")
         .arg("-Werror")
         .arg(format!("-I{}", include.display()))
+        .arg(format!("-I{}", suite.display()))
         .arg(source)
         .arg(format!("-L{}", bin.display()))
         .arg("-lrorolala")

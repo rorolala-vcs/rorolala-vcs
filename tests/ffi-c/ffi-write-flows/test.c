@@ -355,8 +355,6 @@ int main(void) {
             words[0].path = "c.txt";
             words[0].text = "first";
 
-            free_string(named);
-            free_string(digest);
             free_rola_write_track_subject(subject);
 
             RorolalaResult applied_track = rola_write_track_apply(
@@ -368,6 +366,10 @@ int main(void) {
                 progress,
                 cancellation
             );
+
+            free_string(named);
+            free_string(digest);
+
             want(applied_track.tag == RorolalaResult_Ok, "a track apply with a plan succeeds");
             want(applied_track.payload != NULL, "the apply answers what it recorded");
             if (applied_track.tag == RorolalaResult_Ok && applied_track.payload != NULL) {

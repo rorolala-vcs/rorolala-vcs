@@ -245,7 +245,7 @@ int main(void) {
     memset(&tweak, 0, sizeof tweak);
     tweak.common = common_of(dir);
     tweak.file = "a.txt";
-    tweak.sheet = ">>> LOCAL\n>>> 000000000000\n";
+    tweak.sheet = ">>> LOCAL\nalice first 000000000000\n>>> 000000000000\n";
 
     RorolalaResult fitted = rola_write_tweak(&tweak, progress, cancellation);
     want(fitted.tag == RorolalaResult_Err, "a sheet naming no version of the chain is refused");
