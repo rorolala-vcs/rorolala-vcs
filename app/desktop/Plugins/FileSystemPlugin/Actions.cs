@@ -1,7 +1,7 @@
 using Avalonia.Controls;
 using Plinth.Contract;
-using RorolalaDesktop.I18n;
-using RorolalaDesktop.Menus;
+using Plinth.I18n;
+using Plinth.Menus;
 using MenuItem = Avalonia.Controls.MenuItem;
 
 namespace FileSystemPlugin;
@@ -341,7 +341,7 @@ internal sealed class BrowserActions
     /// <param name="nameKey">The key naming the plain name, or nothing for a folder's own.</param>
     private static string FreeName(string into, string? nameKey = null)
     {
-        var plain = RolaI18N.Get(nameKey ?? "rorolala_file_system.new_folder_name");
+        var plain = PlinthI18N.Get(nameKey ?? "rorolala_file_system.new_folder_name");
 
         for (var at = 1; ; at++)
         {
@@ -393,10 +393,10 @@ internal sealed class BrowserActions
 
         _host.Dialogs.Show(
             new Dialog(
-                RolaI18N.Get("rorolala_file_system.delete"),
+                PlinthI18N.Get("rorolala_file_system.delete"),
                 files.Count == 1
-                    ? RolaI18N.Get("rorolala_file_system.delete_one", Path.GetFileName(files[0].Path))
-                    : RolaI18N.Get("rorolala_file_system.delete_many", files.Count),
+                    ? PlinthI18N.Get("rorolala_file_system.delete_one", Path.GetFileName(files[0].Path))
+                    : PlinthI18N.Get("rorolala_file_system.delete_many", files.Count),
                 () => Gone(files)
             )
         );
@@ -592,7 +592,7 @@ internal sealed class BrowserActions
                     "rorolala_file_system.copy",
                     () => Openers.Copy(from, words, _host.Log.Error),
                     30,
-                    RolaI18N.Get("rorolala_file_system.selected_text_title", words)
+                    PlinthI18N.Get("rorolala_file_system.selected_text_title", words)
                 )
             );
         }
@@ -842,7 +842,7 @@ internal sealed class BrowserActions
     {
         ArgumentNullException.ThrowIfNull(host);
 
-        return new MenuRenderer(RolaI18N.Get, key => MenuIcon(host, key), host.Log.Warn);
+        return new MenuRenderer(PlinthI18N.Get, key => MenuIcon(host, key), host.Log.Warn);
     }
 
     /// <summary>

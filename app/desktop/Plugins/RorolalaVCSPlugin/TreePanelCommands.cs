@@ -1,5 +1,5 @@
 using System.Text;
-using RorolalaDesktop.I18n;
+using Plinth.I18n;
 
 namespace RorolalaVCSPlugin;
 
@@ -356,7 +356,7 @@ internal static class TreePanelCommands
 
         if (string.IsNullOrEmpty(program))
         {
-            return (false, RolaI18N.Get("rorolala_vcs.sync.no_program"));
+            return (false, PlinthI18N.Get("rorolala_vcs.sync.no_program"));
         }
 
         var (done, said, _) = Sync.Asked(program, arguments, tree);

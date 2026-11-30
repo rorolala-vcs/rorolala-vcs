@@ -13,7 +13,7 @@ using Avalonia.Media.Imaging;
 using Avalonia.Threading;
 using Plinth.Contract;
 using Plinth.Hosting;
-using RorolalaDesktop.Menus;
+using Plinth.Menus;
 using Plinth.Theming;
 using MenuItem = Avalonia.Controls.MenuItem;
 

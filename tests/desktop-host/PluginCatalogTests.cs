@@ -4,7 +4,7 @@ using Plinth.Hosting;
 using FileSystem = global::FileSystemPlugin.FileSystemPlugin;
 using Git = global::GitVCSPlugin.GitVCSPlugin;
 
-namespace RorolalaDesktopHost.IntegrationTests;
+namespace PlinthHost.IntegrationTests;
 
 /// <summary>
 /// The plugins that ship with the program: what one contributes to another's extension point.

@@ -9,7 +9,7 @@ using Avalonia.Styling;
 using Plinth.Contract;
 using Plinth.Theming;
 
-namespace RorolalaDesktopHost.IntegrationTests;
+namespace PlinthHost.IntegrationTests;
 
 /// <summary>
 /// What is written on a button whose fill the user's own colour decides.

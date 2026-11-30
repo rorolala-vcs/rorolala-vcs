@@ -4,10 +4,10 @@ using Avalonia;
 using FileSystemPlugin;
 using RolaSharp;
 using Plinth.Contract;
-using RorolalaDesktop.I18n;
+using Plinth.I18n;
 using RorolalaVCSPlugin;
 
-namespace RorolalaDesktopHost.IntegrationTests;
+namespace PlinthHost.IntegrationTests;
 
 /// <summary>
 /// The variant graph read through the native library: what a graph of the work names, and what a
@@ -212,7 +212,7 @@ public sealed class VariantGraphTests
         File.WriteAllText(Path.Combine(tree, "a.txt"), "two\n");
         Given(workspace, "tree", "add", "tree");
 
-        RolaI18N.SetTranslationDirectory(Scratch.New("i18n"));
+        PlinthI18N.SetTranslationDirectory(Scratch.New("i18n"));
 
         var (done, said) = TrackCommand.Run(tree, [tree], "second tree");
 

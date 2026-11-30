@@ -1,6 +1,6 @@
 using RorolalaVCSPlugin;
 
-namespace RorolalaDesktopHost.IntegrationTests;
+namespace PlinthHost.IntegrationTests;
 
 /// <summary>
 /// The reading of a rules file as the Workspace dock draws it, and the changes the list makes.

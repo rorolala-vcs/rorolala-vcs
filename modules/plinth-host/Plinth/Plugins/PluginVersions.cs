@@ -15,7 +15,7 @@ namespace Plinth.Plugins;
 internal static class PluginVersions
 {
     /// <summary>The contract version this host speaks.</summary>
-    public static Version Contract { get; } = Of(typeof(IRolaPlugin));
+    public static Version Contract { get; } = Of(typeof(IPlinthPlugin));
 
     /// <summary>The Avalonia version this host carries.</summary>
     public static Version Avalonia { get; } = Of(typeof(Avalonia.Controls.Control));

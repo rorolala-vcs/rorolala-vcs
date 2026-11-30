@@ -19,7 +19,7 @@ using Avalonia.VisualTree;
 using FileSystemPlugin;
 using RolaSharp;
 using Plinth.Contract;
-using RorolalaDesktop.I18n;
+using Plinth.I18n;
 using Path = Avalonia.Controls.Shapes.Path;
 
 namespace RorolalaVCSPlugin;
@@ -730,7 +730,7 @@ internal sealed class OverviewView : UserControl
 
         if (directory is not { Length: > 0 } at)
         {
-            return new OverviewReading(null, RolaI18N.Get("rorolala_vcs.not_a_workspace"));
+            return new OverviewReading(null, PlinthI18N.Get("rorolala_vcs.not_a_workspace"));
         }
 
         StatusReading? status = null;
@@ -758,8 +758,8 @@ internal sealed class OverviewView : UserControl
             return new OverviewReading(
                 null,
                 WorkspaceNotice.Holds(at, log)
-                    ? RolaI18N.Get("rorolala_vcs.status_unreadable")
-                    : RolaI18N.Get("rorolala_vcs.not_a_workspace")
+                    ? PlinthI18N.Get("rorolala_vcs.status_unreadable")
+                    : PlinthI18N.Get("rorolala_vcs.not_a_workspace")
             );
         }
         catch (Exception error) when (error is not OutOfMemoryException)
@@ -773,7 +773,7 @@ internal sealed class OverviewView : UserControl
             // of them is a reason to go looking.
             log.Warn($"how the work under `{at}` stands could not be read: {error.Message}");
 
-            return new OverviewReading(null, RolaI18N.Get("rorolala_vcs.status_unreadable"));
+            return new OverviewReading(null, PlinthI18N.Get("rorolala_vcs.status_unreadable"));
         }
     }
 
@@ -810,7 +810,7 @@ internal sealed class OverviewView : UserControl
         // word on every row it names. Every one is asked for by a literal so that the gate can see it, and the
         // letters are the pill's own, so what a state is known by is stated where the state is made rather than
         // read from the catalogue.
-        var stopped = RolaI18N.Get("rorolala_vcs.status.merge_broken");
+        var stopped = PlinthI18N.Get("rorolala_vcs.status.merge_broken");
 
         List<TableRow> wrong = [];
         List<TableRow> merges = [];
@@ -971,7 +971,7 @@ internal sealed class OverviewView : UserControl
             groups.Add(
                 new RowGroup(
                     "confirm",
-                    RolaI18N.Get("rorolala_vcs.status.group_confirm"),
+                    PlinthI18N.Get("rorolala_vcs.status.group_confirm"),
                     [.. wrong, .. merges]
                 )
             );
@@ -982,7 +982,7 @@ internal sealed class OverviewView : UserControl
             groups.Add(
                 new RowGroup(
                     "track",
-                    RolaI18N.Get("rorolala_vcs.status.group_track"),
+                    PlinthI18N.Get("rorolala_vcs.status.group_track"),
                     [.. structural, .. changes]
                 )
             );
@@ -990,7 +990,7 @@ internal sealed class OverviewView : UserControl
 
         if (syncing.Count > 0)
         {
-            groups.Add(new RowGroup("sync", RolaI18N.Get("rorolala_vcs.status.group_sync"), syncing));
+            groups.Add(new RowGroup("sync", PlinthI18N.Get("rorolala_vcs.status.group_sync"), syncing));
         }
 
         if (governed.Count > 0)
@@ -998,7 +998,7 @@ internal sealed class OverviewView : UserControl
             groups.Add(
                 new RowGroup(
                     "ignored",
-                    RolaI18N.Get("rorolala_vcs.status.group_ignored"),
+                    PlinthI18N.Get("rorolala_vcs.status.group_ignored"),
                     governed,
                     Ignored: true
                 )
@@ -1068,20 +1068,20 @@ internal sealed class OverviewView : UserControl
     private static StatusPill Pill(State state) =>
         state switch
         {
-            State.Untagged => new StatusPill(state, Icons.PlusBold, AppearedFill, RolaI18N.Get("rorolala_vcs.status.kind_untagged")),
-            State.Lost => new StatusPill(state, Icons.ExclamationMarkBold, WrongFill, RolaI18N.Get("rorolala_vcs.status.kind_lost")),
-            State.NotMine => new StatusPill(state, Icons.LockBold, RorolalaColours.Disallow, RolaI18N.Get("rorolala_vcs.status.change_wrong_unowned")),
-            State.Unclaimed => new StatusPill(state, Icons.LockOpen, RorolalaColours.Allow, RolaI18N.Get("rorolala_vcs.status.change_wrong_unclaimed")),
-            State.Stale => new StatusPill(state, Icons.WarningCircle, WrongFill, RolaI18N.Get("rorolala_vcs.status.change_wrong_base")),
-            State.Renamed => new StatusPill(state, Icons.ArrowRightBold, MovedFill, RolaI18N.Get("rorolala_vcs.status.kind_rename_strong")),
-            State.RenamedLikely => new StatusPill(state, Icons.ArrowRightBold, MovedFill, RolaI18N.Get("rorolala_vcs.status.kind_rename_weak")),
-            State.Modified => new StatusPill(state, Icons.NotePencilBold, UnsettledFill, RolaI18N.Get("rorolala_vcs.status.change_modified")),
-            State.Merging => new StatusPill(state, Icons.GitMergeBold, MergeFill, RolaI18N.Get("rorolala_vcs.status.kind_merge")),
-            State.Broken => new StatusPill(state, Icons.ExclamationMarkBold, WrongFill, RolaI18N.Get("rorolala_vcs.status.kind_merge")),
-            State.Send => new StatusPill(state, Icons.ArrowUpBold, AppearedFill, RolaI18N.Get("rorolala_vcs.status.kind_send")),
-            State.Receive => new StatusPill(state, Icons.ArrowDownBold, AppearedFill, RolaI18N.Get("rorolala_vcs.status.kind_receive")),
-            State.Create => new StatusPill(state, Icons.PlusBold, AppearedFill, RolaI18N.Get("rorolala_vcs.status.kind_create")),
-            _ => new StatusPill(state, Icons.GitForkBold, WrongFill, RolaI18N.Get("rorolala_vcs.status.kind_diverged")),
+            State.Untagged => new StatusPill(state, Icons.PlusBold, AppearedFill, PlinthI18N.Get("rorolala_vcs.status.kind_untagged")),
+            State.Lost => new StatusPill(state, Icons.ExclamationMarkBold, WrongFill, PlinthI18N.Get("rorolala_vcs.status.kind_lost")),
+            State.NotMine => new StatusPill(state, Icons.LockBold, RorolalaColours.Disallow, PlinthI18N.Get("rorolala_vcs.status.change_wrong_unowned")),
+            State.Unclaimed => new StatusPill(state, Icons.LockOpen, RorolalaColours.Allow, PlinthI18N.Get("rorolala_vcs.status.change_wrong_unclaimed")),
+            State.Stale => new StatusPill(state, Icons.WarningCircle, WrongFill, PlinthI18N.Get("rorolala_vcs.status.change_wrong_base")),
+            State.Renamed => new StatusPill(state, Icons.ArrowRightBold, MovedFill, PlinthI18N.Get("rorolala_vcs.status.kind_rename_strong")),
+            State.RenamedLikely => new StatusPill(state, Icons.ArrowRightBold, MovedFill, PlinthI18N.Get("rorolala_vcs.status.kind_rename_weak")),
+            State.Modified => new StatusPill(state, Icons.NotePencilBold, UnsettledFill, PlinthI18N.Get("rorolala_vcs.status.change_modified")),
+            State.Merging => new StatusPill(state, Icons.GitMergeBold, MergeFill, PlinthI18N.Get("rorolala_vcs.status.kind_merge")),
+            State.Broken => new StatusPill(state, Icons.ExclamationMarkBold, WrongFill, PlinthI18N.Get("rorolala_vcs.status.kind_merge")),
+            State.Send => new StatusPill(state, Icons.ArrowUpBold, AppearedFill, PlinthI18N.Get("rorolala_vcs.status.kind_send")),
+            State.Receive => new StatusPill(state, Icons.ArrowDownBold, AppearedFill, PlinthI18N.Get("rorolala_vcs.status.kind_receive")),
+            State.Create => new StatusPill(state, Icons.PlusBold, AppearedFill, PlinthI18N.Get("rorolala_vcs.status.kind_create")),
+            _ => new StatusPill(state, Icons.GitForkBold, WrongFill, PlinthI18N.Get("rorolala_vcs.status.kind_diverged")),
         };
 
     /// <summary>
@@ -1124,13 +1124,13 @@ internal sealed class OverviewView : UserControl
         return state switch
         {
             State.Send => distance is { } ahead
-                ? RolaI18N.Get("rorolala_vcs.status.sync_ahead", ahead)
-                : RolaI18N.Get("rorolala_vcs.status.kind_send"),
+                ? PlinthI18N.Get("rorolala_vcs.status.sync_ahead", ahead)
+                : PlinthI18N.Get("rorolala_vcs.status.kind_send"),
             State.Receive => distance is { } behind
-                ? RolaI18N.Get("rorolala_vcs.status.sync_behind", behind)
-                : RolaI18N.Get("rorolala_vcs.status.kind_receive"),
-            State.Diverged => RolaI18N.Get("rorolala_vcs.status.kind_diverged"),
-            _ => RolaI18N.Get("rorolala_vcs.status.kind_create"),
+                ? PlinthI18N.Get("rorolala_vcs.status.sync_behind", behind)
+                : PlinthI18N.Get("rorolala_vcs.status.kind_receive"),
+            State.Diverged => PlinthI18N.Get("rorolala_vcs.status.kind_diverged"),
+            _ => PlinthI18N.Get("rorolala_vcs.status.kind_create"),
         };
     }
 
@@ -1148,7 +1148,7 @@ internal sealed class OverviewView : UserControl
             State.Merging,
             Icons.GitMergeBold,
             MergeFill,
-            RolaI18N.Get("rorolala_vcs.variant.pending", VariantFiles.Head(variant))
+            PlinthI18N.Get("rorolala_vcs.variant.pending", VariantFiles.Head(variant))
         );
 
     /// <summary>
@@ -1237,7 +1237,7 @@ internal sealed class OverviewView : UserControl
             PaletteKeys.Splitter
         );
 
-        ToolTip.SetTip(button, RolaI18N.Get("rorolala_vcs.version_graph.track_tip"));
+        ToolTip.SetTip(button, PlinthI18N.Get("rorolala_vcs.version_graph.track_tip"));
         button.Click += (_, _) => AskTrack([file], host, button);
 
         _buttons.Add((button, false, false));
@@ -1330,7 +1330,7 @@ internal sealed class OverviewView : UserControl
             button.BorderBrush = new SolidColorBrush(RorolalaColours.Success);
         }
 
-        ToolTip.SetTip(button, RolaI18N.Get(Label(operation, begun, candidate)));
+        ToolTip.SetTip(button, PlinthI18N.Get(Label(operation, begun, candidate)));
         ToolTip.SetShowDelay(button, 0);
 
         _buttons.Add((button, begun, candidate));
@@ -1618,13 +1618,13 @@ internal sealed class OverviewView : UserControl
         var asked = operation switch
         {
             Operation.RestoreContent => new Dialog(
-                RolaI18N.Get("rorolala_vcs.operations.restore_confirm_title"),
-                RolaI18N.Get("rorolala_vcs.operations.restore_confirm_message", path),
+                PlinthI18N.Get("rorolala_vcs.operations.restore_confirm_title"),
+                PlinthI18N.Get("rorolala_vcs.operations.restore_confirm_message", path),
                 () => Perform(operation, path, at, null, host)
             ),
             Operation.CancelMerge => new Dialog(
-                RolaI18N.Get("rorolala_vcs.operations.cancel_merge_confirm_title"),
-                RolaI18N.Get("rorolala_vcs.operations.cancel_merge_confirm_message", path),
+                PlinthI18N.Get("rorolala_vcs.operations.cancel_merge_confirm_title"),
+                PlinthI18N.Get("rorolala_vcs.operations.cancel_merge_confirm_message", path),
                 () => Perform(operation, path, at, null, host)
             ),
             _ => null,
@@ -2060,7 +2060,7 @@ internal sealed class OverviewView : UserControl
     {
         ArgumentNullException.ThrowIfNull(reading);
 
-        return rows > 0 ? null : reading.Said ?? RolaI18N.Get("rorolala_vcs.status.clean");
+        return rows > 0 ? null : reading.Said ?? PlinthI18N.Get("rorolala_vcs.status.clean");
     }
 
     /// <summary>
@@ -2347,8 +2347,8 @@ internal sealed class OverviewView : UserControl
         var word = new TextBlock
         {
             Text = files.Any(view._selected.Contains)
-                ? RolaI18N.Get("rorolala_vcs.status.track_selected")
-                : RolaI18N.Get("rorolala_vcs.status.track_all"),
+                ? PlinthI18N.Get("rorolala_vcs.status.track_selected")
+                : PlinthI18N.Get("rorolala_vcs.status.track_all"),
             FontSize = 11,
             FontWeight = FontWeight.SemiBold,
             VerticalAlignment = VerticalAlignment.Center,
@@ -2377,7 +2377,7 @@ internal sealed class OverviewView : UserControl
             PaletteKeys.Splitter
         );
 
-        ToolTip.SetTip(button, RolaI18N.Get("rorolala_vcs.version_graph.track_tip"));
+        ToolTip.SetTip(button, PlinthI18N.Get("rorolala_vcs.version_graph.track_tip"));
         button.Click += (_, _) => view.AskTrack(view.Scope(files), host, button);
 
         view._track = new TrackScope(word, files);
@@ -2409,7 +2409,7 @@ internal sealed class OverviewView : UserControl
             BorderThickness = new Thickness(0),
             CornerRadius = new CornerRadius(0),
             Background = Brushes.Transparent,
-            PlaceholderText = RolaI18N.Get("rorolala_vcs.version_graph.track_hint"),
+            PlaceholderText = PlinthI18N.Get("rorolala_vcs.version_graph.track_hint"),
         };
 
         // The bubble's presenter is the one frame: a field with a border and a ring of its own would be a
@@ -2510,7 +2510,7 @@ internal sealed class OverviewView : UserControl
                     FailureNotice.Show(
                         host.Dialogs,
                         host.Icons,
-                        RolaI18N.Get("rorolala_vcs.version_graph.track_failed"),
+                        PlinthI18N.Get("rorolala_vcs.version_graph.track_failed"),
                         said
                     );
                 }
@@ -2804,8 +2804,8 @@ internal sealed class OverviewView : UserControl
         }
 
         track.Word.Text = track.Files.Any(_selected.Contains)
-            ? RolaI18N.Get("rorolala_vcs.status.track_selected")
-            : RolaI18N.Get("rorolala_vcs.status.track_all");
+            ? PlinthI18N.Get("rorolala_vcs.status.track_selected")
+            : PlinthI18N.Get("rorolala_vcs.status.track_all");
     }
 
     /// <summary>
@@ -3019,7 +3019,7 @@ internal sealed class OverviewView : UserControl
         // and the cells around it are where a press would land instead.
         cell.Cursor = new Cursor(StandardCursorType.Hand);
         cell.Background = Brushes.Transparent;
-        ToolTip.SetTip(cell, RolaI18N.Get("rorolala_vcs.status.show_path"));
+        ToolTip.SetTip(cell, PlinthI18N.Get("rorolala_vcs.status.show_path"));
 
         // Let go of rather than pressed: a press on a row is what chooses it, and a press begun in the cell and
         // carried away is a drag of the entry rather than a request to go and look at it.
@@ -3069,20 +3069,20 @@ internal sealed class OverviewView : UserControl
     private static string BrokenSaid(BrokenReason reason) =>
         reason.Kind switch
         {
-            BrokenKind.NoTarget => RolaI18N.Get("rorolala_vcs.status.broken_no_target", reason.What),
-            BrokenKind.NoPlace => RolaI18N.Get("rorolala_vcs.status.broken_no_place", reason.What),
-            BrokenKind.FileGone => RolaI18N.Get("rorolala_vcs.status.broken_file_gone", reason.What),
-            BrokenKind.NoIndex => RolaI18N.Get("rorolala_vcs.status.broken_no_index", reason.What),
-            BrokenKind.NoVariant => RolaI18N.Get(
+            BrokenKind.NoTarget => PlinthI18N.Get("rorolala_vcs.status.broken_no_target", reason.What),
+            BrokenKind.NoPlace => PlinthI18N.Get("rorolala_vcs.status.broken_no_place", reason.What),
+            BrokenKind.FileGone => PlinthI18N.Get("rorolala_vcs.status.broken_file_gone", reason.What),
+            BrokenKind.NoIndex => PlinthI18N.Get("rorolala_vcs.status.broken_no_index", reason.What),
+            BrokenKind.NoVariant => PlinthI18N.Get(
                 "rorolala_vcs.status.broken_no_variant",
                 reason.What
             ),
-            BrokenKind.Unreadable => RolaI18N.Get(
+            BrokenKind.Unreadable => PlinthI18N.Get(
                 "rorolala_vcs.status.broken_unreadable",
                 reason.What
             ),
-            BrokenKind.Changed => RolaI18N.Get("rorolala_vcs.status.broken_changed", reason.What),
-            _ => RolaI18N.Get("rorolala_vcs.status.broken_unknown", reason.What),
+            BrokenKind.Changed => PlinthI18N.Get("rorolala_vcs.status.broken_changed", reason.What),
+            _ => PlinthI18N.Get("rorolala_vcs.status.broken_unknown", reason.What),
         };
 
     /// <summary>What is on screen now, which is what a reading is compared against.</summary>

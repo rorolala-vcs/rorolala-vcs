@@ -7,7 +7,7 @@ using Plinth.Contract;
 using Plinth.Hosting;
 using RorolalaVCSPlugin;
 
-namespace RorolalaDesktopHost.IntegrationTests;
+namespace PlinthHost.IntegrationTests;
 
 /// <summary>
 /// The fetch: what a run of it is told, and what its card is drawn from when it says nothing of itself.

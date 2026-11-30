@@ -4,7 +4,7 @@ using System.Runtime.InteropServices;
 using Plinth.Configuration;
 using Rorolala;
 
-namespace RorolalaDesktopHost.IntegrationTests;
+namespace PlinthHost.IntegrationTests;
 
 /// <summary>
 /// Points the host's configuration at a scratch root for the whole run.

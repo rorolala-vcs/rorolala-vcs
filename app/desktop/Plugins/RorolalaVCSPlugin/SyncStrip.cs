@@ -8,7 +8,7 @@ using Avalonia.Markup.Xaml.MarkupExtensions;
 using Avalonia.Media;
 using Avalonia.Media.Imaging;
 using Plinth.Contract;
-using RorolalaDesktop.I18n;
+using Plinth.I18n;
 
 namespace RorolalaVCSPlugin;
 
@@ -166,7 +166,7 @@ internal sealed class SyncStrip : StackPanel
     {
         var box = new CheckBox
         {
-            Content = RolaI18N.Get(label),
+            Content = PlinthI18N.Get(label),
             IsChecked = SyncSettings.Carries(setting),
         };
 
@@ -188,7 +188,7 @@ internal sealed class SyncStrip : StackPanel
     /// <summary>Draws the strip as the state and the key held say it is.</summary>
     private void Paint()
     {
-        var said = _shifted ? RolaI18N.Get("rorolala_vcs.sync.forced") : null;
+        var said = _shifted ? PlinthI18N.Get("rorolala_vcs.sync.forced") : null;
 
         foreach (var (button, mark, label, way) in _ways)
         {
@@ -234,11 +234,11 @@ internal sealed class SyncStrip : StackPanel
     /// <returns>What to say.</returns>
     private string Sentence(string label, string? held, SyncWay way)
     {
-        var said = RolaI18N.Get(label);
+        var said = PlinthI18N.Get(label);
 
         if (!WayPressable(way))
         {
-            return $"{said}, {RolaI18N.Get("rorolala_vcs.sync.direction_needs_layout")}";
+            return $"{said}, {PlinthI18N.Get("rorolala_vcs.sync.direction_needs_layout")}";
         }
 
         if (held is { Length: > 0 })
@@ -341,7 +341,7 @@ internal sealed class SyncStrip : StackPanel
             Classes = { "ghost" },
         };
 
-        ToolTip.SetTip(button, RolaI18N.Get(label));
+        ToolTip.SetTip(button, PlinthI18N.Get(label));
 
         // What is being held is read again at the press, since a key pressed between the last key event and the
         // press is a key the strip has not been told about yet: what the press says wins.

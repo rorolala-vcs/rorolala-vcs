@@ -6,7 +6,7 @@ using RorolalaVCSPlugin;
 
 using Vcs = global::RorolalaVCSPlugin.RorolalaVCSPlugin;
 
-namespace RorolalaDesktopHost.IntegrationTests;
+namespace PlinthHost.IntegrationTests;
 
 /// <summary>
 /// The track: what a run of it is asked for, and the field the message is written in.

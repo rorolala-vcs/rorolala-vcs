@@ -1,6 +1,6 @@
 using RolaSharp;
 using Plinth.Contract;
-using RorolalaDesktop.I18n;
+using Plinth.I18n;
 
 namespace RorolalaVCSPlugin;
 
@@ -150,14 +150,14 @@ internal sealed class OwnershipOpenHook : IOpenHook
     /// <returns>The request when the reader chose to open, or nothing.</returns>
     private async Task<OpenRequest?> Warn(OpenRequest request, string? holder)
     {
-        var open = new DialogChoice(RolaI18N.Get(OpenFile), () => { });
-        var cancel = new DialogChoice(RolaI18N.Get(Cancel), () => { });
+        var open = new DialogChoice(PlinthI18N.Get(OpenFile), () => { });
+        var cancel = new DialogChoice(PlinthI18N.Get(Cancel), () => { });
 
         var answer = await _dialogs
             .Ask(
                 new Choice(
-                    RolaI18N.Get(HeldTitle),
-                    RolaI18N.Get(HeldMessage, holder ?? string.Empty),
+                    PlinthI18N.Get(HeldTitle),
+                    PlinthI18N.Get(HeldMessage, holder ?? string.Empty),
                     [open, cancel]
                 )
             )
@@ -171,12 +171,12 @@ internal sealed class OwnershipOpenHook : IOpenHook
     /// <returns>The request when the reader chose an open, or nothing.</returns>
     private async Task<OpenRequest?> Offer(OpenRequest request)
     {
-        var hold = new DialogChoice(RolaI18N.Get(HoldAndOpen), () => { });
-        var open = new DialogChoice(RolaI18N.Get(OpenWithoutHolding), () => { });
-        var cancel = new DialogChoice(RolaI18N.Get(Cancel), () => { });
+        var hold = new DialogChoice(PlinthI18N.Get(HoldAndOpen), () => { });
+        var open = new DialogChoice(PlinthI18N.Get(OpenWithoutHolding), () => { });
+        var cancel = new DialogChoice(PlinthI18N.Get(Cancel), () => { });
 
         var answer = await _dialogs
-            .Ask(new Choice(RolaI18N.Get(FreeTitle), RolaI18N.Get(FreeMessage), [hold, open, cancel]))
+            .Ask(new Choice(PlinthI18N.Get(FreeTitle), PlinthI18N.Get(FreeMessage), [hold, open, cancel]))
             .ConfigureAwait(false);
 
         if (answer is null || ReferenceEquals(answer, cancel))
@@ -213,15 +213,15 @@ internal sealed class OwnershipOpenHook : IOpenHook
     {
         while (true)
         {
-            var retry = new DialogChoice(RolaI18N.Get(Retry), () => { });
-            var open = new DialogChoice(RolaI18N.Get(OpenWithoutHolding), () => { });
-            var cancel = new DialogChoice(RolaI18N.Get(Cancel), () => { });
+            var retry = new DialogChoice(PlinthI18N.Get(Retry), () => { });
+            var open = new DialogChoice(PlinthI18N.Get(OpenWithoutHolding), () => { });
+            var cancel = new DialogChoice(PlinthI18N.Get(Cancel), () => { });
 
             var answer = await _dialogs
                 .Ask(
                     new Choice(
-                        RolaI18N.Get(FailedTitle),
-                        RolaI18N.Get(FailedMessage),
+                        PlinthI18N.Get(FailedTitle),
+                        PlinthI18N.Get(FailedMessage),
                         [retry, open, cancel]
                     )
                 )

@@ -1,6 +1,6 @@
 using Avalonia.Media.Imaging;
 
-namespace RorolalaDesktop.SysIcons;
+namespace Plinth.SysIcons;
 
 /// <summary>What an icon is wanted for.</summary>
 internal enum Kind

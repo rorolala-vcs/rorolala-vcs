@@ -2,7 +2,7 @@ using Avalonia.Headless;
 using Avalonia.Threading;
 using FileSystemPlugin;
 
-namespace RorolalaDesktopHost.IntegrationTests;
+namespace PlinthHost.IntegrationTests;
 
 /// <summary>
 /// The directories on screen, watched for what another program does to them.

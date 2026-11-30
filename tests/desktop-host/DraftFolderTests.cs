@@ -3,7 +3,7 @@ using FileSystemPlugin;
 using Plinth.Contract;
 using RorolalaVCSPlugin;
 
-namespace RorolalaDesktopHost.IntegrationTests;
+namespace PlinthHost.IntegrationTests;
 
 /// <summary>
 /// The empty folders a place holds: made, named, moved and removed, and gone when nothing was put in them.

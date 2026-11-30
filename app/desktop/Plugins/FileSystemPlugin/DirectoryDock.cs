@@ -12,7 +12,7 @@ using Avalonia.Media;
 using Avalonia.Media.Imaging;
 using Avalonia.Threading;
 using Plinth.Contract;
-using RorolalaDesktop.I18n;
+using Plinth.I18n;
 
 namespace FileSystemPlugin;
 
@@ -747,7 +747,7 @@ internal sealed class DirectoryControl : UserControl
         // tool changes is the eye.
         _show[!TemplatedControl.ForegroundProperty] = new DynamicResourceExtension(PaletteKeys.Front);
         _show.VerticalAlignment = VerticalAlignment.Center;
-        ToolTip.SetTip(_show, RolaI18N.Get("rorolala_file_system.hidden"));
+        ToolTip.SetTip(_show, PlinthI18N.Get("rorolala_file_system.hidden"));
         _showGlyph = Icons.Inked(_eyes.Value.Shown, Icons.Tool);
         _show.Content = _showGlyph;
 
@@ -759,7 +759,7 @@ internal sealed class DirectoryControl : UserControl
         _rules.Classes.Add("tool");
         _rules.Content = Icons.Inked(Icons.Picture(Icons.DotsThreeVertical), Icons.Tool);
         _rules.Flyout = new Flyout { Content = HiddenBoxes() };
-        AutomationProperties.SetName(_rules, RolaI18N.Get("rorolala_file_system.hides.providers"));
+        AutomationProperties.SetName(_rules, PlinthI18N.Get("rorolala_file_system.hides.providers"));
 
         RefreshHidden();
     }
@@ -799,7 +799,7 @@ internal sealed class DirectoryControl : UserControl
             var glyph = Icons.Inked(Icons.Picture(Icons.Circle), Icons.Tool);
             var label = new TextBlock
             {
-                Text = RolaI18N.Get(provider.LabelKey),
+                Text = PlinthI18N.Get(provider.LabelKey),
                 VerticalAlignment = VerticalAlignment.Center,
                 TextTrimming = TextTrimming.CharacterEllipsis,
                 FontSize = 13,
@@ -821,8 +821,8 @@ internal sealed class DirectoryControl : UserControl
             };
 
             row.Click += (_, _) => Cycle(provider);
-            ToolTip.SetTip(row, RolaI18N.Get(provider.LabelKey));
-            AutomationProperties.SetName(row, RolaI18N.Get(provider.LabelKey));
+            ToolTip.SetTip(row, PlinthI18N.Get(provider.LabelKey));
+            AutomationProperties.SetName(row, PlinthI18N.Get(provider.LabelKey));
 
             _hiders.Add((provider, row, glyph));
             boxes.Children.Add(row);
@@ -889,14 +889,14 @@ internal sealed class DirectoryControl : UserControl
 
         var named = HideRegistry
             .All.Where(provider => hiding.Contains(provider.Id) || gray.Contains(provider.Id))
-            .Select(provider => RolaI18N.Get(provider.LabelKey))
+            .Select(provider => PlinthI18N.Get(provider.LabelKey))
             .ToArray();
 
         var summary = named.Length switch
         {
-            0 => RolaI18N.Get("rorolala_file_system.hidden_none"),
+            0 => PlinthI18N.Get("rorolala_file_system.hidden_none"),
             1 => named[0],
-            _ => RolaI18N.Get("rorolala_file_system.hidden_many", named.Length),
+            _ => PlinthI18N.Get("rorolala_file_system.hidden_many", named.Length),
         };
 
         if (!string.Equals(_hiddenSummary, summary, StringComparison.Ordinal))
@@ -939,7 +939,7 @@ internal sealed class DirectoryControl : UserControl
         // it did not make.
         _sync[!TemplatedControl.ForegroundProperty] = new DynamicResourceExtension(PaletteKeys.Front);
         _sync.VerticalAlignment = VerticalAlignment.Center;
-        ToolTip.SetTip(_sync, RolaI18N.Get("rorolala_file_system.sync"));
+        ToolTip.SetTip(_sync, PlinthI18N.Get("rorolala_file_system.sync"));
         _syncGlyph = Icons.Inked(_links.Value.Closed, Icons.Tool);
         _sync.Content = _syncGlyph;
 
@@ -1662,11 +1662,11 @@ internal sealed class DirectoryControl : UserControl
         _host.Dialogs.Notify(
             new Notification(
                 NotificationLevel.Warning,
-                RolaI18N.Get("rorolala_file_system.not_there_title"),
+                PlinthI18N.Get("rorolala_file_system.not_there_title"),
                 () =>
                     new TextBlock
                     {
-                        Text = RolaI18N.Get("rorolala_file_system.not_there", path),
+                        Text = PlinthI18N.Get("rorolala_file_system.not_there", path),
                         TextWrapping = TextWrapping.Wrap,
                         MaxWidth = 420,
                     }
@@ -1727,7 +1727,7 @@ internal sealed class DirectoryControl : UserControl
         // The computer is the place that is no path at all, so it is named rather than read out of one.
         if (at.Length == 0)
         {
-            var computer = RolaI18N.Get("rorolala_file_system.computer");
+            var computer = PlinthI18N.Get("rorolala_file_system.computer");
 
             return (computer, computer);
         }

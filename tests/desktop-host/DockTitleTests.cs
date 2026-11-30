@@ -10,7 +10,7 @@ using Plinth.Hosting;
 using Plinth.Theming;
 using MenuItem = Avalonia.Controls.MenuItem;
 
-namespace RorolalaDesktopHost.IntegrationTests;
+namespace PlinthHost.IntegrationTests;
 
 /// <summary>
 /// A dock that names itself by where it is: what its tab says, what its tip says, and what a window of its own says.

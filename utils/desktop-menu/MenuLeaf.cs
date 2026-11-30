@@ -1,4 +1,4 @@
-namespace RorolalaDesktop.Menus;
+namespace Plinth.Menus;
 
 /// <summary>
 /// One entry of a menu, at the end of the path of keys that names it.

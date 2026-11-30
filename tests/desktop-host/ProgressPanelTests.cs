@@ -5,10 +5,10 @@ using Avalonia.VisualTree;
 
 using Plinth;
 using Plinth.Hosting;
-using RorolalaDesktop.I18n;
+using Plinth.I18n;
 using Plinth.Progress;
 
-namespace RorolalaDesktopHost.IntegrationTests;
+namespace PlinthHost.IntegrationTests;
 
 /// <summary>
 /// The host's progress stack: a capsule per run, and the capsule of a finished run leaving it.
@@ -50,7 +50,7 @@ public sealed class ProgressPanelTests
         Assert.True(panel.IsVisible, "the stack is not drawn for a running run");
         Assert.Contains(
             panel.GetVisualDescendants().OfType<TextBlock>(),
-            text => text.Text == RolaI18N.Get(run.TitleKey)
+            text => text.Text == PlinthI18N.Get(run.TitleKey)
         );
         Assert.Contains(panel.GetVisualDescendants().OfType<ProgressBar>(), bar => bar.Value == 4);
 

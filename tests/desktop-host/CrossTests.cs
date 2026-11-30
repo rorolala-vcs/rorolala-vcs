@@ -11,7 +11,7 @@ using Plinth.Contract;
 using Plinth.Docking;
 using Plinth.Hosting;
 
-namespace RorolalaDesktopHost.IntegrationTests;
+namespace PlinthHost.IntegrationTests;
 
 /// <summary>
 /// The grip where two dock seams cross: one drag on it resizes every panel around the crossing.

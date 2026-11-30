@@ -3,7 +3,7 @@ using System.Text;
 using Avalonia.Media;
 using TerminalPlugin;
 
-namespace RorolalaDesktopHost.IntegrationTests;
+namespace PlinthHost.IntegrationTests;
 
 /// <summary>
 /// A terminal's rows are shaped once and drawn again from what was shaped.

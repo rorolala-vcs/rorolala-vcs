@@ -1,4 +1,4 @@
-namespace RorolalaDesktopHost.IntegrationTests;
+namespace PlinthHost.IntegrationTests;
 
 /// <summary>
 /// Where the fixture plugin assemblies are, and a place to lay a few of them out.

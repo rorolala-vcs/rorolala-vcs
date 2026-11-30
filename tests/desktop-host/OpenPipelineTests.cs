@@ -1,7 +1,7 @@
 using Plinth.Contract;
 using Plinth.Hosting;
 
-namespace RorolalaDesktopHost.IntegrationTests;
+namespace PlinthHost.IntegrationTests;
 
 /// <summary>
 /// The host's open pipeline: which hooks run, in what order, and what a refusal does.

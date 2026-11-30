@@ -6,7 +6,7 @@ using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Plinth.Hosting;
-using RorolalaDesktop.I18n;
+using Plinth.I18n;
 using RorolalaLauncher.Theming;
 using ShapeRectangle = Avalonia.Controls.Shapes.Rectangle;
 
@@ -139,7 +139,7 @@ internal sealed class WorkspaceCard : Border
 
         _busyText = new TextBlock
         {
-            Text = RolaI18N.Get("launcher.workspace.opening"),
+            Text = PlinthI18N.Get("launcher.workspace.opening"),
             FontSize = 12,
             VerticalAlignment = VerticalAlignment.Center,
         };
@@ -166,8 +166,8 @@ internal sealed class WorkspaceCard : Border
         _git = LauncherIcons.Glyph(LauncherIcons.Git, 14, skin.Muted);
         _git.VerticalAlignment = VerticalAlignment.Center;
         _git.IsHitTestVisible = true;
-        ToolTip.SetTip(_git, RolaI18N.Get("launcher.workspace.git_workspace"));
-        AutomationProperties.SetName(_git, RolaI18N.Get("launcher.workspace.git_workspace"));
+        ToolTip.SetTip(_git, PlinthI18N.Get("launcher.workspace.git_workspace"));
+        AutomationProperties.SetName(_git, PlinthI18N.Get("launcher.workspace.git_workspace"));
 
         _nameLine = new Grid
         {
@@ -201,7 +201,7 @@ internal sealed class WorkspaceCard : Border
             VerticalAlignment = VerticalAlignment.Center,
         };
 
-        ToolTip.SetTip(_close, RolaI18N.Get("launcher.workspace.remove"));
+        ToolTip.SetTip(_close, PlinthI18N.Get("launcher.workspace.remove"));
 
         _close.Clicked += (_, _) => _removed(_path);
 
@@ -283,8 +283,8 @@ internal sealed class WorkspaceCard : Border
 
         _state.Text = State switch
         {
-            WorkspaceState.Missing => RolaI18N.Get("launcher.workspace.missing"),
-            WorkspaceState.NotWorkspace => RolaI18N.Get("launcher.workspace.not_workspace"),
+            WorkspaceState.Missing => PlinthI18N.Get("launcher.workspace.missing"),
+            WorkspaceState.NotWorkspace => PlinthI18N.Get("launcher.workspace.not_workspace"),
             _ => string.Empty,
         };
 

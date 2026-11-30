@@ -1,7 +1,7 @@
 using System.Diagnostics;
 using RorolalaVCSPlugin;
 
-namespace RorolalaDesktopHost.IntegrationTests;
+namespace PlinthHost.IntegrationTests;
 
 /// <summary>
 /// The operations a real Workspace recorded, read through the C ABI as the Workspace dock reads them.

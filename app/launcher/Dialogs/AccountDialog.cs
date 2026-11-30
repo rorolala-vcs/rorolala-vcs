@@ -1,7 +1,7 @@
 using Avalonia.Controls;
 using Avalonia.Media;
 using Avalonia.Platform.Storage;
-using RorolalaDesktop.I18n;
+using Plinth.I18n;
 using RorolalaLauncher.Controls;
 using RorolalaLauncher.Rola;
 using RorolalaLauncher.Theming;
@@ -60,7 +60,7 @@ internal sealed class AccountDialog : DialogWindow
     /// <param name="files">Where the launcher keeps its files.</param>
     /// <param name="accounts">The accounts.</param>
     public AccountDialog(Skin skin, LauncherFiles files, Accounts accounts)
-        : base(skin, RolaI18N.Get("launcher.account.title"), 440, 360)
+        : base(skin, PlinthI18N.Get("launcher.account.title"), 440, 360)
     {
         ArgumentNullException.ThrowIfNull(files);
         ArgumentNullException.ThrowIfNull(accounts);
@@ -94,14 +94,14 @@ internal sealed class AccountDialog : DialogWindow
 
         if (held is not null)
         {
-            Retitle(RolaI18N.Get("launcher.account.title"));
+            Retitle(PlinthI18N.Get("launcher.account.title"));
 
             Greet(held);
 
             return;
         }
 
-        Retitle(RolaI18N.Get("launcher.account.title_new"));
+        Retitle(PlinthI18N.Get("launcher.account.title_new"));
 
         Ask();
     }
@@ -110,7 +110,7 @@ internal sealed class AccountDialog : DialogWindow
     /// <param name="name">The account.</param>
     private void Greet(string name)
     {
-        var hello = Line(_skin, RolaI18N.Get("launcher.account.hello", name), 22);
+        var hello = Line(_skin, PlinthI18N.Get("launcher.account.hello", name), 22);
 
         hello.FontWeight = FontWeight.Bold;
 
@@ -118,13 +118,13 @@ internal sealed class AccountDialog : DialogWindow
         Body.Children.Add(
             Line(
                 _skin,
-                RolaI18N.Get("launcher.account.greeting"),
+                PlinthI18N.Get("launcher.account.greeting"),
                 13,
                 muted: true
             )
         );
 
-        var export = new FlatButton(Line(_skin, RolaI18N.Get("launcher.account.export")), _skin, ButtonKind.Primary);
+        var export = new FlatButton(Line(_skin, PlinthI18N.Get("launcher.account.export")), _skin, ButtonKind.Primary);
 
         export.Clicked += (_, _) => _ = Export(name);
 
@@ -140,13 +140,13 @@ internal sealed class AccountDialog : DialogWindow
     /// </remarks>
     private void Ask()
     {
-        Body.Children.Add(Line(_skin, RolaI18N.Get("launcher.account.intro"), 18));
+        Body.Children.Add(Line(_skin, PlinthI18N.Get("launcher.account.intro"), 18));
 
-        _name = Field(_skin, RolaI18N.Get("launcher.account.name"));
+        _name = Field(_skin, PlinthI18N.Get("launcher.account.name"));
 
         Body.Children.Add(_name);
 
-        _action = new FlatButton(Line(_skin, RolaI18N.Get("launcher.account.create")), _skin, ButtonKind.Primary);
+        _action = new FlatButton(Line(_skin, PlinthI18N.Get("launcher.account.create")), _skin, ButtonKind.Primary);
 
         _action.Clicked += (_, _) => _ = Make();
 
@@ -158,7 +158,7 @@ internal sealed class AccountDialog : DialogWindow
     /// <returns>The button.</returns>
     private FlatButton CloseButton()
     {
-        var close = new FlatButton(Line(_skin, RolaI18N.Get("launcher.common.close")), _skin);
+        var close = new FlatButton(Line(_skin, PlinthI18N.Get("launcher.common.close")), _skin);
 
         close.Clicked += (_, _) => Close();
 
@@ -179,7 +179,7 @@ internal sealed class AccountDialog : DialogWindow
 
         if (name.Length == 0)
         {
-            Say(RolaI18N.Get("launcher.account.empty"), alarm: true);
+            Say(PlinthI18N.Get("launcher.account.empty"), alarm: true);
 
             return;
         }
@@ -188,14 +188,14 @@ internal sealed class AccountDialog : DialogWindow
         // already has would be a key written over one that is somebody's.
         if (Accounts.Forbidden.Contains(name, StringComparer.Ordinal))
         {
-            Say(RolaI18N.Get("launcher.account.forbidden", name), alarm: true);
+            Say(PlinthI18N.Get("launcher.account.forbidden", name), alarm: true);
 
             return;
         }
 
         if (_spoke.Names.Contains(name, StringComparer.Ordinal))
         {
-            Say(RolaI18N.Get("launcher.account.exists", name), alarm: true);
+            Say(PlinthI18N.Get("launcher.account.exists", name), alarm: true);
 
             return;
         }
@@ -208,7 +208,7 @@ internal sealed class AccountDialog : DialogWindow
             return;
         }
 
-        Busy(RolaI18N.Get("launcher.account.creating"));
+        Busy(PlinthI18N.Get("launcher.account.creating"));
 
         var (done, said) = await Task.Run(() => _accounts.Create(name, _files.Root));
 
@@ -216,7 +216,7 @@ internal sealed class AccountDialog : DialogWindow
 
         if (!done)
         {
-            Say(RolaI18N.Get("launcher.account.failed", said), alarm: true);
+            Say(PlinthI18N.Get("launcher.account.failed", said), alarm: true);
 
             return;
         }
@@ -237,7 +237,7 @@ internal sealed class AccountDialog : DialogWindow
             return;
         }
 
-        Busy(RolaI18N.Get("launcher.account.exporting"));
+        Busy(PlinthI18N.Get("launcher.account.exporting"));
 
         var path = await Task.Run(() => _accounts.PublicKey(name, _files.Root));
 
@@ -245,7 +245,7 @@ internal sealed class AccountDialog : DialogWindow
 
         if (path is null)
         {
-            Say(RolaI18N.Get("launcher.account.no_key", name), alarm: true);
+            Say(PlinthI18N.Get("launcher.account.no_key", name), alarm: true);
 
             return;
         }
@@ -253,13 +253,13 @@ internal sealed class AccountDialog : DialogWindow
         var choice = await StorageProvider.SaveFilePickerAsync(
             new FilePickerSaveOptions
             {
-                Title = RolaI18N.Get("launcher.account.export"),
+                Title = PlinthI18N.Get("launcher.account.export"),
                 SuggestedFileName = name + ".pub",
                 DefaultExtension = "pub",
                 ShowOverwritePrompt = true,
                 FileTypeChoices =
                 [
-                    new FilePickerFileType(RolaI18N.Get("launcher.account.export_type"))
+                    new FilePickerFileType(PlinthI18N.Get("launcher.account.export_type"))
                     {
                         Patterns = ["*.pub"],
                     },
@@ -287,7 +287,7 @@ internal sealed class AccountDialog : DialogWindow
         catch (Exception error)
             when (error is IOException or UnauthorizedAccessException or NotSupportedException)
         {
-            Say(RolaI18N.Get("launcher.account.export_failed", error.Message), alarm: true);
+            Say(PlinthI18N.Get("launcher.account.export_failed", error.Message), alarm: true);
 
             return;
         }
@@ -295,9 +295,9 @@ internal sealed class AccountDialog : DialogWindow
         await NoticeDialog.Show(
             this,
             _skin,
-            RolaI18N.Get("launcher.account.exported"),
-            RolaI18N.Get("launcher.account.exported_help"),
-            RolaI18N.Get("launcher.common.ok")
+            PlinthI18N.Get("launcher.account.exported"),
+            PlinthI18N.Get("launcher.account.exported_help"),
+            PlinthI18N.Get("launcher.common.ok")
         );
     }
 
@@ -335,7 +335,7 @@ internal sealed class AccountDialog : DialogWindow
         _action.Enabled = !_busy;
         _action.Child = Line(
             _skin,
-            says ?? RolaI18N.Get("launcher.account.create")
+            says ?? PlinthI18N.Get("launcher.account.create")
         );
 
         // The label is a new control, and a button draws what it carries in the ink its kind is read in.

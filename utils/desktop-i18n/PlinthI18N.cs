@@ -1,4 +1,4 @@
-namespace RorolalaDesktop.I18n;
+namespace Plinth.I18n;
 
 /// <summary>
 /// The written forms the Desktop program speaks in, read from the files the command line keeps.
@@ -27,7 +27,7 @@ namespace RorolalaDesktop.I18n;
 /// it is reading the key and looking for it.
 /// </para>
 /// </remarks>
-public static class RolaI18N
+public static class PlinthI18N
 {
     /// <summary>The language spoken when the program has been asked for none.</summary>
     private const string Fallback = "en";

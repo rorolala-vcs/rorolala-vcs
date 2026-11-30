@@ -5,7 +5,7 @@ using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Platform.Storage;
-using RorolalaDesktop.I18n;
+using Plinth.I18n;
 using RorolalaLauncher.Controls;
 using RorolalaLauncher.Rola;
 using RorolalaLauncher.Theming;
@@ -71,7 +71,7 @@ internal sealed class CreateWorkspaceDialog : DialogWindow
         IReadOnlyList<VaultEntry> vaults,
         WorkspacesFile opened
     )
-        : base(skin, RolaI18N.Get("launcher.create.title"), 520, 430)
+        : base(skin, PlinthI18N.Get("launcher.create.title"), 520, 430)
     {
         ArgumentNullException.ThrowIfNull(rola);
         ArgumentNullException.ThrowIfNull(vaults);
@@ -121,7 +121,7 @@ internal sealed class CreateWorkspaceDialog : DialogWindow
             picker.Children.Add(
                 new TextBlock
                 {
-                    Text = RolaI18N.Get("launcher.create.vaults_empty"),
+                    Text = PlinthI18N.Get("launcher.create.vaults_empty"),
                     FontSize = 12,
                     Foreground = skin.Faint,
                     Margin = new Thickness(14, 16, 14, 16),
@@ -164,7 +164,7 @@ internal sealed class CreateWorkspaceDialog : DialogWindow
         _directorySays.TextWrapping = TextWrapping.NoWrap;
         _directorySays.TextTrimming = TextTrimming.CharacterEllipsis;
 
-        _browse = new FlatButton(Line(skin, RolaI18N.Get("launcher.create.browse")), skin, ButtonKind.Surface)
+        _browse = new FlatButton(Line(skin, PlinthI18N.Get("launcher.create.browse")), skin, ButtonKind.Surface)
         {
             Height = 34,
             CornerRadius = new CornerRadius(5),
@@ -186,17 +186,17 @@ internal sealed class CreateWorkspaceDialog : DialogWindow
         Grid.SetColumn(_browse, 1);
         place.Children.Add(_browse);
 
-        Body.Children.Add(Line(skin, RolaI18N.Get("launcher.create.vault_address"), 11.5, muted: true));
+        Body.Children.Add(Line(skin, PlinthI18N.Get("launcher.create.vault_address"), 11.5, muted: true));
         Body.Children.Add(pickHost);
-        Body.Children.Add(Block(skin, RolaI18N.Get("launcher.create.directory"), place, _directorySays));
+        Body.Children.Add(Block(skin, PlinthI18N.Get("launcher.create.directory"), place, _directorySays));
 
-        var cancel = new FlatButton(Line(skin, RolaI18N.Get("launcher.common.cancel")), skin)
+        var cancel = new FlatButton(Line(skin, PlinthI18N.Get("launcher.common.cancel")), skin)
         {
             Height = 32,
             CornerRadius = new CornerRadius(5),
         };
 
-        _create = new FlatButton(Line(skin, RolaI18N.Get("launcher.create.create")), skin, ButtonKind.Primary)
+        _create = new FlatButton(Line(skin, PlinthI18N.Get("launcher.create.create")), skin, ButtonKind.Primary)
         {
             Height = 32,
             CornerRadius = new CornerRadius(5),
@@ -296,7 +296,7 @@ internal sealed class CreateWorkspaceDialog : DialogWindow
             }
             else
             {
-                failure = RolaI18N.Get("launcher.create.failed_create", made.Reason);
+                failure = PlinthI18N.Get("launcher.create.failed_create", made.Reason);
             }
         }
 
@@ -306,7 +306,7 @@ internal sealed class CreateWorkspaceDialog : DialogWindow
 
             if (!bound.Done)
             {
-                failure = RolaI18N.Get("launcher.create.failed_create", bound.Reason);
+                failure = PlinthI18N.Get("launcher.create.failed_create", bound.Reason);
             }
         }
 
@@ -336,7 +336,7 @@ internal sealed class CreateWorkspaceDialog : DialogWindow
     {
         var duplicate = Place.Length > 0 && _opened.Contains(Place);
         var problem = duplicate
-            ? RolaI18N.Get("launcher.create.directory_duplicate")
+            ? PlinthI18N.Get("launcher.create.directory_duplicate")
             : _created
                 ? null
                 : Problem(Place);
@@ -357,7 +357,7 @@ internal sealed class CreateWorkspaceDialog : DialogWindow
 
         ToolTip.SetTip(
             _create,
-            warning && ready ? RolaI18N.Get("launcher.create.may_not_connect") : null
+            warning && ready ? PlinthI18N.Get("launcher.create.may_not_connect") : null
         );
     }
 
@@ -382,7 +382,7 @@ internal sealed class CreateWorkspaceDialog : DialogWindow
         {
             if (File.Exists(path))
             {
-                return RolaI18N.Get("launcher.create.directory_is_file");
+                return PlinthI18N.Get("launcher.create.directory_is_file");
             }
 
             if (!Directory.Exists(path))
@@ -391,12 +391,12 @@ internal sealed class CreateWorkspaceDialog : DialogWindow
             }
 
             return Directory.EnumerateFileSystemEntries(path).Any()
-                ? RolaI18N.Get("launcher.create.directory_not_empty")
+                ? PlinthI18N.Get("launcher.create.directory_not_empty")
                 : null;
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         {
-            return RolaI18N.Get("launcher.create.directory_unreadable", error.Message);
+            return PlinthI18N.Get("launcher.create.directory_unreadable", error.Message);
         }
     }
 
@@ -441,14 +441,14 @@ internal sealed class CreateWorkspaceDialog : DialogWindow
             folders = await StorageProvider.OpenFolderPickerAsync(
                 new FolderPickerOpenOptions
                 {
-                    Title = RolaI18N.Get("launcher.create.browse"),
+                    Title = PlinthI18N.Get("launcher.create.browse"),
                     AllowMultiple = false,
                 }
             );
         }
         catch (Exception error) when (error is InvalidOperationException or NotSupportedException)
         {
-            Say(RolaI18N.Get("launcher.create.picker_failed", error.Message));
+            Say(PlinthI18N.Get("launcher.create.picker_failed", error.Message));
 
             return;
         }
@@ -482,8 +482,8 @@ internal sealed class CreateWorkspaceDialog : DialogWindow
         _create.Child = Line(
             _skin,
             busy
-                ? RolaI18N.Get("launcher.create.creating")
-                : RolaI18N.Get("launcher.create.create")
+                ? PlinthI18N.Get("launcher.create.creating")
+                : PlinthI18N.Get("launcher.create.create")
         );
 
         _create.Repaint(_skin);

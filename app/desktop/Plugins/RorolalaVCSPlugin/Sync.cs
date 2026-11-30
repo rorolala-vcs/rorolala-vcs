@@ -4,7 +4,7 @@ using Avalonia.Threading;
 using RolaSharp;
 using RolaSharp.Write;
 using Plinth.Contract;
-using RorolalaDesktop.I18n;
+using Plinth.I18n;
 using WritePlan = RolaSharp.Write.SyncPlan;
 
 namespace RorolalaVCSPlugin;
@@ -126,7 +126,7 @@ internal static class Sync
         catch (RolaReadError error)
             when (error.Kind is RolaReadErrorKind.NoWorkspace or RolaReadErrorKind.Unavailable)
         {
-            return new SyncPlan(false, RolaI18N.Get("rorolala_vcs.not_a_workspace"));
+            return new SyncPlan(false, PlinthI18N.Get("rorolala_vcs.not_a_workspace"));
         }
         catch (Exception error) when (error is not OutOfMemoryException)
         {
@@ -178,7 +178,7 @@ internal static class Sync
             Index = scope.Index,
             Layout = scope.Layout,
             Storage = scope.Storage,
-            Labels = new WriteLabels { Fetching = RolaI18N.Get("rorolala_vcs.progress.fetch") },
+            Labels = new WriteLabels { Fetching = PlinthI18N.Get("rorolala_vcs.progress.fetch") },
         };
     }
 
@@ -285,7 +285,7 @@ internal static class Sync
         catch (RolaReadError error)
             when (error.Kind is RolaReadErrorKind.NoWorkspace or RolaReadErrorKind.Unavailable)
         {
-            return (false, RolaI18N.Get("rorolala_vcs.not_a_workspace"));
+            return (false, PlinthI18N.Get("rorolala_vcs.not_a_workspace"));
         }
         catch (Exception error) when (error is not OutOfMemoryException)
         {
@@ -309,11 +309,11 @@ internal static class Sync
 
         return error.Kind switch
         {
-            RolaWriteErrorKind.NoWorkspace => RolaI18N.Get("rorolala_vcs.not_a_workspace"),
-            RolaWriteErrorKind.Json => RolaI18N.Get("rorolala_vcs.sync.plan_unreadable"),
+            RolaWriteErrorKind.NoWorkspace => PlinthI18N.Get("rorolala_vcs.not_a_workspace"),
+            RolaWriteErrorKind.Json => PlinthI18N.Get("rorolala_vcs.sync.plan_unreadable"),
             // A retrack that goes to a version whose content is not here is refused offline rather than left to
             // wait on the Vault, so the window says what is missing rather than the writer's English.
-            RolaWriteErrorKind.Offline => RolaI18N.Get("rorolala_vcs.offline_content"),
+            RolaWriteErrorKind.Offline => PlinthI18N.Get("rorolala_vcs.offline_content"),
             _ => error.Message,
         };
     }

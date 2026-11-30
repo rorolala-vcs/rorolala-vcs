@@ -4,8 +4,8 @@ using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Threading;
 using Plinth.Contract;
-using RorolalaDesktop.I18n;
-using RorolalaDesktop.Menus;
+using Plinth.I18n;
+using Plinth.Menus;
 using MenuItem = Avalonia.Controls.MenuItem;
 
 namespace FileSystemPlugin;
@@ -201,10 +201,10 @@ internal sealed class Places : Listing<LogicalEntry>
 
         Host.Dialogs.Show(
             new Dialog(
-                RolaI18N.Get(words.Title),
+                PlinthI18N.Get(words.Title),
                 going.Length == 1
-                    ? RolaI18N.Get(words.One, going[0].Name)
-                    : RolaI18N.Get(words.Many, going.Length),
+                    ? PlinthI18N.Get(words.One, going[0].Name)
+                    : PlinthI18N.Get(words.Many, going.Length),
                 () => Removed(editor, going)
             )
         );
@@ -236,10 +236,10 @@ internal sealed class Places : Listing<LogicalEntry>
 
         Host.Dialogs.Show(
             new Dialog(
-                RolaI18N.Get(EraseWords.Title),
+                PlinthI18N.Get(EraseWords.Title),
                 going.Length == 1
-                    ? RolaI18N.Get(EraseWords.One, going[0].Name)
-                    : RolaI18N.Get(EraseWords.Many, going.Length),
+                    ? PlinthI18N.Get(EraseWords.One, going[0].Name)
+                    : PlinthI18N.Get(EraseWords.Many, going.Length),
                 () => Erased(editor, going)
             )
         );
@@ -450,7 +450,7 @@ internal sealed class Places : Listing<LogicalEntry>
                     30,
                     () => Openers.Copy(from, text, Host.Log.Error),
                     "rorolala_file_system.copy",
-                    Detail: RolaI18N.Get("rorolala_file_system.selected_text_title", text)
+                    Detail: PlinthI18N.Get("rorolala_file_system.selected_text_title", text)
                 )
             );
         }
@@ -517,8 +517,8 @@ internal sealed class Places : Listing<LogicalEntry>
         new TextBlock
         {
             Text = _place.Provider is null
-                ? RolaI18N.Get("rorolala_file_system.unknown_address", _place.Address.Scheme)
-                : RolaI18N.Get("rorolala_file_system.empty"),
+                ? PlinthI18N.Get("rorolala_file_system.unknown_address", _place.Address.Scheme)
+                : PlinthI18N.Get("rorolala_file_system.empty"),
             Classes = { "muted" },
             HorizontalAlignment = HorizontalAlignment.Center,
             VerticalAlignment = VerticalAlignment.Center,
@@ -590,12 +590,12 @@ internal sealed class Places : Listing<LogicalEntry>
         var said =
             (provider is ILogicalRefusal refusal && address is not null
                 ? refusal.Refusal(address, drag)
-                : null) ?? RolaI18N.Get("rorolala_file_system.refused");
+                : null) ?? PlinthI18N.Get("rorolala_file_system.refused");
 
         Host.Dialogs.Notify(
             new Notification(
                 NotificationLevel.Warning,
-                RolaI18N.Get("rorolala_file_system.refused_title"),
+                PlinthI18N.Get("rorolala_file_system.refused_title"),
                 () =>
                     new TextBlock
                     {

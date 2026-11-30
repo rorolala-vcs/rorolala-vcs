@@ -7,6 +7,6 @@
 // left running can still hold that side when the panel's first read is made. The panel is checked
 // before those classes so what it reads is its own tree rather than a lock left behind.
 [assembly: TestCollectionOrderer(
-    "RorolalaDesktopHost.IntegrationTests.TreePanelFirst",
-    "RorolalaDesktopHost.IntegrationTests"
+    "PlinthHost.IntegrationTests.TreePanelFirst",
+    "PlinthHost.IntegrationTests"
 )]

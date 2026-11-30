@@ -1,6 +1,6 @@
 using YamlDotNet.RepresentationModel;
 
-namespace RorolalaDesktop.I18n;
+namespace Plinth.I18n;
 
 /// <summary>
 /// Reads a directory of translation files into the nodes they state.

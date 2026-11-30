@@ -7,7 +7,7 @@ using FileSystemPlugin;
 using Plinth.Contract;
 using FileSystem = global::FileSystemPlugin.FileSystemPlugin;
 
-namespace RorolalaDesktopHost.IntegrationTests;
+namespace PlinthHost.IntegrationTests;
 
 /// <summary>
 /// Making a directory in a directory dock, and the name box the row it makes is given.

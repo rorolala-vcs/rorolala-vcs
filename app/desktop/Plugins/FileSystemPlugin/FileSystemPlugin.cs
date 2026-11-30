@@ -19,7 +19,7 @@ namespace FileSystemPlugin;
 /// switches where one is. The host is the shell around it.
 /// </para>
 /// </remarks>
-public sealed class FileSystemPlugin : IRolaPlugin
+public sealed class FileSystemPlugin : IPlinthPlugin
 {
     /// <summary>
     /// This plugin's identity, which a plugin depending on it names in its manifest.
@@ -53,7 +53,7 @@ public sealed class FileSystemPlugin : IRolaPlugin
         new(
             new PluginId(Identity),
             "rorolala_file_system.name",
-            typeof(IRolaPlugin).Assembly.GetName().Version ?? new Version(0, 0),
+            typeof(IPlinthPlugin).Assembly.GetName().Version ?? new Version(0, 0),
             []
         );
 

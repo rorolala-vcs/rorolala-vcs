@@ -2,7 +2,7 @@ using FileSystemPlugin;
 using Plinth.Contract;
 using FileSystem = global::FileSystemPlugin.FileSystemPlugin;
 
-namespace RorolalaDesktopHost.IntegrationTests;
+namespace PlinthHost.IntegrationTests;
 
 /// <summary>
 /// The badge extension point: which providers a tile asks, and in what order their badges are numbered.

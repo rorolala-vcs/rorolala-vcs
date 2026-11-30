@@ -11,7 +11,7 @@ using Avalonia.Threading;
 using FileSystemPlugin;
 using RolaSharp;
 using Plinth.Contract;
-using RorolalaDesktop.I18n;
+using Plinth.I18n;
 using Key = Avalonia.Input.Key;
 
 namespace RorolalaVCSPlugin;
@@ -105,7 +105,7 @@ internal sealed class VersionGraphTrackBar : Border
 
         _message = new TextBox
         {
-            PlaceholderText = RolaI18N.Get("rorolala_vcs.version_graph.track_hint"),
+            PlaceholderText = PlinthI18N.Get("rorolala_vcs.version_graph.track_hint"),
 
             // One line is the whole of what a version's message is here: the command line's editor is
             // the place for a longer one, and this row is for the change the reader has just made.
@@ -140,7 +140,7 @@ internal sealed class VersionGraphTrackBar : Border
         // whole right-hand end of the strip is the thing to press.
         _track = new Button
         {
-            Content = RolaI18N.Get("rorolala_vcs.version_graph.track"),
+            Content = PlinthI18N.Get("rorolala_vcs.version_graph.track"),
             Background = Brushes.Transparent,
             BorderThickness = new Thickness(1, 0, 0, 0),
             CornerRadius = new CornerRadius(0),
@@ -333,8 +333,8 @@ internal sealed class VersionGraphTrackBar : Border
         {
             _dialogs.Show(
                 new Dialog(
-                    RolaI18N.Get("rorolala_vcs.version_graph.track_force_title"),
-                    RolaI18N.Get(
+                    PlinthI18N.Get("rorolala_vcs.version_graph.track_force_title"),
+                    PlinthI18N.Get(
                         "rorolala_vcs.version_graph.track_force_message",
                         string.Join(", ", forced)
                     ),
@@ -363,8 +363,8 @@ internal sealed class VersionGraphTrackBar : Border
         {
             _dialogs.Show(
                 new Dialog(
-                    RolaI18N.Get("rorolala_vcs.version_graph.track_diverged_title"),
-                    RolaI18N.Get(
+                    PlinthI18N.Get("rorolala_vcs.version_graph.track_diverged_title"),
+                    PlinthI18N.Get(
                         "rorolala_vcs.version_graph.track_diverged_message",
                         string.Join(", ", diverged)
                     ),
@@ -410,7 +410,7 @@ internal sealed class VersionGraphTrackBar : Border
                     FailureNotice.Show(
                         _dialogs,
                         _icons,
-                        RolaI18N.Get("rorolala_vcs.version_graph.track_failed"),
+                        PlinthI18N.Get("rorolala_vcs.version_graph.track_failed"),
                         said
                     );
 
@@ -816,19 +816,19 @@ internal sealed class VersionGraphTrackBar : Border
         }
 
         var tip = targets.Any(target => target.Tree)
-            ? RolaI18N.Get("rorolala_vcs.version_graph.track_tree_tip")
+            ? PlinthI18N.Get("rorolala_vcs.version_graph.track_tree_tip")
             : ChosenDirectory.Current is null
-                ? RolaI18N.Get("rorolala_vcs.version_graph.track_tip")
-                : RolaI18N.Get("rorolala_vcs.version_graph.track_directory_tip");
+                ? PlinthI18N.Get("rorolala_vcs.version_graph.track_tip")
+                : PlinthI18N.Get("rorolala_vcs.version_graph.track_directory_tip");
 
         if (_shifted)
         {
-            tip = $"{tip}, {RolaI18N.Get("rorolala_vcs.version_graph.track_force_hint")}";
+            tip = $"{tip}, {PlinthI18N.Get("rorolala_vcs.version_graph.track_force_hint")}";
         }
 
         if (targets.Any(target => target.Diverged))
         {
-            tip = $"{tip}, {RolaI18N.Get("rorolala_vcs.version_graph.track_diverged")}";
+            tip = $"{tip}, {PlinthI18N.Get("rorolala_vcs.version_graph.track_diverged")}";
         }
 
         ToolTip.SetTip(_track, tip);

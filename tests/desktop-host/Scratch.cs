@@ -1,4 +1,4 @@
-namespace RorolalaDesktopHost.IntegrationTests;
+namespace PlinthHost.IntegrationTests;
 
 /// <summary>Scratch directories for one run, under the system temporary directory.</summary>
 internal static class Scratch

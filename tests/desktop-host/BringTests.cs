@@ -6,7 +6,7 @@ using Plinth.Contract;
 using RorolalaVCSPlugin;
 using LayoutEntry = RorolalaVCSPlugin.LayoutEntry;
 
-namespace RorolalaDesktopHost.IntegrationTests;
+namespace PlinthHost.IntegrationTests;
 
 /// <summary>
 /// A bring worked out before anything is run: which entries can come in, which are already here, which are here

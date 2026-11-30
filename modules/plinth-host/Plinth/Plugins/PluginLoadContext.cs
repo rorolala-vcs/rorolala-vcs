@@ -129,9 +129,10 @@ internal sealed class PluginLoadContext : AssemblyLoadContext
         }
 
         return name == "Plinth.Contract"
-            || name == "RorolalaDesktopI18n"
-            || name == "RorolalaDesktopMenu"
-            || name == "RorolalaDesktopSysIcons"
+            || name == "PlinthI18n"
+            || name == "PlinthMenu"
+            || name == "PlinthSysIcons"
+            || name == "PlinthFonts"
             || name.StartsWith("Avalonia", StringComparison.Ordinal)
             || name.StartsWith("SkiaSharp", StringComparison.Ordinal)
             || name.StartsWith("HarfBuzzSharp", StringComparison.Ordinal)

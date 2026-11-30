@@ -1,6 +1,6 @@
 using RorolalaVCSPlugin;
 
-namespace RorolalaDesktopHost.IntegrationTests;
+namespace PlinthHost.IntegrationTests;
 
 /// <summary>
 /// What a content fetch is asked to do: the command it runs, and when its two items may be pressed.

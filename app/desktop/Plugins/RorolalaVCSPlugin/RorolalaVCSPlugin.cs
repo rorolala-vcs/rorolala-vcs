@@ -16,14 +16,14 @@ namespace RorolalaVCSPlugin;
 /// after it. A plugin of its own rather than a part of the browser, because Rorolala's operations and
 /// what Rorolala works on are the version control system's to offer, not the file manager's.
 /// </remarks>
-public sealed class RorolalaVCSPlugin : IRolaPlugin
+public sealed class RorolalaVCSPlugin : IPlinthPlugin
 {
     /// <inheritdoc />
     public PluginManifest Manifest { get; } =
         new(
             new PluginId("rorolala.vcs"),
             "rorolala_vcs.name",
-            typeof(IRolaPlugin).Assembly.GetName().Version ?? new Version(0, 0),
+            typeof(IPlinthPlugin).Assembly.GetName().Version ?? new Version(0, 0),
             [new PluginId(FileSystem.Identity)]
         );
 

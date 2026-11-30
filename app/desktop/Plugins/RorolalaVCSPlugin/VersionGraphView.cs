@@ -13,7 +13,7 @@ using Avalonia.VisualTree;
 using FileSystemPlugin;
 using RolaSharp;
 using Plinth.Contract;
-using RorolalaDesktop.I18n;
+using Plinth.I18n;
 using Key = Avalonia.Input.Key;
 
 namespace RorolalaVCSPlugin;
@@ -122,7 +122,7 @@ internal sealed class VersionGraphDock : IDockView
         }
 
         toggle.Classes.Add("on");
-        ToolTip.SetTip(toggle, RolaI18N.Get("rorolala_vcs.version_graph.show_info"));
+        ToolTip.SetTip(toggle, PlinthI18N.Get("rorolala_vcs.version_graph.show_info"));
 
         toggle.IsCheckedChanged += (_, _) =>
         {
@@ -162,7 +162,7 @@ internal sealed class VersionGraphDock : IDockView
         }
 
         all.Classes.Add("on");
-        ToolTip.SetTip(all, RolaI18N.Get("rorolala_vcs.version_graph.show_all"));
+        ToolTip.SetTip(all, PlinthI18N.Get("rorolala_vcs.version_graph.show_all"));
         all.Click += (_, _) =>
         {
             all.IsChecked = true;
@@ -185,7 +185,7 @@ internal sealed class VersionGraphDock : IDockView
             compat.Content = list;
         }
 
-        ToolTip.SetTip(compat, RolaI18N.Get("rorolala_vcs.version_graph.compat"));
+        ToolTip.SetTip(compat, PlinthI18N.Get("rorolala_vcs.version_graph.compat"));
         compat.IsCheckedChanged += (_, _) =>
         {
             var on = compat.IsChecked == true;
@@ -587,7 +587,7 @@ internal sealed partial class VersionGraphView : Control
         Focusable = true;
         ClipToBounds = true;
         Cursor = Cursor.Default;
-        _emptyText = RolaI18N.Get("rorolala_vcs.version_graph.empty");
+        _emptyText = PlinthI18N.Get("rorolala_vcs.version_graph.empty");
     }
 
     /// <summary>
@@ -605,17 +605,17 @@ internal sealed partial class VersionGraphView : Control
     /// <summary>The words the drawing is made with.</summary>
     private GraphVocabulary Words =>
         _words ??= new GraphVocabulary(
-            DraftLabel: RolaI18N.Get("rorolala_vcs.version_graph.draft_label"),
-            DraftMessage: RolaI18N.Get("rorolala_vcs.version_graph.draft_message"),
-            DraftTreeMessage: RolaI18N.Get("rorolala_vcs.version_graph.draft_tree_message"),
-            DraftWrongMessage: RolaI18N.Get("rorolala_vcs.version_graph.draft_wrong_message"),
-            DraftUnownedMessage: RolaI18N.Get("rorolala_vcs.version_graph.draft_unowned_message"),
-            DraftBadge: RolaI18N.Get("rorolala_vcs.version_graph.draft_badge"),
-            DraftWrongBadge: RolaI18N.Get("rorolala_vcs.version_graph.draft_wrong_badge"),
-            DraftUnownedBadge: RolaI18N.Get("rorolala_vcs.version_graph.draft_unowned_badge"),
-            PendingInto: RolaI18N.Get("rorolala_vcs.version_graph.pending_into"),
-            NoEntries: RolaI18N.Get("rorolala_vcs.version_graph.no_entries"),
-            UnknownBase: RolaI18N.Get("rorolala_vcs.version_graph.unknown_base")
+            DraftLabel: PlinthI18N.Get("rorolala_vcs.version_graph.draft_label"),
+            DraftMessage: PlinthI18N.Get("rorolala_vcs.version_graph.draft_message"),
+            DraftTreeMessage: PlinthI18N.Get("rorolala_vcs.version_graph.draft_tree_message"),
+            DraftWrongMessage: PlinthI18N.Get("rorolala_vcs.version_graph.draft_wrong_message"),
+            DraftUnownedMessage: PlinthI18N.Get("rorolala_vcs.version_graph.draft_unowned_message"),
+            DraftBadge: PlinthI18N.Get("rorolala_vcs.version_graph.draft_badge"),
+            DraftWrongBadge: PlinthI18N.Get("rorolala_vcs.version_graph.draft_wrong_badge"),
+            DraftUnownedBadge: PlinthI18N.Get("rorolala_vcs.version_graph.draft_unowned_badge"),
+            PendingInto: PlinthI18N.Get("rorolala_vcs.version_graph.pending_into"),
+            NoEntries: PlinthI18N.Get("rorolala_vcs.version_graph.no_entries"),
+            UnknownBase: PlinthI18N.Get("rorolala_vcs.version_graph.unknown_base")
         );
 
     /// <summary>The renderer, made the first time a drawing is.</summary>
@@ -989,7 +989,7 @@ internal sealed partial class VersionGraphView : Control
         {
             _target = null;
             _root = null;
-            ShowMessage(RolaI18N.Get("rorolala_vcs.version_graph.empty"));
+            ShowMessage(PlinthI18N.Get("rorolala_vcs.version_graph.empty"));
 
             return;
         }
@@ -1066,7 +1066,7 @@ internal sealed partial class VersionGraphView : Control
                     _compatChain = null;
                     _compatFailed = failed;
                     _showFocus = false;
-                    ShowMessage(RolaI18N.Get("rorolala_vcs.version_graph.empty"));
+                    ShowMessage(PlinthI18N.Get("rorolala_vcs.version_graph.empty"));
                 }
                 else
                 {

@@ -5,7 +5,7 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <LangVersion>latest</LangVersion>
-    <RootNamespace>RorolalaDesktop.Menus</RootNamespace>
+    <RootNamespace>Plinth.Menus</RootNamespace>
     <!-- The renderer is shared by the host and its plugins, so its surface is a contract and every
          part of it is said in a comment. -->
     <GenerateDocumentationFile>true</GenerateDocumentationFile>

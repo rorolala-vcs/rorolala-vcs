@@ -1,6 +1,6 @@
 using System.Diagnostics.CodeAnalysis;
 using Plinth.Contract;
-using RorolalaDesktop.I18n;
+using Plinth.I18n;
 
 namespace Plinth.Hosting;
 
@@ -16,7 +16,7 @@ internal sealed class I18nService : II18n
 {
     /// <inheritdoc />
     public void RegisterDirectory(string directory) =>
-        RolaI18N.RegisterTranslationDirectory(directory);
+        PlinthI18N.RegisterTranslationDirectory(directory);
 
     /// <summary>The form a key is written in, in the language the program speaks.</summary>
     /// <param name="key">The key, as the files nest it.</param>
@@ -26,7 +26,7 @@ internal sealed class I18nService : II18n
         "CA1822:Mark members as static",
         Justification = "the host hands this service to whatever needs words and those holders read the language through it, `_i18n.Get(...)`, so it is reached as a role rather than as a type; what is behind it is the process's own translations, which is why the method itself needs no instance"
     )]
-    public string Get(string key) => RolaI18N.Get(key);
+    public string Get(string key) => PlinthI18N.Get(key);
 
     /// <summary>The form a key is written in, with one value in its first place.</summary>
     /// <param name="key">The key, as the files nest it.</param>
@@ -37,5 +37,5 @@ internal sealed class I18nService : II18n
         "CA1822:Mark members as static",
         Justification = "as the other overload: reached through the service a holder was handed rather than through the type"
     )]
-    public string Get(string key, object? first) => RolaI18N.Get(key, first);
+    public string Get(string key, object? first) => PlinthI18N.Get(key, first);
 }

@@ -5,14 +5,14 @@ using FileSystemPlugin;
 using RolaSharp;
 using Plinth.Contract;
 using Plinth.Hosting;
-using RorolalaDesktop.I18n;
+using Plinth.I18n;
 using RorolalaVCSPlugin;
 using FileSystem = global::FileSystemPlugin.FileSystemPlugin;
 using Vcs = global::RorolalaVCSPlugin.RorolalaVCSPlugin;
 using FileIcons = FileSystemPlugin.Icons;
 using VcsIcons = RorolalaVCSPlugin.Icons;
 
-namespace RorolalaDesktopHost.IntegrationTests;
+namespace PlinthHost.IntegrationTests;
 
 /// <summary>
 /// The contributed column extension point: which providers a listing asks, where their columns sit, and
@@ -188,32 +188,32 @@ public sealed class ColumnTests
         Assert.Equal(VcsIcons.PlusBold, added.IconKey);
         Assert.Equal(RorolalaColours.Untagged, added.Colour);
         Assert.True(added.Tagged);
-        Assert.Equal(RolaI18N.Get("rorolala_vcs.tree_work.added_hover"), added.Hover());
+        Assert.Equal(PlinthI18N.Get("rorolala_vcs.tree_work.added_hover"), added.Hover());
 
         Assert.Equal(VcsIcons.NotePencilBold, modified.IconKey);
         Assert.Equal(RorolalaColours.UnderWay, modified.Colour);
         Assert.True(modified.Tagged);
-        Assert.Equal(RolaI18N.Get("rorolala_vcs.tree_work.modified_hover"), modified.Hover());
+        Assert.Equal(PlinthI18N.Get("rorolala_vcs.tree_work.modified_hover"), modified.Hover());
 
         Assert.Equal(VcsIcons.ExclamationMarkBold, wrong.IconKey);
         Assert.Equal(RorolalaColours.Wrong, wrong.Colour);
         Assert.True(wrong.Tagged);
-        Assert.Equal(RolaI18N.Get("rorolala_vcs.tree_work.wrong_hover"), wrong.Hover());
+        Assert.Equal(PlinthI18N.Get("rorolala_vcs.tree_work.wrong_hover"), wrong.Hover());
 
         Assert.Equal(VcsIcons.CheckCircleBold, all.IconKey);
         Assert.Equal(RorolalaColours.Untagged, all.Colour);
         Assert.True(all.Tagged);
-        Assert.Equal(RolaI18N.Get("rorolala_vcs.tree_staged.all_hover"), all.Hover());
+        Assert.Equal(PlinthI18N.Get("rorolala_vcs.tree_staged.all_hover"), all.Hover());
 
         Assert.Equal(VcsIcons.RadioButtonBold, partial.IconKey);
         Assert.Equal(RorolalaColours.UnderWay, partial.Colour);
         Assert.True(partial.Tagged);
-        Assert.Equal(RolaI18N.Get("rorolala_vcs.tree_staged.partial_hover"), partial.Hover());
+        Assert.Equal(PlinthI18N.Get("rorolala_vcs.tree_staged.partial_hover"), partial.Hover());
 
         Assert.Equal(VcsIcons.CircleBold, none.IconKey);
         Assert.Null(none.Colour);
         Assert.True(none.Tagged);
-        Assert.Equal(RolaI18N.Get("rorolala_vcs.tree_staged.none_hover"), none.Hover());
+        Assert.Equal(PlinthI18N.Get("rorolala_vcs.tree_staged.none_hover"), none.Hover());
     }
 
     /// <summary>
@@ -366,30 +366,30 @@ public sealed class ColumnTests
         _ = Host.Services();
 
         Assert.Equal(
-            RolaI18N.Get("rorolala_vcs.status.kind_untagged"),
+            PlinthI18N.Get("rorolala_vcs.status.kind_untagged"),
             RorolalaStates.Words(PathState.Untagged)
         );
         Assert.Equal(
-            RolaI18N.Get("rorolala_vcs.status.change_modified"),
+            PlinthI18N.Get("rorolala_vcs.status.change_modified"),
             RorolalaStates.Words(PathState.Modified)
         );
         Assert.Equal(
-            RolaI18N.Get("rorolala_vcs.status.kind_rename_strong"),
+            PlinthI18N.Get("rorolala_vcs.status.kind_rename_strong"),
             RorolalaStates.Words(PathState.Renamed)
         );
         Assert.Equal(
-            RolaI18N.Get("rorolala_vcs.status.kind_rename_weak"),
+            PlinthI18N.Get("rorolala_vcs.status.kind_rename_weak"),
             RorolalaStates.Words(PathState.RenamedLikely)
         );
         Assert.Equal(
-            RolaI18N.Get("rorolala_vcs.status.kind_merge"),
+            PlinthI18N.Get("rorolala_vcs.status.kind_merge"),
             RorolalaStates.Words(PathState.Merging)
         );
 
         // The one state whose words the reading may say more about: what a change that is wrong is said as is
         // which of the two ways it is wrong, and this is the answer where neither list names it.
         Assert.Equal(
-            RolaI18N.Get("rorolala_vcs.state.wrong"),
+            PlinthI18N.Get("rorolala_vcs.state.wrong"),
             RorolalaStates.Words(PathState.Wrong)
         );
 
@@ -416,25 +416,25 @@ public sealed class ColumnTests
         var ahead = RorolalaStanding.Say(new Standing(StandingRelation.Ahead, 2));
         Assert.Equal("+2", ahead.Text);
         Assert.Equal(RorolalaColours.Untagged, ahead.Colour);
-        Assert.Equal(RolaI18N.Get("rorolala_vcs.standing.ahead", 2UL), ahead.Hint);
+        Assert.Equal(PlinthI18N.Get("rorolala_vcs.standing.ahead", 2UL), ahead.Hint);
 
         var behind = RorolalaStanding.Say(new Standing(StandingRelation.Behind, 1));
         Assert.Equal("-1", behind.Text);
         Assert.Equal(RorolalaColours.Wrong, behind.Colour);
-        Assert.Equal(RolaI18N.Get("rorolala_vcs.standing.behind", 1UL), behind.Hint);
+        Assert.Equal(PlinthI18N.Get("rorolala_vcs.standing.behind", 1UL), behind.Hint);
 
         // Behind with no count is the dash in the red of what must not be recorded, and the words say that the
         // count is not known rather than holding a zero that would read as being in step.
         var untold = RorolalaStanding.Say(new Standing(StandingRelation.Behind, null));
         Assert.Equal("-", untold.Text);
         Assert.Equal(RorolalaColours.Wrong, untold.Colour);
-        Assert.Equal(RolaI18N.Get("rorolala_vcs.standing.behind_untold"), untold.Hint);
+        Assert.Equal(PlinthI18N.Get("rorolala_vcs.standing.behind_untold"), untold.Hint);
 
         // Two chains that parted have no number between them at all, which is what the question mark says.
         var apart = RorolalaStanding.Say(new Standing(StandingRelation.Apart, null));
         Assert.Equal("?", apart.Text);
         Assert.Equal(RorolalaColours.Wrong, apart.Colour);
-        Assert.Equal(RolaI18N.Get("rorolala_vcs.standing.apart"), apart.Hint);
+        Assert.Equal(PlinthI18N.Get("rorolala_vcs.standing.apart"), apart.Hint);
 
         // In step, and a standing nothing says: the listing's own dash, and no ink of its own.
         Assert.Equal("-", RorolalaStanding.Say(new Standing(StandingRelation.Same, 0)).Text);
@@ -481,12 +481,12 @@ public sealed class ColumnTests
         }
 
         Assert.Equal(
-            RolaI18N.Get("rorolala_vcs.standing.ahead", 2UL),
+            PlinthI18N.Get("rorolala_vcs.standing.ahead", 2UL),
             ahead.Hover()
         );
-        Assert.Equal(RolaI18N.Get("rorolala_vcs.standing.behind", 1UL), behind.Hover());
-        Assert.Equal(RolaI18N.Get("rorolala_vcs.standing.behind_untold"), untold.Hover());
-        Assert.Equal(RolaI18N.Get("rorolala_vcs.standing.apart"), apart.Hover());
+        Assert.Equal(PlinthI18N.Get("rorolala_vcs.standing.behind", 1UL), behind.Hover());
+        Assert.Equal(PlinthI18N.Get("rorolala_vcs.standing.behind_untold"), untold.Hover());
+        Assert.Equal(PlinthI18N.Get("rorolala_vcs.standing.apart"), apart.Hover());
 
         // In step, and a standing nothing says: no badge at all.
         Assert.Null(RorolalaStandingBadge.Say(new Standing(StandingRelation.Same, 0)).IconKey);

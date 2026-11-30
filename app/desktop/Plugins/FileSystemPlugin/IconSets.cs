@@ -5,7 +5,7 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using Avalonia.Media.Imaging;
 using Plinth.Contract;
-using RorolalaDesktop.I18n;
+using Plinth.I18n;
 using SkiaSharp;
 using Svg.Skia;
 using Tomlyn;
@@ -335,7 +335,7 @@ internal static class IconSets
             new(
                 System,
                 "rorolala_file_system.setting.icon_set_system",
-                Detail: RolaI18N.Get("rorolala_file_system.setting.icon_set_system_detail")
+                Detail: PlinthI18N.Get("rorolala_file_system.setting.icon_set_system_detail")
             ),
         };
 
@@ -369,8 +369,8 @@ internal static class IconSets
         }
 
         return set.Description.Length == 0
-            ? RolaI18N.Get("rorolala_file_system.setting.icon_set_author", authors)
-            : RolaI18N.Get(
+            ? PlinthI18N.Get("rorolala_file_system.setting.icon_set_author", authors)
+            : PlinthI18N.Get(
                 "rorolala_file_system.setting.icon_set_by",
                 authors,
                 set.Description

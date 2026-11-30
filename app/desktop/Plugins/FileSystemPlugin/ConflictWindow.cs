@@ -2,7 +2,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Layout;
 using Avalonia.Media;
-using RorolalaDesktop.I18n;
+using Plinth.I18n;
 
 namespace FileSystemPlugin;
 
@@ -55,7 +55,7 @@ internal sealed class ConflictWindow : Window
         // The program's own picture rather than one of this plugin's: the question is the program's, put
         // over the window the user is working in, so it is drawn as the program.
         Icon = icon;
-        Title = RolaI18N.Get(Key("title"));
+        Title = PlinthI18N.Get(Key("title"));
         Width = 520;
         SizeToContent = SizeToContent.Height;
         CanResize = false;
@@ -63,7 +63,7 @@ internal sealed class ConflictWindow : Window
 
         var heading = new TextBlock
         {
-            Text = RolaI18N.Get(Key("title")),
+            Text = PlinthI18N.Get(Key("title")),
             FontSize = 16,
             FontWeight = FontWeight.SemiBold,
         };
@@ -71,15 +71,15 @@ internal sealed class ConflictWindow : Window
         var message = new TextBlock
         {
             Text = item.OntoItself
-                ? RolaI18N.Get(Key("itself"), Path.GetFileName(item.From))
-                : RolaI18N.Get(Key("message"), item.From, item.To),
+                ? PlinthI18N.Get(Key("itself"), Path.GetFileName(item.From))
+                : PlinthI18N.Get(Key("message"), item.From, item.To),
             TextWrapping = TextWrapping.Wrap,
             Classes = { "muted" },
         };
 
         var apply = new CheckBox
         {
-            Content = RolaI18N.Get(Key("apply_remaining"), remaining),
+            Content = PlinthI18N.Get(Key("apply_remaining"), remaining),
             // Nothing is asked about the rest when there is no rest to ask about.
             IsVisible = remaining > 0,
             Margin = new Thickness(0, 4, 0, 0),
@@ -129,7 +129,7 @@ internal sealed class ConflictWindow : Window
     {
         var button = new Button
         {
-            Content = RolaI18N.Get(node),
+            Content = PlinthI18N.Get(node),
             IsDefault = isDefault,
             IsCancel = isCancel,
             MinWidth = 88,

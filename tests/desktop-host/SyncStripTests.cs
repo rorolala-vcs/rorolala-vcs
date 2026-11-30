@@ -5,13 +5,13 @@ using Avalonia.Media;
 using Avalonia.Styling;
 using Plinth.Configuration;
 using Plinth.Contract;
-using RorolalaDesktop.I18n;
+using Plinth.I18n;
 using Plinth.Progress;
 using Plinth.Theming;
 using RorolalaVCSPlugin;
 using Vcs = RorolalaVCSPlugin.RorolalaVCSPlugin;
 
-namespace RorolalaDesktopHost.IntegrationTests;
+namespace PlinthHost.IntegrationTests;
 
 /// <summary>
 /// The sync strip and the panel it draws beside: what a reader sees of the two.

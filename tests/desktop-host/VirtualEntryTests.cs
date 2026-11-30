@@ -10,12 +10,12 @@ using FileSystemPlugin;
 using RolaSharp;
 using Plinth.Contract;
 using Plinth.Hosting;
-using RorolalaDesktop.I18n;
+using Plinth.I18n;
 using RorolalaVCSPlugin;
 using FileSystem = global::FileSystemPlugin.FileSystemPlugin;
 using Icons = FileSystemPlugin.Icons;
 
-namespace RorolalaDesktopHost.IntegrationTests;
+namespace PlinthHost.IntegrationTests;
 
 /// <summary>
 /// What a listing and a tree show of an entry that is not on disk, and what a user can do to one.
@@ -421,7 +421,7 @@ public sealed class VirtualEntryTests
         var services = Host.Services();
         var host = services.For(new PluginId(FileSystem.Identity), 1);
 
-        RolaI18N.SetTranslationDirectory(Path.Combine(AppContext.BaseDirectory, "i18n"));
+        PlinthI18N.SetTranslationDirectory(Path.Combine(AppContext.BaseDirectory, "i18n"));
 
         HideRegistry.Declare(host);
         Icons.Declare(host.Icons);

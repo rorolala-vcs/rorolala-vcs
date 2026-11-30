@@ -7,7 +7,7 @@ using Avalonia.Markup.Xaml.MarkupExtensions;
 using Avalonia.Media;
 using Avalonia.Media.Imaging;
 using Plinth.Contract;
-using RorolalaDesktop.I18n;
+using Plinth.I18n;
 
 namespace SightPlugin;
 
@@ -145,7 +145,7 @@ internal sealed class SightPreviewerStrip
         var nameKey = previewer?.NameKey ?? "rorolala_sight.previewer.auto";
 
         _button.Content = Mark(previewer?.IconKey ?? Icons.Eye, MarkSize, Ink);
-        ToolTip.SetTip(_button, RolaI18N.Get(nameKey));
+        ToolTip.SetTip(_button, PlinthI18N.Get(nameKey));
 
         _flyout = new Flyout { Content = BuildMenu() };
         _button.Flyout = _flyout;
@@ -167,7 +167,7 @@ internal sealed class SightPreviewerStrip
         );
         var label = new TextBlock
         {
-            Text = RolaI18N.Get(nameKey),
+            Text = PlinthI18N.Get(nameKey),
             VerticalAlignment = VerticalAlignment.Center,
             TextTrimming = TextTrimming.CharacterEllipsis,
             FontSize = 13,
@@ -199,7 +199,7 @@ internal sealed class SightPreviewerStrip
             _chosen(id);
         };
 
-        AutomationProperties.SetName(row, RolaI18N.Get(nameKey));
+        AutomationProperties.SetName(row, PlinthI18N.Get(nameKey));
 
         return row;
     }

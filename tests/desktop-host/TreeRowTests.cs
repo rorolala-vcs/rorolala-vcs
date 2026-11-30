@@ -9,12 +9,12 @@ using Avalonia.VisualTree;
 using FileSystemPlugin;
 using Plinth.Contract;
 using Plinth.Hosting;
-using RorolalaDesktop.I18n;
+using Plinth.I18n;
 using Plinth.Theming;
 using FileSystem = global::FileSystemPlugin.FileSystemPlugin;
 using ShapePath = Avalonia.Controls.Shapes.Path;
 
-namespace RorolalaDesktopHost.IntegrationTests;
+namespace PlinthHost.IntegrationTests;
 
 /// <summary>
 /// How a tree row lays its name, its icon and its badges out.
@@ -520,7 +520,7 @@ public sealed class TreeRowTests
         var services = Host.Services();
         var host = services.For(new PluginId(FileSystem.Identity), 1);
 
-        RolaI18N.SetTranslationDirectory(Path.Combine(AppContext.BaseDirectory, "i18n"));
+        PlinthI18N.SetTranslationDirectory(Path.Combine(AppContext.BaseDirectory, "i18n"));
 
         HideRegistry.Declare(host);
         Icons.Declare(host.Icons);

@@ -1,4 +1,4 @@
-# RorolalaDesktopI18n
+# PlinthI18n
 
 ## Introduction
 

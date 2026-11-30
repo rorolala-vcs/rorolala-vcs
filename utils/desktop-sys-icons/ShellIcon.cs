@@ -4,7 +4,7 @@ using Avalonia;
 using Avalonia.Media.Imaging;
 using Avalonia.Platform;
 
-namespace RorolalaDesktop.SysIcons;
+namespace Plinth.SysIcons;
 
 /// <summary>
 /// The icon the Windows shell gives a file or a directory.

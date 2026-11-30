@@ -1,6 +1,6 @@
 using System.Globalization;
 
-namespace RorolalaDesktop.SysIcons;
+namespace Plinth.SysIcons;
 
 /// <summary>
 /// The MIME type a freedesktop system says a file name has.

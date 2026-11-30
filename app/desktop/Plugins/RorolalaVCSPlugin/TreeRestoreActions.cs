@@ -1,7 +1,7 @@
 using Avalonia.Threading;
 using FileSystemPlugin;
 using Plinth.Contract;
-using RorolalaDesktop.I18n;
+using Plinth.I18n;
 
 namespace RorolalaVCSPlugin;
 
@@ -79,8 +79,8 @@ internal static class TreeRestoreActions
         var key = staged ? Staged : Baseline;
         host.Dialogs.Show(
             new Dialog(
-                RolaI18N.Get($"rorolala_vcs.tree_restore.{key}_confirm_title"),
-                RolaI18N.Get($"rorolala_vcs.tree_restore.{key}_confirm_message", entry.Path),
+                PlinthI18N.Get($"rorolala_vcs.tree_restore.{key}_confirm_title"),
+                PlinthI18N.Get($"rorolala_vcs.tree_restore.{key}_confirm_message", entry.Path),
                 () => Run(host, hub, entry.Path, staged)
             )
         );
@@ -116,7 +116,7 @@ internal static class TreeRestoreActions
                     FailureNotice.Show(
                         host.Dialogs,
                         host.Icons,
-                        RolaI18N.Get("rorolala_vcs.tree_restore.failed"),
+                        PlinthI18N.Get("rorolala_vcs.tree_restore.failed"),
                         said
                     );
                 }

@@ -6,7 +6,7 @@ using Plinth.Configuration;
 using Plinth.Contract;
 using Plinth.Theming;
 
-namespace RorolalaDesktopHost.IntegrationTests;
+namespace PlinthHost.IntegrationTests;
 
 /// <summary>
 /// The look: what is built from the colours the user chooses, and what follows from them.

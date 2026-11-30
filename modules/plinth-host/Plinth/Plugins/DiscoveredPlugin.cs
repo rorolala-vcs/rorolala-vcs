@@ -9,7 +9,7 @@ namespace Plinth.Plugins;
 internal sealed class DiscoveredPlugin
 {
     /// <summary>The one plugin the assembly states.</summary>
-    public required IRolaPlugin Instance { get; init; }
+    public required IPlinthPlugin Instance { get; init; }
 
     /// <summary>What the plugin says about itself.</summary>
     public required PluginManifest Manifest { get; init; }
@@ -30,7 +30,7 @@ internal sealed class DiscoveredPlugin
 internal sealed class PlannedPlugin
 {
     /// <summary>The plugin itself.</summary>
-    public required IRolaPlugin Instance { get; init; }
+    public required IPlinthPlugin Instance { get; init; }
 
     /// <summary>What the plugin says about itself.</summary>
     public required PluginManifest Manifest { get; init; }

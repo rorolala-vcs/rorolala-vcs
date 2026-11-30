@@ -6,7 +6,7 @@ using FileSystemPlugin;
 using Plinth.Contract;
 using FileSystem = global::FileSystemPlugin.FileSystemPlugin;
 
-namespace RorolalaDesktopHost.IntegrationTests;
+namespace PlinthHost.IntegrationTests;
 
 /// <summary>
 /// A path shown in a directory dock: the directory holding it, and the file chosen where there is one.

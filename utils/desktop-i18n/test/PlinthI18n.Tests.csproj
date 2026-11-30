@@ -19,7 +19,7 @@
   </ItemGroup>
 
   <ItemGroup>
-    <ProjectReference Include="../RorolalaDesktopMenu.csproj" />
+    <ProjectReference Include="../PlinthI18n.csproj" />
   </ItemGroup>
 
 </Project>

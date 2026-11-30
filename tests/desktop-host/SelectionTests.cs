@@ -1,7 +1,7 @@
 using Avalonia.Input;
 using FileSystemPlugin;
 
-namespace RorolalaDesktopHost.IntegrationTests;
+namespace PlinthHost.IntegrationTests;
 
 /// <summary>
 /// What a gesture on a listing leaves chosen: which entries a click leaves chosen, and which a frame does.

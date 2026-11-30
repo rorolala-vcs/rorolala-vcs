@@ -1,6 +1,6 @@
 using Avalonia.Threading;
 using Plinth.Contract;
-using RorolalaDesktop.I18n;
+using Plinth.I18n;
 
 namespace RorolalaVCSPlugin;
 
@@ -191,7 +191,7 @@ internal sealed class SyncWatcher
         // why rather than being left to discover it.
         if (_fetch.Offline)
         {
-            Settled(false, RolaI18N.Get("rorolala_vcs.offline"));
+            Settled(false, PlinthI18N.Get("rorolala_vcs.offline"));
             return;
         }
 
@@ -276,7 +276,7 @@ internal sealed class SyncWatcher
         FailureNotice.Show(
             _host.Dialogs,
             _host.Icons,
-            RolaI18N.Get("rorolala_vcs.sync.plan_failed"),
+            PlinthI18N.Get("rorolala_vcs.sync.plan_failed"),
             said
         );
     }
@@ -311,8 +311,8 @@ internal sealed class SyncWatcher
             FailureNotice.Show(
                 _host.Dialogs,
                 _host.Icons,
-                RolaI18N.Get("rorolala_vcs.offline_title"),
-                RolaI18N.Get("rorolala_vcs.offline")
+                PlinthI18N.Get("rorolala_vcs.offline_title"),
+                PlinthI18N.Get("rorolala_vcs.offline")
             );
 
             return;
@@ -324,8 +324,8 @@ internal sealed class SyncWatcher
         {
             _host.Dialogs.Show(
                 new Dialog(
-                    RolaI18N.Get("rorolala_vcs.sync.confirm_title"),
-                    RolaI18N.Get(warning),
+                    PlinthI18N.Get("rorolala_vcs.sync.confirm_title"),
+                    PlinthI18N.Get(warning),
                     () => Begin(directory, way, scope, force)
                 )
             );
@@ -374,7 +374,7 @@ internal sealed class SyncWatcher
                     FailureNotice.Show(
                         _host.Dialogs,
                         _host.Icons,
-                        RolaI18N.Get("rorolala_vcs.sync.failed"),
+                        PlinthI18N.Get("rorolala_vcs.sync.failed"),
                         said
                     );
                 }

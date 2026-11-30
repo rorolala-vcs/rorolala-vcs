@@ -1,7 +1,7 @@
 using FileSystemPlugin;
 using Plinth.Contract;
 
-namespace RorolalaDesktopHost.IntegrationTests;
+namespace PlinthHost.IntegrationTests;
 
 /// <summary>
 /// The icon sets packaged beside the program: what they say about themselves, and what their cache records.

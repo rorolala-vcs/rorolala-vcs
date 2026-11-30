@@ -14,8 +14,8 @@ using Avalonia.VisualTree;
 using FileSystemPlugin;
 using RolaSharp;
 using Plinth.Contract;
-using RorolalaDesktop.I18n;
-using RorolalaDesktop.Menus;
+using Plinth.I18n;
+using Plinth.Menus;
 
 using ShapePath = Avalonia.Controls.Shapes.Path;
 using Key = Avalonia.Input.Key;
@@ -235,7 +235,7 @@ internal sealed class TreePanelView : UserControl
 
         _titleBox = new TextBox
         {
-            PlaceholderText = RolaI18N.Get("rorolala_vcs.tree_panel.title.placeholder"),
+            PlaceholderText = PlinthI18N.Get("rorolala_vcs.tree_panel.title.placeholder"),
             AcceptsReturn = false,
             TextWrapping = TextWrapping.NoWrap,
             TextAlignment = TextAlignment.Left,
@@ -260,7 +260,7 @@ internal sealed class TreePanelView : UserControl
 
         _body = new TextBox
         {
-            PlaceholderText = RolaI18N.Get("rorolala_vcs.tree_panel.description.placeholder"),
+            PlaceholderText = PlinthI18N.Get("rorolala_vcs.tree_panel.description.placeholder"),
             AcceptsReturn = true,
             TextWrapping = TextWrapping.Wrap,
             TextAlignment = TextAlignment.Left,
@@ -309,7 +309,7 @@ internal sealed class TreePanelView : UserControl
 
         _trackButton = new Button
         {
-            Content = RolaI18N.Get("rorolala_vcs.tree_panel.track"),
+            Content = PlinthI18N.Get("rorolala_vcs.tree_panel.track"),
             HorizontalAlignment = HorizontalAlignment.Right,
             VerticalAlignment = VerticalAlignment.Bottom,
             Margin = new Thickness(0, 0, 4, 4),
@@ -525,7 +525,7 @@ internal sealed class TreePanelView : UserControl
     {
         var label = new TextBlock
         {
-            Text = RolaI18N.Get(labelKey),
+            Text = PlinthI18N.Get(labelKey),
             Classes = { "caption" },
             VerticalAlignment = VerticalAlignment.Center,
             Margin = new Thickness(6, 0, 0, 0),
@@ -787,11 +787,11 @@ internal sealed class TreePanelView : UserControl
 
         _stagedBulk.IsChecked = reading.Staged.Count > 0;
         _stagedBulk.IsEnabled = !_busy && reading.Staged.Count > 0;
-        ToolTip.SetTip(_stagedBulk, RolaI18N.Get("rorolala_vcs.tree_panel.unstage_all"));
+        ToolTip.SetTip(_stagedBulk, PlinthI18N.Get("rorolala_vcs.tree_panel.unstage_all"));
 
         _changesBulk.IsChecked = false;
         _changesBulk.IsEnabled = !_busy && adds.Length + removals.Length > 0;
-        ToolTip.SetTip(_changesBulk, RolaI18N.Get("rorolala_vcs.tree_panel.stage_all"));
+        ToolTip.SetTip(_changesBulk, PlinthI18N.Get("rorolala_vcs.tree_panel.stage_all"));
     }
 
     /// <summary>The parts of the work the two lists are made of.</summary>
@@ -1138,7 +1138,7 @@ internal sealed class TreePanelView : UserControl
 
         ToolTip.SetTip(
             box,
-            RolaI18N.Get(
+            PlinthI18N.Get(
                 item.Staged ? "rorolala_vcs.tree_panel.unstage" : "rorolala_vcs.tree_panel.stage"
             )
         );
@@ -1199,7 +1199,7 @@ internal sealed class TreePanelView : UserControl
 
         ToolTip.SetTip(
             box,
-            RolaI18N.Get(
+            PlinthI18N.Get(
                 leaf.Staged ? "rorolala_vcs.tree_panel.unstage" : "rorolala_vcs.tree_panel.stage"
             )
         );
@@ -1222,7 +1222,7 @@ internal sealed class TreePanelView : UserControl
     {
         var menu = new ContextMenu();
 
-        new MenuRenderer(RolaI18N.Get, MenuIcon).Fill(menu, items, force: false);
+        new MenuRenderer(PlinthI18N.Get, MenuIcon).Fill(menu, items, force: false);
 
         return menu;
     }
@@ -1530,13 +1530,13 @@ internal sealed class TreePanelView : UserControl
     private static string ChangeName(string change) =>
         change switch
         {
-            "added" => RolaI18N.Get("rorolala_vcs.tree_panel.change.added"),
-            "modified" => RolaI18N.Get("rorolala_vcs.tree_panel.change.modified"),
-            "metadata" => RolaI18N.Get("rorolala_vcs.tree_panel.change.metadata"),
-            "deleted" => RolaI18N.Get("rorolala_vcs.tree_panel.change.deleted"),
-            "type_changed" => RolaI18N.Get("rorolala_vcs.tree_panel.change.type_changed"),
-            "renamed" => RolaI18N.Get("rorolala_vcs.tree_panel.change.renamed"),
-            "conflict" => RolaI18N.Get("rorolala_vcs.tree_panel.conflict"),
+            "added" => PlinthI18N.Get("rorolala_vcs.tree_panel.change.added"),
+            "modified" => PlinthI18N.Get("rorolala_vcs.tree_panel.change.modified"),
+            "metadata" => PlinthI18N.Get("rorolala_vcs.tree_panel.change.metadata"),
+            "deleted" => PlinthI18N.Get("rorolala_vcs.tree_panel.change.deleted"),
+            "type_changed" => PlinthI18N.Get("rorolala_vcs.tree_panel.change.type_changed"),
+            "renamed" => PlinthI18N.Get("rorolala_vcs.tree_panel.change.renamed"),
+            "conflict" => PlinthI18N.Get("rorolala_vcs.tree_panel.conflict"),
             _ => change,
         };
 
@@ -1737,8 +1737,8 @@ internal sealed class TreePanelView : UserControl
                 FailureNotice.Show(
                     _host.Dialogs,
                     _host.Icons,
-                    RolaI18N.Get("rorolala_vcs.tree_panel.description.failed"),
-                    said is { Length: > 0 } ? said : RolaI18N.Get("rorolala_vcs.tree_panel.no_words")
+                    PlinthI18N.Get("rorolala_vcs.tree_panel.description.failed"),
+                    said is { Length: > 0 } ? said : PlinthI18N.Get("rorolala_vcs.tree_panel.no_words")
                 );
             }
 
@@ -1866,10 +1866,10 @@ internal sealed class TreePanelView : UserControl
         ToolTip.SetTip(
             _trackButton,
             tooLong
-                ? RolaI18N.Get("rorolala_vcs.tree_panel.message_too_long", MessageLimit)
+                ? PlinthI18N.Get("rorolala_vcs.tree_panel.message_too_long", MessageLimit)
                 : staged
-                    ? RolaI18N.Get("rorolala_vcs.tree_panel.track_tip")
-                    : RolaI18N.Get("rorolala_vcs.tree_panel.track_needs_staged")
+                    ? PlinthI18N.Get("rorolala_vcs.tree_panel.track_tip")
+                    : PlinthI18N.Get("rorolala_vcs.tree_panel.track_needs_staged")
         );
     }
 
@@ -2115,10 +2115,10 @@ internal sealed class TreePanelView : UserControl
                     FailureNotice.Show(
                         _host.Dialogs,
                         _host.Icons,
-                        RolaI18N.Get("rorolala_vcs.tree_panel.failed"),
+                        PlinthI18N.Get("rorolala_vcs.tree_panel.failed"),
                         answer.Said is { Length: > 0 }
                             ? answer.Said
-                            : RolaI18N.Get("rorolala_vcs.tree_panel.no_words")
+                            : PlinthI18N.Get("rorolala_vcs.tree_panel.no_words")
                     );
                 }
 
@@ -2211,10 +2211,10 @@ internal sealed class TreePanelView : UserControl
                     FailureNotice.Show(
                         _host.Dialogs,
                         _host.Icons,
-                        RolaI18N.Get("rorolala_vcs.tree_panel.track_failed"),
+                        PlinthI18N.Get("rorolala_vcs.tree_panel.track_failed"),
                         answer.Said is { Length: > 0 }
                             ? answer.Said
-                            : RolaI18N.Get("rorolala_vcs.tree_panel.no_words")
+                            : PlinthI18N.Get("rorolala_vcs.tree_panel.no_words")
                     );
                 }
 
@@ -2228,8 +2228,8 @@ internal sealed class TreePanelView : UserControl
     private void AskReset(string tree) =>
         _host.Dialogs.Show(
             new Dialog(
-                RolaI18N.Get("rorolala_vcs.tree_panel.reset_title"),
-                RolaI18N.Get("rorolala_vcs.tree_panel.reset_message"),
+                PlinthI18N.Get("rorolala_vcs.tree_panel.reset_title"),
+                PlinthI18N.Get("rorolala_vcs.tree_panel.reset_message"),
                 () => Begin(
                     tree,
                     "rorolala_vcs.progress.tree_reset",

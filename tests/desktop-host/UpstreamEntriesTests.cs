@@ -3,7 +3,7 @@ using FileSystemPlugin;
 using Plinth.Contract;
 using RorolalaVCSPlugin;
 
-namespace RorolalaDesktopHost.IntegrationTests;
+namespace PlinthHost.IntegrationTests;
 
 /// <summary>
 /// The upstream place: what one level of it holds, where a drop puts an entry, and the commands it runs.

@@ -2,7 +2,7 @@ using Avalonia.Media;
 using FileSystemPlugin;
 using RolaSharp;
 using Plinth.Contract;
-using RorolalaDesktop.I18n;
+using Plinth.I18n;
 
 namespace RorolalaVCSPlugin;
 
@@ -128,7 +128,7 @@ internal sealed class RorolalaStates : IEntryColumnProvider, IEntryMarkProvider
     /// <param name="work">What the tree says.</param>
     /// <returns>The dot of the state the tree is in, with its colour.</returns>
     private static EntryColumnMark TreeSay(TreeWork work) =>
-        Say(TreeState(work.Status), RolaI18N.Get(TreeHover(work.Status)));
+        Say(TreeState(work.Status), PlinthI18N.Get(TreeHover(work.Status)));
 
     /// <summary>The badge a tree's own work is worn as on a tile.</summary>
     /// <param name="work">What the tree says.</param>
@@ -155,7 +155,7 @@ internal sealed class RorolalaStates : IEntryColumnProvider, IEntryMarkProvider
     /// <param name="status">The state.</param>
     /// <returns>The words of the tree's Status column.</returns>
     private static string TreeWords(TreeWorkStatus status) =>
-        RolaI18N.Get(
+        PlinthI18N.Get(
             status switch
             {
                 TreeWorkStatus.Added => "rorolala_vcs.tree_work.added",
@@ -245,15 +245,15 @@ internal sealed class RorolalaStates : IEntryColumnProvider, IEntryMarkProvider
     internal static string Words(PathState state) =>
         state switch
         {
-            PathState.Untagged => RolaI18N.Get("rorolala_vcs.status.kind_untagged"),
-            PathState.Modified => RolaI18N.Get("rorolala_vcs.status.change_modified"),
-            PathState.Wrong => RolaI18N.Get("rorolala_vcs.state.wrong"),
-            PathState.Renamed => RolaI18N.Get("rorolala_vcs.status.kind_rename_strong"),
-            PathState.RenamedLikely => RolaI18N.Get("rorolala_vcs.status.kind_rename_weak"),
+            PathState.Untagged => PlinthI18N.Get("rorolala_vcs.status.kind_untagged"),
+            PathState.Modified => PlinthI18N.Get("rorolala_vcs.status.change_modified"),
+            PathState.Wrong => PlinthI18N.Get("rorolala_vcs.state.wrong"),
+            PathState.Renamed => PlinthI18N.Get("rorolala_vcs.status.kind_rename_strong"),
+            PathState.RenamedLikely => PlinthI18N.Get("rorolala_vcs.status.kind_rename_weak"),
 
             // A merge the reading holds as one waiting to be joined: the words are the panel's for a merge, and
             // the variant it waits for is on the badge of the variant file, the other half of the same record.
-            PathState.Merging => RolaI18N.Get("rorolala_vcs.status.kind_merge"),
+            PathState.Merging => PlinthI18N.Get("rorolala_vcs.status.kind_merge"),
 
             // A path the Layout names and the tree does not hold is not an entry of any listing, and a path the
             // reading says nothing about is a file that stands as it was recorded: neither has anything said
@@ -278,7 +278,7 @@ internal sealed class RorolalaStates : IEntryColumnProvider, IEntryMarkProvider
         reading.Merging.FirstOrDefault(
             merge => StatusReadings.Names(reading.Root, merge.Target, path)
         ) is { } merge
-            ? RolaI18N.Get("rorolala_vcs.variant.pending", VariantFiles.Head(merge.Variant))
+            ? PlinthI18N.Get("rorolala_vcs.variant.pending", VariantFiles.Head(merge.Variant))
             : Words(PathState.Merging);
 
     /// <summary>
@@ -298,15 +298,15 @@ internal sealed class RorolalaStates : IEntryColumnProvider, IEntryMarkProvider
     {
         if (reading.Unowned.Any(named => StatusReadings.Names(reading.Root, named, path)))
         {
-            return RolaI18N.Get("rorolala_vcs.status.change_wrong_unowned");
+            return PlinthI18N.Get("rorolala_vcs.status.change_wrong_unowned");
         }
 
         if (reading.WrongBase.Any(named => StatusReadings.Names(reading.Root, named, path)))
         {
-            return RolaI18N.Get("rorolala_vcs.status.change_wrong_base");
+            return PlinthI18N.Get("rorolala_vcs.status.change_wrong_base");
         }
 
-        return RolaI18N.Get("rorolala_vcs.state.wrong");
+        return PlinthI18N.Get("rorolala_vcs.state.wrong");
     }
 
     /// <summary>

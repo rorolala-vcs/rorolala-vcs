@@ -1,5 +1,5 @@
 using Plinth.Configuration;
-using RorolalaDesktop.I18n;
+using Plinth.I18n;
 
 namespace RorolalaLauncher;
 
@@ -37,7 +37,7 @@ internal static class LauncherLanguage
     ];
 
     /// <summary>The language in force, as the files name it.</summary>
-    public static string? Current => RolaI18N.Locale;
+    public static string? Current => PlinthI18N.Locale;
 
     /// <summary>
     /// The two languages as one of them, which is the one a locale is written in.

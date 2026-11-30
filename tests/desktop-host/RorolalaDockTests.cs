@@ -2,14 +2,14 @@ using Avalonia.Controls;
 using FileSystemPlugin;
 using RolaSharp;
 using Plinth.Contract;
-using RorolalaDesktop.I18n;
+using Plinth.I18n;
 using RorolalaVCSPlugin;
 using Vcs = global::RorolalaVCSPlugin.RorolalaVCSPlugin;
 // Both plugins publish an `Operation`, theirs are the file operations, so what a row of the Overview
 // offers is named by the one its buttons are.
 using Operation = RorolalaVCSPlugin.Operation;
 
-namespace RorolalaDesktopHost.IntegrationTests;
+namespace PlinthHost.IntegrationTests;
 
 /// <summary>
 /// The Rorolala plugin's own docks: which there are, and what one says about where the work is.
@@ -281,7 +281,7 @@ public sealed class RorolalaDockTests
         OverviewReading unread = new(null, "it.overview.unreadable");
 
         // A reading with nothing in it says so, and a reading that could not be made says why.
-        Assert.Equal(RolaI18N.Get("rorolala_vcs.status.clean"), OverviewView.Line(read, 0));
+        Assert.Equal(PlinthI18N.Get("rorolala_vcs.status.clean"), OverviewView.Line(read, 0));
         Assert.Equal("it.overview.unreadable", OverviewView.Line(unread, 0));
 
         // A reading with a row in it says nothing in the middle: the row is the whole of what is said.
@@ -499,11 +499,11 @@ public sealed class RorolalaDockTests
         // the hash, which is what a person recognises a variant by and what the row's columns do not carry.
         Assert.Equal("J", Letter(Assert.Single(rows[0].Pills).State));
         Assert.Equal(
-            RolaI18N.Get("rorolala_vcs.variant.pending", VariantFiles.Head("1a2b3c4d5e6f")),
+            PlinthI18N.Get("rorolala_vcs.variant.pending", VariantFiles.Head("1a2b3c4d5e6f")),
             Assert.Single(rows[0].Pills).Hint
         );
         Assert.Equal(
-            RolaI18N.Get("rorolala_vcs.variant.pending", VariantFiles.Head("abcdef0123456789")),
+            PlinthI18N.Get("rorolala_vcs.variant.pending", VariantFiles.Head("abcdef0123456789")),
             Assert.Single(rows[1].Pills).Hint
         );
         Assert.Empty(rows[0].Notes);
@@ -623,7 +623,7 @@ public sealed class RorolalaDockTests
         Assert.Single(rows[0].Pills);
         Assert.Equal("J", Letter(rows[0].Pills[0].State));
         Assert.StartsWith(
-            RolaI18N.Get("rorolala_vcs.status.merge_broken"),
+            PlinthI18N.Get("rorolala_vcs.status.merge_broken"),
             Assert.Single(rows[0].Notes),
             StringComparison.Ordinal
         );
@@ -640,7 +640,7 @@ public sealed class RorolalaDockTests
         Assert.Empty(rows[1].Operations);
         Assert.Single(rows[1].Pills);
         Assert.True(
-            Assert.Single(rows[1].Notes).Length > RolaI18N.Get("rorolala_vcs.status.merge_broken").Length,
+            Assert.Single(rows[1].Notes).Length > PlinthI18N.Get("rorolala_vcs.status.merge_broken").Length,
             Assert.Single(rows[1].Notes)
         );
     }

@@ -3,7 +3,7 @@ using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using Avalonia.Media.Imaging;
 
-namespace RorolalaDesktop.SysIcons;
+namespace Plinth.SysIcons;
 
 /// <summary>
 /// The icon a freedesktop desktop gives a file or a directory.

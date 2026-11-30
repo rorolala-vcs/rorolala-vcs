@@ -1,7 +1,7 @@
 using Avalonia.Media;
 using Avalonia.Media.Imaging;
 using Plinth.Contract;
-using RorolalaDesktop.I18n;
+using Plinth.I18n;
 
 namespace FileSystemPlugin;
 
@@ -78,7 +78,7 @@ public sealed record EntryMark(
     /// <returns>What to write, or nothing when the mark says nothing at all.</returns>
     public string? Said() =>
         Text is { Length: > 0 } literal ? literal
-        : TextKey is { Length: > 0 } key ? RolaI18N.Get(key)
+        : TextKey is { Length: > 0 } key ? PlinthI18N.Get(key)
         : null;
 
     /// <summary>
@@ -96,8 +96,8 @@ public sealed record EntryMark(
     public string? Hover() =>
         HoverKey is { Length: > 0 } key
             ? Said() is { Length: > 0 } said
-                ? RolaI18N.Get(key, said)
-                : RolaI18N.Get(key)
+                ? PlinthI18N.Get(key, said)
+                : PlinthI18N.Get(key)
             : Said();
 }
 

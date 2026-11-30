@@ -9,7 +9,7 @@ namespace Plinth.Contract;
 /// has passed, calls <see cref="Initialize"/> with the host services. Registration happens during
 /// that call, and a plugin that would register after the window is shown is not supported.
 /// </remarks>
-public interface IRolaPlugin
+public interface IPlinthPlugin
 {
     /// <summary>What the plugin says about itself.</summary>
     PluginManifest Manifest { get; }

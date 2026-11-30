@@ -1,7 +1,7 @@
 using Avalonia.Controls;
 using RolaSharp;
 using Plinth.Contract;
-using RorolalaDesktop.I18n;
+using Plinth.I18n;
 
 namespace RorolalaVCSPlugin;
 
@@ -244,7 +244,7 @@ internal static class WorkspaceNotice
             return null;
         }
 
-        return RolaI18N.Get("rorolala_vcs.not_a_workspace");
+        return PlinthI18N.Get("rorolala_vcs.not_a_workspace");
     }
 
     /// <summary>Whether a Rorolala Workspace holds a directory.</summary>

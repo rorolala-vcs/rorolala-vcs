@@ -18,7 +18,7 @@ using DockOpenMode = Plinth.Contract.DockOpenMode;
 using PluginId = Plinth.Contract.PluginId;
 using DockSide = Plinth.Contract.DockSide;
 
-namespace RorolalaDesktopHost.IntegrationTests;
+namespace PlinthHost.IntegrationTests;
 
 /// <summary>
 /// The title row's shelf: five layout slots, and a button for every dock the plugins registered.

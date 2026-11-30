@@ -7,7 +7,7 @@ using FileSystemPlugin;
 using Plinth.Contract;
 using FileSystem = global::FileSystemPlugin.FileSystemPlugin;
 
-namespace RorolalaDesktopHost.IntegrationTests;
+namespace PlinthHost.IntegrationTests;
 
 /// <summary>
 /// A grid tile builds its picture only when it comes near the viewport.

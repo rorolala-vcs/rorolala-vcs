@@ -1,7 +1,7 @@
 using System.Globalization;
 using System.Text;
 
-namespace RorolalaDesktop.I18n;
+namespace Plinth.I18n;
 
 /// <summary>
 /// The places a written form leaves for values, and the values that go in them.

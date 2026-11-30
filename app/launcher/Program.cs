@@ -5,8 +5,8 @@ using Plinth;
 using Plinth.Configuration;
 using Plinth.Theming;
 using Rorolala;
-using RorolalaDesktop.Fonts;
-using RorolalaDesktop.I18n;
+using Plinth.Fonts;
+using Plinth.I18n;
 using RorolalaLauncher.Rola;
 using RorolalaLauncher.Theming;
 
@@ -70,11 +70,11 @@ internal static class Program
     {
         LauncherLanguage.Save(locale);
 
-        RolaI18N.SetLocale(locale);
+        PlinthI18N.SetLocale(locale);
 
         // What the command line is asked in changes with the window, so that a reason it reports is written
         // in the language the person reading the window is reading.
-        Rola.Language = RolaI18N.Locale ?? locale;
+        Rola.Language = PlinthI18N.Locale ?? locale;
     }
 
     /// <summary>The program's entry point.</summary>
@@ -88,8 +88,8 @@ internal static class Program
 
         // The host's own directory first: merging is first-registration-wins, so what the launcher says
         // cannot be overwritten by a file beside it that says the same key.
-        RolaI18N.SetTranslationDirectory(Path.Combine(AppContext.BaseDirectory, "i18n"));
-        RolaI18N.SetLocale(ChooseLanguage(args));
+        PlinthI18N.SetTranslationDirectory(Path.Combine(AppContext.BaseDirectory, "i18n"));
+        PlinthI18N.SetLocale(ChooseLanguage(args));
 
         ThemeConfiguration theme;
 
@@ -111,7 +111,7 @@ internal static class Program
 
         Files = LauncherFiles.ForThisRun().Made();
         Settings = LauncherSettings.Read(Files.Settings);
-        Rola = new RolaRunner(Files.Rola, RolaI18N.Locale ?? "en");
+        Rola = new RolaRunner(Files.Rola, PlinthI18N.Locale ?? "en");
         Accounts = new Accounts(Rola);
         Connection = new Connection(Rola, Accounts, Files.Probe);
 

@@ -11,8 +11,8 @@ using Avalonia.Media;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using Plinth.Contract;
-using RorolalaDesktop.I18n;
-using RorolalaDesktop.Menus;
+using Plinth.I18n;
+using Plinth.Menus;
 
 namespace FileSystemPlugin;
 

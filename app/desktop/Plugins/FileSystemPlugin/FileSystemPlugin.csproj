@@ -19,7 +19,7 @@
     <!-- The Desktop host's suite, which starts this plugin against a scratch directory and reads the
          listing it staged: what is checked is which entries a listing leaves out, which is not visible
          from outside the plugin. -->
-    <InternalsVisibleTo Include="RorolalaDesktopHost.IntegrationTests" />
+    <InternalsVisibleTo Include="PlinthHost.IntegrationTests" />
   </ItemGroup>
 
   <ItemGroup>
@@ -42,9 +42,9 @@
          the icons are the system's own, which is what a desktop expects a folder to be drawn with
          until the user chooses a packaged set to replace it. -->
     <ProjectReference Include="../../../../modules/plinth-host/Plinth.Contract/Plinth.Contract.csproj" />
-    <ProjectReference Include="../../../../utils/desktop-i18n/RorolalaDesktopI18n.csproj" />
-    <ProjectReference Include="../../../../utils/desktop-menu/RorolalaDesktopMenu.csproj" />
-    <ProjectReference Include="../../../../utils/desktop-sys-icons/RorolalaDesktopSysIcons.csproj" />
+    <ProjectReference Include="../../../../utils/desktop-i18n/PlinthI18n.csproj" />
+    <ProjectReference Include="../../../../utils/desktop-menu/PlinthMenu.csproj" />
+    <ProjectReference Include="../../../../utils/desktop-sys-icons/PlinthSysIcons.csproj" />
   </ItemGroup>
 
   <ItemGroup>

@@ -7,11 +7,11 @@ using Avalonia.VisualTree;
 
 using FileSystemPlugin;
 using RolaSharp;
-using RorolalaDesktop.I18n;
+using Plinth.I18n;
 using RorolalaVCSPlugin;
 using Vcs = global::RorolalaVCSPlugin.RorolalaVCSPlugin;
 
-namespace RorolalaDesktopHost.IntegrationTests;
+namespace PlinthHost.IntegrationTests;
 
 /// <summary>
 /// The Workspace dock drawn over a real Workspace: its rules, its log, and the line for a base that
@@ -75,7 +75,7 @@ public sealed class WorkspaceViewTests
             // The default rules and the one added here, and the run the command line recorded. The
             // catalogue states nothing in this suite, so a name reads as the key it is sent to.
             Assert.Contains("32", words);
-            Assert.Contains(RolaI18N.Get("rorolala_vcs.workspace.cmd_track"), words);
+            Assert.Contains(PlinthI18N.Get("rorolala_vcs.workspace.cmd_track"), words);
         }
         finally
         {

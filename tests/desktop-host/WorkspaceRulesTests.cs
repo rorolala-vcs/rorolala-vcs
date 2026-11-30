@@ -1,7 +1,7 @@
 using RolaSharp;
 using RorolalaVCSPlugin;
 
-namespace RorolalaDesktopHost.IntegrationTests;
+namespace PlinthHost.IntegrationTests;
 
 /// <summary>
 /// The ignore rules a Workspace and its Vaults keep, as the Workspace dock reads and writes them.

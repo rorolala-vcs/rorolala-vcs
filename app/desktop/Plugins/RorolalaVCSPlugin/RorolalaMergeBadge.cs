@@ -1,7 +1,7 @@
 using FileSystemPlugin;
 using RolaSharp;
 using Plinth.Contract;
-using RorolalaDesktop.I18n;
+using Plinth.I18n;
 
 namespace RorolalaVCSPlugin;
 
@@ -85,7 +85,7 @@ internal sealed class RorolalaMergeBadge : IEntryMarkProvider
             IconKey: Join,
             Colour: RorolalaColours.Warning,
             Tagged: true,
-            Text: RolaI18N.Get("rorolala_vcs.variant.pending", VariantFiles.Head(merge.Variant))
+            Text: PlinthI18N.Get("rorolala_vcs.variant.pending", VariantFiles.Head(merge.Variant))
         );
     }
 

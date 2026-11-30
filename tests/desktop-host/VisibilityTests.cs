@@ -5,7 +5,7 @@ using FileSystemPlugin;
 using Plinth.Contract;
 using TerminalPlugin;
 
-namespace RorolalaDesktopHost.IntegrationTests;
+namespace PlinthHost.IntegrationTests;
 
 /// <summary>
 /// A control in a dock behind another tab stops its clock.

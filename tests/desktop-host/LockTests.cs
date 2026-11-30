@@ -1,10 +1,10 @@
 using FileSystemPlugin;
 using Plinth.Contract;
 using Plinth.Hosting;
-using RorolalaDesktop.I18n;
+using Plinth.I18n;
 using FileSystem = global::FileSystemPlugin.FileSystemPlugin;
 
-namespace RorolalaDesktopHost.IntegrationTests;
+namespace PlinthHost.IntegrationTests;
 
 /// <summary>
 /// The lock extension point: which provider a listing asks, what one contributes to it, and when what it
@@ -64,7 +64,7 @@ public sealed class LockTests
         var mark = new EntryMark(IconKey: "it.icon", HoverKey: "rorolala_vcs.tree_badge");
 
         Assert.Null(mark.Said());
-        Assert.Equal(RolaI18N.Get("rorolala_vcs.tree_badge"), mark.Hover());
+        Assert.Equal(PlinthI18N.Get("rorolala_vcs.tree_badge"), mark.Hover());
     }
 
     /// <summary>A provider is the one a listing asks only for the directory it speaks for.</summary>

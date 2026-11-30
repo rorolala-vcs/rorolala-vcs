@@ -8,7 +8,7 @@ using Plinth.Contract;
 using Plinth.Hosting;
 using FileSystem = global::FileSystemPlugin.FileSystemPlugin;
 
-namespace RorolalaDesktopHost.IntegrationTests;
+namespace PlinthHost.IntegrationTests;
 
 /// <summary>
 /// A grid tile's name: wrapped rather than cut off, and the line grown by the lines the name takes.

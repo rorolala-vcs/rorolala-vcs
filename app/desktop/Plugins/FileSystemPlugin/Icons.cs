@@ -10,7 +10,7 @@ using Avalonia.Media;
 using Avalonia.Media.Imaging;
 using Avalonia.Platform;
 using Plinth.Contract;
-using RorolalaDesktop.SysIcons;
+using Plinth.SysIcons;
 
 namespace FileSystemPlugin;
 

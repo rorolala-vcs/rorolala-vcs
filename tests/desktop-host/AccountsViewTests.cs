@@ -8,11 +8,11 @@ using Avalonia.Interactivity;
 using Avalonia.VisualTree;
 
 using FileSystemPlugin;
-using RorolalaDesktop.I18n;
+using Plinth.I18n;
 using RorolalaVCSPlugin;
 using Vcs = global::RorolalaVCSPlugin.RorolalaVCSPlugin;
 
-namespace RorolalaDesktopHost.IntegrationTests;
+namespace PlinthHost.IntegrationTests;
 
 /// <summary>
 /// The Accounts dock drawn over a real key store: its heading, its marks and the buttons a row offers.
@@ -74,7 +74,7 @@ public sealed class AccountsViewTests
 
             // The heading is the Accounts label, and the plus that asks for a new pair wears a flyout.
             Assert.Contains(
-                RolaI18N.Get("rorolala_vcs.accounts.title").ToUpperInvariant(),
+                PlinthI18N.Get("rorolala_vcs.accounts.title").ToUpperInvariant(),
                 words
             );
 
@@ -83,7 +83,7 @@ public sealed class AccountsViewTests
                 button =>
                     string.Equals(
                         ToolTip.GetTip(button) as string,
-                        RolaI18N.Get("rorolala_vcs.accounts.create_tip"),
+                        PlinthI18N.Get("rorolala_vcs.accounts.create_tip"),
                         StringComparison.Ordinal
                     )
             );
@@ -96,7 +96,7 @@ public sealed class AccountsViewTests
 
             add.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
 
-            var watermark = RolaI18N.Get("rorolala_vcs.accounts.name_watermark");
+            var watermark = PlinthI18N.Get("rorolala_vcs.accounts.name_watermark");
             PumpUntil(() =>
                 window.GetVisualDescendants()
                     .OfType<TextBox>()
@@ -126,7 +126,7 @@ public sealed class AccountsViewTests
                 block =>
                     string.Equals(
                         block.Text,
-                        RolaI18N.Get("rorolala_vcs.accounts.current").ToUpperInvariant(),
+                        PlinthI18N.Get("rorolala_vcs.accounts.current").ToUpperInvariant(),
                         StringComparison.Ordinal
                     )
             );
@@ -138,9 +138,9 @@ public sealed class AccountsViewTests
 
             var tips = actions.Select(button => ToolTip.GetTip(button) as string).ToHashSet();
 
-            Assert.Contains(RolaI18N.Get("rorolala_vcs.accounts.use"), tips);
-            Assert.Contains(RolaI18N.Get("rorolala_vcs.accounts.export"), tips);
-            Assert.Contains(RolaI18N.Get("rorolala_vcs.accounts.remove"), tips);
+            Assert.Contains(PlinthI18N.Get("rorolala_vcs.accounts.use"), tips);
+            Assert.Contains(PlinthI18N.Get("rorolala_vcs.accounts.export"), tips);
+            Assert.Contains(PlinthI18N.Get("rorolala_vcs.accounts.remove"), tips);
         }
         finally
         {

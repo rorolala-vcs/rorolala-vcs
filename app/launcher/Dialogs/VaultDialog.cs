@@ -2,7 +2,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Media;
-using RorolalaDesktop.I18n;
+using Plinth.I18n;
 using RorolalaLauncher.Controls;
 using RorolalaLauncher.Rola;
 using RorolalaLauncher.Theming;
@@ -48,7 +48,7 @@ internal sealed class VaultDialog : DialogWindow
     public VaultDialog(Skin skin, VaultEntry? editing, IReadOnlyList<VaultEntry> all)
         : base(
             skin,
-            RolaI18N.Get(editing is null ? "launcher.vault.add_title" : "launcher.vault.edit_title"),
+            PlinthI18N.Get(editing is null ? "launcher.vault.add_title" : "launcher.vault.edit_title"),
             440,
             320
         )
@@ -64,13 +64,13 @@ internal sealed class VaultDialog : DialogWindow
         Body.Margin = new Thickness(18, 10, 18, 16);
         Body.Spacing = 13;
 
-        _name = Field(skin, RolaI18N.Get("launcher.vault.name_placeholder"));
+        _name = Field(skin, PlinthI18N.Get("launcher.vault.name_placeholder"));
 
         _name.Text = editing?.Name ?? string.Empty;
         _name.Height = 34;
         _name.CornerRadius = new CornerRadius(5);
 
-        _address = Field(skin, RolaI18N.Get("launcher.vault.address_placeholder"));
+        _address = Field(skin, PlinthI18N.Get("launcher.vault.address_placeholder"));
 
         _address.Text = editing?.Address ?? string.Empty;
         _address.Height = 34;
@@ -79,17 +79,17 @@ internal sealed class VaultDialog : DialogWindow
         _nameSays = Says(skin);
         _addressSays = Says(skin);
 
-        Body.Children.Add(Block(skin, RolaI18N.Get("launcher.vault.name"), _name, _nameSays));
-        Body.Children.Add(Block(skin, RolaI18N.Get("launcher.vault.address"), _address, _addressSays));
+        Body.Children.Add(Block(skin, PlinthI18N.Get("launcher.vault.name"), _name, _nameSays));
+        Body.Children.Add(Block(skin, PlinthI18N.Get("launcher.vault.address"), _address, _addressSays));
 
-        var cancel = new FlatButton(Line(skin, RolaI18N.Get("launcher.common.cancel")), skin)
+        var cancel = new FlatButton(Line(skin, PlinthI18N.Get("launcher.common.cancel")), skin)
         {
             Height = 32,
             CornerRadius = new CornerRadius(5),
         };
 
         var submit = new FlatButton(
-            Line(skin, RolaI18N.Get(editing is null ? "launcher.vault.add" : "launcher.vault.save")),
+            Line(skin, PlinthI18N.Get(editing is null ? "launcher.vault.add" : "launcher.vault.save")),
             skin,
             ButtonKind.Primary
         )
@@ -169,14 +169,14 @@ internal sealed class VaultDialog : DialogWindow
 
         if (name.Length == 0)
         {
-            Say(_nameSays, RolaI18N.Get("launcher.vault.name_empty"));
+            Say(_nameSays, PlinthI18N.Get("launcher.vault.name_empty"));
             _name.BorderBrush = _skin.Alarm;
             problem = true;
         }
 
         if (!VaultAddressSyntax.Link(address))
         {
-            Say(_addressSays, RolaI18N.Get("launcher.vault.address_invalid"));
+            Say(_addressSays, PlinthI18N.Get("launcher.vault.address_invalid"));
             _address.BorderBrush = _skin.Alarm;
             problem = true;
         }
@@ -184,7 +184,7 @@ internal sealed class VaultDialog : DialogWindow
                 !ReferenceEquals(entry, _editing)
                 && string.Equals(entry.Address, address, StringComparison.OrdinalIgnoreCase)))
         {
-            Say(_addressSays, RolaI18N.Get("launcher.vault.address_duplicate"));
+            Say(_addressSays, PlinthI18N.Get("launcher.vault.address_duplicate"));
             _address.BorderBrush = _skin.Alarm;
             problem = true;
         }

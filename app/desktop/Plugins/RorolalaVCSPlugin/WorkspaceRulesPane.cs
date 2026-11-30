@@ -10,7 +10,7 @@ using Avalonia.Markup.Xaml.MarkupExtensions;
 using Avalonia.Media;
 using Avalonia.Threading;
 using Plinth.Contract;
-using RorolalaDesktop.I18n;
+using Plinth.I18n;
 using Path = Avalonia.Controls.Shapes.Path;
 
 namespace RorolalaVCSPlugin;
@@ -187,7 +187,7 @@ internal sealed class WorkspaceRulesPane : UserControl
         _input = Field();
         _addWord = new TextBlock
         {
-            Text = RolaI18N.Get("rorolala_vcs.workspace.rules_add").ToUpperInvariant(),
+            Text = PlinthI18N.Get("rorolala_vcs.workspace.rules_add").ToUpperInvariant(),
             FontSize = 11,
             FontWeight = FontWeight.SemiBold,
             LetterSpacing = 0.9,
@@ -343,7 +343,7 @@ internal sealed class WorkspaceRulesPane : UserControl
             PaletteKeys.Faint,
             DockFurniture.GlyphSize
         );
-        ToolTip.SetTip(lockMark, RolaI18N.Get("rorolala_vcs.workspace.vaults_read_only_tip"));
+        ToolTip.SetTip(lockMark, PlinthI18N.Get("rorolala_vcs.workspace.vaults_read_only_tip"));
 
         var words = new StackPanel
         {
@@ -431,7 +431,7 @@ internal sealed class WorkspaceRulesPane : UserControl
 
             var note = new TextBlock
             {
-                Text = RolaI18N.Get("rorolala_vcs.workspace.vaults_read_only", vault.Patterns.Count),
+                Text = PlinthI18N.Get("rorolala_vcs.workspace.vaults_read_only", vault.Patterns.Count),
                 FontSize = 11,
                 VerticalAlignment = VerticalAlignment.Center,
             };
@@ -883,7 +883,7 @@ internal sealed class WorkspaceRulesPane : UserControl
                 12
             ),
         };
-        ToolTip.SetTip(grip, RolaI18N.Get("rorolala_vcs.workspace.rule_drag_tip"));
+        ToolTip.SetTip(grip, PlinthI18N.Get("rorolala_vcs.workspace.rule_drag_tip"));
 
         var start = block.Start;
         var end = block.End;
@@ -1101,7 +1101,7 @@ internal sealed class WorkspaceRulesPane : UserControl
             FailureNotice.Show(
                 _host.Dialogs,
                 _host.Icons,
-                RolaI18N.Get("rorolala_vcs.workspace.rules_write_failed"),
+                PlinthI18N.Get("rorolala_vcs.workspace.rules_write_failed"),
                 error.Message
             );
 
@@ -1214,7 +1214,7 @@ internal sealed class WorkspaceRulesPane : UserControl
     {
         var field = new TextBox
         {
-            PlaceholderText = RolaI18N.Get("rorolala_vcs.workspace.rules_add_hint"),
+            PlaceholderText = PlinthI18N.Get("rorolala_vcs.workspace.rules_add_hint"),
             AcceptsReturn = false,
             TextWrapping = TextWrapping.NoWrap,
             BorderThickness = new Thickness(0),
@@ -1389,7 +1389,7 @@ internal sealed class WorkspaceRulesPane : UserControl
     {
         var button = new Button
         {
-            Content = RolaI18N.Get(key),
+            Content = PlinthI18N.Get(key),
             Height = DockFurniture.SquareSize,
             Padding = new Thickness(10, 0),
             CornerRadius = new CornerRadius(0),
@@ -1408,7 +1408,7 @@ internal sealed class WorkspaceRulesPane : UserControl
     {
         var button = new Button
         {
-            Content = RolaI18N.Get(key),
+            Content = PlinthI18N.Get(key),
             Height = DockFurniture.SquareSize,
             Padding = new Thickness(10, 0),
             CornerRadius = new CornerRadius(0),
@@ -1430,7 +1430,7 @@ internal sealed class WorkspaceRulesPane : UserControl
     {
         var line = new TextBlock
         {
-            Text = RolaI18N.Get(key),
+            Text = PlinthI18N.Get(key),
             FontSize = 12,
             TextWrapping = TextWrapping.Wrap,
             Margin = new Thickness(left, top, right, bottom),

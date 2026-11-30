@@ -7,7 +7,7 @@ using Avalonia.Threading;
 using Plinth.Contract;
 using Plinth.Hosting;
 
-namespace RorolalaDesktopHost.IntegrationTests;
+namespace PlinthHost.IntegrationTests;
 
 /// <summary>
 /// What the host does when more questions arrive than one window can answer.

@@ -1,7 +1,7 @@
 using FileSystemPlugin;
 using Plinth.Contract;
 
-namespace RorolalaDesktopHost.IntegrationTests;
+namespace PlinthHost.IntegrationTests;
 
 /// <summary>
 /// What a context menu is made of: which plugin's items are offered, and when.

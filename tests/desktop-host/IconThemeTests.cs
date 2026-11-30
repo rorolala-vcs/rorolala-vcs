@@ -1,6 +1,6 @@
-using RorolalaDesktop.SysIcons;
+using Plinth.SysIcons;
 
-namespace RorolalaDesktopHost.IntegrationTests;
+namespace PlinthHost.IntegrationTests;
 
 /// <summary>
 /// The icon theme the desktop names is resolved once, however many icons are asked for.

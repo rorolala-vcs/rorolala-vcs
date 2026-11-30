@@ -2,10 +2,10 @@ using Plinth.Configuration;
 using Plinth.Contract;
 using Plinth.Docking;
 using Plinth.Hosting;
-using RorolalaDesktop.I18n;
+using Plinth.I18n;
 using Plinth.Logging;
 
-namespace RorolalaDesktopHost.IntegrationTests;
+namespace PlinthHost.IntegrationTests;
 
 /// <summary>
 /// The docks: the shape of the layout tree, where a dock goes, and what survives a restart.
@@ -1000,7 +1000,7 @@ public sealed class DockTests
     private static (DockManager Manager, LogService Log, PopupService Popups) Make()
     {
         // A directory of nothing is enough: a key nothing states reads as the key itself.
-        RolaI18N.SetTranslationDirectory(Scratch.New("i18n"));
+        PlinthI18N.SetTranslationDirectory(Scratch.New("i18n"));
 
         var notifications = new NotificationService();
         var log = new LogService(notifications);

@@ -1,6 +1,6 @@
 using Avalonia.Threading;
 using Plinth.Contract;
-using RorolalaDesktop.I18n;
+using Plinth.I18n;
 
 namespace RorolalaVCSPlugin;
 
@@ -46,7 +46,7 @@ internal static class RorolalaTreeCreate
 
         if (string.IsNullOrEmpty(program))
         {
-            host.Log.Error(RolaI18N.Get("rorolala_vcs.sync.no_program"));
+            host.Log.Error(PlinthI18N.Get("rorolala_vcs.sync.no_program"));
 
             return;
         }

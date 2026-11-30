@@ -1,7 +1,7 @@
 using Avalonia;
 using Avalonia.Media;
 using Plinth.Theming;
-using RorolalaDesktop.Fonts;
+using Plinth.Fonts;
 
 namespace Plinth;
 

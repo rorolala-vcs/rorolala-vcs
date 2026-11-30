@@ -1,6 +1,6 @@
 using RolaSharp;
 using RolaSharp.Write;
-using RorolalaDesktop.I18n;
+using Plinth.I18n;
 
 namespace RorolalaVCSPlugin;
 
@@ -39,7 +39,7 @@ internal static class WorkspaceUndo
         catch (RolaReadError error)
             when (error.Kind is RolaReadErrorKind.NoWorkspace or RolaReadErrorKind.Unavailable)
         {
-            return (false, RolaI18N.Get("rorolala_vcs.not_a_workspace"));
+            return (false, PlinthI18N.Get("rorolala_vcs.not_a_workspace"));
         }
         catch (Exception error) when (error is not OutOfMemoryException)
         {

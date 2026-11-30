@@ -1,6 +1,6 @@
 using RolaSharp;
 using Plinth.Contract;
-using RorolalaDesktop.I18n;
+using Plinth.I18n;
 
 namespace RorolalaVCSPlugin;
 
@@ -113,7 +113,7 @@ internal sealed class WriterOwnershipHold : IOwnershipHold
         // last fetch found the Vault unreachable is answered here rather than left to wait on it.
         if (_fetch.Offline)
         {
-            return new OwnershipHoldOutcome(false, RolaI18N.Get("rorolala_vcs.offline"));
+            return new OwnershipHoldOutcome(false, PlinthI18N.Get("rorolala_vcs.offline"));
         }
 
         var (done, said) = await OwnershipActions.HoldAsync(_host, _hub, path);

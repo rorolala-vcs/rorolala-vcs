@@ -1,6 +1,6 @@
 using Avalonia.Controls;
 
-namespace RorolalaDesktop.Menus;
+namespace Plinth.Menus;
 
 /// <summary>
 /// Draws a list of menu leaves as a context menu, folding them into categories by their paths.

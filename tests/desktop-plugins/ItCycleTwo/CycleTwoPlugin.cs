@@ -3,14 +3,14 @@ using Plinth.Contract;
 namespace ItCycleTwo;
 
 /// <summary>The other half of a dependency cycle, together with <c>it.cycle_one</c>.</summary>
-public sealed class CycleTwoPlugin : IRolaPlugin
+public sealed class CycleTwoPlugin : IPlinthPlugin
 {
     /// <inheritdoc />
     public PluginManifest Manifest { get; } =
         new(
             new PluginId("it.cycle_two"),
             "it_cycle_two.name",
-            typeof(IRolaPlugin).Assembly.GetName().Version ?? new Version(0, 0),
+            typeof(IPlinthPlugin).Assembly.GetName().Version ?? new Version(0, 0),
             [new PluginId("it.cycle_one")]
         );
 

@@ -1,7 +1,7 @@
 using FileSystemPlugin;
 using RolaSharp;
 using Plinth.Contract;
-using RorolalaDesktop.I18n;
+using Plinth.I18n;
 
 namespace RorolalaVCSPlugin;
 
@@ -113,7 +113,7 @@ internal sealed class RorolalaUpstream : IEntryColumnProvider
         ArgumentNullException.ThrowIfNull(merge);
 
         return new EntryColumnMark(
-            Text: RolaI18N.Get("rorolala_vcs.variant.named", VariantFiles.Head(merge.Variant)),
+            Text: PlinthI18N.Get("rorolala_vcs.variant.named", VariantFiles.Head(merge.Variant)),
             Colour: RorolalaColours.UnderWay
         );
     }

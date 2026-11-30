@@ -9,7 +9,7 @@ using Plinth.Contract;
 using Plinth.Hosting;
 using FileSystem = global::FileSystemPlugin.FileSystemPlugin;
 
-namespace RorolalaDesktopHost.IntegrationTests;
+namespace PlinthHost.IntegrationTests;
 
 /// <summary>What the keyboard does in a directory dock, which is where the dock's keys are answered from.</summary>
 /// <remarks>

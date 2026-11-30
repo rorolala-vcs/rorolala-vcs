@@ -1,6 +1,6 @@
 using Plinth.Contract;
 
-namespace RorolalaDesktopHost.IntegrationTests;
+namespace PlinthHost.IntegrationTests;
 
 /// <summary>
 /// What one row of a suggested folder carries, which is what says the row is the place's own to name and remove.

@@ -2,7 +2,7 @@ using FileSystemPlugin;
 using RolaSharp;
 using RolaSharp.Write;
 using Plinth.Contract;
-using RorolalaDesktop.I18n;
+using Plinth.I18n;
 
 namespace RorolalaVCSPlugin;
 
@@ -161,8 +161,8 @@ internal static class OwnershipActions
         {
             host.Dialogs.Report(
                 new Report(
-                    RolaI18N.Get("rorolala_vcs.ownership_failed"),
-                    RolaI18N.Get("rorolala_vcs.ownership_unknown")
+                    PlinthI18N.Get("rorolala_vcs.ownership_failed"),
+                    PlinthI18N.Get("rorolala_vcs.ownership_unknown")
                 )
             );
 
@@ -176,8 +176,8 @@ internal static class OwnershipActions
             FailureNotice.Show(
                 host.Dialogs,
                 host.Icons,
-                RolaI18N.Get("rorolala_vcs.offline_title"),
-                RolaI18N.Get("rorolala_vcs.offline")
+                PlinthI18N.Get("rorolala_vcs.offline_title"),
+                PlinthI18N.Get("rorolala_vcs.offline")
             );
 
             return;
@@ -227,8 +227,8 @@ internal static class OwnershipActions
             Target = WriteTarget.Tracked,
             Labels = new WriteLabels
             {
-                Fetching = RolaI18N.Get("rorolala_vcs.progress.fetch"),
-                Applying = RolaI18N.Get(
+                Fetching = PlinthI18N.Get("rorolala_vcs.progress.fetch"),
+                Applying = PlinthI18N.Get(
                     verb == "hold"
                         ? "rorolala_vcs.ownership.holding"
                         : "rorolala_vcs.ownership.giving"
@@ -260,7 +260,7 @@ internal static class OwnershipActions
             FailureNotice.Show(
                 host.Dialogs,
                 host.Icons,
-                RolaI18N.Get("rorolala_vcs.ownership_failed"),
+                PlinthI18N.Get("rorolala_vcs.ownership_failed"),
                 outcome.Done ? string.Join('\n', outcome.Failed) : outcome.Said
             );
         }
@@ -335,7 +335,7 @@ internal static class OwnershipActions
 
         if (Path.GetDirectoryName(file) is not { Length: > 0 } directory)
         {
-            return (false, RolaI18N.Get("rorolala_vcs.open.failed_message"));
+            return (false, PlinthI18N.Get("rorolala_vcs.open.failed_message"));
         }
 
         var outcome = await RunAsync(
@@ -401,7 +401,7 @@ internal static class OwnershipActions
         catch (RolaReadError error)
             when (error.Kind is RolaReadErrorKind.NoWorkspace or RolaReadErrorKind.Unavailable)
         {
-            return new Outcome(false, RolaI18N.Get("rorolala_vcs.not_a_workspace"), []);
+            return new Outcome(false, PlinthI18N.Get("rorolala_vcs.not_a_workspace"), []);
         }
         catch (Exception error) when (error is not OutOfMemoryException)
         {
@@ -449,9 +449,9 @@ internal static class OwnershipActions
     private static string Told(RolaWriteError error) =>
         error.Kind switch
         {
-            RolaWriteErrorKind.NoWorkspace => RolaI18N.Get("rorolala_vcs.not_a_workspace"),
-            RolaWriteErrorKind.NoTrack => RolaI18N.Get("rorolala_vcs.ownership.no_track"),
-            RolaWriteErrorKind.NoAccount => RolaI18N.Get("rorolala_vcs.ownership.no_account"),
+            RolaWriteErrorKind.NoWorkspace => PlinthI18N.Get("rorolala_vcs.not_a_workspace"),
+            RolaWriteErrorKind.NoTrack => PlinthI18N.Get("rorolala_vcs.ownership.no_track"),
+            RolaWriteErrorKind.NoAccount => PlinthI18N.Get("rorolala_vcs.ownership.no_account"),
             _ => error.Message is { Length: > 0 } message ? message : error.Kind.ToString(),
         };
 

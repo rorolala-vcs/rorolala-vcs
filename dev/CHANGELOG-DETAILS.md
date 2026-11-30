@@ -31,8 +31,9 @@ treating it as a failure.
 
 ### 1. **\[BREAKING!\]** [`modules`] [`plinth-host`] Extract the desktop host into the Plinth framework
 
-The desktop host is now the Plinth framework under `modules/plinth-host`. `Plinth.Contract` is the
-plugin boundary, `Plinth` is the shell, and `PlinthHost` is the program. The product is the
+The desktop host is now the Plinth framework under `modules/plinth-host`. `Plinth.Contract` 0.19.0 is
+the plugin boundary, whose one plugin type is `IPlinthPlugin`; `Plinth` is the shell, and
+`PlinthHost` is the program. The product is the
 implementation under `app/desktop`: `RorolalaDesktop.dll` supplies the configuration root, the
 window's picture and the dock a called run opens, and the plugins are unchanged in what they do. A
 Plinth built without an implementation runs the same shell with no plugins.
@@ -42,9 +43,21 @@ start `PlinthHost.exe`, which runs the shell and reports a run that ends badly i
 export keeps `plugins/`, `i18n/`, the icon sets and the configuration paths where they were, and
 adds `application/RorolalaDesktop.dll` beside the host.
 
-A plugin must be built against `Plinth.Contract` rather than `RorolalaDesktop.Contract`, and a
-caller that named either old program must name `PlinthHost.exe`. The readiness line and the exit
-code a call ends with are unchanged.
+A plugin must implement `IPlinthPlugin` and be built against `Plinth.Contract` 0.19.0 rather than
+`RorolalaDesktop.Contract`, and a caller that named either old program must name `PlinthHost.exe`.
+The readiness line and the exit code a call ends with are unchanged.
+
+### 2. **\[BREAKING!\]** [`utils`] Name the desktop tools under Plinth
+
+`RolaI18N` is now `PlinthI18N` in `Plinth.I18n`, and the namespaces and assemblies
+`RorolalaDesktop.Menus`, `RorolalaDesktop.SysIcons` and `RorolalaDesktop.Fonts` are now
+`Plinth.Menus`, `Plinth.SysIcons` and `Plinth.Fonts`, in assemblies `PlinthMenu`, `PlinthSysIcons`
+and `PlinthFonts`. The translation reader keeps its behaviour, and the menu renderer, the system
+icon sets and the face are otherwise unchanged.
+
+A plugin that uses any of these updates its `using` directives and project references. The projects
+under `utils/desktop-i18n`, `utils/desktop-menu`, `utils/desktop-sys-icons` and `utils/desktop-fonts`
+keep their directories; only the names change.
 
 # 0.4.0 (2026-11-30)
 

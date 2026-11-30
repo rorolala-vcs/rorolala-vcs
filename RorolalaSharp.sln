@@ -11,11 +11,11 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Plinth.Contract", "modules\
 EndProject
 Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "utils", "utils", "{40C59F42-05A5-44BB-9008-4771BC6A0170}"
 EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "RorolalaDesktopI18n", "utils\desktop-i18n\RorolalaDesktopI18n.csproj", "{48CB9E16-A344-47FF-92CF-FF843C85E5FD}"
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "PlinthI18n", "utils\desktop-i18n\PlinthI18n.csproj", "{48CB9E16-A344-47FF-92CF-FF843C85E5FD}"
 EndProject
-Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "desktop-i18n", "desktop-i18n", "{1CCBBB11-EC17-4758-B464-DC3B4AABF528}"
+Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "plinth-i18n", "plinth-i18n", "{1CCBBB11-EC17-4758-B464-DC3B4AABF528}"
 EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "RorolalaDesktopI18n.Tests", "utils\desktop-i18n\test\RorolalaDesktopI18n.Tests.csproj", "{1C299295-0A97-4011-9159-B9E48CF6A27E}"
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "PlinthI18n.Tests", "utils\desktop-i18n\test\PlinthI18n.Tests.csproj", "{1C299295-0A97-4011-9159-B9E48CF6A27E}"
 EndProject
 Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "desktop", "desktop", "{4F3DFC66-D7CE-45A2-8F40-E9FB27E39AEB}"
 EndProject
@@ -25,7 +25,7 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "FileSystemPlugin", "app\des
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "RorolalaVCSPlugin", "app\desktop\Plugins\RorolalaVCSPlugin\RorolalaVCSPlugin.csproj", "{5A6B7C8D-9E0F-4A1B-8C2D-3E4F5A6B7C8D}"
 EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "RorolalaDesktopSysIcons", "utils\desktop-sys-icons\RorolalaDesktopSysIcons.csproj", "{B2ED0940-7E26-4802-BEF1-C0EA24B50076}"
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "PlinthSysIcons", "utils\desktop-sys-icons\PlinthSysIcons.csproj", "{B2ED0940-7E26-4802-BEF1-C0EA24B50076}"
 EndProject
 Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "modules", "modules", "{3F9B2C41-7E5A-42D8-9B6C-1A2B3C4D5E6F}"
 EndProject
@@ -37,15 +37,15 @@ Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "rola-sharp", "rola-sharp", 
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "ROLALauncher", "app\launcher\ROLALauncher.csproj", "{6BA29F91-BC04-4C65-ABC2-DBC8D4D31CFE}"
 EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "RorolalaDesktopMenu", "utils\desktop-menu\RorolalaDesktopMenu.csproj", "{E8F8FCFB-ECB5-40F5-81F8-36693C4F6A83}"
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "PlinthMenu", "utils\desktop-menu\PlinthMenu.csproj", "{E8F8FCFB-ECB5-40F5-81F8-36693C4F6A83}"
 EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "RorolalaDesktopMenu.Tests", "utils\desktop-menu\test\RorolalaDesktopMenu.Tests.csproj", "{C36FFF50-7E4E-4043-AA18-E39B12587AEB}"
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "PlinthMenu.Tests", "utils\desktop-menu\test\PlinthMenu.Tests.csproj", "{C36FFF50-7E4E-4043-AA18-E39B12587AEB}"
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "RolaSharp", "modules\rola-sharp\RolaSharp.csproj", "{480AE21B-6A74-42B8-AB42-C8D3A6607344}"
 EndProject
-Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "desktop-fonts", "desktop-fonts", "{7FFE6537-F243-9153-CAE5-2277DA5E3CBF}"
+Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "plinth-fonts", "plinth-fonts", "{7FFE6537-F243-9153-CAE5-2277DA5E3CBF}"
 EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "RorolalaDesktopFonts", "utils\desktop-fonts\RorolalaDesktopFonts.csproj", "{8068D1DF-DDBF-417E-975E-EB493DE0FEEE}"
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "PlinthFonts", "utils\desktop-fonts\PlinthFonts.csproj", "{8068D1DF-DDBF-417E-975E-EB493DE0FEEE}"
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "SightPlugin", "app\desktop\Plugins\SightPlugin\SightPlugin.csproj", "{64F7044F-18DD-4331-9D9A-59C3B012D828}"
 EndProject

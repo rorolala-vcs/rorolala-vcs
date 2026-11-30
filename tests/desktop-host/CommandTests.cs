@@ -1,6 +1,6 @@
 using FileSystemPlugin;
 
-namespace RorolalaDesktopHost.IntegrationTests;
+namespace PlinthHost.IntegrationTests;
 
 /// <summary>
 /// The command template a file operation is carried out by: what it may name, and what it comes to.

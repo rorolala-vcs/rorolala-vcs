@@ -1,7 +1,7 @@
 using System.Diagnostics;
 using System.Text;
 using Plinth.Contract;
-using RorolalaDesktop.I18n;
+using Plinth.I18n;
 
 namespace RorolalaVCSPlugin;
 
@@ -243,8 +243,8 @@ internal static class OverviewOperations
         {
             host.Dialogs.Report(
                 new Report(
-                    RolaI18N.Get("rorolala_vcs.operations.failed"),
-                    RolaI18N.Get("rorolala_vcs.ownership_unknown")
+                    PlinthI18N.Get("rorolala_vcs.operations.failed"),
+                    PlinthI18N.Get("rorolala_vcs.ownership_unknown")
                 )
             );
 
@@ -393,7 +393,7 @@ internal static class OverviewOperations
         FailureNotice.Show(
             host.Dialogs,
             host.Icons,
-            RolaI18N.Get("rorolala_vcs.operations.failed"),
+            PlinthI18N.Get("rorolala_vcs.operations.failed"),
             said
         );
 

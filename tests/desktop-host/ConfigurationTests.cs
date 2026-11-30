@@ -5,7 +5,7 @@ using Plinth.Contract;
 using Plinth.Hosting;
 using Plinth.Theming;
 
-namespace RorolalaDesktopHost.IntegrationTests;
+namespace PlinthHost.IntegrationTests;
 
 /// <summary>
 /// The configuration files: what is written when nothing is there, what a plugin reads, and what is

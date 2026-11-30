@@ -9,7 +9,7 @@ using Avalonia.Threading;
 using Avalonia.VisualTree;
 using RolaSharp;
 using Plinth.Contract;
-using RorolalaDesktop.I18n;
+using Plinth.I18n;
 using Key = Avalonia.Input.Key;
 
 namespace TerminalPlugin;
@@ -147,7 +147,7 @@ internal sealed class TerminalView : Control, IDisposable
         _program = program;
         _arguments = arguments;
         _directory = directory;
-        _why = RolaI18N.Get("rorolala_terminal.cannot_start", program);
+        _why = PlinthI18N.Get("rorolala_terminal.cannot_start", program);
 
         _rowRuns = new TerminalRowRuns(_size, Face, cell => Colours(cell), _groundBrush);
 

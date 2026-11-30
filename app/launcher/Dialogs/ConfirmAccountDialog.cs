@@ -1,7 +1,7 @@
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Media;
-using RorolalaDesktop.I18n;
+using Plinth.I18n;
 using RorolalaLauncher.Controls;
 using RorolalaLauncher.Theming;
 
@@ -26,7 +26,7 @@ internal sealed class ConfirmAccountDialog : DialogWindow
     /// <param name="skin">The colours in force.</param>
     /// <param name="name">The name that was typed.</param>
     public ConfirmAccountDialog(Skin skin, string name)
-        : base(skin, RolaI18N.Get("launcher.account.confirm_title"), 380, 220)
+        : base(skin, PlinthI18N.Get("launcher.account.confirm_title"), 380, 220)
     {
         ArgumentNullException.ThrowIfNull(skin);
         ArgumentNullException.ThrowIfNull(name);
@@ -36,13 +36,13 @@ internal sealed class ConfirmAccountDialog : DialogWindow
         said.FontWeight = FontWeight.Bold;
 
         Body.Children.Add(said);
-        Body.Children.Add(Line(skin, RolaI18N.Get("launcher.account.warning"), 13, muted: true));
+        Body.Children.Add(Line(skin, PlinthI18N.Get("launcher.account.warning"), 13, muted: true));
 
-        var create = new FlatButton(Line(skin, RolaI18N.Get("launcher.account.create")), skin, ButtonKind.Primary);
+        var create = new FlatButton(Line(skin, PlinthI18N.Get("launcher.account.create")), skin, ButtonKind.Primary);
 
         create.Clicked += (_, _) => Close(true);
 
-        var cancel = new FlatButton(Line(skin, RolaI18N.Get("launcher.common.cancel")), skin);
+        var cancel = new FlatButton(Line(skin, PlinthI18N.Get("launcher.common.cancel")), skin);
 
         cancel.Clicked += (_, _) => Close(false);
 

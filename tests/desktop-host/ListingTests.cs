@@ -5,7 +5,7 @@ using Plinth.Hosting;
 using FileSystemPlugin;
 using FileSystem = global::FileSystemPlugin.FileSystemPlugin;
 
-namespace RorolalaDesktopHost.IntegrationTests;
+namespace PlinthHost.IntegrationTests;
 
 /// <summary>
 /// What a listing of a directory shows and what it leaves out, which is what a user sees.

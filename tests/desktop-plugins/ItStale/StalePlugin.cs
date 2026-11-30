@@ -5,7 +5,7 @@ namespace ItStale;
 /// <summary>
 /// A fixture plugin built against a contract version this host does not speak, so it is refused.
 /// </summary>
-public sealed class StalePlugin : IRolaPlugin
+public sealed class StalePlugin : IPlinthPlugin
 {
     /// <inheritdoc />
     public PluginManifest Manifest { get; } =

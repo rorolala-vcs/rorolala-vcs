@@ -3,7 +3,7 @@ using System.Diagnostics;
 using RolaSharp;
 using Rorolala;
 
-namespace RorolalaDesktopHost.IntegrationTests;
+namespace PlinthHost.IntegrationTests;
 
 /// <summary>
 /// The read the Desktop does through the C ABI rather than through the program beside it: the Layout

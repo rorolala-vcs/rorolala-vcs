@@ -2,7 +2,7 @@ using Avalonia.Input;
 using FileSystemPlugin;
 using Plinth.Contract;
 
-namespace RorolalaDesktopHost.IntegrationTests;
+namespace PlinthHost.IntegrationTests;
 
 /// <summary>
 /// What a drag of a chosen step carries, and when a press keeps the choice it landed in.

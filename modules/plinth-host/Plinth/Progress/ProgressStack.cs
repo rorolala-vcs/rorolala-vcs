@@ -11,7 +11,7 @@ using Avalonia.Media.Imaging;
 using System.Diagnostics.CodeAnalysis;
 using Avalonia.Threading;
 using Plinth.Contract;
-using RorolalaDesktop.I18n;
+using Plinth.I18n;
 using Plinth.Theming;
 
 namespace Plinth.Progress;
@@ -292,13 +292,13 @@ public sealed class ProgressStack : StackPanel
 
             var focus = at >= 0 ? tops[at] : null;
 
-            _title.Text = RolaI18N.Get(run.TitleKey);
+            _title.Text = PlinthI18N.Get(run.TitleKey);
             _phase.IsVisible = focus is not null && tops.Length > 1;
             _phase.Text = focus is null || tops.Length < 2
                 ? string.Empty
                 : $"{at + 1}/{tops.Length}";
             _share.Text = tasks.Count == 0
-                ? RolaI18N.Get("progress.waiting")
+                ? PlinthI18N.Get("progress.waiting")
                 : focus?.Total is { } length
                     ? Share(focus.Done, length)
                     : "...";
@@ -354,9 +354,9 @@ public sealed class ProgressStack : StackPanel
                 ? named
                 : task.Aim switch
                 {
-                    MoveAim.Up => "鈫?" + RolaI18N.Get("progress.row_up"),
-                    MoveAim.Down => "鈫?" + RolaI18N.Get("progress.row_down"),
-                    _ => RolaI18N.Get("progress.working"),
+                    MoveAim.Up => "鈫?" + PlinthI18N.Get("progress.row_up"),
+                    MoveAim.Down => "鈫?" + PlinthI18N.Get("progress.row_down"),
+                    _ => PlinthI18N.Get("progress.working"),
                 };
 
         /// <summary>How far something has got, as a percentage.</summary>

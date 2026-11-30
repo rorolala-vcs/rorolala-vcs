@@ -2,7 +2,7 @@ using Avalonia.Media;
 using FileSystemPlugin;
 using RolaSharp;
 using Plinth.Contract;
-using RorolalaDesktop.I18n;
+using Plinth.I18n;
 
 namespace RorolalaVCSPlugin;
 
@@ -187,16 +187,16 @@ internal sealed class RorolalaStanding : IEntryColumnProvider
 
         return standing.Relation switch
         {
-            StandingRelation.Ahead => RolaI18N.Get(
+            StandingRelation.Ahead => PlinthI18N.Get(
                 "rorolala_vcs.standing.ahead",
                 standing.Distance ?? 0UL
             ),
-            StandingRelation.Behind when standing.Distance is { } behind => RolaI18N.Get(
+            StandingRelation.Behind when standing.Distance is { } behind => PlinthI18N.Get(
                 "rorolala_vcs.standing.behind",
                 behind
             ),
-            StandingRelation.Behind => RolaI18N.Get("rorolala_vcs.standing.behind_untold"),
-            StandingRelation.Apart => RolaI18N.Get("rorolala_vcs.standing.apart"),
+            StandingRelation.Behind => PlinthI18N.Get("rorolala_vcs.standing.behind_untold"),
+            StandingRelation.Apart => PlinthI18N.Get("rorolala_vcs.standing.apart"),
             _ => string.Empty,
         };
     }

@@ -6,7 +6,7 @@ using FileSystemPlugin;
 using Plinth.Contract;
 using FileSystem = global::FileSystemPlugin.FileSystemPlugin;
 
-namespace RorolalaDesktopHost.IntegrationTests;
+namespace PlinthHost.IntegrationTests;
 
 /// <summary>
 /// A tile's size is known before the tile is made, which is what lets a panel lay out what it has not realized.

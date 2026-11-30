@@ -4,7 +4,7 @@ using Avalonia.Controls.Primitives;
 using Avalonia.Input.Platform;
 using Avalonia.Layout;
 using Avalonia.Media;
-using RorolalaDesktop.Fonts;
+using Plinth.Fonts;
 
 namespace PlinthHost;
 

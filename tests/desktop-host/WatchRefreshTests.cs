@@ -9,7 +9,7 @@ using Plinth.Contract;
 using RorolalaVCSPlugin;
 using FileSystem = global::FileSystemPlugin.FileSystemPlugin;
 
-namespace RorolalaDesktopHost.IntegrationTests;
+namespace PlinthHost.IntegrationTests;
 
 /// <summary>
 /// A change the files make is read where it happened, and drawn as the one entry it reached.

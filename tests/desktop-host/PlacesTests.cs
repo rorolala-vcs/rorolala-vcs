@@ -3,7 +3,7 @@ using FileSystemPlugin;
 using Plinth.Contract;
 using MenuItem = Avalonia.Controls.MenuItem;
 
-namespace RorolalaDesktopHost.IntegrationTests;
+namespace PlinthHost.IntegrationTests;
 
 /// <summary>
 /// The listing of a place: the folder it makes, the row that folder is named in, and what a row's menu offers.

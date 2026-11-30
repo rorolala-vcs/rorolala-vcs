@@ -1,6 +1,6 @@
 using Avalonia.Media;
 using Plinth.Contract;
-using RorolalaDesktop.I18n;
+using Plinth.I18n;
 
 namespace FileSystemPlugin;
 
@@ -95,7 +95,7 @@ public sealed record EntryColumnMark(
     public string? Said() =>
         Dot ? null
         : Text is { Length: > 0 } literal ? literal
-        : TextKey is { Length: > 0 } key ? RolaI18N.Get(key)
+        : TextKey is { Length: > 0 } key ? PlinthI18N.Get(key)
         : null;
 }
 

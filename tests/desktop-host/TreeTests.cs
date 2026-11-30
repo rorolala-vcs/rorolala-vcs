@@ -7,10 +7,10 @@ using Avalonia.Threading;
 using Avalonia.VisualTree;
 using FileSystemPlugin;
 using Plinth.Contract;
-using RorolalaDesktop.I18n;
+using Plinth.I18n;
 using FileSystem = global::FileSystemPlugin.FileSystemPlugin;
 
-namespace RorolalaDesktopHost.IntegrationTests;
+namespace PlinthHost.IntegrationTests;
 
 /// <summary>
 /// What a press on a step of the tree does: the chevron of a step opens or closes that step alone, and a press
@@ -491,7 +491,7 @@ public sealed class TreeTests
                 panel.Children.OfType<TextBlock>().Any(text =>
                     string.Equals(
                         text.Text,
-                        RolaI18N.Get("rorolala_file_system.empty"),
+                        PlinthI18N.Get("rorolala_file_system.empty"),
                         StringComparison.Ordinal
                     )
                 )

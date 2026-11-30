@@ -12,7 +12,7 @@ using Plinth.Hosting;
 using Plinth.Theming;
 using FileSystem = global::FileSystemPlugin.FileSystemPlugin;
 
-namespace RorolalaDesktopHost.IntegrationTests;
+namespace PlinthHost.IntegrationTests;
 
 /// <summary>
 /// A grid tile's cell: the face it wears, the room between two of them, and how tall one is.

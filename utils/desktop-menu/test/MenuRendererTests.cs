@@ -1,7 +1,7 @@
 using Avalonia.Controls;
-using RorolalaDesktop.Menus;
+using Plinth.Menus;
 
-namespace RorolalaDesktopMenu.Tests;
+namespace PlinthMenu.Tests;
 
 /// <summary>
 /// What a renderer makes of a list of leaves: the categories it folds them into, the one entry it flattens,

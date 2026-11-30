@@ -3,14 +3,14 @@ using Plinth.Contract;
 namespace ItOrphan;
 
 /// <summary>A fixture plugin whose declared dependency is never discovered.</summary>
-public sealed class OrphanPlugin : IRolaPlugin
+public sealed class OrphanPlugin : IPlinthPlugin
 {
     /// <inheritdoc />
     public PluginManifest Manifest { get; } =
         new(
             new PluginId("it.orphan"),
             "it_orphan.name",
-            typeof(IRolaPlugin).Assembly.GetName().Version ?? new Version(0, 0),
+            typeof(IPlinthPlugin).Assembly.GetName().Version ?? new Version(0, 0),
             [new PluginId("it.missing")]
         );
 

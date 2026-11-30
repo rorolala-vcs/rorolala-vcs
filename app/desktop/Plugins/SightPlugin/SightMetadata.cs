@@ -1,5 +1,5 @@
 using System.Globalization;
-using RorolalaDesktop.I18n;
+using Plinth.I18n;
 
 namespace SightPlugin;
 
@@ -186,8 +186,8 @@ internal sealed class SightPsdMetadata : ISightMetadataProvider
             new("rorolala_sight.meta.channels", SightDocumentMetadata.Number(psd.Channels)),
             new("rorolala_sight.meta.depth", $"{SightDocumentMetadata.Number(psd.Depth)}-bit"),
             new("rorolala_sight.meta.mode", psd.Mode),
-            new("rorolala_sight.psd.composite", RolaI18N.Get(psd.Picture is null ? "rorolala_sight.psd.none" : "rorolala_sight.psd.composite")),
-            new("rorolala_sight.meta.layers", RolaI18N.Get("rorolala_sight.psd.note")),
+            new("rorolala_sight.psd.composite", PlinthI18N.Get(psd.Picture is null ? "rorolala_sight.psd.none" : "rorolala_sight.psd.composite")),
+            new("rorolala_sight.meta.layers", PlinthI18N.Get("rorolala_sight.psd.note")),
         };
 
         return items;

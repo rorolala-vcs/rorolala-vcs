@@ -3,7 +3,7 @@ using FileSystemPlugin;
 using Plinth.Contract;
 using RorolalaVCSPlugin;
 
-namespace RorolalaDesktopHost.IntegrationTests;
+namespace PlinthHost.IntegrationTests;
 
 /// <summary>
 /// What may be renamed in the upstream place, and what a rename of it comes to.

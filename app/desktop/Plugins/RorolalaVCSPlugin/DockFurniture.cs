@@ -7,7 +7,7 @@ using Avalonia.Markup.Xaml.MarkupExtensions;
 using Avalonia.Media;
 using Avalonia.Media.Imaging;
 using Plinth.Contract;
-using RorolalaDesktop.I18n;
+using Plinth.I18n;
 
 namespace RorolalaVCSPlugin;
 
@@ -169,7 +169,7 @@ internal static class DockFurniture
 
         if (!string.IsNullOrEmpty(tipKey))
         {
-            ToolTip.SetTip(button, RolaI18N.Get(tipKey));
+            ToolTip.SetTip(button, PlinthI18N.Get(tipKey));
             ToolTip.SetShowDelay(button, 0);
         }
 
@@ -187,7 +187,7 @@ internal static class DockFurniture
 
         var words = new TextBlock
         {
-            Text = RolaI18N.Get(labelKey),
+            Text = PlinthI18N.Get(labelKey),
             FontSize = 11,
             VerticalAlignment = VerticalAlignment.Center,
         };
@@ -241,7 +241,7 @@ internal static class DockFurniture
     {
         var label = new TextBlock
         {
-            Text = RolaI18N.Get(key).ToUpperInvariant(),
+            Text = PlinthI18N.Get(key).ToUpperInvariant(),
             FontSize = 11,
             FontWeight = FontWeight.SemiBold,
             LetterSpacing = 0.9,

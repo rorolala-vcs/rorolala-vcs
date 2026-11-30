@@ -5,7 +5,7 @@ using Avalonia.Input;
 using Avalonia.Media;
 using Avalonia.Threading;
 using FileSystemPlugin;
-using RorolalaDesktop.I18n;
+using Plinth.I18n;
 
 namespace RorolalaVCSPlugin;
 
@@ -192,7 +192,7 @@ internal sealed partial class VersionGraphView
                 DrawCompatState(
                     context,
                     ink,
-                    RolaI18N.Get("rorolala_vcs.version_graph.compat_unavailable")
+                    PlinthI18N.Get("rorolala_vcs.version_graph.compat_unavailable")
                 );
             }
 
@@ -202,7 +202,7 @@ internal sealed partial class VersionGraphView
         if (chain.Rows.Count == 0)
         {
             DropCompatInfo();
-            DrawCompatState(context, ink, RolaI18N.Get("rorolala_vcs.version_graph.empty"));
+            DrawCompatState(context, ink, PlinthI18N.Get("rorolala_vcs.version_graph.empty"));
 
             return;
         }
@@ -266,7 +266,7 @@ internal sealed partial class VersionGraphView
         foreach (var (key, left, centred) in labels)
         {
             var text = CompatText(
-                RolaI18N.Get($"rorolala_vcs.version_graph.{key}"),
+                PlinthI18N.Get($"rorolala_vcs.version_graph.{key}"),
                 11,
                 ink.Faint
             );
@@ -786,7 +786,7 @@ internal sealed partial class VersionGraphView
         }
 
         var text = CompatText(
-            RolaI18N.Get("rorolala_vcs.version_graph.truncated"),
+            PlinthI18N.Get("rorolala_vcs.version_graph.truncated"),
             11,
             ink.Pending
         );
@@ -951,7 +951,7 @@ internal sealed partial class VersionGraphView
     /// <returns>The table.</returns>
     private Info MoreInfo(CompatRow row) =>
         new(
-            RolaI18N.Get("rorolala_vcs.version_graph.compat_more"),
+            PlinthI18N.Get("rorolala_vcs.version_graph.compat_more"),
             [
                 .. row.More.Select(chip => (
                     chip.Tag ?? string.Empty,
@@ -989,7 +989,7 @@ internal sealed partial class VersionGraphView
     private void DrawCompatLoading(DrawingContext context, GraphInk ink)
     {
         var said = CompatText(
-            RolaI18N.Get("rorolala_vcs.version_graph.compat_loading"),
+            PlinthI18N.Get("rorolala_vcs.version_graph.compat_loading"),
             12.5,
             ink.Muted
         );
@@ -1023,13 +1023,13 @@ internal sealed partial class VersionGraphView
     private void DrawCompatFailed(DrawingContext context, GraphInk ink)
     {
         var said = CompatText(
-            RolaI18N.Get("rorolala_vcs.version_graph.compat_failed"),
+            PlinthI18N.Get("rorolala_vcs.version_graph.compat_failed"),
             13,
             ink.Muted
         );
         var button = CompatRetryRect();
         var label = CompatText(
-            RolaI18N.Get("rorolala_vcs.status.refresh"),
+            PlinthI18N.Get("rorolala_vcs.status.refresh"),
             12,
             ink.Text
         );

@@ -11,7 +11,7 @@ using Avalonia.Media;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using Plinth.Contract;
-using RorolalaDesktop.I18n;
+using Plinth.I18n;
 
 namespace FileSystemPlugin;
 
@@ -608,7 +608,7 @@ internal sealed class NavigationBar : UserControl
         var link = new Button
         {
             Content = place.Provider is null
-                ? RolaI18N.Get("rorolala_file_system.unknown_address", place.Address.Scheme)
+                ? PlinthI18N.Get("rorolala_file_system.unknown_address", place.Address.Scheme)
                 : place.Title,
             Classes = { "ghost" },
             Padding = new Thickness(6, 2),
@@ -897,7 +897,7 @@ internal sealed class NavigationBar : UserControl
     /// </remarks>
     private static string Address(string directory) =>
         Browser.IsComputer(directory)
-            ? RolaI18N.Get("rorolala_file_system.computer")
+            ? PlinthI18N.Get("rorolala_file_system.computer")
             : directory;
 
     /// <summary>
@@ -913,13 +913,13 @@ internal sealed class NavigationBar : UserControl
     {
         if (!string.IsNullOrWhiteSpace(path))
         {
-            var directory = path == RolaI18N.Get("rorolala_file_system.computer")
+            var directory = path == PlinthI18N.Get("rorolala_file_system.computer")
                 ? Browser.Computer
                 : path;
 
             if (!_browser.Go(directory))
             {
-                _host.Log.Warn(RolaI18N.Get("rorolala_file_system.not_a_directory", path));
+                _host.Log.Warn(PlinthI18N.Get("rorolala_file_system.not_a_directory", path));
             }
         }
 

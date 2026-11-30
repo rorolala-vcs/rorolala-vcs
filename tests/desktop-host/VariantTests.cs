@@ -1,13 +1,13 @@
 using FileSystemPlugin;
 using RolaSharp;
-using RorolalaDesktop.I18n;
+using Plinth.I18n;
 using RorolalaVCSPlugin;
 // Both plugins publish an `Icons`, so what this plugin draws its pictures under is named by the one it is,
 // and both publish an `Operation`, so the Overview's own is named too.
 using VcsIcons = RorolalaVCSPlugin.Icons;
 using Operation = RorolalaVCSPlugin.Operation;
 
-namespace RorolalaDesktopHost.IntegrationTests;
+namespace PlinthHost.IntegrationTests;
 
 /// <summary>
 /// A variant file: which merge it belongs to, and what a listing and a tile say about it.
@@ -89,7 +89,7 @@ public sealed class VariantTests
         // the badge says and not a key it names.
         Assert.Null(mark.HoverKey);
         Assert.Equal(
-            RolaI18N.Get("rorolala_vcs.variant.pending", VariantFiles.Head("1a2b3c4d5e6f")),
+            PlinthI18N.Get("rorolala_vcs.variant.pending", VariantFiles.Head("1a2b3c4d5e6f")),
             mark.Hover()
         );
     }
@@ -108,7 +108,7 @@ public sealed class VariantTests
         var mark = RorolalaUpstream.Named(Held("art/hero.1a2b3c.txt"));
         var head = VariantFiles.Head("1a2b3c4d5e6f");
 
-        Assert.Equal(RolaI18N.Get("rorolala_vcs.variant.named", head), mark.Text);
+        Assert.Equal(PlinthI18N.Get("rorolala_vcs.variant.named", head), mark.Text);
         Assert.Equal(RorolalaColours.UnderWay, mark.Colour);
         Assert.Null(mark.Hint);
 

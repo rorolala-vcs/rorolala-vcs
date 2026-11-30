@@ -19,7 +19,7 @@ using Avalonia.Styling;
 using Plinth.CoreDocks;
 using Contract = Plinth.Contract;
 using Plinth.Docking;
-using RorolalaDesktop.Fonts;
+using Plinth.Fonts;
 using Plinth.Hosting;
 using Path = Avalonia.Controls.Shapes.Path;
 

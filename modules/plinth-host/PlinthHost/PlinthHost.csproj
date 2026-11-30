@@ -25,7 +25,7 @@
     <!-- The framework the program runs, and the face a crash report is set in, so that the report is
          drawn in the same family as the program it reports on. -->
     <ProjectReference Include="../Plinth/Plinth.csproj" />
-    <ProjectReference Include="../../../utils/desktop-fonts/RorolalaDesktopFonts.csproj" />
+    <ProjectReference Include="../../../utils/desktop-fonts/PlinthFonts.csproj" />
   </ItemGroup>
 
   <!--

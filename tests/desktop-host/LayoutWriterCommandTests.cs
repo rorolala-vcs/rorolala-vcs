@@ -4,7 +4,7 @@ using RolaSharp;
 
 using RorolalaVCSPlugin;
 
-namespace RorolalaDesktopHost.IntegrationTests;
+namespace PlinthHost.IntegrationTests;
 
 /// <summary>
 /// The three low-level Layout commands, after they stopped running <c>rola</c>: what a move, a removal

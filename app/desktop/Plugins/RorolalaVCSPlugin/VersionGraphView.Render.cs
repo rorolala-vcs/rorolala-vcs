@@ -4,7 +4,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Media;
 using Avalonia.Media.TextFormatting;
-using RorolalaDesktop.I18n;
+using Plinth.I18n;
 
 namespace RorolalaVCSPlugin;
 
@@ -329,7 +329,7 @@ internal sealed partial class VersionGraphView
             return;
         }
 
-        var said = RolaI18N.Get("rorolala_vcs.version_graph.truncated");
+        var said = PlinthI18N.Get("rorolala_vcs.version_graph.truncated");
         var text = new FormattedText(
             said,
             CultureInfo.InvariantCulture,
@@ -361,23 +361,23 @@ internal sealed partial class VersionGraphView
 
         var parts = new List<string>
         {
-            RolaI18N.Get("rorolala_vcs.version_graph.stats_variants", drawing.VariantCount),
-            RolaI18N.Get("rorolala_vcs.version_graph.stats_entries", drawing.EntryCount),
-            RolaI18N.Get("rorolala_vcs.version_graph.stats_merges", drawing.JoinCount),
-            RolaI18N.Get("rorolala_vcs.version_graph.stats_same", drawing.SamePairCount),
+            PlinthI18N.Get("rorolala_vcs.version_graph.stats_variants", drawing.VariantCount),
+            PlinthI18N.Get("rorolala_vcs.version_graph.stats_entries", drawing.EntryCount),
+            PlinthI18N.Get("rorolala_vcs.version_graph.stats_merges", drawing.JoinCount),
+            PlinthI18N.Get("rorolala_vcs.version_graph.stats_same", drawing.SamePairCount),
         };
 
         if (drawing.PendingCount > 0)
         {
             parts.Add(
-                RolaI18N.Get("rorolala_vcs.version_graph.stats_pending", drawing.PendingCount)
+                PlinthI18N.Get("rorolala_vcs.version_graph.stats_pending", drawing.PendingCount)
             );
         }
 
         if (drawing.DraftCount > 0)
         {
             parts.Add(
-                RolaI18N.Get("rorolala_vcs.version_graph.stats_drafts", drawing.DraftCount)
+                PlinthI18N.Get("rorolala_vcs.version_graph.stats_drafts", drawing.DraftCount)
             );
         }
 
@@ -753,7 +753,7 @@ internal sealed partial class VersionGraphView
         {
             return new Info(
                 Words.UnknownBase,
-                [(string.Empty, RolaI18N.Get("rorolala_vcs.version_graph.info_unknown_base"))],
+                [(string.Empty, PlinthI18N.Get("rorolala_vcs.version_graph.info_unknown_base"))],
                 ink.Muted
             );
         }
@@ -822,7 +822,7 @@ internal sealed partial class VersionGraphView
             rows.Add(
                 (
                     Label("info_state"),
-                    RolaI18N.Get(
+                    PlinthI18N.Get(
                         draft.Correct
                             ? "rorolala_vcs.version_graph.info_draft_correct"
                             : "rorolala_vcs.version_graph.info_draft_wrong"
@@ -875,7 +875,7 @@ internal sealed partial class VersionGraphView
 
         if (entry.Deprecated)
         {
-            rows.Add((string.Empty, RolaI18N.Get("rorolala_vcs.version_graph.info_deprecated")));
+            rows.Add((string.Empty, PlinthI18N.Get("rorolala_vcs.version_graph.info_deprecated")));
         }
 
         return new Info($"{chip.Tag}, {chip.Name}", rows, ink.Side(entry.Side));
@@ -938,7 +938,7 @@ internal sealed partial class VersionGraphView
             [
                 (
                     Label("info_state"),
-                    RolaI18N.Get(
+                    PlinthI18N.Get(
                         draft.Correct
                             ? "rorolala_vcs.version_graph.info_draft_correct"
                             : "rorolala_vcs.version_graph.info_draft_wrong"
@@ -958,7 +958,7 @@ internal sealed partial class VersionGraphView
     /// <summary>One row's label, in the language the program speaks.</summary>
     /// <param name="key">The label's key under <c>rorolala_vcs.version_graph</c>.</param>
     /// <returns>The words.</returns>
-    private static string Label(string key) => RolaI18N.Get($"rorolala_vcs.version_graph.{key}");
+    private static string Label(string key) => PlinthI18N.Get($"rorolala_vcs.version_graph.{key}");
 
     /// <summary>What a message is said as, when it may be nothing.</summary>
     /// <param name="message">The message.</param>
@@ -966,7 +966,7 @@ internal sealed partial class VersionGraphView
     private static string Said(string message) =>
         message.Length > 0
             ? message
-            : RolaI18N.Get("rorolala_vcs.version_graph.info_no_message");
+            : PlinthI18N.Get("rorolala_vcs.version_graph.info_no_message");
 
     /// <summary>How wide the table the hover's thing is read through stands.</summary>
     private const double InfoWidth = 300;

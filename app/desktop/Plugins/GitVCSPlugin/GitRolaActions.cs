@@ -1,7 +1,7 @@
 using Avalonia.Threading;
 using FileSystemPlugin;
 using Plinth.Contract;
-using RorolalaDesktop.I18n;
+using Plinth.I18n;
 
 namespace GitVCSPlugin;
 
@@ -192,7 +192,7 @@ internal static class GitRolaActions
         host.Dialogs.Notify(
             new Notification(
                 NotificationLevel.Warning,
-                RolaI18N.Get("rorolala_git.notice.command_failed"),
+                PlinthI18N.Get("rorolala_git.notice.command_failed"),
                 () =>
                     new Avalonia.Controls.TextBlock
                     {

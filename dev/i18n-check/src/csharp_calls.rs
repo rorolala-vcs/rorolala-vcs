@@ -1,7 +1,7 @@
 //! Finds the keys a C# program's `I18n.Get` calls name.
 //!
 //! There is no C# parser here, so the calls are found by their spelling: a call to `Get` on a
-//! receiver whose name mentions `i18n` (`RolaI18N`, `_i18n`, `i18n`, `_services.I18n`) whose
+//! receiver whose name mentions `i18n` (`PlinthI18N`, `_i18n`, `i18n`, `_services.I18n`) whose
 //! first argument is a string literal. A call made on anything else, or with an argument that is
 //! not a literal, is not read.
 
@@ -211,10 +211,10 @@ mod tests {
     #[test]
     fn a_key_is_read_from_every_way_the_service_is_held() {
         let source = r#"
-            var one = RolaI18N.Get("rorolala_vcs.one");
+            var one = PlinthI18N.Get("rorolala_vcs.one");
             var two = _i18n.Get("core.two", value);
             var three = _services.I18n.Get("window.three");
-            var four = RolaI18N.Get(@"verbatim.key");
+            var four = PlinthI18N.Get(@"verbatim.key");
         "#;
 
         let (found, unchecked) = keys(source);

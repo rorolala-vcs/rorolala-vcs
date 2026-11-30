@@ -10,11 +10,11 @@ using Avalonia.Threading;
 using Avalonia.VisualTree;
 using FileSystemPlugin;
 using Plinth.Contract;
-using RorolalaDesktop.I18n;
+using Plinth.I18n;
 using SightPlugin;
 using Sight = SightPlugin.SightPlugin;
 
-namespace RorolalaDesktopHost.IntegrationTests;
+namespace PlinthHost.IntegrationTests;
 
 /// <summary>
 /// The Sight dock: the previewers chosen for a file, what each reads, and what the dock draws for
@@ -535,7 +535,7 @@ public sealed class SightTests
             .Any(block =>
                 string.Equals(
                     block.Text,
-                    RolaI18N.Get("rorolala_sight.empty.title"),
+                    PlinthI18N.Get("rorolala_sight.empty.title"),
                     StringComparison.Ordinal
                 )
             );
@@ -547,7 +547,7 @@ public sealed class SightTests
             .Any(block =>
                 string.Equals(
                     block.Text,
-                    RolaI18N.Get("rorolala_sight.unsupported.title"),
+                    PlinthI18N.Get("rorolala_sight.unsupported.title"),
                     StringComparison.Ordinal
                 )
             );

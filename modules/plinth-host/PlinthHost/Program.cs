@@ -2,7 +2,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Plinth;
 using Plinth.Configuration;
-using RorolalaDesktop.I18n;
+using Plinth.I18n;
 
 namespace PlinthHost;
 
@@ -50,7 +50,7 @@ internal static class Program
 
         // The framework's own directory before any plugin's: merging is first-registration-wins, so a
         // plugin cannot overwrite a word the framework says.
-        RolaI18N.SetTranslationDirectory(options.TranslationDirectory);
+        PlinthI18N.SetTranslationDirectory(options.TranslationDirectory);
 
         // Recorded before Avalonia starts: what was handed over is state of the program, and a reader
         // asks for it without asking whether the answer has arrived yet.
@@ -85,7 +85,7 @@ internal static class Program
         }
 
         // The command line's choice wins; started on its own, the file's fallback speaks.
-        RolaI18N.SetLocale(HostState.Language ?? state.Preference.Language);
+        PlinthI18N.SetLocale(HostState.Language ?? state.Preference.Language);
 
         HostState.State = state;
 

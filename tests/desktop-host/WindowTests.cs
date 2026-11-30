@@ -13,7 +13,7 @@ using Plinth.Hosting;
 using Plinth.Theming;
 using ContractMenuItem = Plinth.Contract.MenuItem;
 
-namespace RorolalaDesktopHost.IntegrationTests;
+namespace PlinthHost.IntegrationTests;
 
 /// <summary>
 /// The host's windows: which window a dock is in, and what happens to the one it left.

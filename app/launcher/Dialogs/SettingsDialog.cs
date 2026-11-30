@@ -3,7 +3,7 @@ using Avalonia.Controls;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Plinth.Configuration;
-using RorolalaDesktop.I18n;
+using Plinth.I18n;
 using Plinth.Theming;
 using RorolalaLauncher.Controls;
 using RorolalaLauncher.Theming;
@@ -54,7 +54,7 @@ internal sealed class SettingsDialog : DialogWindow
         LauncherFiles files,
         WindowStyle machine
     )
-        : base(skin, RolaI18N.Get("launcher.settings.title"), 440, 320)
+        : base(skin, PlinthI18N.Get("launcher.settings.title"), 440, 320)
     {
         ArgumentNullException.ThrowIfNull(theme);
         ArgumentNullException.ThrowIfNull(settings);
@@ -90,9 +90,9 @@ internal sealed class SettingsDialog : DialogWindow
 
         var theme = new Segmented(
             [
-                ("light", RolaI18N.Get("launcher.settings.light")),
-                ("dark", RolaI18N.Get("launcher.settings.dark")),
-                ("system", RolaI18N.Get("launcher.settings.system")),
+                ("light", PlinthI18N.Get("launcher.settings.light")),
+                ("dark", PlinthI18N.Get("launcher.settings.dark")),
+                ("system", PlinthI18N.Get("launcher.settings.system")),
             ],
             Mode(_theme.Mode),
             _skin,
@@ -101,9 +101,9 @@ internal sealed class SettingsDialog : DialogWindow
 
         var frame = new Segmented(
             [
-                ("windows", RolaI18N.Get("launcher.settings.style_windows")),
-                ("mac", RolaI18N.Get("launcher.settings.style_mac")),
-                ("tiling", RolaI18N.Get("launcher.settings.style_tilingwm")),
+                ("windows", PlinthI18N.Get("launcher.settings.style_windows")),
+                ("mac", PlinthI18N.Get("launcher.settings.style_mac")),
+                ("tiling", PlinthI18N.Get("launcher.settings.style_tilingwm")),
             ],
             Style(Frame),
             _skin,
@@ -111,14 +111,14 @@ internal sealed class SettingsDialog : DialogWindow
         );
 
         Body.Children.Add(
-            Setting(_skin, RolaI18N.Get("launcher.settings.appearance"), theme, first: true)
+            Setting(_skin, PlinthI18N.Get("launcher.settings.appearance"), theme, first: true)
         );
 
         Body.Children.Add(
-            Setting(_skin, RolaI18N.Get("launcher.settings.frame"), frame, first: false)
+            Setting(_skin, PlinthI18N.Get("launcher.settings.frame"), frame, first: false)
         );
 
-        var done = new FlatButton(Line(_skin, RolaI18N.Get("launcher.common.done")), _skin, ButtonKind.Primary)
+        var done = new FlatButton(Line(_skin, PlinthI18N.Get("launcher.common.done")), _skin, ButtonKind.Primary)
         {
             Height = 32,
             CornerRadius = new CornerRadius(5),

@@ -3,7 +3,7 @@ using FileSystemPlugin;
 using RolaSharp;
 using RolaSharp.Write;
 using Plinth.Contract;
-using RorolalaDesktop.I18n;
+using Plinth.I18n;
 
 namespace RorolalaVCSPlugin;
 
@@ -509,7 +509,7 @@ internal sealed class BringFlow
         {
             Post(() => Refuse(
                 "rorolala_vcs.place.bring_failed",
-                RolaI18N.Get("rorolala_vcs.place.refused_reading")
+                PlinthI18N.Get("rorolala_vcs.place.refused_reading")
             ));
 
             return;
@@ -528,7 +528,7 @@ internal sealed class BringFlow
         {
             Post(() => Refuse(
                 "rorolala_vcs.place.bring_failed",
-                RolaI18N.Get("rorolala_vcs.place.not_workspace")
+                PlinthI18N.Get("rorolala_vcs.place.not_workspace")
             ));
 
             return;
@@ -582,7 +582,7 @@ internal sealed class BringFlow
         {
             choices.Add(
                 new DialogChoice(
-                    RolaI18N.Get("rorolala_vcs.place.bring_move", plan.Elsewhere.Count),
+                    PlinthI18N.Get("rorolala_vcs.place.bring_move", plan.Elsewhere.Count),
                     () => Move(plan, directory)
                 )
             );
@@ -590,14 +590,14 @@ internal sealed class BringFlow
 
         choices.Add(
             new DialogChoice(
-                RolaI18N.Get("rorolala_vcs.place.bring_partial", plan.Left),
+                PlinthI18N.Get("rorolala_vcs.place.bring_partial", plan.Left),
                 () =>
                 {
                     Bring(plan, directory);
                     Notify(
                         NotificationLevel.Warning,
                         "rorolala_vcs.place.bring_abandoned_title",
-                        RolaI18N.Get("rorolala_vcs.place.bring_abandoned", plan.Left)
+                        PlinthI18N.Get("rorolala_vcs.place.bring_abandoned", plan.Left)
                     );
                 }
             )
@@ -607,13 +607,13 @@ internal sealed class BringFlow
         // failure and is not worth a word.
         choices.Add(
             new DialogChoice(
-                RolaI18N.Get("rorolala_vcs.place.bring_abandon"),
+                PlinthI18N.Get("rorolala_vcs.place.bring_abandon"),
                 () => { }
             )
         );
 
         _host.Dialogs.Choose(new Choice(
-            RolaI18N.Get("rorolala_vcs.place.bring_question"),
+            PlinthI18N.Get("rorolala_vcs.place.bring_question"),
             Question(plan),
             choices
         ));
@@ -629,18 +629,18 @@ internal sealed class BringFlow
         if (plan.Elsewhere.Count > 0)
         {
             lines.Add(
-                RolaI18N.Get("rorolala_vcs.place.bring_elsewhere", plan.Elsewhere.Count)
+                PlinthI18N.Get("rorolala_vcs.place.bring_elsewhere", plan.Elsewhere.Count)
             );
         }
 
         if (plan.Taken.Count > 0)
         {
-            lines.Add(RolaI18N.Get("rorolala_vcs.place.bring_taken", plan.Taken.Count));
+            lines.Add(PlinthI18N.Get("rorolala_vcs.place.bring_taken", plan.Taken.Count));
         }
 
         if (plan.Here > 0)
         {
-            lines.Add(RolaI18N.Get("rorolala_vcs.place.bring_here", plan.Here));
+            lines.Add(PlinthI18N.Get("rorolala_vcs.place.bring_here", plan.Here));
         }
 
         return string.Join((char)10, lines);
@@ -737,7 +737,7 @@ internal sealed class BringFlow
                     Notify(
                         NotificationLevel.Message,
                         "rorolala_vcs.place.bring_moved_title",
-                        RolaI18N.Get("rorolala_vcs.place.bring_moved", moved)
+                        PlinthI18N.Get("rorolala_vcs.place.bring_moved", moved)
                     );
                 }
 
@@ -746,7 +746,7 @@ internal sealed class BringFlow
                     FailureNotice.Show(
                         _host.Dialogs,
                         _host.Icons,
-                        RolaI18N.Get("rorolala_vcs.place.bring_failed", plan.Vault),
+                        PlinthI18N.Get("rorolala_vcs.place.bring_failed", plan.Vault),
                         path.Length > 0 ? path + (char)10 + said : said
                     );
                 }
@@ -842,7 +842,7 @@ internal sealed class BringFlow
             catch (RolaReadError error)
                 when (error.Kind is RolaReadErrorKind.NoWorkspace or RolaReadErrorKind.Unavailable)
             {
-                said = RolaI18N.Get("rorolala_vcs.place.not_workspace");
+                said = PlinthI18N.Get("rorolala_vcs.place.not_workspace");
             }
             catch (Exception error) when (error is not OutOfMemoryException)
             {
@@ -865,7 +865,7 @@ internal sealed class BringFlow
                     FailureNotice.Show(
                         _host.Dialogs,
                         _host.Icons,
-                        RolaI18N.Get("rorolala_vcs.place.bring_failed", plan.Vault),
+                        PlinthI18N.Get("rorolala_vcs.place.bring_failed", plan.Vault),
                         failed.Count > 0 ? string.Join((char)10, failed) : said!
                     );
                 }
@@ -947,7 +947,7 @@ internal sealed class BringFlow
         _host.Dialogs.Notify(
             new Notification(
                 level,
-                RolaI18N.Get(title),
+                PlinthI18N.Get(title),
                 () =>
                     new Avalonia.Controls.TextBlock
                     {
@@ -962,7 +962,7 @@ internal sealed class BringFlow
     /// <param name="title">The key of what it is called.</param>
     /// <param name="said">What it says.</param>
     private void Refuse(string title, string said) =>
-        FailureNotice.Show(_host.Dialogs, _host.Icons, RolaI18N.Get(title), said);
+        FailureNotice.Show(_host.Dialogs, _host.Icons, PlinthI18N.Get(title), said);
 
     /// <summary>Runs something on the window's thread with a failure that cannot be handed over on it.</summary>
     /// <param name="what">What to run.</param>
@@ -972,7 +972,7 @@ internal sealed class BringFlow
     private void RefuseNoProgram() =>
         Refuse(
             "rorolala_vcs.place.no_program",
-            RolaI18N.Get("rorolala_vcs.place.no_program_why")
+            PlinthI18N.Get("rorolala_vcs.place.no_program_why")
         );
 
     /// <summary>The Workspace a directory is in, or nothing when none holds it.</summary>
@@ -1012,12 +1012,12 @@ internal sealed class BringFlow
     private static string Told(RolaWriteError error) =>
         error.Kind switch
         {
-            RolaWriteErrorKind.NoWorkspace => RolaI18N.Get("rorolala_vcs.place.not_workspace"),
-            RolaWriteErrorKind.NoTrack => RolaI18N.Get("rorolala_vcs.place.no_track"),
-            RolaWriteErrorKind.NoAccount => RolaI18N.Get("rorolala_vcs.place.no_account"),
+            RolaWriteErrorKind.NoWorkspace => PlinthI18N.Get("rorolala_vcs.place.not_workspace"),
+            RolaWriteErrorKind.NoTrack => PlinthI18N.Get("rorolala_vcs.place.no_track"),
+            RolaWriteErrorKind.NoAccount => PlinthI18N.Get("rorolala_vcs.place.no_account"),
             // Offline, the copy a bring is read against is the one a fetch left rather than one this run
             // would have brought, so a Workspace that never fetched one has nothing to plan against.
-            RolaWriteErrorKind.NotCached => RolaI18N.Get("rorolala_vcs.layout_not_fetched"),
+            RolaWriteErrorKind.NotCached => PlinthI18N.Get("rorolala_vcs.layout_not_fetched"),
             _ => error.Message is { Length: > 0 } message ? message : error.Kind.ToString(),
         };
 

@@ -21,7 +21,7 @@ using MenuItem = Avalonia.Controls.MenuItem;
 using Terminal = global::TerminalPlugin.TerminalPlugin;
 using Vcs = global::RorolalaVCSPlugin.RorolalaVCSPlugin;
 
-namespace RorolalaDesktopHost.IntegrationTests;
+namespace PlinthHost.IntegrationTests;
 
 /// <summary>
 /// The picture a dock registers: what the item that opens it in the <c>Window</c> menu wears, and what is drawn at the
@@ -262,7 +262,7 @@ public sealed class DockIconTests
             flyout.Items.OfType<MenuItem>().Select(HeaderText)
         );
         Assert.Equal(
-            RorolalaDesktop.I18n.RolaI18N.Get("window.menu"),
+            Plinth.I18n.PlinthI18N.Get("window.menu"),
             Avalonia.Automation.AutomationProperties.GetName(button)
         );
 

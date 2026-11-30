@@ -1,7 +1,7 @@
 using Avalonia.Controls;
 using Plinth.Contract;
 
-namespace RorolalaDesktopHost.IntegrationTests;
+namespace PlinthHost.IntegrationTests;
 
 /// <summary>
 /// A dock view that is never drawn.

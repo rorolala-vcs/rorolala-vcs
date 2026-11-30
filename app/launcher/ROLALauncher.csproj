@@ -32,12 +32,12 @@
             Include="../../modules/plinth-host/Plinth.Contract/Plinth.Contract.csproj"
         />
     <ProjectReference
-            Include="../../utils/desktop-i18n/RorolalaDesktopI18n.csproj"
+            Include="../../utils/desktop-i18n/PlinthI18n.csproj"
         />
     <!-- The face every word is set in, embedded in the assembly the Desktop program also carries: the
          two programs are drawn with one font, and this one asks nobody's machine for it. -->
     <ProjectReference
-            Include="../../utils/desktop-fonts/RorolalaDesktopFonts.csproj"
+            Include="../../utils/desktop-fonts/PlinthFonts.csproj"
         />
   </ItemGroup>
 

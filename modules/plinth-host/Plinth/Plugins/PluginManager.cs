@@ -358,7 +358,7 @@ internal sealed class PluginManager
 
         var pluginTypes = types
             .Where(type =>
-                typeof(IRolaPlugin).IsAssignableFrom(type)
+                typeof(IPlinthPlugin).IsAssignableFrom(type)
                 && type is { IsAbstract: false, IsInterface: false }
                 && !type.ContainsGenericParameters
             )
@@ -372,7 +372,7 @@ internal sealed class PluginManager
         if (pluginTypes.Length > 1)
         {
             _problems.Add(
-                new PluginProblem(Path.GetFileName(file), "states more than one IRolaPlugin")
+                new PluginProblem(Path.GetFileName(file), "states more than one IPlinthPlugin")
             );
 
             return null;
@@ -380,7 +380,7 @@ internal sealed class PluginManager
 
         try
         {
-            if (Activator.CreateInstance(pluginTypes[0]) is not IRolaPlugin instance)
+            if (Activator.CreateInstance(pluginTypes[0]) is not IPlinthPlugin instance)
             {
                 _problems.Add(new PluginProblem(Path.GetFileName(file), "could not be made"));
 

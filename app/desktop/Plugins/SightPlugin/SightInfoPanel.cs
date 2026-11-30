@@ -3,7 +3,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Media;
 using Plinth.Contract;
-using RorolalaDesktop.I18n;
+using Plinth.I18n;
 
 namespace SightPlugin;
 
@@ -122,7 +122,7 @@ internal sealed class SightInfoPanel : Control
         for (var index = 0; index < _rows.Count; index++)
         {
             var item = _rows[index];
-            var label = RolaI18N.Get(item.LabelKey);
+            var label = PlinthI18N.Get(item.LabelKey);
             var top = rowsTop + (index * RowHeight);
             var valueLeft = label.Length > 0 ? PanelPadding + LabelWidth : PanelPadding;
             var valueWidth = label.Length > 0

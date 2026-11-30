@@ -12,7 +12,7 @@ using Avalonia.Platform.Storage;
 using Avalonia.Threading;
 using Plinth.Configuration;
 using Plinth.Hosting;
-using RorolalaDesktop.I18n;
+using Plinth.I18n;
 using Plinth.Theming;
 using RorolalaLauncher.Controls;
 using RorolalaLauncher.Dialogs;
@@ -438,7 +438,7 @@ internal sealed class LauncherWindow : Window
 
         var add = IconButton(
             Marks.Plus(_skin.Muted, 14),
-            RolaI18N.Get("launcher.vaults.add"),
+            PlinthI18N.Get("launcher.vaults.add"),
             () => _ = OpenVaultDialog(null)
         );
 
@@ -451,12 +451,12 @@ internal sealed class LauncherWindow : Window
         _registryRack = new StackPanel();
         _hostedRack = new StackPanel();
 
-        _leftBody.Children.Add(GroupHead(RolaI18N.Get("launcher.vaults.registry"), first: true));
+        _leftBody.Children.Add(GroupHead(PlinthI18N.Get("launcher.vaults.registry"), first: true));
         _leftBody.Children.Add(Rack(_registryRack));
-        _leftBody.Children.Add(GroupHead(RolaI18N.Get("launcher.vaults.hosted"), first: false));
+        _leftBody.Children.Add(GroupHead(PlinthI18N.Get("launcher.vaults.hosted"), first: false));
         _leftBody.Children.Add(Rack(_hostedRack));
 
-        var tile = new AddTile(RolaI18N.Get("launcher.vaults.add"), _skin);
+        var tile = new AddTile(PlinthI18N.Get("launcher.vaults.add"), _skin);
 
         tile.Clicked += (_, _) => _ = OpenVaultDialog(null);
         _leftBody.Children.Add(tile);
@@ -531,7 +531,7 @@ internal sealed class LauncherWindow : Window
         dock.Children.Add(
             DockHead(
                 Marks.Workspace(_skin.Muted, 15),
-                RolaI18N.Get("launcher.workspaces.title"),
+                PlinthI18N.Get("launcher.workspaces.title"),
                 _workspaceCount,
                 null
             )
@@ -626,11 +626,11 @@ internal sealed class LauncherWindow : Window
     {
         var recheck = IconButton(
             Marks.Refresh(_skin.Muted, 14),
-            RolaI18N.Get("launcher.vaults.recheck_all"),
+            PlinthI18N.Get("launcher.vaults.recheck_all"),
             () =>
             {
                 CheckAll();
-                Toast(RolaI18N.Get("launcher.vaults.rechecking"));
+                Toast(PlinthI18N.Get("launcher.vaults.rechecking"));
             }
         );
 
@@ -703,8 +703,8 @@ internal sealed class LauncherWindow : Window
         _registryRack.Children.Clear();
         _hostedRack.Children.Clear();
 
-        AddSlots(_registryRack, _vaults.FindAll(entry => entry.Source == VaultSource.Registry), RolaI18N.Get("launcher.vaults.registry_empty"));
-        AddSlots(_hostedRack, _vaults.FindAll(entry => entry.Source == VaultSource.Hosted), RolaI18N.Get("launcher.vaults.hosted_empty"));
+        AddSlots(_registryRack, _vaults.FindAll(entry => entry.Source == VaultSource.Registry), PlinthI18N.Get("launcher.vaults.registry_empty"));
+        AddSlots(_hostedRack, _vaults.FindAll(entry => entry.Source == VaultSource.Hosted), PlinthI18N.Get("launcher.vaults.hosted_empty"));
 
         _vaultCount.Text = _vaults.Count.ToString(CultureInfo.InvariantCulture);
 
@@ -783,7 +783,7 @@ internal sealed class LauncherWindow : Window
 
         var title = new TextBlock
         {
-            Text = RolaI18N.Get("launcher.workspace.empty"),
+            Text = PlinthI18N.Get("launcher.workspace.empty"),
             FontSize = 15,
             FontWeight = FontWeight.SemiBold,
             Foreground = _skin.Front,
@@ -792,7 +792,7 @@ internal sealed class LauncherWindow : Window
 
         var sub = new TextBlock
         {
-            Text = RolaI18N.Get("launcher.workspace.empty_hint"),
+            Text = PlinthI18N.Get("launcher.workspace.empty_hint"),
             FontSize = 12.5,
             Foreground = _skin.Muted,
             TextAlignment = TextAlignment.Center,
@@ -802,7 +802,7 @@ internal sealed class LauncherWindow : Window
         };
 
         var create = new FlatButton(
-            new TextBlock { Text = RolaI18N.Get("launcher.workspace.create"), FontSize = 13, FontWeight = FontWeight.SemiBold },
+            new TextBlock { Text = PlinthI18N.Get("launcher.workspace.create"), FontSize = 13, FontWeight = FontWeight.SemiBold },
             _skin,
             ButtonKind.Primary
         )
@@ -863,14 +863,14 @@ internal sealed class LauncherWindow : Window
         var account = ToolbarButton(
             LauncherIcons.Of(Icons.UserCircle),
             17,
-            RolaI18N.Get("launcher.toolbar.account"),
+            PlinthI18N.Get("launcher.toolbar.account"),
             () => _ = OpenAccount()
         );
 
         var import = ToolbarButton(
             LauncherIcons.Of(Icons.FolderOpen),
             17,
-            RolaI18N.Get("launcher.toolbar.import"),
+            PlinthI18N.Get("launcher.toolbar.import"),
             () => _ = Import()
         );
 
@@ -933,7 +933,7 @@ internal sealed class LauncherWindow : Window
         face.Children.Add(
             new TextBlock
             {
-                Text = RolaI18N.Get("launcher.workspace.create"),
+                Text = PlinthI18N.Get("launcher.workspace.create"),
                 FontSize = 13,
                 FontWeight = FontWeight.SemiBold,
                 Foreground = _skin.OnPrimary,
@@ -1020,7 +1020,7 @@ internal sealed class LauncherWindow : Window
             CornerRadius = new CornerRadius(5),
         };
 
-        var named = RolaI18N.Get("launcher.language");
+        var named = PlinthI18N.Get("launcher.language");
 
         ToolTip.SetTip(button, named);
         AutomationProperties.SetName(button, named);
@@ -1088,7 +1088,7 @@ internal sealed class LauncherWindow : Window
         }
         catch (ConfigurationFailure failure)
         {
-            _ = Notice(RolaI18N.Get("launcher.language"), failure.Message);
+            _ = Notice(PlinthI18N.Get("launcher.language"), failure.Message);
 
             return;
         }
@@ -1126,8 +1126,8 @@ internal sealed class LauncherWindow : Window
         ToolTip.SetTip(
             _create,
             _account is null
-                ? RolaI18N.Get("launcher.toolbar.create_needs_account")
-                : RolaI18N.Get("launcher.workspace.create")
+                ? PlinthI18N.Get("launcher.toolbar.create_needs_account")
+                : PlinthI18N.Get("launcher.workspace.create")
         );
     }
 
@@ -1154,7 +1154,7 @@ internal sealed class LauncherWindow : Window
 
         if (_vaults.Count == 0)
         {
-            _summary.Text = RolaI18N.Get("launcher.vaults.summary_empty");
+            _summary.Text = PlinthI18N.Get("launcher.vaults.summary_empty");
             _summaryLed.Show(VaultStatus.Unchecked, _skin);
 
             return;
@@ -1164,7 +1164,7 @@ internal sealed class LauncherWindow : Window
 
         if (checking > 0)
         {
-            _summary.Text = RolaI18N.Get("launcher.vaults.summary_checking", checking);
+            _summary.Text = PlinthI18N.Get("launcher.vaults.summary_checking", checking);
             _summaryLed.Show(VaultStatus.Checking, _skin);
 
             return;
@@ -1178,20 +1178,20 @@ internal sealed class LauncherWindow : Window
 
         if (reachable > 0)
         {
-            parts.Add(RolaI18N.Get("launcher.vaults.summary_reachable", reachable));
+            parts.Add(PlinthI18N.Get("launcher.vaults.summary_reachable", reachable));
         }
 
         if (failed > 0)
         {
-            parts.Add(RolaI18N.Get("launcher.vaults.summary_failed", failed));
+            parts.Add(PlinthI18N.Get("launcher.vaults.summary_failed", failed));
         }
 
         if (uncheckedCount > 0)
         {
-            parts.Add(RolaI18N.Get("launcher.vaults.summary_unchecked", uncheckedCount));
+            parts.Add(PlinthI18N.Get("launcher.vaults.summary_unchecked", uncheckedCount));
         }
 
-        _summary.Text = string.Join(RolaI18N.Get("launcher.vaults.summary_separator"), parts);
+        _summary.Text = string.Join(PlinthI18N.Get("launcher.vaults.summary_separator"), parts);
 
         _summaryLed.Show(
             failed > 0
@@ -1244,7 +1244,7 @@ internal sealed class LauncherWindow : Window
         }
 
         entry.Reason = report.State == ConnectionState.NoAccount
-            ? RolaI18N.Get("launcher.create.need_account")
+            ? PlinthI18N.Get("launcher.create.need_account")
             : report.Reason;
 
         entry.Status = report.Reached ? VaultStatus.Reachable : VaultStatus.Failed;
@@ -1259,7 +1259,7 @@ internal sealed class LauncherWindow : Window
 
         items.Children.Add(
             MenuItem(
-                RolaI18N.Get("launcher.vaults.open_daemon"),
+                PlinthI18N.Get("launcher.vaults.open_daemon"),
                 Marks.Vault(_skin.Muted, 13),
                 () =>
                 {
@@ -1281,7 +1281,7 @@ internal sealed class LauncherWindow : Window
 
         items.Children.Add(
             MenuItem(
-                RolaI18N.Get("launcher.vaults.check"),
+                PlinthI18N.Get("launcher.vaults.check"),
                 Marks.Refresh(_skin.Muted, 13),
                 () =>
                 {
@@ -1296,7 +1296,7 @@ internal sealed class LauncherWindow : Window
         {
             items.Children.Add(
                 MenuItem(
-                    RolaI18N.Get("launcher.vaults.edit"),
+                    PlinthI18N.Get("launcher.vaults.edit"),
                     Marks.Pencil(_skin.Muted, 13),
                     () =>
                     {
@@ -1318,7 +1318,7 @@ internal sealed class LauncherWindow : Window
 
             items.Children.Add(
                 MenuItem(
-                    RolaI18N.Get("launcher.vaults.remove"),
+                    PlinthI18N.Get("launcher.vaults.remove"),
                     Marks.Trash(_skin.Alarm, 13),
                     () =>
                     {
@@ -1415,7 +1415,7 @@ internal sealed class LauncherWindow : Window
             FillVaults();
             CheckOne(made);
 
-            Toast(RolaI18N.Get("launcher.vaults.added", made.Name));
+            Toast(PlinthI18N.Get("launcher.vaults.added", made.Name));
 
             return;
         }
@@ -1427,7 +1427,7 @@ internal sealed class LauncherWindow : Window
         FillVaults();
         CheckOne(editing);
 
-        Toast(RolaI18N.Get("launcher.vaults.saved"));
+        Toast(PlinthI18N.Get("launcher.vaults.saved"));
     }
 
     /// <summary>Removes an address the launcher hosts, and says so.</summary>
@@ -1442,7 +1442,7 @@ internal sealed class LauncherWindow : Window
         SaveVaults();
         FillVaults();
 
-        Toast(RolaI18N.Get("launcher.vaults.removed", name));
+        Toast(PlinthI18N.Get("launcher.vaults.removed", name));
     }
 
     /// <summary>
@@ -1483,8 +1483,8 @@ internal sealed class LauncherWindow : Window
         catch (Exception error) when (error is not OutOfMemoryException)
         {
             _ = Notice(
-                RolaI18N.Get("launcher.vaults.title"),
-                RolaI18N.Get("launcher.vaults.open_daemon_failed", _files.DaemonGui)
+                PlinthI18N.Get("launcher.vaults.title"),
+                PlinthI18N.Get("launcher.vaults.open_daemon_failed", _files.DaemonGui)
             );
         }
     }
@@ -1508,7 +1508,7 @@ internal sealed class LauncherWindow : Window
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         {
-            _ = Notice(RolaI18N.Get("launcher.vaults.title"), error.Message);
+            _ = Notice(PlinthI18N.Get("launcher.vaults.title"), error.Message);
         }
     }
 
@@ -1530,7 +1530,7 @@ internal sealed class LauncherWindow : Window
     {
         if (_account is null)
         {
-            await Notice(RolaI18N.Get("launcher.toolbar.account"), RolaI18N.Get("launcher.toolbar.create_needs_account"));
+            await Notice(PlinthI18N.Get("launcher.toolbar.account"), PlinthI18N.Get("launcher.toolbar.create_needs_account"));
 
             return;
         }
@@ -1545,7 +1545,7 @@ internal sealed class LauncherWindow : Window
             Save();
             FillWorkspaces();
 
-            Toast(RolaI18N.Get("launcher.workspace.created", Workspaces.Named(made)));
+            Toast(PlinthI18N.Get("launcher.workspace.created", Workspaces.Named(made)));
         }
     }
 
@@ -1555,7 +1555,7 @@ internal sealed class LauncherWindow : Window
         var folders = await StorageProvider.OpenFolderPickerAsync(
             new FolderPickerOpenOptions
             {
-                Title = RolaI18N.Get("launcher.toolbar.import"),
+                Title = PlinthI18N.Get("launcher.toolbar.import"),
                 AllowMultiple = false,
             }
         );
@@ -1567,7 +1567,7 @@ internal sealed class LauncherWindow : Window
 
         if (Workspaces.Of(picked) is not (WorkspaceState.Workspace or WorkspaceState.GitProject))
         {
-            await Notice(RolaI18N.Get("launcher.import.title"), RolaI18N.Get("launcher.import.not_a_workspace", picked));
+            await Notice(PlinthI18N.Get("launcher.import.title"), PlinthI18N.Get("launcher.import.not_a_workspace", picked));
 
             return;
         }
@@ -1605,7 +1605,7 @@ internal sealed class LauncherWindow : Window
 
         if (Workspaces.Of(path) is not (WorkspaceState.Workspace or WorkspaceState.GitProject))
         {
-            _ = Notice(RolaI18N.Get("launcher.workspace.title"), RolaI18N.Get("launcher.workspace.gone", path));
+            _ = Notice(PlinthI18N.Get("launcher.workspace.title"), PlinthI18N.Get("launcher.workspace.gone", path));
 
             return;
         }
@@ -1616,8 +1616,8 @@ internal sealed class LauncherWindow : Window
         if (_launch is null)
         {
             _ = Notice(
-                RolaI18N.Get("launcher.workspace.title"),
-                RolaI18N.Get("launcher.workspace.launch_failed", _rola.Program)
+                PlinthI18N.Get("launcher.workspace.title"),
+                PlinthI18N.Get("launcher.workspace.launch_failed", _rola.Program)
             );
 
             return;
@@ -1637,10 +1637,10 @@ internal sealed class LauncherWindow : Window
         }
 
         _ = Notice(
-            RolaI18N.Get("launcher.workspace.title"),
+            PlinthI18N.Get("launcher.workspace.title"),
             outcome.Ended is { } ended
-                ? RolaI18N.Get("launcher.workspace.launch_ended", ended)
-                : RolaI18N.Get("launcher.workspace.launch_timeout")
+                ? PlinthI18N.Get("launcher.workspace.launch_ended", ended)
+                : PlinthI18N.Get("launcher.workspace.launch_timeout")
         );
     }
 
@@ -1725,7 +1725,7 @@ internal sealed class LauncherWindow : Window
 
         FillWorkspaces();
 
-        Toast(RolaI18N.Get("launcher.workspace.removed", Workspaces.Named(path)));
+        Toast(PlinthI18N.Get("launcher.workspace.removed", Workspaces.Named(path)));
     }
 
     /// <summary>Writes the list of Workspaces, saying so when it could not be written.</summary>
@@ -1737,7 +1737,7 @@ internal sealed class LauncherWindow : Window
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         {
-            _ = Notice(RolaI18N.Get("launcher.workspace.title"), error.Message);
+            _ = Notice(PlinthI18N.Get("launcher.workspace.title"), error.Message);
         }
     }
 
@@ -1799,5 +1799,5 @@ internal sealed class LauncherWindow : Window
     /// <param name="message">What it says.</param>
     /// <returns>A task that ends when it is read.</returns>
     private Task Notice(string heading, string message) =>
-        NoticeDialog.Show(this, _skin, heading, message, RolaI18N.Get("launcher.common.ok"));
+        NoticeDialog.Show(this, _skin, heading, message, PlinthI18N.Get("launcher.common.ok"));
 }

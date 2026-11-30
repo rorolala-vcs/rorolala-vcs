@@ -14,7 +14,7 @@ namespace SightPlugin;
 /// <see cref="SightPreviewers.Register"/>, and another kind of metadata by calling
 /// <see cref="SightMetadataProviders.Register"/>.
 /// </remarks>
-public sealed class SightPlugin : IRolaPlugin
+public sealed class SightPlugin : IPlinthPlugin
 {
     /// <summary>This plugin's identity, which a plugin depending on it names in its manifest.</summary>
     public const string Identity = "rorolala.sight";
@@ -30,7 +30,7 @@ public sealed class SightPlugin : IRolaPlugin
         new(
             new PluginId(Identity),
             "rorolala_sight.name",
-            typeof(IRolaPlugin).Assembly.GetName().Version ?? new Version(0, 0),
+            typeof(IPlinthPlugin).Assembly.GetName().Version ?? new Version(0, 0),
             [new PluginId(FileSystem.Identity)]
         );
 

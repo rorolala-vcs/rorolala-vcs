@@ -1,7 +1,7 @@
 using FileSystemPlugin;
 using Plinth.Contract;
 
-namespace RorolalaDesktopHost.IntegrationTests;
+namespace PlinthHost.IntegrationTests;
 
 /// <summary>
 /// Renaming a name: how much of it a rename chooses when it begins.

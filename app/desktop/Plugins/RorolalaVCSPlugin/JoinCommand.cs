@@ -1,6 +1,6 @@
 using RolaSharp;
 using RolaSharp.Write;
-using RorolalaDesktop.I18n;
+using Plinth.I18n;
 
 namespace RorolalaVCSPlugin;
 
@@ -65,7 +65,7 @@ internal static class JoinCommand
         catch (RolaReadError error)
             when (error.Kind is RolaReadErrorKind.NoWorkspace or RolaReadErrorKind.Unavailable)
         {
-            return (false, RolaI18N.Get("rorolala_vcs.not_a_workspace"));
+            return (false, PlinthI18N.Get("rorolala_vcs.not_a_workspace"));
         }
         catch (Exception error) when (error is not OutOfMemoryException)
         {
@@ -86,11 +86,11 @@ internal static class JoinCommand
     private static string Told(RolaWriteError error, bool offline) =>
         error.Kind switch
         {
-            RolaWriteErrorKind.NoWorkspace => RolaI18N.Get("rorolala_vcs.not_a_workspace"),
-            RolaWriteErrorKind.NoTrack => RolaI18N.Get("rorolala_vcs.version_graph.join_failed"),
+            RolaWriteErrorKind.NoWorkspace => PlinthI18N.Get("rorolala_vcs.not_a_workspace"),
+            RolaWriteErrorKind.NoTrack => PlinthI18N.Get("rorolala_vcs.version_graph.join_failed"),
             // Offline, a variant whose content is not here has nowhere to come from: what is missing is said
             // rather than the writer's English about a content the run was never going to fetch.
-            RolaWriteErrorKind.NotFound when offline => RolaI18N.Get("rorolala_vcs.offline_content"),
-            _ => error.Message is { Length: > 0 } message ? message : RolaI18N.Get("rorolala_vcs.version_graph.join_failed"),
+            RolaWriteErrorKind.NotFound when offline => PlinthI18N.Get("rorolala_vcs.offline_content"),
+            _ => error.Message is { Length: > 0 } message ? message : PlinthI18N.Get("rorolala_vcs.version_graph.join_failed"),
         };
 }

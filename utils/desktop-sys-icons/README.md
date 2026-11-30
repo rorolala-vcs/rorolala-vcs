@@ -1,4 +1,4 @@
-# RorolalaDesktopSysIcons
+# PlinthSysIcons
 
 ## Introduction
 

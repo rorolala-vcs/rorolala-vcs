@@ -12,7 +12,7 @@ using Plinth.Contract;
 using Plinth.Hosting;
 using RorolalaVCSPlugin;
 
-namespace RorolalaDesktopHost.IntegrationTests;
+namespace PlinthHost.IntegrationTests;
 
 /// <summary>
 /// The Tree panel: the description it writes to a tree's mark, and the staging area it draws.

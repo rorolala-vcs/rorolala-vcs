@@ -4,7 +4,7 @@ using Rorolala;
 using Plinth.Contract;
 using RorolalaVCSPlugin;
 
-namespace RorolalaDesktopHost.IntegrationTests;
+namespace PlinthHost.IntegrationTests;
 
 /// <summary>
 /// Taking an entry out of a Vault's Layout: what the place offers to archive, and what it offers to remove for good.

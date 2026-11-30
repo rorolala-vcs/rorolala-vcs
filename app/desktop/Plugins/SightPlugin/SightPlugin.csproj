@@ -14,7 +14,7 @@
   <ItemGroup>
     <!-- The integration suite drives the previewer list and the metadata providers, which are not
          visible from outside the plugin. -->
-    <InternalsVisibleTo Include="RorolalaDesktopHost.IntegrationTests" />
+    <InternalsVisibleTo Include="PlinthHost.IntegrationTests" />
   </ItemGroup>
 
   <ItemGroup>
@@ -29,7 +29,7 @@
          manifest names the same plugin in its dependencies. Only this plugin's own assembly is laid
          beside the program, so the File System plugin's is the copy the load context hands over. -->
     <ProjectReference Include="../../../../modules/plinth-host/Plinth.Contract/Plinth.Contract.csproj" />
-    <ProjectReference Include="../../../../utils/desktop-i18n/RorolalaDesktopI18n.csproj" />
+    <ProjectReference Include="../../../../utils/desktop-i18n/PlinthI18n.csproj" />
     <ProjectReference Include="../FileSystemPlugin/FileSystemPlugin.csproj" />
   </ItemGroup>
 

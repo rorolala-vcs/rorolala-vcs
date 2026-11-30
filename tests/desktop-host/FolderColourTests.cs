@@ -11,7 +11,7 @@ using Plinth.Hosting;
 using RorolalaVCSPlugin;
 using FileSystem = global::FileSystemPlugin.FileSystemPlugin;
 
-namespace RorolalaDesktopHost.IntegrationTests;
+namespace PlinthHost.IntegrationTests;
 
 /// <summary>
 /// What a marked folder does to the directory dock and to the tree: the icon of an entry that is the colour's

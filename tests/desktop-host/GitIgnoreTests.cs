@@ -5,7 +5,7 @@ using Plinth.Contract;
 using Plinth.Hosting;
 using FileSystem = global::FileSystemPlugin.FileSystemPlugin;
 
-namespace RorolalaDesktopHost.IntegrationTests;
+namespace PlinthHost.IntegrationTests;
 
 /// <summary>
 /// The Git plugin's answers about what a repository ignores.

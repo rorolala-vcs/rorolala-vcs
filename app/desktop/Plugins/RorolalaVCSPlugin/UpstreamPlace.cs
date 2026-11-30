@@ -4,7 +4,7 @@ using Avalonia.Threading;
 using FileSystemPlugin;
 using RolaSharp;
 using Plinth.Contract;
-using RorolalaDesktop.I18n;
+using Plinth.I18n;
 using MenuItem = Plinth.Contract.MenuItem;
 
 namespace RorolalaVCSPlugin;
@@ -397,22 +397,22 @@ internal sealed class UpstreamPlace
 
         return segments switch
         {
-            [] => RolaI18N.Get("rorolala_vcs.place.title"),
-            [Vaults] => RolaI18N.Get("rorolala_vcs.place.vaults_title"),
-            [Layouts] => RolaI18N.Get("rorolala_vcs.place.layouts_title"),
-            [Vaults, var vault] => RolaI18N.Get("rorolala_vcs.place.vault_title", vault),
-            [Layouts, var layout] => RolaI18N.Get("rorolala_vcs.place.layout_title", layout),
-            [Vaults, var vault, .. var rest] => RolaI18N.Get(
+            [] => PlinthI18N.Get("rorolala_vcs.place.title"),
+            [Vaults] => PlinthI18N.Get("rorolala_vcs.place.vaults_title"),
+            [Layouts] => PlinthI18N.Get("rorolala_vcs.place.layouts_title"),
+            [Vaults, var vault] => PlinthI18N.Get("rorolala_vcs.place.vault_title", vault),
+            [Layouts, var layout] => PlinthI18N.Get("rorolala_vcs.place.layout_title", layout),
+            [Vaults, var vault, .. var rest] => PlinthI18N.Get(
                 "rorolala_vcs.place.inside",
                 vault,
                 string.Join('/', rest)
             ),
-            [Layouts, var layout, .. var rest] => RolaI18N.Get(
+            [Layouts, var layout, .. var rest] => PlinthI18N.Get(
                 "rorolala_vcs.place.inside_layout",
                 layout,
                 string.Join('/', rest)
             ),
-            _ => RolaI18N.Get("rorolala_vcs.place.title"),
+            _ => PlinthI18N.Get("rorolala_vcs.place.title"),
         };
     }
 
@@ -513,8 +513,8 @@ internal sealed class UpstreamPlace
         // window is. A message would read as done work.
         Notify(
             NotificationLevel.Warning,
-            RolaI18N.Get("rorolala_vcs.place.draft_folder_title"),
-            RolaI18N.Get("rorolala_vcs.place.draft_folder")
+            PlinthI18N.Get("rorolala_vcs.place.draft_folder_title"),
+            PlinthI18N.Get("rorolala_vcs.place.draft_folder")
         );
 
         _host.Files.Redraw();
@@ -603,8 +603,8 @@ internal sealed class UpstreamPlace
             // nothing would be a name that went nowhere and a reader with no way to tell it from a rename that happened.
             Notify(
                 NotificationLevel.Warning,
-                RolaI18N.Get("rorolala_vcs.place.rename_refused_title"),
-                RolaI18N.Get("rorolala_vcs.place.refused_taken", to)
+                PlinthI18N.Get("rorolala_vcs.place.rename_refused_title"),
+                PlinthI18N.Get("rorolala_vcs.place.refused_taken", to)
             );
 
             return false;
@@ -910,24 +910,24 @@ internal sealed class UpstreamPlace
 
         if (Carried(drag.Data) is not { Count: > 0 } carrying)
         {
-            return RolaI18N.Get("rorolala_vcs.place.refused_not_a_drag");
+            return PlinthI18N.Get("rorolala_vcs.place.refused_not_a_drag");
         }
 
         if (Target(address) is not { } target)
         {
-            return RolaI18N.Get("rorolala_vcs.place.refused_not_a_folder");
+            return PlinthI18N.Get("rorolala_vcs.place.refused_not_a_folder");
         }
 
         var (source, prefix) = target;
 
         if (carrying.Any(carry => !string.Equals(carry.Source.Key, source.Key, StringComparison.Ordinal)))
         {
-            return RolaI18N.Get("rorolala_vcs.place.refused_another_layout");
+            return PlinthI18N.Get("rorolala_vcs.place.refused_another_layout");
         }
 
         if (Tree(source) is not { } tree)
         {
-            return RolaI18N.Get("rorolala_vcs.place.refused_reading");
+            return PlinthI18N.Get("rorolala_vcs.place.refused_reading");
         }
 
         // A folder this side made is its own reason to be refused or taken, and none of the copy's reasons apply: it is
@@ -938,25 +938,25 @@ internal sealed class UpstreamPlace
 
             if (string.Equals(Above(draft.Path), prefix, StringComparison.Ordinal))
             {
-                return RolaI18N.Get("rorolala_vcs.place.refused_same", draft.Path);
+                return PlinthI18N.Get("rorolala_vcs.place.refused_same", draft.Path);
             }
 
             return Occupied(source, to)
-                ? RolaI18N.Get("rorolala_vcs.place.refused_taken", to)
-                : RolaI18N.Get("rorolala_vcs.place.refused_generic");
+                ? PlinthI18N.Get("rorolala_vcs.place.refused_taken", to)
+                : PlinthI18N.Get("rorolala_vcs.place.refused_generic");
         }
 
         foreach (var carry in carrying)
         {
             if (tree.Find(carry.Path) is not { } node)
             {
-                return RolaI18N.Get("rorolala_vcs.place.refused_gone");
+                return PlinthI18N.Get("rorolala_vcs.place.refused_gone");
             }
 
             // A path with nothing at it and nothing under it is not something to move.
             if (node.Entry is null && !node.HasChildren)
             {
-                return RolaI18N.Get("rorolala_vcs.place.refused_gone");
+                return PlinthI18N.Get("rorolala_vcs.place.refused_gone");
             }
 
             // A folder dropped on itself, or back where it was, is not a move: it would name its own parent.
@@ -965,7 +965,7 @@ internal sealed class UpstreamPlace
                 || Inside(prefix, carry.Path)
             )
             {
-                return RolaI18N.Get("rorolala_vcs.place.refused_same", carry.Path);
+                return PlinthI18N.Get("rorolala_vcs.place.refused_same", carry.Path);
             }
 
             var above = Above(carry.Path);
@@ -974,16 +974,16 @@ internal sealed class UpstreamPlace
 
             if (string.Equals(to, carry.Path, StringComparison.Ordinal))
             {
-                return RolaI18N.Get("rorolala_vcs.place.refused_same", carry.Path);
+                return PlinthI18N.Get("rorolala_vcs.place.refused_same", carry.Path);
             }
 
             if (tree.Find(to) is not null)
             {
-                return RolaI18N.Get("rorolala_vcs.place.refused_taken", to);
+                return PlinthI18N.Get("rorolala_vcs.place.refused_taken", to);
             }
         }
 
-        return RolaI18N.Get("rorolala_vcs.place.refused_generic");
+        return PlinthI18N.Get("rorolala_vcs.place.refused_generic");
     }
 
     /// <summary>Takes the drag: the entry is moved to the path the place it was dropped on names.</summary>
@@ -1306,11 +1306,11 @@ internal sealed class UpstreamPlace
         _host.Dialogs.Notify(
             new Notification(
                 NotificationLevel.Warning,
-                RolaI18N.Get("rorolala_vcs.place.no_root_title"),
+                PlinthI18N.Get("rorolala_vcs.place.no_root_title"),
                 () =>
                     new TextBlock
                     {
-                        Text = RolaI18N.Get("rorolala_vcs.place.no_root"),
+                        Text = PlinthI18N.Get("rorolala_vcs.place.no_root"),
                         TextWrapping = TextWrapping.Wrap,
                         MaxWidth = 420,
                     }
@@ -1468,7 +1468,7 @@ internal sealed class UpstreamPlace
             // names in. A read that failed has a row, and one that cannot be made at all, a window with no base, has the
             // same one, since there is nothing to wait for either way.
             return _vaultsTried || BaseDirectory.Current is not { Length: > 0 }
-                ? [Failed(RolaI18N.Get("rorolala_vcs.place.vaults_failed"), _vaultsSaid, list: UpstreamList.Vaults)]
+                ? [Failed(PlinthI18N.Get("rorolala_vcs.place.vaults_failed"), _vaultsSaid, list: UpstreamList.Vaults)]
                 : [];
         }
 
@@ -1488,7 +1488,7 @@ internal sealed class UpstreamPlace
         if (LayoutNames() is not { } layouts)
         {
             return _layoutsTried || BaseDirectory.Current is not { Length: > 0 }
-                ? [Failed(RolaI18N.Get("rorolala_vcs.place.layouts_failed"), _layoutsSaid, list: UpstreamList.Layouts)]
+                ? [Failed(PlinthI18N.Get("rorolala_vcs.place.layouts_failed"), _layoutsSaid, list: UpstreamList.Layouts)]
                 : [];
         }
 
@@ -1607,7 +1607,7 @@ internal sealed class UpstreamPlace
     /// <returns>The name it is given.</returns>
     private string Free(UpstreamSource source, string prefix)
     {
-        var stem = RolaI18N.Get("rorolala_vcs.place.new_folder_name");
+        var stem = PlinthI18N.Get("rorolala_vcs.place.new_folder_name");
         var name = stem;
 
         for (var at = 2; Occupied(source, Join(prefix, name)); at++)
@@ -1880,10 +1880,10 @@ internal sealed class UpstreamPlace
 
         _host.Dialogs.Show(
             new Dialog(
-                RolaI18N.Get(SoftDeleteWords.Title),
+                PlinthI18N.Get(SoftDeleteWords.Title),
                 carries.Count == 1
-                    ? RolaI18N.Get(SoftDeleteWords.One, Leaf(carries[0].Path))
-                    : RolaI18N.Get(SoftDeleteWords.Many, carries.Count),
+                    ? PlinthI18N.Get(SoftDeleteWords.One, Leaf(carries[0].Path))
+                    : PlinthI18N.Get(SoftDeleteWords.Many, carries.Count),
                 () => Archive(source, paths)
             )
         );
@@ -1909,10 +1909,10 @@ internal sealed class UpstreamPlace
 
         _host.Dialogs.Show(
             new Dialog(
-                RolaI18N.Get("rorolala_vcs.place.erase"),
+                PlinthI18N.Get("rorolala_vcs.place.erase"),
                 entries.Length == 1
-                    ? RolaI18N.Get("rorolala_vcs.place.erase_one", Leaf(entries[0].Path))
-                    : RolaI18N.Get("rorolala_vcs.place.erase_many", entries.Length),
+                    ? PlinthI18N.Get("rorolala_vcs.place.erase_one", Leaf(entries[0].Path))
+                    : PlinthI18N.Get("rorolala_vcs.place.erase_many", entries.Length),
                 () => Take(source, entries)
             )
         );
@@ -1950,7 +1950,7 @@ internal sealed class UpstreamPlace
                     FailureNotice.Show(
                         _host.Dialogs,
                         _host.Icons,
-                        RolaI18N.Get(
+                        PlinthI18N.Get(
                             take
                                 ? "rorolala_vcs.place.take_ownership_failed"
                                 : "rorolala_vcs.place.giveup_ownership_failed"
@@ -2058,7 +2058,7 @@ internal sealed class UpstreamPlace
                     20,
                     _ => Report(
                         "rorolala_vcs.place.held_title",
-                        RolaI18N.Get(
+                        PlinthI18N.Get(
                             "rorolala_vcs.place.held_at",
                             Tree(source)?.LocalPath(entry.Uuid) is { Length: > 0 } at ? at : "?"
                         )
@@ -2089,7 +2089,7 @@ internal sealed class UpstreamPlace
         return reading.State switch
         {
             UpstreamState.NotFetched => new LogicalEntry(
-                RolaI18N.Get("rorolala_vcs.place.not_fetched", reading.Name),
+                PlinthI18N.Get("rorolala_vcs.place.not_fetched", reading.Name),
                 Draggable: false,
                 Menu:
                 [
@@ -2102,10 +2102,10 @@ internal sealed class UpstreamPlace
                 ]
             ),
             UpstreamState.NotWorkspace => new LogicalEntry(
-                RolaI18N.Get("rorolala_vcs.place.not_workspace"),
+                PlinthI18N.Get("rorolala_vcs.place.not_workspace"),
                 Draggable: false
             ),
-            _ => Failed(RolaI18N.Get("rorolala_vcs.place.failed"), reading.Said, source),
+            _ => Failed(PlinthI18N.Get("rorolala_vcs.place.failed"), reading.Said, source),
         };
     }
 
@@ -2148,7 +2148,7 @@ internal sealed class UpstreamPlace
     /// <param name="segment">What was written.</param>
     /// <returns>The row.</returns>
     private static LogicalEntry Unanswered(string segment) =>
-        new(RolaI18N.Get("rorolala_vcs.place.unknown", segment), Draggable: false);
+        new(PlinthI18N.Get("rorolala_vcs.place.unknown", segment), Draggable: false);
 
     /// <summary>
     /// Lets go of a failed answer, says what the command line said, and draws the place again so the read is made again.
@@ -2590,8 +2590,8 @@ internal sealed class UpstreamPlace
             FailureNotice.Show(
                 _host.Dialogs,
                 _host.Icons,
-                RolaI18N.Get("rorolala_vcs.place.no_program"),
-                RolaI18N.Get("rorolala_vcs.place.no_program_why")
+                PlinthI18N.Get("rorolala_vcs.place.no_program"),
+                PlinthI18N.Get("rorolala_vcs.place.no_program_why")
             );
 
             return;
@@ -2645,10 +2645,10 @@ internal sealed class UpstreamPlace
                     FailureNotice.Show(
                         _host.Dialogs,
                         _host.Icons,
-                        RolaI18N.Get("rorolala_vcs.place.move_refused", leaf),
+                        PlinthI18N.Get("rorolala_vcs.place.move_refused", leaf),
                         said.Trim() is { Length: > 0 } words
                             ? words
-                            : RolaI18N.Get("rorolala_vcs.place.move_refused_why", to)
+                            : PlinthI18N.Get("rorolala_vcs.place.move_refused_why", to)
                     );
                 }
 
@@ -2682,8 +2682,8 @@ internal sealed class UpstreamPlace
             FailureNotice.Show(
                 _host.Dialogs,
                 _host.Icons,
-                RolaI18N.Get("rorolala_vcs.place.no_program"),
-                RolaI18N.Get("rorolala_vcs.place.no_program_why")
+                PlinthI18N.Get("rorolala_vcs.place.no_program"),
+                PlinthI18N.Get("rorolala_vcs.place.no_program_why")
             );
 
             return false;
@@ -2735,10 +2735,10 @@ internal sealed class UpstreamPlace
                     FailureNotice.Show(
                         _host.Dialogs,
                         _host.Icons,
-                        RolaI18N.Get("rorolala_vcs.place.remove_refused", leaf),
+                        PlinthI18N.Get("rorolala_vcs.place.remove_refused", leaf),
                         said.Trim() is { Length: > 0 } words
                             ? words
-                            : RolaI18N.Get("rorolala_vcs.place.remove_refused_why")
+                            : PlinthI18N.Get("rorolala_vcs.place.remove_refused_why")
                     );
                 }
 
@@ -2772,8 +2772,8 @@ internal sealed class UpstreamPlace
             FailureNotice.Show(
                 _host.Dialogs,
                 _host.Icons,
-                RolaI18N.Get("rorolala_vcs.place.no_program"),
-                RolaI18N.Get("rorolala_vcs.place.no_program_why")
+                PlinthI18N.Get("rorolala_vcs.place.no_program"),
+                PlinthI18N.Get("rorolala_vcs.place.no_program_why")
             );
 
             return;
@@ -2817,10 +2817,10 @@ internal sealed class UpstreamPlace
                     FailureNotice.Show(
                         _host.Dialogs,
                         _host.Icons,
-                        RolaI18N.Get("rorolala_vcs.place.soft_delete_refused", leaf),
+                        PlinthI18N.Get("rorolala_vcs.place.soft_delete_refused", leaf),
                         said.Trim() is { Length: > 0 } words
                             ? words
-                            : RolaI18N.Get("rorolala_vcs.place.soft_delete_refused_why")
+                            : PlinthI18N.Get("rorolala_vcs.place.soft_delete_refused_why")
                     );
                 }
 
@@ -2860,5 +2860,5 @@ internal sealed class UpstreamPlace
     /// <param name="title">The key of what the report is called.</param>
     /// <param name="said">What it says.</param>
     private void Report(string title, string said) =>
-        _host.Dialogs.Report(new Report(RolaI18N.Get(title), said));
+        _host.Dialogs.Report(new Report(PlinthI18N.Get(title), said));
 }

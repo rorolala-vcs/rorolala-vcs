@@ -5,8 +5,8 @@ using FileSystemPlugin;
 using RolaSharp;
 using RolaSharp.Write;
 using Plinth.Contract;
-using RorolalaDesktop.I18n;
-using RorolalaDesktop.Menus;
+using Plinth.I18n;
+using Plinth.Menus;
 
 namespace RorolalaVCSPlugin;
 
@@ -17,7 +17,7 @@ internal sealed partial class VersionGraphView
     private MenuRenderer? _menus;
 
     /// <summary>The one renderer, made when the view first opens a menu.</summary>
-    private MenuRenderer Menus => _menus ??= new MenuRenderer(RolaI18N.Get, MenuIcon, _log.Warn);
+    private MenuRenderer Menus => _menus ??= new MenuRenderer(PlinthI18N.Get, MenuIcon, _log.Warn);
 
     /// <summary>What an icon key is drawn as, or nothing when the library does not hold it.</summary>
     /// <remarks>
@@ -462,22 +462,22 @@ internal sealed partial class VersionGraphView
 
         _dialogs.Choose(
             new Choice(
-                RolaI18N.Get("rorolala_vcs.version_graph.switch_uuid_confirm_title"),
-                RolaI18N.Get(
+                PlinthI18N.Get("rorolala_vcs.version_graph.switch_uuid_confirm_title"),
+                PlinthI18N.Get(
                     "rorolala_vcs.version_graph.switch_uuid_confirm_message",
                     Path.GetFileName(file)
                 ),
                 [
                     new DialogChoice(
-                        RolaI18N.Get("rorolala_vcs.version_graph.switch_uuid_restore"),
+                        PlinthI18N.Get("rorolala_vcs.version_graph.switch_uuid_restore"),
                         () => BeginSwitch(file, uuid, onlyIndex: false, force: true)
                     ),
                     new DialogChoice(
-                        RolaI18N.Get("rorolala_vcs.version_graph.switch_uuid_keep_choice"),
+                        PlinthI18N.Get("rorolala_vcs.version_graph.switch_uuid_keep_choice"),
                         () => BeginSwitch(file, uuid, onlyIndex: true, force: false)
                     ),
                     new DialogChoice(
-                        RolaI18N.Get("rorolala_vcs.version_graph.switch_uuid_cancel"),
+                        PlinthI18N.Get("rorolala_vcs.version_graph.switch_uuid_cancel"),
                         () => { }
                     ),
                 ]
@@ -535,7 +535,7 @@ internal sealed partial class VersionGraphView
                     FailureNotice.Show(
                         _dialogs,
                         _icons,
-                        RolaI18N.Get("rorolala_vcs.version_graph.fork_uuid_failed"),
+                        PlinthI18N.Get("rorolala_vcs.version_graph.fork_uuid_failed"),
                         said
                     );
 
@@ -575,7 +575,7 @@ internal sealed partial class VersionGraphView
                     FailureNotice.Show(
                         _dialogs,
                         _icons,
-                        RolaI18N.Get("rorolala_vcs.version_graph.switch_uuid_failed"),
+                        PlinthI18N.Get("rorolala_vcs.version_graph.switch_uuid_failed"),
                         said
                     );
 
@@ -674,8 +674,8 @@ internal sealed partial class VersionGraphView
     private void AskDeleteChanges(string file) =>
         _dialogs.Show(
             new Dialog(
-                RolaI18N.Get("rorolala_vcs.version_graph.delete_changes_confirm_title"),
-                RolaI18N.Get(
+                PlinthI18N.Get("rorolala_vcs.version_graph.delete_changes_confirm_title"),
+                PlinthI18N.Get(
                     "rorolala_vcs.version_graph.delete_changes_confirm_message",
                     Path.GetFileName(file)
                 ),
@@ -698,8 +698,8 @@ internal sealed partial class VersionGraphView
     ) =>
         _dialogs.Show(
             new Dialog(
-                RolaI18N.Get("rorolala_vcs.version_graph.cancel_merge_confirm_title"),
-                RolaI18N.Get(
+                PlinthI18N.Get("rorolala_vcs.version_graph.cancel_merge_confirm_title"),
+                PlinthI18N.Get(
                     keep
                         ? "rorolala_vcs.version_graph.cancel_merge_keep_confirm_message"
                         : "rorolala_vcs.version_graph.cancel_merge_confirm_message",
@@ -730,8 +730,8 @@ internal sealed partial class VersionGraphView
 
         _dialogs.Show(
             new Dialog(
-                RolaI18N.Get("rorolala_vcs.version_graph.retrack_confirm_title"),
-                RolaI18N.Get(
+                PlinthI18N.Get("rorolala_vcs.version_graph.retrack_confirm_title"),
+                PlinthI18N.Get(
                     "rorolala_vcs.version_graph.retrack_confirm_message",
                     Path.GetFileName(file),
                     label
@@ -812,7 +812,7 @@ internal sealed partial class VersionGraphView
                     FailureNotice.Show(
                         _dialogs,
                         _icons,
-                        RolaI18N.Get("rorolala_vcs.version_graph.delete_changes_failed"),
+                        PlinthI18N.Get("rorolala_vcs.version_graph.delete_changes_failed"),
                         said
                     );
 
@@ -863,7 +863,7 @@ internal sealed partial class VersionGraphView
                     FailureNotice.Show(
                         _dialogs,
                         _icons,
-                        RolaI18N.Get("rorolala_vcs.version_graph.cancel_merge_failed"),
+                        PlinthI18N.Get("rorolala_vcs.version_graph.cancel_merge_failed"),
                         said
                     );
 
@@ -901,7 +901,7 @@ internal sealed partial class VersionGraphView
                     FailureNotice.Show(
                         _dialogs,
                         _icons,
-                        RolaI18N.Get("rorolala_vcs.version_graph.join_failed"),
+                        PlinthI18N.Get("rorolala_vcs.version_graph.join_failed"),
                         said
                     );
 
@@ -943,7 +943,7 @@ internal sealed partial class VersionGraphView
                     FailureNotice.Show(
                         _dialogs,
                         _icons,
-                        RolaI18N.Get("rorolala_vcs.version_graph.retrack_failed"),
+                        PlinthI18N.Get("rorolala_vcs.version_graph.retrack_failed"),
                         said
                     );
 
@@ -965,11 +965,11 @@ internal sealed partial class VersionGraphView
                     _dialogs.Notify(
                         new Notification(
                             NotificationLevel.Warning,
-                            RolaI18N.Get("rorolala_vcs.version_graph.retrack_unmoved_title"),
+                            PlinthI18N.Get("rorolala_vcs.version_graph.retrack_unmoved_title"),
                             () =>
                                 new TextBlock
                                 {
-                                    Text = RolaI18N.Get(
+                                    Text = PlinthI18N.Get(
                                         "rorolala_vcs.version_graph.retrack_unmoved",
                                         Path.GetFileName(file)
                                     ),
@@ -1004,8 +1004,8 @@ internal sealed partial class VersionGraphView
             FailureNotice.Show(
                 _dialogs,
                 _icons,
-                RolaI18N.Get("rorolala_vcs.version_graph.fetch_failed"),
-                RolaI18N.Get("rorolala_vcs.ownership_unknown")
+                PlinthI18N.Get("rorolala_vcs.version_graph.fetch_failed"),
+                PlinthI18N.Get("rorolala_vcs.ownership_unknown")
             );
 
             return;
@@ -1018,8 +1018,8 @@ internal sealed partial class VersionGraphView
             FailureNotice.Show(
                 _dialogs,
                 _icons,
-                RolaI18N.Get("rorolala_vcs.offline_title"),
-                RolaI18N.Get("rorolala_vcs.offline")
+                PlinthI18N.Get("rorolala_vcs.offline_title"),
+                PlinthI18N.Get("rorolala_vcs.offline")
             );
 
             return;
@@ -1041,7 +1041,7 @@ internal sealed partial class VersionGraphView
                     FailureNotice.Show(
                         _dialogs,
                         _icons,
-                        RolaI18N.Get("rorolala_vcs.version_graph.fetch_failed"),
+                        PlinthI18N.Get("rorolala_vcs.version_graph.fetch_failed"),
                         said
                     );
 

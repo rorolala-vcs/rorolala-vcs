@@ -1,6 +1,6 @@
 using Plinth.Logging;
 
-namespace RorolalaDesktopHost.IntegrationTests;
+namespace PlinthHost.IntegrationTests;
 
 /// <summary>
 /// The host's one log, and the deduplication it shares with popups.

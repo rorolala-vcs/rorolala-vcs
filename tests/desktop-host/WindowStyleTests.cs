@@ -1,6 +1,6 @@
 using Plinth.Theming;
 
-namespace RorolalaDesktopHost.IntegrationTests;
+namespace PlinthHost.IntegrationTests;
 
 /// <summary>
 /// What a window style is named, and which one an environment is drawn in.

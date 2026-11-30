@@ -2,14 +2,14 @@ using Avalonia.Controls;
 using Plinth.Configuration;
 using Plinth.Docking;
 using Plinth.Hosting;
-using RorolalaDesktop.I18n;
+using Plinth.I18n;
 using Plinth.Logging;
 using Plinth.Notifications;
 using Plinth.Previews;
 using Plinth.Progress;
 using Plinth.Theming;
 
-namespace RorolalaDesktopHost.IntegrationTests;
+namespace PlinthHost.IntegrationTests;
 
 /// <summary>
 /// A host's worth of shared services, for a test that starts plugins or opens docks.
@@ -25,7 +25,7 @@ internal static class Host
     public static HostServices Services()
     {
         // A directory of nothing is enough: a key nothing states reads as the key itself.
-        RolaI18N.SetTranslationDirectory(Scratch.New("i18n"));
+        PlinthI18N.SetTranslationDirectory(Scratch.New("i18n"));
 
         var notifications = new NotificationService();
         var i18n = new I18nService();

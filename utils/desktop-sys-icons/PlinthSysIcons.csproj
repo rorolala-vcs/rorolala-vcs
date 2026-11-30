@@ -5,7 +5,7 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <LangVersion>latest</LangVersion>
-    <RootNamespace>RorolalaDesktop.SysIcons</RootNamespace>
+    <RootNamespace>Plinth.SysIcons</RootNamespace>
     <!-- The public surface is a contract, so every part of it is said in a comment and the
          documentation file is what a caller reads it from. -->
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
@@ -21,7 +21,7 @@
   <ItemGroup>
     <!-- The integration suite reads the theme chain's resolution count, which is the one thing about
          this library that only a test can see. -->
-    <InternalsVisibleTo Include="RorolalaDesktopHost.IntegrationTests" />
+    <InternalsVisibleTo Include="PlinthHost.IntegrationTests" />
   </ItemGroup>
 
 </Project>

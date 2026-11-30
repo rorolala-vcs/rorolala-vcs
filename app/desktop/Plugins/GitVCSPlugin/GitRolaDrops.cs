@@ -1,6 +1,6 @@
 using Avalonia.Threading;
 using Plinth.Contract;
-using RorolalaDesktop.I18n;
+using Plinth.I18n;
 
 namespace GitVCSPlugin;
 
@@ -159,7 +159,7 @@ internal sealed class GitRolaDrops : IDropTarget
         _host.Dialogs.Notify(
             new Notification(
                 NotificationLevel.Warning,
-                RolaI18N.Get("rorolala_git.notice.bring_failed"),
+                PlinthI18N.Get("rorolala_git.notice.bring_failed"),
                 () =>
                     new Avalonia.Controls.TextBlock
                     {

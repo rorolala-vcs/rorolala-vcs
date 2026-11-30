@@ -4,7 +4,7 @@ using Plinth.Contract;
 using Plinth.Hosting;
 using FileSystem = global::FileSystemPlugin.FileSystemPlugin;
 
-namespace RorolalaDesktopHost.IntegrationTests;
+namespace PlinthHost.IntegrationTests;
 
 /// <summary>
 /// The places plugins answer for: which prefix reaches which one, and what an address is.

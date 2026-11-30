@@ -7,7 +7,7 @@ using Avalonia.VisualTree;
 using FileSystemPlugin;
 using Plinth.Contract;
 
-namespace RorolalaDesktopHost.IntegrationTests;
+namespace PlinthHost.IntegrationTests;
 
 /// <summary>
 /// The table a directory is read in, as a table: where its columns stand.

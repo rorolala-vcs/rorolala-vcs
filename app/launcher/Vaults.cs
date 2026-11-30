@@ -1,4 +1,4 @@
-using RorolalaDesktop.I18n;
+using Plinth.I18n;
 
 namespace RorolalaLauncher;
 
@@ -130,10 +130,10 @@ internal static class VaultSpeech
     public static string Label(VaultStatus status) =>
         status switch
         {
-            VaultStatus.Reachable => RolaI18N.Get("launcher.vaults.reachable"),
-            VaultStatus.Failed => RolaI18N.Get("launcher.vaults.failed"),
-            VaultStatus.Checking => RolaI18N.Get("launcher.vaults.checking"),
-            _ => RolaI18N.Get("launcher.vaults.unchecked"),
+            VaultStatus.Reachable => PlinthI18N.Get("launcher.vaults.reachable"),
+            VaultStatus.Failed => PlinthI18N.Get("launcher.vaults.failed"),
+            VaultStatus.Checking => PlinthI18N.Get("launcher.vaults.checking"),
+            _ => PlinthI18N.Get("launcher.vaults.unchecked"),
         };
 
     /// <summary>What a pointer says about a state, with the reason a handshake failed.</summary>
@@ -142,11 +142,11 @@ internal static class VaultSpeech
     public static string Tip(VaultEntry entry) =>
         entry.Status switch
         {
-            VaultStatus.Reachable => RolaI18N.Get("launcher.vaults.reachable_tip"),
+            VaultStatus.Reachable => PlinthI18N.Get("launcher.vaults.reachable_tip"),
             VaultStatus.Failed => entry.Reason.Length > 0
-                ? RolaI18N.Get("launcher.vaults.failed_tip", entry.Reason)
-                : RolaI18N.Get("launcher.vaults.failed"),
-            VaultStatus.Checking => RolaI18N.Get("launcher.vaults.checking_tip"),
-            _ => RolaI18N.Get("launcher.vaults.unchecked_tip"),
+                ? PlinthI18N.Get("launcher.vaults.failed_tip", entry.Reason)
+                : PlinthI18N.Get("launcher.vaults.failed"),
+            VaultStatus.Checking => PlinthI18N.Get("launcher.vaults.checking_tip"),
+            _ => PlinthI18N.Get("launcher.vaults.unchecked_tip"),
         };
 }

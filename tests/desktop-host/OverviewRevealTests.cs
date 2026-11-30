@@ -9,7 +9,7 @@ using Plinth.Hosting;
 using RorolalaVCSPlugin;
 using FileSystem = global::FileSystemPlugin.FileSystemPlugin;
 
-namespace RorolalaDesktopHost.IntegrationTests;
+namespace PlinthHost.IntegrationTests;
 
 /// <summary>
 /// A path in an Overview row, and where the browser is asked to show it.

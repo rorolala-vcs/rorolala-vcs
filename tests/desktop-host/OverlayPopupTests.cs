@@ -5,7 +5,7 @@ using Avalonia.Headless;
 using Avalonia.Threading;
 using Plinth.Contract;
 
-namespace RorolalaDesktopHost.IntegrationTests;
+namespace PlinthHost.IntegrationTests;
 
 /// <summary>
 /// Whether a popup hosted in a window's overlay layer leaves its content in that window's input context.

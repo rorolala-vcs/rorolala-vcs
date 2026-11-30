@@ -11,7 +11,7 @@ using Avalonia.Styling;
 using Avalonia.Threading;
 using FileSystemPlugin;
 using Plinth.Contract;
-using RorolalaDesktop.I18n;
+using Plinth.I18n;
 
 namespace RorolalaVCSPlugin;
 
@@ -134,7 +134,7 @@ internal sealed class AccountsPanel : UserControl
             HorizontalContentAlignment = HorizontalAlignment.Left,
             VerticalContentAlignment = VerticalAlignment.Center,
             TextAlignment = TextAlignment.Left,
-            PlaceholderText = RolaI18N.Get("rorolala_vcs.accounts.name_watermark"),
+            PlaceholderText = PlinthI18N.Get("rorolala_vcs.accounts.name_watermark"),
         };
 
         // The look draws a ring and a border on a focused field. This field is the bubble itself, so
@@ -272,8 +272,8 @@ internal sealed class AccountsPanel : UserControl
         {
             ShowNotice(
                 Icons.Key,
-                RolaI18N.Get("rorolala_vcs.accounts.none"),
-                RolaI18N.Get("rorolala_vcs.accounts.empty_hint")
+                PlinthI18N.Get("rorolala_vcs.accounts.none"),
+                PlinthI18N.Get("rorolala_vcs.accounts.empty_hint")
             );
         }
         else
@@ -376,7 +376,7 @@ internal sealed class AccountsPanel : UserControl
     {
         var words = new TextBlock
         {
-            Text = RolaI18N.Get("rorolala_vcs.accounts.current").ToUpperInvariant(),
+            Text = PlinthI18N.Get("rorolala_vcs.accounts.current").ToUpperInvariant(),
             FontSize = 10,
             FontWeight = FontWeight.SemiBold,
             LetterSpacing = 0.5,
@@ -516,8 +516,8 @@ internal sealed class AccountsPanel : UserControl
         {
             _host.Dialogs.Report(
                 new Report(
-                    RolaI18N.Get("rorolala_vcs.accounts.failed_create"),
-                    RolaI18N.Get("rorolala_vcs.accounts.forbidden", name)
+                    PlinthI18N.Get("rorolala_vcs.accounts.failed_create"),
+                    PlinthI18N.Get("rorolala_vcs.accounts.forbidden", name)
                 )
             );
 
@@ -539,7 +539,7 @@ internal sealed class AccountsPanel : UserControl
                     FailureNotice.Show(
                         _host.Dialogs,
                         _host.Icons,
-                        RolaI18N.Get("rorolala_vcs.accounts.failed_create"),
+                        PlinthI18N.Get("rorolala_vcs.accounts.failed_create"),
                         Said(said)
                     );
 
@@ -575,7 +575,7 @@ internal sealed class AccountsPanel : UserControl
                     FailureNotice.Show(
                         _host.Dialogs,
                         _host.Icons,
-                        RolaI18N.Get("rorolala_vcs.accounts.failed_use"),
+                        PlinthI18N.Get("rorolala_vcs.accounts.failed_use"),
                         Said(said)
                     );
 
@@ -602,8 +602,8 @@ internal sealed class AccountsPanel : UserControl
     private void Ask(string name) =>
         _host.Dialogs.Show(
             new Dialog(
-                RolaI18N.Get("rorolala_vcs.accounts.remove_title"),
-                RolaI18N.Get("rorolala_vcs.accounts.remove_message", name),
+                PlinthI18N.Get("rorolala_vcs.accounts.remove_title"),
+                PlinthI18N.Get("rorolala_vcs.accounts.remove_message", name),
                 () => Remove(name)
             )
         );
@@ -638,7 +638,7 @@ internal sealed class AccountsPanel : UserControl
                     FailureNotice.Show(
                         _host.Dialogs,
                         _host.Icons,
-                        RolaI18N.Get("rorolala_vcs.accounts.failed_remove"),
+                        PlinthI18N.Get("rorolala_vcs.accounts.failed_remove"),
                         Said(said)
                     );
                 });
@@ -651,7 +651,7 @@ internal sealed class AccountsPanel : UserControl
                 On(() =>
                 {
                     Hold(false);
-                    _host.Dialogs.Report(new Report(RolaI18N.Get("rorolala_vcs.accounts.failed_remove"), RolaI18N.Get("rorolala_vcs.accounts.no_key", name)));
+                    _host.Dialogs.Report(new Report(PlinthI18N.Get("rorolala_vcs.accounts.failed_remove"), PlinthI18N.Get("rorolala_vcs.accounts.no_key", name)));
                 });
 
                 return;
@@ -675,7 +675,7 @@ internal sealed class AccountsPanel : UserControl
                 On(() =>
                 {
                     Hold(false);
-                    _host.Dialogs.Report(new Report(RolaI18N.Get("rorolala_vcs.accounts.failed_remove"), error.Message));
+                    _host.Dialogs.Report(new Report(PlinthI18N.Get("rorolala_vcs.accounts.failed_remove"), error.Message));
                 });
 
                 return;
@@ -710,7 +710,7 @@ internal sealed class AccountsPanel : UserControl
         if (TopLevel.GetTopLevel(this)?.StorageProvider is not { } picker)
         {
             _host.Dialogs.Report(
-                new Report(RolaI18N.Get("rorolala_vcs.accounts.failed_export"), RolaI18N.Get("rorolala_vcs.accounts.no_picker"))
+                new Report(PlinthI18N.Get("rorolala_vcs.accounts.failed_export"), PlinthI18N.Get("rorolala_vcs.accounts.no_picker"))
             );
 
             return;
@@ -733,7 +733,7 @@ internal sealed class AccountsPanel : UserControl
                 FailureNotice.Show(
                     _host.Dialogs,
                     _host.Icons,
-                    RolaI18N.Get("rorolala_vcs.accounts.failed_export"),
+                    PlinthI18N.Get("rorolala_vcs.accounts.failed_export"),
                     Said(said)
                 );
             }
@@ -741,8 +741,8 @@ internal sealed class AccountsPanel : UserControl
             {
                 _host.Dialogs.Report(
                     new Report(
-                        RolaI18N.Get("rorolala_vcs.accounts.failed_export"),
-                        RolaI18N.Get("rorolala_vcs.accounts.no_key", name)
+                        PlinthI18N.Get("rorolala_vcs.accounts.failed_export"),
+                        PlinthI18N.Get("rorolala_vcs.accounts.no_key", name)
                     )
                 );
             }
@@ -755,7 +755,7 @@ internal sealed class AccountsPanel : UserControl
             var chosen = await picker.SaveFilePickerAsync(
                 new FilePickerSaveOptions
                 {
-                    Title = RolaI18N.Get("rorolala_vcs.accounts.export_title"),
+                    Title = PlinthI18N.Get("rorolala_vcs.accounts.export_title"),
                     SuggestedFileName = name + ".pub",
                 }
             );
@@ -784,7 +784,7 @@ internal sealed class AccountsPanel : UserControl
             Hold(false);
 
             _host.Dialogs.Report(
-                new Report(RolaI18N.Get("rorolala_vcs.accounts.failed_export"), error.Message)
+                new Report(PlinthI18N.Get("rorolala_vcs.accounts.failed_export"), error.Message)
             );
 
             return;
@@ -820,7 +820,7 @@ internal sealed class AccountsPanel : UserControl
     /// <param name="said">What the command said.</param>
     /// <returns>The message to show.</returns>
     private static string Said(string said) =>
-        said is { Length: > 0 } ? said : RolaI18N.Get("rorolala_vcs.accounts.no_program");
+        said is { Length: > 0 } ? said : PlinthI18N.Get("rorolala_vcs.accounts.no_program");
 
     /// <summary>Runs something on the window's thread, wherever it was called from.</summary>
     /// <param name="said">What to do.</param>

@@ -6,10 +6,10 @@ using FileSystemPlugin;
 using Plinth;
 using Plinth.Contract;
 using Plinth.Hosting;
-using RorolalaDesktop.I18n;
+using Plinth.I18n;
 using FileSystem = global::FileSystemPlugin.FileSystemPlugin;
 
-namespace RorolalaDesktopHost.IntegrationTests;
+namespace PlinthHost.IntegrationTests;
 
 /// <summary>
 /// What a browser calls the place it is looking at, which is what its tab and its window are called.
@@ -164,7 +164,7 @@ public sealed class DirectoryTitleTests
             whole.Go(Browser.Computer);
             Pump();
 
-            var computer = RolaI18N.Get("rorolala_file_system.computer");
+            var computer = PlinthI18N.Get("rorolala_file_system.computer");
 
             Wait.For(
                 () => string.Equals(control.Title, computer, StringComparison.Ordinal),

@@ -11,7 +11,7 @@ using Avalonia.Media.Imaging;
 using Avalonia.Platform;
 using Avalonia.Threading;
 using Plinth.Contract;
-using RorolalaDesktop.I18n;
+using Plinth.I18n;
 
 namespace SightPlugin;
 
@@ -212,7 +212,7 @@ internal sealed class SightView : UserControl
         };
         var words = new TextBlock
         {
-            Text = RolaI18N.Get("rorolala_sight.loading"),
+            Text = PlinthI18N.Get("rorolala_sight.loading"),
             HorizontalAlignment = HorizontalAlignment.Center,
             TextWrapping = TextWrapping.Wrap,
         };
@@ -263,7 +263,7 @@ internal sealed class SightView : UserControl
         if (ReferenceEquals(_heldDocument, document) && _preview is not null)
         {
             _items = items;
-            _title = RolaI18N.Get(previewer?.NameKey ?? "rorolala_sight.previewer.auto");
+            _title = PlinthI18N.Get(previewer?.NameKey ?? "rorolala_sight.previewer.auto");
             Reveal(previewer?.Id);
 
             return;
@@ -271,7 +271,7 @@ internal sealed class SightView : UserControl
 
         ReleasePreview();
         _items = items;
-        _title = RolaI18N.Get(previewer?.NameKey ?? "rorolala_sight.previewer.auto");
+        _title = PlinthI18N.Get(previewer?.NameKey ?? "rorolala_sight.previewer.auto");
         _strip.Drawn(previewer?.Id);
 
         if (_info.IsChecked == true)
@@ -376,7 +376,7 @@ internal sealed class SightView : UserControl
     private void SetInfoTip() =>
         ToolTip.SetTip(
             _info,
-            RolaI18N.Get(
+            PlinthI18N.Get(
                 _info.IsChecked == true
                     ? "rorolala_sight.metadata.hide"
                     : "rorolala_sight.metadata.show"
@@ -630,7 +630,7 @@ internal sealed class SightView : UserControl
         var button = new Button { Classes = { "tool" }, Padding = new Thickness(6) };
 
         button.Content = Mark(iconKey, 14, PaletteKeys.Front);
-        ToolTip.SetTip(button, RolaI18N.Get(nameKey));
+        ToolTip.SetTip(button, PlinthI18N.Get(nameKey));
         button.Click += (_, _) => press();
 
         return button;
@@ -648,7 +648,7 @@ internal sealed class SightView : UserControl
         var image = new Image { Stretch = Stretch.Uniform };
         var hint = new TextBlock
         {
-            Text = RolaI18N.Get("rorolala_sight.model.drag"),
+            Text = PlinthI18N.Get("rorolala_sight.model.drag"),
             FontSize = 11,
             HorizontalAlignment = HorizontalAlignment.Left,
             VerticalAlignment = VerticalAlignment.Bottom,
@@ -810,7 +810,7 @@ internal sealed class SightView : UserControl
 
         var title = new TextBlock
         {
-            Text = RolaI18N.Get(titleKey),
+            Text = PlinthI18N.Get(titleKey),
             FontSize = 14,
             FontWeight = FontWeight.SemiBold,
             TextAlignment = TextAlignment.Center,
@@ -820,7 +820,7 @@ internal sealed class SightView : UserControl
         title[!TextBlock.ForegroundProperty] = new DynamicResourceExtension(PaletteKeys.Front);
         var hint = new TextBlock
         {
-            Text = values.Length == 0 ? RolaI18N.Get(hintKey) : RolaI18N.Get(hintKey, values[0]),
+            Text = values.Length == 0 ? PlinthI18N.Get(hintKey) : PlinthI18N.Get(hintKey, values[0]),
             FontSize = 12,
             TextAlignment = TextAlignment.Center,
             TextWrapping = TextWrapping.Wrap,

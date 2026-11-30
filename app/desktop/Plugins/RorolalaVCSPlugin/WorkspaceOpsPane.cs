@@ -8,7 +8,7 @@ using Avalonia.Media;
 using Avalonia.Threading;
 using RolaSharp;
 using Plinth.Contract;
-using RorolalaDesktop.I18n;
+using Plinth.I18n;
 using Path = Avalonia.Controls.Shapes.Path;
 
 namespace RorolalaVCSPlugin;
@@ -92,7 +92,7 @@ internal sealed class WorkspaceOpsPane : UserControl
 
         _count = DockFurniture.Count(0);
         _undo = DockFurniture.Compact("rorolala_vcs.workspace.ops_undo", null, Undo);
-        ToolTip.SetTip(_undo, RolaI18N.Get("rorolala_vcs.workspace.ops_undo_tip"));
+        ToolTip.SetTip(_undo, PlinthI18N.Get("rorolala_vcs.workspace.ops_undo_tip"));
 
         _rows = new StackPanel();
         _empty = new TextBlock
@@ -221,11 +221,11 @@ internal sealed class WorkspaceOpsPane : UserControl
 
         if (_unreadable)
         {
-            _empty.Text = RolaI18N.Get("rorolala_vcs.workspace.ops_unreadable");
+            _empty.Text = PlinthI18N.Get("rorolala_vcs.workspace.ops_unreadable");
         }
         else
         {
-            _empty.Text = RolaI18N.Get("rorolala_vcs.workspace.ops_empty");
+            _empty.Text = PlinthI18N.Get("rorolala_vcs.workspace.ops_empty");
         }
     }
 
@@ -251,7 +251,7 @@ internal sealed class WorkspaceOpsPane : UserControl
 
         var count = new TextBlock
         {
-            Text = RolaI18N.Get("rorolala_vcs.workspace.ops_changes", operation.Changes.Count),
+            Text = PlinthI18N.Get("rorolala_vcs.workspace.ops_changes", operation.Changes.Count),
             FontSize = 11,
             VerticalAlignment = VerticalAlignment.Center,
         };
@@ -468,7 +468,7 @@ internal sealed class WorkspaceOpsPane : UserControl
                     FailureNotice.Show(
                         _host.Dialogs,
                         _host.Icons,
-                        RolaI18N.Get("rorolala_vcs.workspace.ops_undo_failed"),
+                        PlinthI18N.Get("rorolala_vcs.workspace.ops_undo_failed"),
                         said
                     );
 

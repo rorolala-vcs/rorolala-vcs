@@ -3,7 +3,7 @@ using Avalonia.Threading;
 using FileSystemPlugin;
 using RolaSharp;
 using Plinth.Contract;
-using RorolalaDesktop.I18n;
+using Plinth.I18n;
 
 namespace RorolalaVCSPlugin;
 
@@ -264,8 +264,8 @@ internal sealed class VaultFetch
                     FailureNotice.Show(
                         _host.Dialogs,
                         _host.Icons,
-                        RolaI18N.Get("rorolala_vcs.offline_title"),
-                        RolaI18N.Get("rorolala_vcs.offline")
+                        PlinthI18N.Get("rorolala_vcs.offline_title"),
+                        PlinthI18N.Get("rorolala_vcs.offline")
                     );
                 }
             });
@@ -350,7 +350,7 @@ internal sealed class VaultFetch
                         FailureNotice.Show(
                             _host.Dialogs,
                             _host.Icons,
-                            RolaI18N.Get("rorolala_vcs.fetch.failed"),
+                            PlinthI18N.Get("rorolala_vcs.fetch.failed"),
                             said
                         );
                     }

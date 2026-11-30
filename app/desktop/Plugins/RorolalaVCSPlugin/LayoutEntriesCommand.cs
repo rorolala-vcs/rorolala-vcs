@@ -1,5 +1,5 @@
 using System.Text.Json;
-using RorolalaDesktop.I18n;
+using Plinth.I18n;
 
 namespace RorolalaVCSPlugin;
 
@@ -452,5 +452,5 @@ internal static class LayoutEntriesCommand
 
     /// <summary>What is said when there is no program to ask, which is a window opened on its own.</summary>
     /// <returns>The message.</returns>
-    private static string NoProgram() => RolaI18N.Get("rorolala_vcs.sync.no_program");
+    private static string NoProgram() => PlinthI18N.Get("rorolala_vcs.sync.no_program");
 }

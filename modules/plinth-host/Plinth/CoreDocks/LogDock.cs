@@ -5,7 +5,7 @@ using Avalonia.Data;
 using Avalonia.Layout;
 using Avalonia.Markup.Xaml.MarkupExtensions;
 using Plinth.Contract;
-using RorolalaDesktop.I18n;
+using Plinth.I18n;
 using Plinth.Logging;
 
 namespace Plinth.CoreDocks;
@@ -72,7 +72,7 @@ internal sealed class LogView : UserControl
                 },
                 new TextBlock
                 {
-                    Text = RolaI18N.Get("core.empty_log"),
+                    Text = PlinthI18N.Get("core.empty_log"),
                     Classes = { "empty" },
                     HorizontalAlignment = HorizontalAlignment.Center,
                 },
@@ -133,7 +133,7 @@ internal sealed class LogView : UserControl
         {
             // The design sets these in capitals with `text-transform`, which Avalonia does not have,
             // so the capitals are put on the word here instead.
-            Text = RolaI18N.Get(key).ToUpperInvariant(),
+            Text = PlinthI18N.Get(key).ToUpperInvariant(),
             Classes = { "label" },
             VerticalAlignment = VerticalAlignment.Center,
         };

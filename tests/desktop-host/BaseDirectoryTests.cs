@@ -3,7 +3,7 @@ using Plinth.Contract;
 using Plinth.Hosting;
 using FileSystem = global::FileSystemPlugin.FileSystemPlugin;
 
-namespace RorolalaDesktopHost.IntegrationTests;
+namespace PlinthHost.IntegrationTests;
 
 /// <summary>
 /// The base directory the File System plugin publishes for the plugins that depend on it.

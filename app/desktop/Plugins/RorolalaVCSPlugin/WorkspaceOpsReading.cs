@@ -1,6 +1,6 @@
 using System.Globalization;
 using RolaSharp;
-using RorolalaDesktop.I18n;
+using Plinth.I18n;
 
 namespace RorolalaVCSPlugin;
 
@@ -47,17 +47,17 @@ internal static class WorkspaceOpsReading
 
         return command switch
         {
-            "fs-ops cp" => RolaI18N.Get("rorolala_vcs.workspace.cmd_fs_cp"),
-            "fs-ops mv" => RolaI18N.Get("rorolala_vcs.workspace.cmd_fs_mv"),
-            "fs-ops rm" => RolaI18N.Get("rorolala_vcs.workspace.cmd_fs_rm"),
-            "align" => RolaI18N.Get("rorolala_vcs.workspace.cmd_align"),
-            "bring" => RolaI18N.Get("rorolala_vcs.workspace.cmd_bring"),
-            "collapse" => RolaI18N.Get("rorolala_vcs.workspace.cmd_collapse"),
-            "cut" => RolaI18N.Get("rorolala_vcs.workspace.cmd_cut"),
-            "retrack" => RolaI18N.Get("rorolala_vcs.workspace.cmd_retrack"),
-            "sync" => RolaI18N.Get("rorolala_vcs.workspace.cmd_sync"),
-            "track" => RolaI18N.Get("rorolala_vcs.workspace.cmd_track"),
-            "tweak" => RolaI18N.Get("rorolala_vcs.workspace.cmd_tweak"),
+            "fs-ops cp" => PlinthI18N.Get("rorolala_vcs.workspace.cmd_fs_cp"),
+            "fs-ops mv" => PlinthI18N.Get("rorolala_vcs.workspace.cmd_fs_mv"),
+            "fs-ops rm" => PlinthI18N.Get("rorolala_vcs.workspace.cmd_fs_rm"),
+            "align" => PlinthI18N.Get("rorolala_vcs.workspace.cmd_align"),
+            "bring" => PlinthI18N.Get("rorolala_vcs.workspace.cmd_bring"),
+            "collapse" => PlinthI18N.Get("rorolala_vcs.workspace.cmd_collapse"),
+            "cut" => PlinthI18N.Get("rorolala_vcs.workspace.cmd_cut"),
+            "retrack" => PlinthI18N.Get("rorolala_vcs.workspace.cmd_retrack"),
+            "sync" => PlinthI18N.Get("rorolala_vcs.workspace.cmd_sync"),
+            "track" => PlinthI18N.Get("rorolala_vcs.workspace.cmd_track"),
+            "tweak" => PlinthI18N.Get("rorolala_vcs.workspace.cmd_tweak"),
             _ => command,
         };
     }
@@ -88,13 +88,13 @@ internal static class WorkspaceOpsReading
     public static string? State(string state) =>
         state switch
         {
-            "added" => RolaI18N.Get("rorolala_vcs.workspace.state_added"),
-            "removed" => RolaI18N.Get("rorolala_vcs.workspace.state_removed"),
-            "changed" => RolaI18N.Get("rorolala_vcs.workspace.state_changed"),
-            "bound" => RolaI18N.Get("rorolala_vcs.workspace.state_bound"),
-            "unbound" => RolaI18N.Get("rorolala_vcs.workspace.state_unbound"),
-            "moved" => RolaI18N.Get("rorolala_vcs.workspace.state_moved"),
-            "reidentified" => RolaI18N.Get("rorolala_vcs.workspace.state_reidentified"),
+            "added" => PlinthI18N.Get("rorolala_vcs.workspace.state_added"),
+            "removed" => PlinthI18N.Get("rorolala_vcs.workspace.state_removed"),
+            "changed" => PlinthI18N.Get("rorolala_vcs.workspace.state_changed"),
+            "bound" => PlinthI18N.Get("rorolala_vcs.workspace.state_bound"),
+            "unbound" => PlinthI18N.Get("rorolala_vcs.workspace.state_unbound"),
+            "moved" => PlinthI18N.Get("rorolala_vcs.workspace.state_moved"),
+            "reidentified" => PlinthI18N.Get("rorolala_vcs.workspace.state_reidentified"),
             _ => null,
         };
 
@@ -128,20 +128,20 @@ internal static class WorkspaceOpsReading
         if (days > 0)
         {
             return days == 1
-                ? RolaI18N.Get("rorolala_vcs.workspace.when_yesterday")
+                ? PlinthI18N.Get("rorolala_vcs.workspace.when_yesterday")
                 : days < 7
-                    ? RolaI18N.Get("rorolala_vcs.workspace.when_days", days)
-                    : RolaI18N.Get("rorolala_vcs.workspace.when_weeks", days / 7);
+                    ? PlinthI18N.Get("rorolala_vcs.workspace.when_days", days)
+                    : PlinthI18N.Get("rorolala_vcs.workspace.when_weeks", days / 7);
         }
 
         if (elapsed < TimeSpan.FromMinutes(1))
         {
-            return RolaI18N.Get("rorolala_vcs.workspace.when_now");
+            return PlinthI18N.Get("rorolala_vcs.workspace.when_now");
         }
 
         return elapsed < TimeSpan.FromHours(1)
-            ? RolaI18N.Get("rorolala_vcs.workspace.when_minutes", (int)elapsed.TotalMinutes)
-            : RolaI18N.Get("rorolala_vcs.workspace.when_hours", (int)elapsed.TotalHours);
+            ? PlinthI18N.Get("rorolala_vcs.workspace.when_minutes", (int)elapsed.TotalMinutes)
+            : PlinthI18N.Get("rorolala_vcs.workspace.when_hours", (int)elapsed.TotalHours);
     }
 
     /// <summary>The exact moment a record holds, for the tooltip of its row.</summary>

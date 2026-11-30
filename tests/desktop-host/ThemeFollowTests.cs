@@ -4,7 +4,7 @@ using Avalonia.Media;
 using Avalonia.Threading;
 using Plinth.Configuration;
 
-namespace RorolalaDesktopHost.IntegrationTests;
+namespace PlinthHost.IntegrationTests;
 
 /// <summary>
 /// The look's file, which the Desktop program and the launcher share.

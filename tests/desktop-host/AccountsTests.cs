@@ -1,6 +1,6 @@
 using RorolalaVCSPlugin;
 
-namespace RorolalaDesktopHost.IntegrationTests;
+namespace PlinthHost.IntegrationTests;
 
 /// <summary>
 /// The accounts dock: what the command line says read back into the accounts and the keys it named.

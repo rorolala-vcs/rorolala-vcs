@@ -10,7 +10,7 @@ using Plinth.Contract;
 using Plinth.Docking;
 using Plinth.Hosting;
 
-namespace RorolalaDesktopHost.IntegrationTests;
+namespace PlinthHost.IntegrationTests;
 
 /// <summary>
 /// Which dock the program is working in.

@@ -1,14 +1,14 @@
 using System.Globalization;
 
-using RorolalaDesktop.I18n;
+using Plinth.I18n;
 
-namespace RorolalaDesktopI18n.Tests;
+namespace PlinthI18n.Tests;
 
 /// <summary>
 /// The translations the Desktop program reads: what a file says, and what the program says when a
 /// file says nothing.
 /// </summary>
-public sealed class RolaI18NTests : IDisposable
+public sealed class PlinthI18NTests : IDisposable
 {
     /// <summary>The directory each test writes its translation files into.</summary>
     private readonly string _root = Path.Combine(
@@ -16,7 +16,7 @@ public sealed class RolaI18NTests : IDisposable
         $"rorolala-i18n-{Guid.NewGuid():N}"
     );
 
-    public RolaI18NTests() => Directory.CreateDirectory(_root);
+    public PlinthI18NTests() => Directory.CreateDirectory(_root);
 
     public void Dispose()
     {
@@ -119,18 +119,18 @@ public sealed class RolaI18NTests : IDisposable
     /// <summary>Points the subject at the scratch directory and speaks a language.</summary>
     private void Speaking(string locale)
     {
-        RolaI18N.SetTranslationDirectory(_root);
-        RolaI18N.SetLocale(locale);
+        PlinthI18N.SetTranslationDirectory(_root);
+        PlinthI18N.SetLocale(locale);
     }
 
     [Fact]
     public void WhatWasHandedOverIsReadableBack()
     {
-        RolaI18N.SetTranslationDirectory(_root);
-        RolaI18N.SetLocale("zh-CN");
+        PlinthI18N.SetTranslationDirectory(_root);
+        PlinthI18N.SetLocale("zh-CN");
 
-        Assert.Equal(_root, RolaI18N.TranslationDirectory);
-        Assert.Equal("zh-CN", RolaI18N.Locale);
+        Assert.Equal(_root, PlinthI18N.TranslationDirectory);
+        Assert.Equal("zh-CN", PlinthI18N.Locale);
     }
 
     [Fact]
@@ -141,10 +141,10 @@ public sealed class RolaI18NTests : IDisposable
 
         Speaking("en");
 
-        Assert.Equal("Laid the store's objects out afresh", RolaI18N.Get("pack.result_packed"));
+        Assert.Equal("Laid the store's objects out afresh", PlinthI18N.Get("pack.result_packed"));
         Assert.Equal(
             "`origin` is not bound to a Vault",
-            RolaI18N.Get("error.vault.err_not_bound", "origin")
+            PlinthI18N.Get("error.vault.err_not_bound", "origin")
         );
     }
 
@@ -159,7 +159,7 @@ public sealed class RolaI18NTests : IDisposable
 
         Assert.Equal(
             "`origin` is not bound to a Vault",
-            RolaI18N.Get("error.vault.err_not_bound", "origin")
+            PlinthI18N.Get("error.vault.err_not_bound", "origin")
         );
     }
 
@@ -169,10 +169,10 @@ public sealed class RolaI18NTests : IDisposable
         Given("pack.yml", PackFile);
 
         Speaking("zh-CN");
-        Assert.Equal("仓库已是这样的布局", RolaI18N.Get("pack.result_nothing"));
+        Assert.Equal("仓库已是这样的布局", PlinthI18N.Get("pack.result_nothing"));
 
         Speaking("en");
-        Assert.Equal("The store was already laid out that way", RolaI18N.Get("pack.result_nothing"));
+        Assert.Equal("The store was already laid out that way", PlinthI18N.Get("pack.result_nothing"));
     }
 
     [Fact]
@@ -182,7 +182,7 @@ public sealed class RolaI18NTests : IDisposable
 
         Speaking("de");
 
-        Assert.Equal("The store was already laid out that way", RolaI18N.Get("pack.result_nothing"));
+        Assert.Equal("The store was already laid out that way", PlinthI18N.Get("pack.result_nothing"));
     }
 
     [Fact]
@@ -193,13 +193,13 @@ public sealed class RolaI18NTests : IDisposable
         Speaking("en");
         Assert.Equal(
             "error.vault.err_not_bound_help",
-            RolaI18N.Get("error.vault.err_not_bound_help")
+            PlinthI18N.Get("error.vault.err_not_bound_help")
         );
 
         Speaking("zh-CN");
         Assert.Equal(
             "运行 `rola vault` 查看已绑定的名字",
-            RolaI18N.Get("error.vault.err_not_bound_help")
+            PlinthI18N.Get("error.vault.err_not_bound_help")
         );
     }
 
@@ -210,7 +210,7 @@ public sealed class RolaI18NTests : IDisposable
 
         Speaking("en");
 
-        Assert.Equal("no.such.key", RolaI18N.Get("no.such.key"));
+        Assert.Equal("no.such.key", PlinthI18N.Get("no.such.key"));
     }
 
     [Fact]
@@ -219,7 +219,7 @@ public sealed class RolaI18NTests : IDisposable
         Given("pack.yml", PackFile);
 
         Speaking("en");
-        var help = RolaI18N.Get("pack.help");
+        var help = PlinthI18N.Get("pack.help");
 
         Assert.StartsWith("Lay a store's objects out", help, StringComparison.Ordinal);
         Assert.EndsWith("**Usage**: `rola pack`", help, StringComparison.Ordinal);
@@ -234,8 +234,8 @@ public sealed class RolaI18NTests : IDisposable
 
         // The places are called `late` and `early` and the values arrive the other way round: what
         // a place is called is for whoever reads the file, and what it is given is its turn.
-        Assert.Equal("first and second", RolaI18N.Get("forms.order", "first", "second"));
-        Assert.Equal("one then two", RolaI18N.Get("forms.two", "one", "two"));
+        Assert.Equal("first and second", PlinthI18N.Get("forms.order", "first", "second"));
+        Assert.Equal("one then two", PlinthI18N.Get("forms.two", "one", "two"));
     }
 
     [Fact]
@@ -245,7 +245,7 @@ public sealed class RolaI18NTests : IDisposable
 
         Speaking("en");
 
-        Assert.Contains("%{reason}", RolaI18N.Get("pack.err_pack_failed"), StringComparison.Ordinal);
+        Assert.Contains("%{reason}", PlinthI18N.Get("pack.err_pack_failed"), StringComparison.Ordinal);
     }
 
     [Fact]
@@ -257,7 +257,7 @@ public sealed class RolaI18NTests : IDisposable
 
         Assert.Equal(
             "The store was already laid out that way",
-            RolaI18N.Get("pack.result_nothing", "one", "two", "three")
+            PlinthI18N.Get("pack.result_nothing", "one", "two", "three")
         );
     }
 
@@ -275,7 +275,7 @@ public sealed class RolaI18NTests : IDisposable
 
         try
         {
-            Assert.Equal("1.5 items", RolaI18N.Get("forms.counted", 1.5));
+            Assert.Equal("1.5 items", PlinthI18N.Get("forms.counted", 1.5));
         }
         finally
         {
@@ -288,11 +288,11 @@ public sealed class RolaI18NTests : IDisposable
     {
         Given("pack.yml", PackFile);
 
-        RolaI18N.SetTranslationDirectory(_root);
-        RolaI18N.SetLocale("zh_CN.UTF-8");
+        PlinthI18N.SetTranslationDirectory(_root);
+        PlinthI18N.SetLocale("zh_CN.UTF-8");
 
-        Assert.Equal("zh-CN", RolaI18N.Locale);
-        Assert.Equal("仓库已是这样的布局", RolaI18N.Get("pack.result_nothing"));
+        Assert.Equal("zh-CN", PlinthI18N.Locale);
+        Assert.Equal("仓库已是这样的布局", PlinthI18N.Get("pack.result_nothing"));
     }
 
     [Fact]
@@ -304,10 +304,10 @@ public sealed class RolaI18NTests : IDisposable
 
         Speaking("en");
 
-        Assert.Equal("Said from a `.yaml` file", RolaI18N.Get("other.said"));
+        Assert.Equal("Said from a `.yaml` file", PlinthI18N.Get("other.said"));
 
         // The words are in the directory and would read as a node were the file read at all.
-        Assert.Equal("pack.nothing", RolaI18N.Get("pack.nothing"));
+        Assert.Equal("pack.nothing", PlinthI18N.Get("pack.nothing"));
     }
 
     [Fact]
@@ -317,7 +317,7 @@ public sealed class RolaI18NTests : IDisposable
 
         Speaking("en");
 
-        Assert.Equal("_version", RolaI18N.Get("_version"));
+        Assert.Equal("_version", PlinthI18N.Get("_version"));
     }
 
     [Fact]
@@ -326,23 +326,23 @@ public sealed class RolaI18NTests : IDisposable
         Given("one/pack.yml", PackFile);
         Given("two/other.yaml", OtherExtensionFile);
 
-        RolaI18N.SetLocale("en");
+        PlinthI18N.SetLocale("en");
 
-        RolaI18N.SetTranslationDirectory(Path.Combine(_root, "one"));
-        Assert.Equal("pack.other.said", RolaI18N.Get("pack.other.said"));
-        Assert.Equal("Laid the store's objects out afresh", RolaI18N.Get("pack.result_packed"));
+        PlinthI18N.SetTranslationDirectory(Path.Combine(_root, "one"));
+        Assert.Equal("pack.other.said", PlinthI18N.Get("pack.other.said"));
+        Assert.Equal("Laid the store's objects out afresh", PlinthI18N.Get("pack.result_packed"));
 
-        RolaI18N.SetTranslationDirectory(Path.Combine(_root, "two"));
-        Assert.Equal("Said from a `.yaml` file", RolaI18N.Get("other.said"));
-        Assert.Equal("pack.result_packed", RolaI18N.Get("pack.result_packed"));
+        PlinthI18N.SetTranslationDirectory(Path.Combine(_root, "two"));
+        Assert.Equal("Said from a `.yaml` file", PlinthI18N.Get("other.said"));
+        Assert.Equal("pack.result_packed", PlinthI18N.Get("pack.result_packed"));
     }
 
     [Fact]
     public void ADirectoryThatIsNotThereIsRefused()
     {
-        RolaI18N.SetTranslationDirectory(Path.Combine(_root, "not-there"));
+        PlinthI18N.SetTranslationDirectory(Path.Combine(_root, "not-there"));
 
-        Assert.Throws<DirectoryNotFoundException>(() => RolaI18N.Get("pack.help"));
+        Assert.Throws<DirectoryNotFoundException>(() => PlinthI18N.Get("pack.help"));
     }
 
     [Fact]
@@ -352,7 +352,7 @@ public sealed class RolaI18NTests : IDisposable
 
         Speaking("en");
 
-        var refused = Assert.Throws<FormatException>(() => RolaI18N.Get("pack.help"));
+        var refused = Assert.Throws<FormatException>(() => PlinthI18N.Get("pack.help"));
 
         Assert.Contains("broken.yml", refused.Message, StringComparison.Ordinal);
     }
@@ -364,8 +364,8 @@ public sealed class RolaI18NTests : IDisposable
 
         Speaking("en");
 
-        Assert.Throws<ArgumentException>(() => RolaI18N.Get(""));
-        Assert.Throws<ArgumentException>(() => RolaI18N.SetLocale(""));
-        Assert.Throws<ArgumentException>(() => RolaI18N.SetTranslationDirectory(""));
+        Assert.Throws<ArgumentException>(() => PlinthI18N.Get(""));
+        Assert.Throws<ArgumentException>(() => PlinthI18N.SetLocale(""));
+        Assert.Throws<ArgumentException>(() => PlinthI18N.SetTranslationDirectory(""));
     }
 }

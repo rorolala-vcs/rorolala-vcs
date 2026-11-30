@@ -15,7 +15,7 @@
     <!-- The contract is the only thing the host and a plugin agree on; the translations are read by the
          same reader the host uses, so what this plugin says is said the way the host says it. -->
     <ProjectReference Include="../../../../modules/plinth-host/Plinth.Contract/Plinth.Contract.csproj" />
-    <ProjectReference Include="../../../../utils/desktop-i18n/RorolalaDesktopI18n.csproj" />
+    <ProjectReference Include="../../../../utils/desktop-i18n/PlinthI18n.csproj" />
     <!-- The File System plugin, whose hide-provider extension point this one reaches into: the reference
          is what a dependent plugin is, and the manifest names the same plugin in its dependencies so that
          the host starts this one after it. Only this plugin's own assembly is laid beside the program;
@@ -28,7 +28,7 @@
     <!-- The Desktop host's suite, which starts this plugin against a scratch directory and reads
          what its place says about a project: what is checked is the reading and the judgement a row
          is drawn from, which is not visible from outside the plugin. -->
-    <InternalsVisibleTo Include="RorolalaDesktopHost.IntegrationTests" />
+    <InternalsVisibleTo Include="PlinthHost.IntegrationTests" />
   </ItemGroup>
 
   <ItemGroup>

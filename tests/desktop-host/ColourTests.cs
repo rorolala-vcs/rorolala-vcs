@@ -3,7 +3,7 @@ using Avalonia.Media;
 using Plinth.CoreDocks;
 using Plinth.Theming;
 
-namespace RorolalaDesktopHost.IntegrationTests;
+namespace PlinthHost.IntegrationTests;
 
 /// <summary>
 /// A colour as a hue and two fractions, and where a point on the plate stands.

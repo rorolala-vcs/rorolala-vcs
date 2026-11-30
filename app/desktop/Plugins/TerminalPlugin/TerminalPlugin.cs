@@ -16,7 +16,7 @@ namespace TerminalPlugin;
 /// is a grid of cells and a parser, and both are the window's answer rather than the exchange's.
 /// </para>
 /// </remarks>
-public sealed class TerminalPlugin : IRolaPlugin
+public sealed class TerminalPlugin : IPlinthPlugin
 {
     /// <summary>This plugin's identity.</summary>
     public const string Identity = "rorolala.terminal";
@@ -32,7 +32,7 @@ public sealed class TerminalPlugin : IRolaPlugin
         new(
             new PluginId(Identity),
             "rorolala_terminal.name",
-            typeof(IRolaPlugin).Assembly.GetName().Version ?? new Version(0, 0),
+            typeof(IPlinthPlugin).Assembly.GetName().Version ?? new Version(0, 0),
             [new PluginId(FileSystem.Identity)]
         );
 

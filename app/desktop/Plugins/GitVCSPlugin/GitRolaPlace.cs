@@ -2,7 +2,7 @@ using System.Collections.Concurrent;
 using Avalonia.Threading;
 using FileSystemPlugin;
 using Plinth.Contract;
-using RorolalaDesktop.I18n;
+using Plinth.I18n;
 
 namespace GitVCSPlugin;
 
@@ -81,12 +81,12 @@ internal sealed class GitRolaPlace : ILogicalViewProvider
 
         if (Parts(address) is not { } at)
         {
-            return RolaI18N.Get("rorolala_git.place.title");
+            return PlinthI18N.Get("rorolala_git.place.title");
         }
 
         return at.Path.Length == 0
-            ? RolaI18N.Get("rorolala_git.place.vault", at.Vault)
-            : RolaI18N.Get("rorolala_git.place.inside", at.Vault, at.Path);
+            ? PlinthI18N.Get("rorolala_git.place.vault", at.Vault)
+            : PlinthI18N.Get("rorolala_git.place.inside", at.Vault, at.Path);
     }
 
     /// <inheritdoc />
@@ -266,7 +266,7 @@ internal sealed class GitRolaPlace : ILogicalViewProvider
 
         if (program is null)
         {
-            var missing = new GitRolaReading([], RolaI18N.Get("rorolala_git.place.no_program"));
+            var missing = new GitRolaReading([], PlinthI18N.Get("rorolala_git.place.no_program"));
 
             _readings[key] = missing;
 
@@ -297,7 +297,7 @@ internal sealed class GitRolaPlace : ILogicalViewProvider
     /// <returns>The row.</returns>
     private LogicalEntry Failed(string root, string vault, string said) =>
         new(
-            RolaI18N.Get("rorolala_git.place.failed", vault, said),
+            PlinthI18N.Get("rorolala_git.place.failed", vault, said),
             Draggable: false,
             Menu:
             [

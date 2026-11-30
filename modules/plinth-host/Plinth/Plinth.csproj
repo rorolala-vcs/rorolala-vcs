@@ -39,7 +39,7 @@
     <!-- The host's own types are not part of the contract, so nothing outside sees them but the host
          program that runs them and the integration suite that drives them. -->
     <InternalsVisibleTo Include="PlinthHost" />
-    <InternalsVisibleTo Include="RorolalaDesktopHost.IntegrationTests" />
+    <InternalsVisibleTo Include="PlinthHost.IntegrationTests" />
   </ItemGroup>
 
   <ItemGroup>
@@ -54,24 +54,24 @@
          rather than by being kept in step by hand. -->
     <ProjectReference Include="../Plinth.Contract/Plinth.Contract.csproj" />
     <ProjectReference
-            Include="../../../utils/desktop-i18n/RorolalaDesktopI18n.csproj"
+            Include="../../../utils/desktop-i18n/PlinthI18n.csproj"
         />
     <!-- The face every word is set in, embedded in one assembly the program and the launcher carry, so
          that the two are drawn with one font and a plugin that draws text of its own reads the same
          family. -->
     <ProjectReference
-            Include="../../../utils/desktop-fonts/RorolalaDesktopFonts.csproj"
+            Include="../../../utils/desktop-fonts/PlinthFonts.csproj"
         />
     <!-- The renderer the host's own dock-tab menu is drawn by, and the one every plugin draws its
          menus with: one assembly in the program, delegated to the plugins, rather than a copy each. -->
     <ProjectReference
-            Include="../../../utils/desktop-menu/RorolalaDesktopMenu.csproj"
+            Include="../../../utils/desktop-menu/PlinthMenu.csproj"
         />
     <!-- Carried rather than used. A plugin's dependencies are what the host itself carries, since
          nothing but a plugin's own assembly is laid beside it; the icons are one of them, so the host
          has to have them for a plugin to be allowed to ask for them. -->
     <ProjectReference
-            Include="../../../utils/desktop-sys-icons/RorolalaDesktopSysIcons.csproj"
+            Include="../../../utils/desktop-sys-icons/PlinthSysIcons.csproj"
         />
   </ItemGroup>
 

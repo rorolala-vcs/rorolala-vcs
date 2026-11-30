@@ -1,8 +1,8 @@
 using Avalonia.Media;
 
-using RorolalaDesktop.Fonts;
+using Plinth.Fonts;
 
-namespace RorolalaDesktopHost.IntegrationTests;
+namespace PlinthHost.IntegrationTests;
 
 /// <summary>
 /// The face the programs are drawn in: that the family the look names is one the assembly carries.

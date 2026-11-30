@@ -9,7 +9,7 @@ using Plinth.Configuration;
 using Plinth.Contract;
 using Plinth.Theming;
 
-namespace RorolalaDesktopHost.IntegrationTests;
+namespace PlinthHost.IntegrationTests;
 
 /// <summary>
 /// The pictures a plugin draws for its own furniture: that what the manifest names reached the assembly.

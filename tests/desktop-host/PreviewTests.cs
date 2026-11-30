@@ -9,7 +9,7 @@ using Plinth.Contract;
 using Plinth.Hosting;
 using Plinth.Previews;
 
-namespace RorolalaDesktopHost.IntegrationTests;
+namespace PlinthHost.IntegrationTests;
 
 /// <summary>
 /// The preview service and the tile that shows a preview: sources asked in order, answers kept, and a tile

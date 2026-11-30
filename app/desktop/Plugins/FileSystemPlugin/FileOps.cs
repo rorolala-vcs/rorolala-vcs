@@ -1,7 +1,7 @@
 using Avalonia.Controls;
 using Avalonia.Media;
 using Plinth.Contract;
-using RorolalaDesktop.I18n;
+using Plinth.I18n;
 
 namespace FileSystemPlugin;
 
@@ -336,7 +336,7 @@ internal static class FileOps
         _dialogs.Notify(
             new Notification(
                 NotificationLevel.Error,
-                RolaI18N.Get("rorolala_file_system.command_failed"),
+                PlinthI18N.Get("rorolala_file_system.command_failed"),
                 () =>
                     new TextBlock
                     {

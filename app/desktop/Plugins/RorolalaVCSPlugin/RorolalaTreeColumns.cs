@@ -1,6 +1,6 @@
 using FileSystemPlugin;
 using Plinth.Contract;
-using RorolalaDesktop.I18n;
+using Plinth.I18n;
 
 namespace RorolalaVCSPlugin;
 
@@ -332,7 +332,7 @@ internal sealed class RorolalaTreeLamp : IEntryColumnProvider
         // tree's status says nothing about it: the status is a reading of the work, and the work does not hold it.
         if (VirtualEntries.Find(entry.Path) is { State: VirtualEntryState.Lost })
         {
-            return Dot(RorolalaColours.Wrong, RolaI18N.Get("rorolala_vcs.status.kind_lost"));
+            return Dot(RorolalaColours.Wrong, PlinthI18N.Get("rorolala_vcs.status.kind_lost"));
         }
 
         if (RolaTrees.RootOf(entry.Path) is not { } tree || _readings.Reading(tree) is not { } status)
@@ -371,7 +371,7 @@ internal sealed class RorolalaTreeLamp : IEntryColumnProvider
     /// <param name="work">What the tree says about the path.</param>
     /// <returns>The sentence the colour is read through.</returns>
     private static string Hover(TreeWork work) =>
-        RolaI18N.Get(
+        PlinthI18N.Get(
             work.Status is TreeWorkStatus.Wrong ? "rorolala_vcs.tree_work.wrong_hover"
             : work.Shape is TreeWorkShape.Removed ? "rorolala_vcs.tree_work.removed_hover"
             : work.Shape is TreeWorkShape.Moved ? "rorolala_vcs.tree_work.moved_hover"

@@ -4,7 +4,7 @@ using Plinth.Contract;
 using Plinth.Docking;
 using Plinth.Hosting;
 
-namespace RorolalaDesktopHost.IntegrationTests;
+namespace PlinthHost.IntegrationTests;
 
 /// <summary>
 /// A place asked to be shown in a dock: the dock the user worked in is the one that shows it.

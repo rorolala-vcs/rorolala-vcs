@@ -1,6 +1,6 @@
 using Avalonia.Media;
 
-namespace RorolalaDesktop.Fonts;
+namespace Plinth.Fonts;
 
 /// <summary>
 /// The faces a Chinese, Japanese or Korean codepoint is drawn from, in the order they are asked for.

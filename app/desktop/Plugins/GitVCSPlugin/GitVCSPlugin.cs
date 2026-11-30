@@ -15,7 +15,7 @@ namespace GitVCSPlugin;
 /// a part of the browser, because Git's rules are the version control system's to offer, not the file
 /// manager's, and a browser that knew about <c>.gitignore</c> would know about one system only.
 /// </remarks>
-public sealed class GitVCSPlugin : IRolaPlugin
+public sealed class GitVCSPlugin : IPlinthPlugin
 {
     /// <summary>This plugin's identity.</summary>
     public const string Identity = "rorolala.git";
@@ -25,7 +25,7 @@ public sealed class GitVCSPlugin : IRolaPlugin
         new(
             new PluginId(Identity),
             "rorolala_git.name",
-            typeof(IRolaPlugin).Assembly.GetName().Version ?? new Version(0, 0),
+            typeof(IPlinthPlugin).Assembly.GetName().Version ?? new Version(0, 0),
             [new PluginId(FileSystem.Identity)]
         );
 

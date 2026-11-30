@@ -1,6 +1,6 @@
 using RorolalaVCSPlugin;
 
-namespace RorolalaDesktopHost.IntegrationTests;
+namespace PlinthHost.IntegrationTests;
 
 /// <summary>
 /// The words a recorded operation is read by: its command, what became of each change, and how long

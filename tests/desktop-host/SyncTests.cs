@@ -1,10 +1,10 @@
 using RolaSharp.Write;
 using Plinth.Contract;
-using RorolalaDesktop.I18n;
+using Plinth.I18n;
 using Plinth.Progress;
 using RorolalaVCSPlugin;
 
-namespace RorolalaDesktopHost.IntegrationTests;
+namespace PlinthHost.IntegrationTests;
 
 /// <summary>
 /// The sync: what a run is told, what it is warned about, and what is read back from it.
@@ -76,7 +76,7 @@ public sealed class SyncTests
 
         // The fetch is the one step a sync plan says by name, so it is said in the window's language rather than
         // in the writer's English.
-        Assert.Equal(RolaI18N.Get("rorolala_vcs.progress.fetch"), all.Labels?.Fetching);
+        Assert.Equal(PlinthI18N.Get("rorolala_vcs.progress.fetch"), all.Labels?.Fetching);
     }
 
     /// <summary>A plan reads the Layout even when the run leaves it out.</summary>
@@ -116,7 +116,7 @@ public sealed class SyncTests
         var outside = Sync.Plan(directory, SyncWay.Both, SyncScope.All, force: false);
 
         Assert.False(outside.Ready);
-        Assert.Equal(RolaI18N.Get("rorolala_vcs.not_a_workspace"), outside.Said);
+        Assert.Equal(PlinthI18N.Get("rorolala_vcs.not_a_workspace"), outside.Said);
 
         var none = Sync.Plan(
             "/a/directory/that/is/never/read",
@@ -141,11 +141,11 @@ public sealed class SyncTests
         _ = Host.Services();
 
         Assert.Equal(
-            RolaI18N.Get("rorolala_vcs.not_a_workspace"),
+            PlinthI18N.Get("rorolala_vcs.not_a_workspace"),
             Sync.Told(new RolaWriteError(RolaWriteErrorKind.NoWorkspace))
         );
         Assert.Equal(
-            RolaI18N.Get("rorolala_vcs.sync.plan_unreadable"),
+            PlinthI18N.Get("rorolala_vcs.sync.plan_unreadable"),
             Sync.Told(new RolaWriteError(RolaWriteErrorKind.Json))
         );
         Assert.Equal(
@@ -160,7 +160,7 @@ public sealed class SyncTests
 
         var records = new ProgressRecords();
         var touched = 0;
-        var said = RolaI18N.Get("rorolala_vcs.sync.plan_unreadable");
+        var said = PlinthI18N.Get("rorolala_vcs.sync.plan_unreadable");
 
         var (done, told) = Sync.Run(
             new RorolalaVCSPlugin.SyncPlan(false, said),
@@ -237,7 +237,7 @@ public sealed class SyncTests
                 var key = SyncWarnings.Key(scope, way);
 
                 Assert.NotNull(key);
-                Assert.NotEmpty(RolaI18N.Get(key));
+                Assert.NotEmpty(PlinthI18N.Get(key));
 
                 keys.Add(key);
             }

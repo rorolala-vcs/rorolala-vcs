@@ -5,7 +5,7 @@ using GitVCSPlugin;
 using Plinth.Contract;
 using Plinth.Hosting;
 
-namespace RorolalaDesktopHost.IntegrationTests;
+namespace PlinthHost.IntegrationTests;
 
 /// <summary>
 /// The git-rola place's reading of a project, and the prefix it is offered under.

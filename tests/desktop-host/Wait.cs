@@ -1,7 +1,7 @@
 using Avalonia.Headless;
 using Avalonia.Threading;
 
-namespace RorolalaDesktopHost.IntegrationTests;
+namespace PlinthHost.IntegrationTests;
 
 /// <summary>
 /// Waits for an answer that is read off the window's thread.

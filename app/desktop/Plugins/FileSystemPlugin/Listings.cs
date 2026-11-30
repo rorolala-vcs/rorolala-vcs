@@ -15,8 +15,8 @@ using Avalonia.Styling;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using Plinth.Contract;
-using RorolalaDesktop.I18n;
-using RorolalaDesktop.Menus;
+using Plinth.I18n;
+using Plinth.Menus;
 using MenuItem = Avalonia.Controls.MenuItem;
 
 namespace FileSystemPlugin;
@@ -39,7 +39,7 @@ internal static class Names
         Browser.IsUp(entry.Path)
             ? Browser.UpName
             : Browser.IsComputer(entry.Path)
-                ? RolaI18N.Get("rorolala_file_system.computer")
+                ? PlinthI18N.Get("rorolala_file_system.computer")
                 : Path.GetFileName(entry.Path) is { Length: > 0 } name
                     ? name
                     : entry.Path;
@@ -3412,7 +3412,7 @@ internal sealed class ListBrowser<TItem> : EntryView<TItem>
     private static TextBlock Head(string key, TextAlignment align = TextAlignment.Left) =>
         new()
         {
-            Text = (key is { Length: > 0 } said ? RolaI18N.Get(said) : string.Empty).ToUpperInvariant(),
+            Text = (key is { Length: > 0 } said ? PlinthI18N.Get(said) : string.Empty).ToUpperInvariant(),
             TextAlignment = align,
             TextWrapping = TextWrapping.NoWrap,
             TextTrimming = TextTrimming.CharacterEllipsis,

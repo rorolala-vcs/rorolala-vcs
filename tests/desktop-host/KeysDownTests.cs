@@ -1,7 +1,7 @@
 using Avalonia.Input;
 using Plinth.Hosting;
 
-namespace RorolalaDesktopHost.IntegrationTests;
+namespace PlinthHost.IntegrationTests;
 
 /// <summary>
 /// What the host takes to be a held key, which is what a question waits for.

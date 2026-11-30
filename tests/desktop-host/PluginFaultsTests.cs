@@ -2,7 +2,7 @@ using Plinth.Configuration;
 using Plinth.Contract;
 using Plinth.Plugins;
 
-namespace RorolalaDesktopHost.IntegrationTests;
+namespace PlinthHost.IntegrationTests;
 
 /// <summary>
 /// What the order and the switches cost a plugin, worked out from them alone.

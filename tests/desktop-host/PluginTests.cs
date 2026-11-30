@@ -2,7 +2,7 @@ using Plinth.Configuration;
 using Plinth.Contract;
 using Plinth.Plugins;
 
-namespace RorolalaDesktopHost.IntegrationTests;
+namespace PlinthHost.IntegrationTests;
 
 /// <summary>
 /// The plugins: what is discovered, what stops the program, and the order they are loaded in.

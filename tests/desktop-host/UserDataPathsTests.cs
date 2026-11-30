@@ -1,7 +1,7 @@
 using RolaSharp;
 using Rorolala;
 
-namespace RorolalaDesktopHost.IntegrationTests;
+namespace PlinthHost.IntegrationTests;
 
 /// <summary>
 /// Where a run's user data is, answered once for every program rather than once per program.

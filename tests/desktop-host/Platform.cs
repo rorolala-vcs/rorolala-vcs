@@ -2,9 +2,9 @@ using Avalonia;
 using Avalonia.Headless;
 using Avalonia.Media;
 using Plinth;
-using RorolalaDesktop.Fonts;
+using Plinth.Fonts;
 
-namespace RorolalaDesktopHost.IntegrationTests;
+namespace PlinthHost.IntegrationTests;
 
 /// <summary>
 /// Puts a platform under the tests that make a window, once for the run.

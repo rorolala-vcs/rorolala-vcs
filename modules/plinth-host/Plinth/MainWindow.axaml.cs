@@ -11,7 +11,7 @@ using Avalonia.Media;
 using Avalonia.Threading;
 using Plinth.Docking;
 using Plinth.Hosting;
-using RorolalaDesktop.I18n;
+using Plinth.I18n;
 using Plinth.Logging;
 using Plinth.Notifications;
 using Plinth.Progress;
@@ -222,7 +222,7 @@ public partial class MainWindow : Window
         // The window is named where every other word is, so changing what it is called is a change
         // to a translation rather than to this file. A window built with no translations to read,
         // which is what the designer builds, keeps the name the markup gives it.
-        if (RolaI18N.TranslationDirectory is not null)
+        if (PlinthI18N.TranslationDirectory is not null)
         {
             // The main window is the program; a window that is one dock is that dock, and says which: what a
             // window of a dock's own is for is the dock in it, and a row of them all called the same thing is

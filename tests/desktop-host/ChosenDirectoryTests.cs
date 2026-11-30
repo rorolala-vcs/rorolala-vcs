@@ -2,7 +2,7 @@ using FileSystemPlugin;
 
 using Plinth.Contract;
 
-namespace RorolalaDesktopHost.IntegrationTests;
+namespace PlinthHost.IntegrationTests;
 
 /// <summary>
 /// The place a click landed on, as the catalogue the Version Graph's track reads it from.

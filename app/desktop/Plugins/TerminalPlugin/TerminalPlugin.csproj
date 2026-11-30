@@ -25,7 +25,7 @@
             Include="../../../../modules/plinth-host/Plinth.Contract/Plinth.Contract.csproj"
         />
     <ProjectReference
-            Include="../../../../utils/desktop-i18n/RorolalaDesktopI18n.csproj"
+            Include="../../../../utils/desktop-i18n/PlinthI18n.csproj"
         />
     <ProjectReference
             Include="../../../../modules/rola-sharp/RolaSharp.csproj"
@@ -36,7 +36,7 @@
   <ItemGroup>
     <!-- The integration suite drives the timer's start and stop through a window, which is what only a
          test can see. -->
-    <InternalsVisibleTo Include="RorolalaDesktopHost.IntegrationTests" />
+    <InternalsVisibleTo Include="PlinthHost.IntegrationTests" />
   </ItemGroup>
 
   <ItemGroup>

@@ -5,7 +5,7 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <LangVersion>latest</LangVersion>
-    <RootNamespace>RorolalaDesktop.I18n</RootNamespace>
+    <RootNamespace>Plinth.I18n</RootNamespace>
     <!-- The public surface is a contract, so every part of it is said in a comment and the
          documentation file is what a caller reads it from. -->
     <GenerateDocumentationFile>true</GenerateDocumentationFile>

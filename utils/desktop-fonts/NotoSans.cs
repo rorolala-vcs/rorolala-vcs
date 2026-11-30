@@ -1,6 +1,6 @@
 using Avalonia.Media;
 
-namespace RorolalaDesktop.Fonts;
+namespace Plinth.Fonts;
 
 /// <summary>
 /// The face the desktop programs are drawn in, which travels with them rather than being asked of the
@@ -19,7 +19,7 @@ public static class NotoSans
 {
     /// <summary>The address Avalonia reads the family from, with the family name after the hash.</summary>
     public static string Address { get; } =
-        "avares://RorolalaDesktopFonts/Assets/Fonts/NotoSans#Noto Sans";
+        "avares://PlinthFonts/Assets/Fonts/NotoSans#Noto Sans";
 
     /// <summary>The family every word of the desktop programs is set in.</summary>
     public static FontFamily Family { get; } = new(Address);
