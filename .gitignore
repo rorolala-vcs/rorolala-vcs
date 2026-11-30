@@ -75,3 +75,8 @@ __*
 
 # Profiling output from instrumented builds (cargo and .NET both write here)
 *.profraw
+
+# The skill files this build embeds, written into the source tree by `app/cli/rola/build.rs` so a
+# reader can open what was embedded. It is generated rather than carried, and the build rewrites it
+# only when the skills under `res/skills` changed, so a run that changes nothing leaves it alone.
+/app/cli/rola/src/skills/embedded.rs

@@ -52,6 +52,7 @@ rola:
       **HELP:**
           docs <text> [--search]    Read or search an article
           explain                   Explain the meaning of numbers or names left by the program
+          skills install|uninstall  Install or remove the user-level skills this program ships
       **MAINTENANCE:**
           vault                     Query and operate on vaults known to the current workspace
           align <path>              Fix inconsistencies between the filesystem and records
@@ -111,6 +112,7 @@ rola:
       **帮助：**
           docs <文本> [--search]    阅读或搜索一篇文章
           explain                   解释程序留下的数字或名字的含义
+          skills install|uninstall  安装或卸载本程序随附的用户级技能
       **整理与维护：**
           vault                     查询和操作当前工作区已知的保险库
           align <路径>              修复文件系统和记录不一致的情况

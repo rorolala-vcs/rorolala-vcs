@@ -2,6 +2,23 @@
 
 This document records all Changelog entries for Rorolala VCS starting from 0.1.0, managed by the `cargo changelog` command built into this project.
 
+# 0.4.1 (Unreleased)
+
+## Feature
+
+### 1. [`app`] [`rola`] [`skills`] Add `rola skills` to install and remove the bundled skills
+
+`rola skills install` writes every skill under `res/skills` into `~/.agents/skills`, one directory
+per skill, and `rola skills uninstall` removes them. The skills are embedded in the program at
+build time, so an installed binary carries them with nothing beside it. More skills, or another
+source root, are added to `SKILL_SOURCE_ROOTS` in `app/cli/rola/build.rs` and need no command
+change.
+
+Installing replaces a skill directory whole, so a file an older version left and this one does not
+carry is removed with it. Uninstalling touches only the skill names this build carries, leaves every
+other skill under the user directory alone, and reports a skill that is already gone rather than
+treating it as a failure.
+
 # 0.4.0 (2026-11-30)
 
 ## Bugfix

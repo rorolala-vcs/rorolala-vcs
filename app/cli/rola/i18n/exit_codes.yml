@@ -21,6 +21,14 @@ exit_codes:
     en: A command was given arguments it does not know
     zh-CN: 某条命令被给了它不认识的参数
 
+  skills_no_dir:
+    en: The user's skill directory could not be found
+    zh-CN: 无法找到用户的技能目录
+
+  skills_failed:
+    en: The user's skills could not be written or removed
+    zh-CN: 无法写入或删除用户的技能
+
   help:
     en: Help was asked for
     zh-CN: 请求了帮助

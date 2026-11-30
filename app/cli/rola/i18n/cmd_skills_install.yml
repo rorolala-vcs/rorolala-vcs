@@ -1,0 +1,24 @@
+_version: 2
+
+skills_install:
+  help:
+    en: |
+        # Install the user-level skills this program ships
+        **Usage**: rola skills [[GREEN]]__install__[[/]]
+
+        Every skill this build carries is written under `~/.agents/skills`, one directory per skill
+        A skill directory that is already there is replaced whole
+    zh-CN: |
+        # 安装本程序随附的用户级技能
+        **用法**：rola skills [[GREEN]]__install__[[/]]
+
+        本次构建随附的全部技能写入 `~/.agents/skills`，每个技能一个目录
+        已存在的技能目录会被整体替换
+
+  description:
+    en: Install the user-level skills this program ships
+    zh-CN: 安装本程序随附的用户级技能
+
+  installed:
+    en: "Installed `%{name}` into `%{path}`"
+    zh-CN: "已将 `%{name}` 安装到 `%{path}`"

@@ -1,0 +1,28 @@
+_version: 2
+
+skills_uninstall:
+  help:
+    en: |
+        # Remove the user-level skills this program ships
+        **Usage**: rola skills [[GREEN]]__uninstall__[[/]]
+
+        Every skill this build carries is removed from `~/.agents/skills`
+        Only the directories this build ships are touched, and a skill that is already gone is reported
+    zh-CN: |
+        # 卸载本程序随附的用户级技能
+        **用法**：rola skills [[GREEN]]__uninstall__[[/]]
+
+        从 `~/.agents/skills` 删除本次构建随附的全部技能
+        只处理本次构建随附的目录，已经不在的技能会如实报告
+
+  description:
+    en: Remove the user-level skills this program ships
+    zh-CN: 卸载本程序随附的用户级技能
+
+  removed:
+    en: "Removed `%{name}` from `%{path}`"
+    zh-CN: "已从 `%{path}` 删除 `%{name}`"
+
+  not_installed:
+    en: "`%{name}` was not installed"
+    zh-CN: "`%{name}` 未安装"

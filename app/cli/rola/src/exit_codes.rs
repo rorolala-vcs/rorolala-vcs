@@ -45,6 +45,16 @@ pub const EC_ERR_EXTERNAL_FAILED: i32 = 13;
 /// `exit_codes.unmatched`
 pub const EC_ERR_UNMATCHED: i32 = 14;
 
+// Skills, installing or removing what this build carries in the user's own directory. The blocks
+// a subject of its own would have are past the byte an exit status is, so these take the two
+// numbers the general block has left.
+
+/// `exit_codes.skills_no_dir`
+pub const EC_ERR_SKILLS_NO_DIR: i32 = 15;
+
+/// `exit_codes.skills_failed`
+pub const EC_ERR_SKILLS_FAILED: i32 = 16;
+
 // Creation
 
 /// `exit_codes.creation_workspace`

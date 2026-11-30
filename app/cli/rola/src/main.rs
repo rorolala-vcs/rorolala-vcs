@@ -70,6 +70,7 @@ mod layout;
 mod pager;
 mod progress;
 mod rebuild;
+mod skills;
 mod storage;
 mod sync;
 mod tree;

@@ -15,6 +15,9 @@ pub use data_home::*;
 mod user_data;
 pub use user_data::*;
 
+mod skills;
+pub use skills::*;
+
 mod helper;
 pub use helper::*;
 

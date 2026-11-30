@@ -75,6 +75,26 @@ const ICON_SCRIPT: &str = "../../../res/icons/rola-cli.rc";
 #[cfg(windows)]
 const ICON: &str = "../../../res/icons/rola-cli.ico";
 
+/// Directories whose immediate subdirectories are skills embedded into the program, relative to
+/// the manifest directory.
+///
+/// A root may hold any number of skills, and another root is another entry here: what a build
+/// carries is every skill found under every root, so shipping a second set of skills is a matter
+/// of naming where they are.
+const SKILL_SOURCE_ROOTS: &[&str] = &["../../../res/skills"];
+
+/// The document every skill must state at its root.
+///
+/// An agent reads it to learn when the skill applies, so a directory without one is not a skill
+/// and embedding it would install a directory no agent can use.
+const SKILL_DOCUMENT: &str = "SKILL.md";
+
+/// The file the embedded skills are written as, relative to the manifest directory.
+const SKILLS_OUTPUT: &str = "src/skills/embedded.rs";
+
+/// The directory the embedded skills are written into, relative to the manifest directory.
+const SKILLS_OUTPUT_DIR: &str = "src/skills";
+
 fn main() {
     // A Windows program's icon is a resource linked into it rather than something it draws, so the
     // script beside the generated icon is compiled here and linked in by the directive the resource
@@ -133,6 +153,8 @@ fn main() {
     }
 
     write_if_changed(&output, &render(&manifest, &codes));
+
+    generate_embedded_skills();
 }
 
 /// One exit code, as its source spells it: the number, and the key written above it.
@@ -290,4 +312,213 @@ fn fail(message: &str) -> ! {
     }
 
     exit(1);
+}
+
+/// One skill gathered from a source root, before it is written out.
+struct SkillSource {
+    /// The root the skill was found under, as [`SKILL_SOURCE_ROOTS`] spells it.
+    root: &'static str,
+    /// The skill's directory name, which is what it is installed under.
+    name: String,
+    /// The files under the skill's directory, by their path inside it.
+    files: Vec<String>,
+}
+
+/// Generates the module that carries every skill this build ships.
+///
+/// The files are embedded with `include_bytes!`, so a binary installed with nothing beside it still
+/// carries what `rola skills install` writes out. The module is written into the source tree, as the
+/// exit-code explanations are, so a reader can open what was embedded.
+fn generate_embedded_skills() {
+    for root in SKILL_SOURCE_ROOTS {
+        println!("cargo:rerun-if-changed={root}");
+    }
+    // The directory is watched rather than the module: a module deleted by hand is generated again,
+    // while rewriting it with the same bytes leaves the timestamp alone.
+    println!("cargo:rerun-if-changed={SKILLS_OUTPUT_DIR}");
+
+    let manifest = manifest_dir();
+    let mut skills = Vec::new();
+
+    for root in SKILL_SOURCE_ROOTS {
+        let directory = manifest.join(root);
+        let Ok(entries) = fs::read_dir(&directory) else {
+            fail(&format!(
+                "reading the skill root {}: the directory could not be listed",
+                directory.display()
+            ));
+        };
+
+        let mut skill_directories: Vec<PathBuf> = entries
+            .filter_map(Result::ok)
+            .map(|entry| entry.path())
+            .filter(|path| path.is_dir())
+            .collect();
+        skill_directories.sort();
+
+        for skill_directory in skill_directories {
+            let Some(name) = skill_directory
+                .file_name()
+                .and_then(std::ffi::OsStr::to_str)
+                .map(str::to_owned)
+            else {
+                fail(&format!(
+                    "the skill directory {} has no name that is text",
+                    skill_directory.display()
+                ));
+            };
+
+            let document = skill_directory.join(SKILL_DOCUMENT);
+            if !document.is_file() {
+                fail(&format!(
+                    "the skill `{name}` in {} has no {SKILL_DOCUMENT}",
+                    skill_directory.display()
+                ));
+            }
+
+            let mut files = Vec::new();
+            collect_skill_files(&skill_directory, &skill_directory, &mut files);
+            files.sort();
+
+            skills.push(SkillSource { root, name, files });
+        }
+    }
+
+    skills.sort_by(|left, right| left.name.cmp(&right.name));
+
+    // Two skills of one name would be written to one directory, and the second would silently
+    // replace the first: the build stops instead, so the collision is fixed where it was made.
+    if let Some(pair) = skills.windows(2).find(|pair| pair[0].name == pair[1].name) {
+        fail(&format!(
+            "the skill `{}` is stated in more than one source root",
+            pair[0].name
+        ));
+    }
+
+    let output = manifest.join(SKILLS_OUTPUT);
+    if let Some(directory) = output.parent()
+        && let Err(error) = fs::create_dir_all(directory)
+    {
+        fail(&format!("creating {}: {error}", directory.display()));
+    }
+
+    write_if_changed(&output, &render_skills(&skills));
+}
+
+/// Gathers every file under `directory`, named by its path inside `root`.
+fn collect_skill_files(root: &Path, directory: &Path, files: &mut Vec<String>) {
+    let Ok(entries) = fs::read_dir(directory) else {
+        fail(&format!(
+            "reading {}: the directory could not be listed",
+            directory.display()
+        ));
+    };
+
+    let mut paths: Vec<PathBuf> = entries
+        .filter_map(Result::ok)
+        .map(|entry| entry.path())
+        .collect();
+    paths.sort();
+
+    for path in paths {
+        let Ok(metadata) = fs::symlink_metadata(&path) else {
+            fail(&format!(
+                "reading {}: the entry could not be read",
+                path.display()
+            ));
+        };
+
+        if metadata.is_dir() {
+            collect_skill_files(root, &path, files);
+            continue;
+        }
+
+        let Ok(relative) = path.strip_prefix(root) else {
+            fail(&format!(
+                "the file {} is not under {}",
+                path.display(),
+                root.display()
+            ));
+        };
+
+        let components: Vec<String> = relative
+            .components()
+            .map(|component| component.as_os_str().to_string_lossy().into_owned())
+            .collect();
+        files.push(components.join("/"));
+    }
+}
+
+/// The module the embedded skills are written as.
+///
+/// The items above the list are written already formatted, and the list itself is skipped by the
+/// formatter: the file is generated, so a formatter pass that rewrote it would be a pass the next
+/// build undid, and a formatter check would fail on every run.
+fn render_skills(skills: &[SkillSource]) -> String {
+    let mut module = String::from(
+        r#"//! The skills this build carries, embedded from the source roots `build.rs` names.
+//!
+//! Generated by `build.rs`; do not edit.
+
+/// One file a skill is made of.
+pub struct File {
+    /// The path inside the skill's directory, with `/` separators.
+    pub path: &'static str,
+    /// The file's bytes.
+    pub contents: &'static [u8],
+}
+
+/// One skill this build carries.
+pub struct Skill {
+    /// The directory name the skill is installed under.
+    pub name: &'static str,
+    /// Every file the skill is made of.
+    pub files: &'static [File],
+}
+
+/// Every skill this build carries.
+#[rustfmt::skip]
+pub const SKILLS: &[Skill] = &[
+"#,
+    );
+
+    for skill in skills {
+        module.push_str("    Skill {\n");
+        module.push_str(&format!("        name: {},\n", string_literal(&skill.name)));
+        module.push_str("        files: &[\n");
+        for file in &skill.files {
+            let include_path = format!("/{}/{}/{}", skill.root, skill.name, file);
+            module.push_str("            File {\n");
+            module.push_str(&format!(
+                "                path: {},\n",
+                string_literal(file)
+            ));
+            module.push_str("                contents: include_bytes!(concat!(\n");
+            module.push_str("                    env!(\"CARGO_MANIFEST_DIR\"),\n");
+            module.push_str(&format!(
+                "                    {},\n",
+                string_literal(&include_path)
+            ));
+            module.push_str("                )),\n");
+            module.push_str("            },\n");
+        }
+        module.push_str("        ],\n    },\n");
+    }
+
+    module.push_str("];\n");
+    module
+}
+
+/// `value` as a Rust string literal.
+fn string_literal(value: &str) -> String {
+    format!("{value:?}")
+}
+
+/// The manifest directory, as cargo sets it for a build script that runs here.
+fn manifest_dir() -> PathBuf {
+    // UNWRAP: Cargo sets `CARGO_MANIFEST_DIR` for every build script it runs, so the variable is a
+    // build-script contract rather than a runtime input.
+    PathBuf::from(
+        env::var("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR for build scripts"),
+    )
 }

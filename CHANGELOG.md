@@ -2,6 +2,12 @@
 
 This document records all Changelog entries for Rorolala VCS starting from 0.1.0, managed by the `cargo changelog` command built into this project.
 
+# 0.4.1 (Unreleased)
+
+## Feature
+
+1. [`app`] [`rola`] [`skills`] Add `rola skills` to install and remove the bundled skills. [See details](dev/CHANGELOG-DETAILS.md#1-app-rola-skills-add-rola-skills-to-install-and-remove-the-bundled-skills)
+
 # 0.4.0 (2026-11-30)
 
 ## Bugfix
