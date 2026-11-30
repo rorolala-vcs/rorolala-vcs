@@ -423,9 +423,9 @@ public sealed class ConfigurationTests
         Assert.Contains("repeated", failure.Message, StringComparison.Ordinal);
     }
 
-    /// <summary>A name that answers to no discovered plugin is refused.</summary>
+    /// <summary>A name that answers to no discovered plugin is dropped, and the file is rewritten.</summary>
     [Fact]
-    public void APluginsNameThatNamesNoDiscoveredPluginIsRefused()
+    public void APluginsNameThatNamesNoDiscoveredPluginIsRemoved()
     {
         Given(
             ConfigPaths.Plugins,
@@ -434,12 +434,17 @@ public sealed class ConfigurationTests
 
         var plugins = ConfigurationLoader.LoadPlugins();
 
-        var failure = Assert.Throws<ConfigurationFailure>(() =>
-            ConfigurationLoader.ReconcilePlugins(plugins, [new PluginId("it.alpha")])
-        );
+        ConfigurationLoader.ReconcilePlugins(plugins, [new PluginId("it.alpha")]);
 
-        Assert.Equal(ExitCode.Plugins, failure.Code);
-        Assert.Contains("names no discovered plugin", failure.Message, StringComparison.Ordinal);
+        Assert.Equal(
+            new[] { new PluginState(new PluginId("it.alpha"), Enabled: true) },
+            plugins.Plugins
+        );
+        Assert.DoesNotContain(
+            "it.nothing",
+            File.ReadAllText(ConfigPaths.Plugins),
+            StringComparison.Ordinal
+        );
     }
 
     /// <summary>A plugin entry the file does not name a plugin for is refused.</summary>

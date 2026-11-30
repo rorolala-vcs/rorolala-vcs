@@ -41,19 +41,6 @@ public sealed class DesktopConfigTests
         Assert.Contains("_version", run.Error, StringComparison.Ordinal);
     }
 
-    /// <summary>A plugins name that answers to no discovered plugin stops with code 1.</summary>
-    [Fact]
-    public void APluginsNameThatNamesNoDiscoveredPluginStopsWithCodeOne()
-    {
-        var run = Start(
-            plugins: """{"_version": 1, "plugins": [{"id": "it.nothing"}]}""",
-            preference: null
-        );
-
-        Assert.Equal(1, run.ExitCode);
-        Assert.Contains("names no discovered plugin", run.Error, StringComparison.Ordinal);
-    }
-
     /// <summary>A preference file that will not read stops with code 2.</summary>
     [Fact]
     public void APreferenceFileThatIsNotJsonStopsWithCodeTwo()

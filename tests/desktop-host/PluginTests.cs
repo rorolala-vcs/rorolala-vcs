@@ -35,6 +35,26 @@ public sealed class PluginTests
         );
     }
 
+    /// <summary>A plugin the file names that discovery does not find is dropped, and the rest start.</summary>
+    [Fact]
+    public void APluginTheFileNamesThatDiscoveryDoesNotFindIsDropped()
+    {
+        var manager = new PluginManager(Fixtures.Only("ItAlpha"));
+
+        manager.Load(Order(("it.gone", true), ("it.alpha", true)));
+
+        Assert.DoesNotContain(
+            manager.Configuration.Plugins,
+            state => state.Id.Value == "it.gone"
+        );
+        Assert.Contains(
+            manager.Configuration.Plugins,
+            state => state.Id.Value == "it.alpha"
+        );
+        Assert.Contains(manager.Problems, problem => problem.Subject == "it.gone");
+        Assert.Single(manager.LoadOrder);
+    }
+
     /// <summary>A dependency nothing discovered answers to leaves the plugin out rather than stopping.</summary>
     [Fact]
     public void ADependencyThatIsNotDiscoveredLeavesThePluginOut()

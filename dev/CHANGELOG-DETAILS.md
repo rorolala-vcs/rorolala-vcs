@@ -4,6 +4,14 @@ This document records all Changelog entries for Rorolala VCS starting from 0.1.0
 
 # 0.5.0 (Unreleased)
 
+## Bugfix
+
+### 1. [`modules`] [`plinth-host`] [`plugins`] Skip a plugin the file names that discovery does not find
+
+`plugins.json` no longer stops the program when it names a plugin that is not installed. The entry
+is removed and the file is rewritten, and the plugin manager reports which name was dropped. Removing
+a plugin's assembly is enough; the file no longer has to be edited by hand.
+
 ## Feature
 
 ### 1. [`app`] [`rola`] [`skills`] Add `rola skills` to install and remove the bundled skills

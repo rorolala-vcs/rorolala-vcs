@@ -148,28 +148,19 @@ internal static class ConfigurationLoader
     /// A plugin the file does not name is enabled and appended after the ones it does, because a
     /// plugin that was just installed has no place in the user's order yet and putting it anywhere
     /// else would move plugins the user arranged. A name that no discovered plugin answers to is
-    /// refused: it is either a plugin that was removed, whose state would otherwise linger, or a
-    /// mistake in the file.
+    /// dropped: a plugin that was uninstalled leaves no state behind, and a person who removed an
+    /// assembly does not have to edit the file by hand. The file is written with what is left, plus
+    /// any discovered plugin it did not name.
     /// </remarks>
     /// <param name="config">What the file stated, or empty when it was not there.</param>
     /// <param name="discovered">Every plugin discovery found.</param>
     /// <returns>The completed state, written to the file.</returns>
-    /// <exception cref="ConfigurationFailure">A name states no discovered plugin.</exception>
     public static PluginsConfiguration ReconcilePlugins(
         PluginsConfiguration config,
         IReadOnlyCollection<PluginId> discovered
     )
     {
-        foreach (var state in config.Plugins)
-        {
-            if (!discovered.Contains(state.Id))
-            {
-                throw new ConfigurationFailure(
-                    ExitCode.Plugins,
-                    $"{ConfigPaths.Plugins}: `{state.Id}` names no discovered plugin"
-                );
-            }
-        }
+        config.Plugins.RemoveAll(state => !discovered.Contains(state.Id));
 
         foreach (var id in discovered)
         {

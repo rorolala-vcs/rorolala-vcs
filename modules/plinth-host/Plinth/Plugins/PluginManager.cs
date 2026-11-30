@@ -96,10 +96,29 @@ internal sealed class PluginManager
     {
         Discover();
 
+        // Taken before reconciliation, which removes what discovery did not find from the same list.
+        var named = fromFile.Plugins.Select(state => state.Id).ToArray();
+
         Configuration = ConfigurationLoader.ReconcilePlugins(
             fromFile,
             _discovered.Select(plugin => plugin.Id).ToArray()
         );
+
+        // What the file named and discovery did not find is gone from the file by now. It is said
+        // here rather than dropped in silence, because a plugin that stopped being installed is
+        // something a person may want to know before wondering where its state went.
+        foreach (var id in named)
+        {
+            if (!Configuration.Contains(id))
+            {
+                _problems.Add(
+                    new PluginProblem(
+                        id.Value,
+                        "was not found; its entry was removed from plugins.json"
+                    )
+                );
+            }
+        }
 
         _dependencies = _discovered.ToDictionary(
             plugin => plugin.Id,
