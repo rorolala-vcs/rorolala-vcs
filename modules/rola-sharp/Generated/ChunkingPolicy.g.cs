@@ -23,8 +23,10 @@ public enum ChunkingPolicy
 {
     /// <summary>The policy named `blend-basic`.</summary>
     BlendBasic = 0,
+    /// <summary>The policy named `maya-binary-basic`.</summary>
+    MayaBinaryBasic = 1,
     /// <summary>The policy named `psd-basic`.</summary>
-    PsdBasic = 1,
+    PsdBasic = 2,
 }
 
 /// <summary>What a <see cref="ChunkingPolicy"/> is called on the wire.</summary>
@@ -34,6 +36,7 @@ public static class ChunkingPolicies
     public static string WireName(ChunkingPolicy policy) => policy switch
     {
         ChunkingPolicy.BlendBasic => "blend-basic",
+        ChunkingPolicy.MayaBinaryBasic => "maya-binary-basic",
         ChunkingPolicy.PsdBasic => "psd-basic",
         _ => throw new ArgumentOutOfRangeException(nameof(policy)),
     };
@@ -42,6 +45,7 @@ public static class ChunkingPolicies
     public static IReadOnlyList<string> Extensions(ChunkingPolicy policy) => policy switch
     {
         ChunkingPolicy.BlendBasic => new[] { "blend", "blend1", "blend2" },
+        ChunkingPolicy.MayaBinaryBasic => new[] { "mb" },
         ChunkingPolicy.PsdBasic => new[] { "psd" },
         _ => throw new ArgumentOutOfRangeException(nameof(policy)),
     };
