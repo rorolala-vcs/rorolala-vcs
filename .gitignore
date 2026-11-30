@@ -30,12 +30,6 @@
 # generated-by: utils/icons/build.rs
 /res/icons/**/*.ico
 
-# Embedded skills: the skill files written into rola's source tree.
-# - Written by rola's build script so a reader can open what was embedded.
-# - Rewritten only when the skills under `res/skills` changed.
-# generated-by: app/cli/rola/build.rs
-/app/cli/rola/src/skills/embedded.rs
-
 # Corpus files: the chains a chunking policy is measured over.
 # - Captured from the tool that writes the format, or pointed at with `--corpus <dir>`.
 # - Only `policy.toml` and `SCORE.md` are carried; the rest is local.
