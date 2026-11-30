@@ -1,25 +1,100 @@
-# Build
+# Build output: the tree laid out for hand-off under build/.
+# - Written by `cargo dev export` and by each `export-*` part on its own.
+# - Built again rather than moved or edited; a stale layout is dropped by the next export.
+# generated-by: dev/build/src/ops/export.rs
 /build/
 
-# Build output for every toolchain: cargo and .NET both write here
+# Build cache: output for every toolchain, cargo and .NET alike.
+# - Expensive to rebuild and not carried by the repository.
+# - The coverage report under `.cache/reports/coverage` is disposable.
+# - The toolchains and the rest of the cache are not disposable.
+# generated-by: null
 .cache/
-.cargo/temp
 
-# IDE (JetBrains)
+# Third-party sources: clones and files the build draws from rather than carries.
+# - Cloned at the revision a step pins; what is drawn from them is what is committed.
+# - Removing one costs a clone or a download.
+# generated-by: dev/icons/src/main.rs, dev/icons/src/preview.rs, dev/build/src/ops/fonts.rs, dev/build/src/ops/icons.rs
+/THIRD_PARTY/
+
+# Adwaita icon set: the pictures, license and release stamp of the pinned release.
+# - Fetched by `cargo dev adwaita` where an export needs them.
+# - `icon-theme.toml` stays in the tree; the files it names belong to the release.
+# generated-by: dev/build/src/ops/adwaita.rs
+/res/desktop-icon-set/adwaita/*
+!/res/desktop-icon-set/adwaita/icon-theme.toml
+
+# ICO files: the Windows pictures drawn from the descriptions under res/icons.
+# - Drawn beside each description by the build script.
+# - A fresh tree gets them before anything reads one.
+# generated-by: utils/icons/build.rs
+/res/icons/**/*.ico
+
+# Embedded skills: the skill files written into rola's source tree.
+# - Written by rola's build script so a reader can open what was embedded.
+# - Rewritten only when the skills under `res/skills` changed.
+# generated-by: app/cli/rola/build.rs
+/app/cli/rola/src/skills/embedded.rs
+
+# Corpus files: the chains a chunking policy is measured over.
+# - Captured from the tool that writes the format, or pointed at with `--corpus <dir>`.
+# - Only `policy.toml` and `SCORE.md` are carried; the rest is local.
+# - Removing a captured chain costs the source file and the capture again.
+# generated-by: null
+/modules/chunking/corpus/*
+!/modules/chunking/corpus/*/
+!/modules/chunking/corpus/.gitignore
+!/modules/chunking/corpus/*/policy.toml
+!/modules/chunking/corpus/*/SCORE.md
+/modules/chunking/corpus/*/*/
+
+# Synthetic chain set: deterministic noise the harness measures against itself.
+# - Written with `cargo dev chunker --generate synthetic`.
+# - Ignored whole; it is not a format corpus.
+# generated-by: dev/chunker-harness/src/generate.rs
+/modules/chunking/corpus/synthetic/
+
+# User plans: the plans and audits the plan, audit and work skills keep under todo/.
+# - The user's own working notes, not content the repository carries.
+# - Never removed; the cleanup script skips todo/.
+# generated-by: dev/todo/todo.py
+/todo/
+
+# gitignore-boundary: costly above, temporary below
+# - Above: build output, caches, fetched and generated assets, captured corpora, and the plans under `todo/`.
+# - Below: drafts, logs, benchmark and coverage output, temporary files, and editor or OS state.
+# - A tool splits this file at this line; any of the below may be deleted at any time.
+
+# JetBrains state: the project files the IDE writes.
+# - Local to the editor and safe to delete.
+# - The IDE writes them again when the project is opened.
+# generated-by: null
 .idea/
 
-# macOS
+# Obsidian state: the vault's own settings and workspace.
+# - Local to the editor and safe to delete.
+# - The vault opens without it, with its settings gone.
+# generated-by: null
+.obsidian
+
+# macOS metadata: the files Finder and the system write at a volume root.
+# - `.DS_Store`, `.AppleDouble` and `.LSOverride` are metadata, not content.
+# - Safe to delete; the system writes them again.
+# generated-by: null
 .DS_Store
 .AppleDouble
 .LSOverride
 
-# Obsidian
-.obsidian
-
-# Thumbnails
+# Thumbnails: the resource forks macOS writes beside a file.
+# - `._*` holds metadata a copy leaves behind.
+# - Safe to delete; the system writes them again.
+# generated-by: null
 ._*
 
-# Files that might appear in the root of a volume
+# Volume state: files that might appear in the root of a volume.
+# - `.DocumentRevisions-V100`, `.fseventsd` and the rest are the system's own records.
+# - Safe to delete from a checkout; the system writes them again.
+# generated-by: null
 .DocumentRevisions-V100
 .fseventsd
 .Spotlight-V100
@@ -28,14 +103,20 @@
 .VolumeIcon.icns
 .com.apple.timemachine.donotpresent
 
-# Directories potentially created on remote AFP share
+# AFP state: directories a remote AFP share may create.
+# - `.AppleDB`, `.AppleDesktop` and the trash folders are the share's own records.
+# - Safe to delete; the share writes them again.
+# generated-by: null
 .AppleDB
 .AppleDesktop
 Network Trash Folder
 Temporary Items
 .apdisk
 
-# Miscellaneous temp files
+# Temporary files: editor and tool leftovers such as `*.tmp`, `*.log` and `*~`.
+# - Written while working, not by a step the tree runs.
+# - Safe to delete at any time.
+# generated-by: null
 *.tmp
 *.temp
 *~
@@ -44,39 +125,25 @@ Temporary Items
 *.swo
 *.log
 
-# Windows reserved device names
+# Cargo temporary directory: staging under `.cargo/temp`.
+# - Safe to remove when no cargo command is running.
+# generated-by: null
+.cargo/temp
+
+# Windows device name: a file named `nul`, written when a command redirects to it.
+# - `nul` is a reserved device name on Windows, never content.
+# - Safe to delete.
+# generated-by: null
 nul
 
-# Draft files (files or directories starting with __)
+# Drafts: working files and directories named with a leading `__`.
+# - Includes benchmark scratch such as `dev/chunker-harness/__scratch`.
+# - The cleanup script removes `__` files and `__` directories.
+# generated-by: null
 __*
 
-# Plans and audits the `plan`, `audit` and `work` skills keep under todo/: local working notes,
-# not content the repository carries.
-/todo/
-
-# Third-party sources the build draws from rather than carries: cloned where a step needs them, and
-# ignored because what is drawn from them is what is committed. See `cargo dev icons`. The preview
-# page is written beside its clone rather than into it, so that the clone stays exactly what the pin
-# holds.
-/THIRD_PARTY/
-
-# The Adwaita set's pictures, license and release stamp belong to the upstream release and are
-# fetched by `cargo dev adwaita` where an export needs them, so they are not carried. The set's own
-# file names every picture and is ours, so it stays in the tree.
-/res/desktop-icon-set/adwaita/*
-!/res/desktop-icon-set/adwaita/icon-theme.toml
-
-# Corpora are not carried: a format's own files are megabytes each, several per pattern, and a
-# repository that carried one set per format would be a repository nobody clones. What is carried is
-# the two small files inside each one that make it a record, `policy.toml` and `SCORE.md`, and
-# `modules/chunking/corpus/.gitignore` is where that line is drawn. The synthetic chain set is
-# generated here rather than there, so it is ignored whole. See `dev/chunker-harness/README.md`.
-/modules/chunking/corpus/synthetic/
-
-# Profiling output from instrumented builds (cargo and .NET both write here)
+# Profiling output: `.profraw` files from instrumented builds.
+# - Written by cargo and .NET when coverage or profiling is on.
+# - Safe to delete; the next instrumented run writes them again.
+# generated-by: null
 *.profraw
-
-# The skill files this build embeds, written into the source tree by `app/cli/rola/build.rs` so a
-# reader can open what was embedded. It is generated rather than carried, and the build rewrites it
-# only when the skills under `res/skills` changed, so a run that changes nothing leaves it alone.
-/app/cli/rola/src/skills/embedded.rs
