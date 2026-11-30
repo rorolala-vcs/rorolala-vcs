@@ -230,8 +230,8 @@ icons = [
 ]
 
 [[set]]
-plugin = "RorolalaDesktop"
-source = "app/desktop/Core"
+plugin = "Plinth"
+source = "modules/plinth-host/Plinth"
 key = "rorolala"
 
 # The window's own buttons: the row at the top of the window wears them, and they are the program's

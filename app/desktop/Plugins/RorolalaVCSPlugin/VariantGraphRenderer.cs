@@ -2,7 +2,7 @@ using System.Globalization;
 
 using Avalonia;
 using Avalonia.Media;
-using RorolalaDesktop.Contract;
+using Plinth.Contract;
 
 namespace RorolalaVCSPlugin;
 

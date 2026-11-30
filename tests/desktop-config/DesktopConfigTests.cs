@@ -116,7 +116,7 @@ public sealed class DesktopConfigTests
     private static string Program { get; } =
         typeof(DesktopConfigTests)
             .Assembly.GetCustomAttributes<AssemblyMetadataAttribute>()
-            .Single(attribute => attribute.Key == "RorolalaDesktop")
+            .Single(attribute => attribute.Key == "PlinthHost")
             .Value!;
 
     /// <summary>

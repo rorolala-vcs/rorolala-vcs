@@ -10,7 +10,7 @@ using Avalonia.Platform.Storage;
 using Avalonia.Styling;
 using Avalonia.Threading;
 using FileSystemPlugin;
-using RorolalaDesktop.Contract;
+using Plinth.Contract;
 using RorolalaDesktop.I18n;
 
 namespace RorolalaVCSPlugin;

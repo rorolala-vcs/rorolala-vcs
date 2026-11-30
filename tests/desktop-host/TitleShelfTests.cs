@@ -6,17 +6,17 @@ using Avalonia.Interactivity;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using System.Globalization;
-using RorolalaDesktop;
-using RorolalaDesktop.Configuration;
-using RorolalaDesktop.Docking;
-using RorolalaDesktop.Hosting;
-using RorolalaDesktop.Theming;
-using ContractMenuItem = RorolalaDesktop.Contract.MenuItem;
-using DesktopIcons = RorolalaDesktop.Icons;
-using DockRegistration = RorolalaDesktop.Contract.DockRegistration;
-using DockOpenMode = RorolalaDesktop.Contract.DockOpenMode;
-using PluginId = RorolalaDesktop.Contract.PluginId;
-using DockSide = RorolalaDesktop.Contract.DockSide;
+using Plinth;
+using Plinth.Configuration;
+using Plinth.Docking;
+using Plinth.Hosting;
+using Plinth.Theming;
+using ContractMenuItem = Plinth.Contract.MenuItem;
+using DesktopIcons = Plinth.Icons;
+using DockRegistration = Plinth.Contract.DockRegistration;
+using DockOpenMode = Plinth.Contract.DockOpenMode;
+using PluginId = Plinth.Contract.PluginId;
+using DockSide = Plinth.Contract.DockSide;
 
 namespace RorolalaDesktopHost.IntegrationTests;
 
@@ -301,7 +301,7 @@ public sealed class TitleShelfTests
         [
             .. main.GetVisualDescendants()
                 .OfType<Button>()
-                .Where(button => button.Classes.Contains(RorolalaTheme.TitleShelfClass)),
+                .Where(button => button.Classes.Contains(PlinthTheme.TitleShelfClass)),
         ];
 
     /// <summary>The tool of one layout slot.</summary>
@@ -330,7 +330,7 @@ public sealed class TitleShelfTests
     /// <param name="button">The tool.</param>
     /// <returns>Whether it is on.</returns>
     private static bool On(Button button) =>
-        button.Classes.Contains(RorolalaTheme.TitleShelfOnClass);
+        button.Classes.Contains(PlinthTheme.TitleShelfOnClass);
 
     /// <summary>How many instances of a dock there are.</summary>
     /// <param name="services">Everything the host holds.</param>

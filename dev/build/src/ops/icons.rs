@@ -19,7 +19,7 @@ use crate::run_step;
 ///
 /// It is the copy `cargo dev icons` writes beside the host's pictures, and its text is the set's own
 /// `LICENSE` at the pinned commit. One copy travels rather than six, because the six are one license.
-const LICENSE: &str = "app/desktop/Core/icons/LICENSE";
+const LICENSE: &str = "modules/plinth-host/Plinth/icons/LICENSE";
 
 /// Where the license is laid beside the programs, from the Desktop directory.
 pub const HELD: &str = "THIRD_PARTY/Icons/Phosphor/LICENSE";

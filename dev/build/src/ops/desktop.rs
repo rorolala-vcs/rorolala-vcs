@@ -1,10 +1,10 @@
-//! `desktop`: the Desktop program and its launcher.
+//! `desktop`: the Desktop implementation and its launcher.
 //!
-//! The part is three programs: the window, the host that starts it, and the launcher. `desktop`
-//! builds those three and nothing else, against whatever Rust output is already there: the plugins
-//! are [`crate::ops::desktop_plugin`]'s, the window over the daemon is [`crate::ops::daemon_gui`]'s,
-//! and a build that fails because the Rust side is stale or absent is the signal to take the full
-//! `export` path instead.
+//! The part is three programs: the implementation library the shell reads its answers from, the host
+//! that runs the shell over it, and the launcher. `desktop` builds those three and nothing else, against
+//! whatever Rust output is already there: the plugins are [`crate::ops::desktop_plugin`]'s, the window
+//! over the daemon is [`crate::ops::daemon_gui`]'s, and a build that fails because the Rust side is stale
+//! or absent is the signal to take the full `export` path instead.
 //!
 //! `export-desktop` publishes the same three into `build/bin/desktop`. It lays out only what it names
 //! and does not make the rest of the layout consistent: a missing plugin or daemon window is not its
@@ -40,7 +40,7 @@ pub struct StateDesktop {
     userdata_name: String,
 }
 
-/// Builds the Desktop program, its host and its launcher.
+/// Builds the Desktop implementation, its host and its launcher.
 ///
 /// It builds against whatever is already there: the C ABI and its header, the fonts, the drawn
 /// pictures. None of them is fetched or rebuilt here, and nothing else is built either.
@@ -56,7 +56,7 @@ pub fn build_desktop(userdata_name: &str) -> Result<(), crate::Error> {
     dotnet::build_desktop_programs(&workspace, userdata_name)
 }
 
-/// Publishes the Desktop program, its host and its launcher under `build/bin/desktop`.
+/// Publishes the Desktop implementation, its host and its launcher under `build/bin/desktop`.
 ///
 /// `self_contained` is what the programs are published as: a developer's layout leaves the .NET
 /// runtime to the machine, a package carries it.
@@ -78,8 +78,8 @@ pub fn export_desktop(userdata_name: &str, self_contained: bool) -> Result<(), c
     fetch_adwaita(&workspace)?;
 
     let directory = workspace.desktop_dir()?;
-    dotnet::publish_desktop(&workspace, &directory, self_contained, userdata_name)?;
-    dotnet::publish_host(&workspace, &directory, self_contained, userdata_name)?;
+    dotnet::publish_plinth_host(&workspace, &directory, self_contained, userdata_name)?;
+    dotnet::publish_application(&workspace, &directory, userdata_name)?;
     dotnet::publish_launcher(&workspace, &directory, self_contained, userdata_name)?;
     lay_out_fonts(&workspace, &directory)?;
     lay_out_icon_license(&workspace, &directory)?;

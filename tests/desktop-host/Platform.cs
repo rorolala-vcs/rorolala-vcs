@@ -1,7 +1,7 @@
 using Avalonia;
 using Avalonia.Headless;
 using Avalonia.Media;
-using RorolalaDesktop;
+using Plinth;
 using RorolalaDesktop.Fonts;
 
 namespace RorolalaDesktopHost.IntegrationTests;

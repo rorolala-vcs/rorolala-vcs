@@ -3,7 +3,7 @@ using System.Diagnostics;
 using Avalonia;
 using FileSystemPlugin;
 using RolaSharp;
-using RorolalaDesktop.Contract;
+using Plinth.Contract;
 using RorolalaDesktop.I18n;
 using RorolalaVCSPlugin;
 

@@ -1,8 +1,8 @@
 using Avalonia;
 using Avalonia.Media;
 using Avalonia.Styling;
-using RorolalaDesktop.Configuration;
-using RorolalaDesktop.Contract;
+using Plinth.Configuration;
+using Plinth.Contract;
 
 namespace RorolalaLauncher.Theming;
 

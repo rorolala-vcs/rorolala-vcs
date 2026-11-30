@@ -2,8 +2,8 @@
 
 ## Introduction
 
-`RorolalaDesktop` is the desktop program of Rorolala: a dockable Avalonia shell that discovers the plugins beside it, honours their load order, and draws the docks, menus, icons and settings they register.
+`RorolalaDesktop` is the product built on Plinth. It supplies the answers the framework cannot know, the configuration root under the product's own user data, the window's picture and the dock a called run opens, and it ships the File System, Git, Rorolala, Terminal and Sight plugins.
 
 ## Boundary
 
-`Core` owns the shell: the main window, docking and layout, preferences, the look, logging and the single instance. `Host` is the program beside the shell that starts it, forwards the line saying the window is up, and reports a run that ends badly. `Contract` is the boundary between the host and its plugins, holding `IRolaPlugin`, `IPluginHost` and the registries, and its version is what a plugin's manifest is checked against. `Plugins` holds the four that ship with the program: File System, Git, Rorolala and Terminal. The shell does not own the rules those plugins apply: version control comes from `librorolala` behind the C ABI, and file operations run the user's own tools. The command line starts this program as `rola desktop` and hands over the language, the starting directory, the frame style and the request to report that the window is up.
+`Core` is the implementation assembly, not a program: the shell, the `PlinthHost` program and the plugin contract live in `modules/plinth-host`, and a host built without this assembly runs the same shell with no plugins. `Plugins` holds the plugins that ship with the product. The command line reaches the product through `rola desktop`, which runs `PlinthHost`, and the product's own launcher is `app/launcher`.

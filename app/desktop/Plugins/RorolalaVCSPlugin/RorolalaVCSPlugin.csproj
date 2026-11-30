@@ -25,7 +25,7 @@
   <ItemGroup>
     <!-- The contract is the only thing the host and a plugin agree on; the translations are read by the
          same reader the host uses, so what this plugin says is said the way the host says it. -->
-    <ProjectReference Include="../../Contract/RorolalaDesktop.Contract.csproj" />
+    <ProjectReference Include="../../../../modules/plinth-host/Plinth.Contract/Plinth.Contract.csproj" />
     <ProjectReference Include="../../../../utils/desktop-i18n/RorolalaDesktopI18n.csproj" />
     <!-- The menu renderer, so that a graph's or a tree's menu is drawn by the same one a file's is. -->
     <ProjectReference Include="../../../../utils/desktop-menu/RorolalaDesktopMenu.csproj" />

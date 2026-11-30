@@ -4,7 +4,7 @@ using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Media.Imaging;
-using RorolalaDesktop.Theming;
+using Plinth.Theming;
 using RorolalaLauncher.Theming;
 
 namespace RorolalaLauncher.Controls;

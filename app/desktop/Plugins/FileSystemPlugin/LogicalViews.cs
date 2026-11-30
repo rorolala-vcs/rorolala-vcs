@@ -3,7 +3,7 @@ using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Threading;
-using RorolalaDesktop.Contract;
+using Plinth.Contract;
 using RorolalaDesktop.I18n;
 using RorolalaDesktop.Menus;
 using MenuItem = Avalonia.Controls.MenuItem;

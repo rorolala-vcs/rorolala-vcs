@@ -1,7 +1,7 @@
 using RolaSharp.Write;
-using RorolalaDesktop.Contract;
+using Plinth.Contract;
 using RorolalaDesktop.I18n;
-using RorolalaDesktop.Progress;
+using Plinth.Progress;
 using RorolalaVCSPlugin;
 
 namespace RorolalaDesktopHost.IntegrationTests;

@@ -1,9 +1,9 @@
-using RorolalaDesktop.Configuration;
-using RorolalaDesktop.Contract;
-using RorolalaDesktop.Docking;
-using RorolalaDesktop.Hosting;
+using Plinth.Configuration;
+using Plinth.Contract;
+using Plinth.Docking;
+using Plinth.Hosting;
 using RorolalaDesktop.I18n;
-using RorolalaDesktop.Logging;
+using Plinth.Logging;
 
 namespace RorolalaDesktopHost.IntegrationTests;
 

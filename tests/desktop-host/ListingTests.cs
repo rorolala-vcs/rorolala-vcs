@@ -1,7 +1,7 @@
 using Avalonia.Controls;
 using Avalonia.VisualTree;
-using RorolalaDesktop.Contract;
-using RorolalaDesktop.Hosting;
+using Plinth.Contract;
+using Plinth.Hosting;
 using FileSystemPlugin;
 using FileSystem = global::FileSystemPlugin.FileSystemPlugin;
 

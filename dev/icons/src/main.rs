@@ -66,7 +66,7 @@ struct Set {
     /// The project, as the directory holding it and as the namespace of its keys.
     ///
     /// A plugin's is the same name twice, its directory under `app/desktop/Plugins` and its C# namespace
-    /// are one word, and the host's is its own namespace, `RorolalaDesktop`.
+    /// are one word, and the host's is its own namespace, `Plinth`.
     plugin: String,
     /// Where the project sits, from the root of the tree, when it is not a plugin.
     ///

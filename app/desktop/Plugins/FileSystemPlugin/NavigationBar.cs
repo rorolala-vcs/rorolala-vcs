@@ -10,7 +10,7 @@ using Avalonia.Markup.Xaml.MarkupExtensions;
 using Avalonia.Media;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
-using RorolalaDesktop.Contract;
+using Plinth.Contract;
 using RorolalaDesktop.I18n;
 
 namespace FileSystemPlugin;

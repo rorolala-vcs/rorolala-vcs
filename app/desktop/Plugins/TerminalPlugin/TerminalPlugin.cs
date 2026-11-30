@@ -1,4 +1,4 @@
-using RorolalaDesktop.Contract;
+using Plinth.Contract;
 using FileSystem = global::FileSystemPlugin.FileSystemPlugin;
 
 namespace TerminalPlugin;

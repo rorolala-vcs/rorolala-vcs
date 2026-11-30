@@ -1,13 +1,13 @@
 using Avalonia.Controls;
-using RorolalaDesktop.Configuration;
-using RorolalaDesktop.Docking;
-using RorolalaDesktop.Hosting;
+using Plinth.Configuration;
+using Plinth.Docking;
+using Plinth.Hosting;
 using RorolalaDesktop.I18n;
-using RorolalaDesktop.Logging;
-using RorolalaDesktop.Notifications;
-using RorolalaDesktop.Previews;
-using RorolalaDesktop.Progress;
-using RorolalaDesktop.Theming;
+using Plinth.Logging;
+using Plinth.Notifications;
+using Plinth.Previews;
+using Plinth.Progress;
+using Plinth.Theming;
 
 namespace RorolalaDesktopHost.IntegrationTests;
 

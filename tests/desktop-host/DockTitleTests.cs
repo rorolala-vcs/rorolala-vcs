@@ -3,11 +3,11 @@ using Avalonia.Controls;
 using Avalonia.Headless;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
-using RorolalaDesktop;
-using RorolalaDesktop.Contract;
-using RorolalaDesktop.Docking;
-using RorolalaDesktop.Hosting;
-using RorolalaDesktop.Theming;
+using Plinth;
+using Plinth.Contract;
+using Plinth.Docking;
+using Plinth.Hosting;
+using Plinth.Theming;
 using MenuItem = Avalonia.Controls.MenuItem;
 
 namespace RorolalaDesktopHost.IntegrationTests;
@@ -137,7 +137,7 @@ public sealed class DockTitleTests
         window
             .GetVisualDescendants()
             .OfType<TextBlock>()
-            .Where(text => text.Classes.Contains(RorolalaTheme.WindowTitleClass));
+            .Where(text => text.Classes.Contains(PlinthTheme.WindowTitleClass));
 
     /// <summary>Opens docks that name themselves, in the main window, and lays them out.</summary>
     /// <param name="count">How many instances to open.</param>

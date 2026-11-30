@@ -1,4 +1,4 @@
-using RorolalaDesktop.Configuration;
+using Plinth.Configuration;
 using RorolalaDesktop.I18n;
 
 namespace RorolalaLauncher;

@@ -29,7 +29,7 @@
 
   <ItemGroup>
     <ProjectReference
-            Include="../desktop/Contract/RorolalaDesktop.Contract.csproj"
+            Include="../../modules/plinth-host/Plinth.Contract/Plinth.Contract.csproj"
         />
     <ProjectReference
             Include="../../utils/desktop-i18n/RorolalaDesktopI18n.csproj"
@@ -47,11 +47,11 @@
          there is one reading of `theme.json` and one set of names in the product. A copy would be a
          second statement of the same file that could drift from the first. -->
     <Compile
-            Include="../desktop/Core/Configuration/Configuration.cs"
+            Include="../../modules/plinth-host/Plinth/Configuration/Configuration.cs"
             Link="Shared/Configuration.cs"
         />
     <Compile
-            Include="../desktop/Core/Configuration/ConfigPaths.cs"
+            Include="../../modules/plinth-host/Plinth/Configuration/ConfigPaths.cs"
             Link="Shared/ConfigPaths.cs"
         />
   <Compile
@@ -59,26 +59,26 @@
             Link="Shared/UserDataPaths.cs"
         />
     <Compile
-            Include="../desktop/Core/Configuration/ConfigurationLoader.cs"
+            Include="../../modules/plinth-host/Plinth/Configuration/ConfigurationLoader.cs"
             Link="Shared/ConfigurationLoader.cs"
         />
     <Compile
-            Include="../desktop/Core/Configuration/ThemeFileWatch.cs"
+            Include="../../modules/plinth-host/Plinth/Configuration/ThemeFileWatch.cs"
             Link="Shared/ThemeFileWatch.cs"
         />
     <Compile
-            Include="../desktop/Core/Configuration/Failure.cs"
+            Include="../../modules/plinth-host/Plinth/Configuration/Failure.cs"
             Link="Shared/Failure.cs"
         />
     <Compile
-            Include="../desktop/Core/Theming/WindowStyle.cs"
+            Include="../../modules/plinth-host/Plinth/Theming/WindowStyle.cs"
             Link="Shared/WindowStyle.cs"
         />
     <!-- The mark that turns while something is waited for is the same mark in both programs: this window shows
          one over a Workspace whose window is being opened, and the Desktop program shows one over itself while
          it assembles. One drawing, then, rather than two that could turn differently. -->
     <Compile
-            Include="../desktop/Core/Hosting/TurningMark.cs"
+            Include="../../modules/plinth-host/Plinth/Hosting/TurningMark.cs"
             Link="Shared/TurningMark.cs"
         />
   </ItemGroup>
@@ -119,17 +119,17 @@
             LogicalName="RorolalaLauncher.icons.git.png"
         />
     <EmbeddedResource
-            Include="../desktop/Core/icons/x.png"
+            Include="../../modules/plinth-host/Plinth/icons/x.png"
             Link="icons/x.png"
             LogicalName="RorolalaLauncher.icons.x.png"
         />
     <EmbeddedResource
-            Include="../desktop/Core/icons/minus.png"
+            Include="../../modules/plinth-host/Plinth/icons/minus.png"
             Link="icons/minus.png"
             LogicalName="RorolalaLauncher.icons.minus.png"
         />
     <EmbeddedResource
-            Include="../desktop/Core/icons/gear.png"
+            Include="../../modules/plinth-host/Plinth/icons/gear.png"
             Link="icons/gear.png"
             LogicalName="RorolalaLauncher.icons.gear.png"
         />

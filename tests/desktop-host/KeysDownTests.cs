@@ -1,5 +1,5 @@
 using Avalonia.Input;
-using RorolalaDesktop.Hosting;
+using Plinth.Hosting;
 
 namespace RorolalaDesktopHost.IntegrationTests;
 

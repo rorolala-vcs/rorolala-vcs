@@ -1,11 +1,12 @@
 using System.Globalization;
 using Avalonia;
 using Avalonia.Media;
-using RorolalaDesktop;
-using RorolalaDesktop.Configuration;
+using Plinth;
+using Plinth.Configuration;
+using Plinth.Theming;
+using Rorolala;
 using RorolalaDesktop.Fonts;
 using RorolalaDesktop.I18n;
-using RorolalaDesktop.Theming;
 using RorolalaLauncher.Rola;
 using RorolalaLauncher.Theming;
 
@@ -81,6 +82,10 @@ internal static class Program
     [STAThread]
     public static void Main(string[] args)
     {
+        // The launcher reads the same files the desktop program does, so it names the same directory
+        // the implementation supplies to PlinthHost: the product's own user data directory.
+        ConfigPaths.Root = UserDataPaths.Desktop;
+
         // The host's own directory first: merging is first-registration-wins, so what the launcher says
         // cannot be overwritten by a file beside it that says the same key.
         RolaI18N.SetTranslationDirectory(Path.Combine(AppContext.BaseDirectory, "i18n"));

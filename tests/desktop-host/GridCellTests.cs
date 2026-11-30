@@ -7,9 +7,9 @@ using Avalonia.Styling;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using FileSystemPlugin;
-using RorolalaDesktop.Contract;
-using RorolalaDesktop.Hosting;
-using RorolalaDesktop.Theming;
+using Plinth.Contract;
+using Plinth.Hosting;
+using Plinth.Theming;
 using FileSystem = global::FileSystemPlugin.FileSystemPlugin;
 
 namespace RorolalaDesktopHost.IntegrationTests;
@@ -182,7 +182,7 @@ public sealed class GridCellTests
     /// <param name="window">The window to dress.</param>
     private static void AppTheme(Window window)
     {
-        var look = new RorolalaTheme(ThemePalette.DefaultDark, null, WindowStyle.Windows);
+        var look = new PlinthTheme(ThemePalette.DefaultDark, null, WindowStyle.Windows);
 
         foreach (var style in look.Styles)
         {

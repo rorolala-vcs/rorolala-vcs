@@ -5,9 +5,9 @@ using Avalonia.Media;
 using Avalonia.Styling;
 using Avalonia.Threading;
 using FileSystemPlugin;
-using RorolalaDesktop.Configuration;
-using RorolalaDesktop.Contract;
-using RorolalaDesktop.Theming;
+using Plinth.Configuration;
+using Plinth.Contract;
+using Plinth.Theming;
 
 namespace RorolalaDesktopHost.IntegrationTests;
 

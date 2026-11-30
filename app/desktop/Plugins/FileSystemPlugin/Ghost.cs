@@ -5,7 +5,7 @@ using Avalonia.Layout;
 using Avalonia.Markup.Xaml.MarkupExtensions;
 using Avalonia.Media;
 using Avalonia.Threading;
-using RorolalaDesktop.Contract;
+using Plinth.Contract;
 
 namespace FileSystemPlugin;
 

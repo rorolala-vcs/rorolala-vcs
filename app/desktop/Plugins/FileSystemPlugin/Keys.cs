@@ -2,7 +2,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.VisualTree;
-using RorolalaDesktop.Contract;
+using Plinth.Contract;
 
 namespace FileSystemPlugin;
 

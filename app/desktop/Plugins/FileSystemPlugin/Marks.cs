@@ -1,6 +1,6 @@
 using Avalonia.Media;
 using Avalonia.Media.Imaging;
-using RorolalaDesktop.Contract;
+using Plinth.Contract;
 using RorolalaDesktop.I18n;
 
 namespace FileSystemPlugin;

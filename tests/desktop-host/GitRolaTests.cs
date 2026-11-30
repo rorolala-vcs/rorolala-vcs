@@ -2,8 +2,8 @@ using System.Diagnostics;
 using Avalonia.Media;
 using FileSystemPlugin;
 using GitVCSPlugin;
-using RorolalaDesktop.Contract;
-using RorolalaDesktop.Hosting;
+using Plinth.Contract;
+using Plinth.Hosting;
 
 namespace RorolalaDesktopHost.IntegrationTests;
 

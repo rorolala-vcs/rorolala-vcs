@@ -2,7 +2,7 @@ using System.Diagnostics;
 
 using FileSystemPlugin;
 using RolaSharp;
-using RorolalaDesktop.Contract;
+using Plinth.Contract;
 using RorolalaVCSPlugin;
 using LayoutEntry = RorolalaVCSPlugin.LayoutEntry;
 

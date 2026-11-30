@@ -3,11 +3,11 @@ using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Media;
 using Avalonia.Styling;
-using RorolalaDesktop.Configuration;
-using RorolalaDesktop.Contract;
+using Plinth.Configuration;
+using Plinth.Contract;
 using RorolalaDesktop.I18n;
-using RorolalaDesktop.Progress;
-using RorolalaDesktop.Theming;
+using Plinth.Progress;
+using Plinth.Theming;
 using RorolalaVCSPlugin;
 using Vcs = RorolalaVCSPlugin.RorolalaVCSPlugin;
 
@@ -217,7 +217,7 @@ public sealed class SyncStripTests
 
         new Vcs().Initialize(host);
 
-        var look = new RorolalaTheme(
+        var look = new PlinthTheme(
             ThemePalette.DefaultDark,
             Color.Parse("#223300"),
             WindowStyle.Windows

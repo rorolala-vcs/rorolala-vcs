@@ -2,9 +2,9 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Layout;
 using Avalonia.Media;
-using RorolalaDesktop.Configuration;
+using Plinth.Configuration;
 using RorolalaDesktop.I18n;
-using RorolalaDesktop.Theming;
+using Plinth.Theming;
 using RorolalaLauncher.Controls;
 using RorolalaLauncher.Theming;
 

@@ -58,10 +58,10 @@ const DESKTOP_DIR: &str = "desktop";
 
 /// The host program's name, before the suffix a platform gives a program.
 ///
-/// The host is what `rola desktop` starts: it starts the Desktop itself, forwards the line that says
-/// the window is up, and keeps the Desktop's error stream so that a run which ends badly can still
-/// say why.
-const DESKTOP_PROGRAM: &str = "RorolalaDesktopHost";
+/// The host is what `rola desktop` starts: it runs the shell with the implementation beside it,
+/// forwards the line that says the window is up, and keeps the shell's error stream so that a run
+/// which ends badly can still say why.
+const DESKTOP_PROGRAM: &str = "PlinthHost";
 
 /// What the language this run speaks is handed over under.
 ///
@@ -523,8 +523,8 @@ fn style_arg(style: WindowStyle) -> String {
 /// Where the host program sits, given where this program was run from.
 ///
 /// A platform names a program with a suffix or without, so the name is put together rather than
-/// written out once per platform. The Desktop itself is beside the host, which is what lets the host
-/// find it without a second path being told to it.
+/// written out once per platform. The implementation the host runs is laid under `application/`
+/// beside it, which is what lets the host find it without a second path being told to it.
 fn desktop_program(here: &Path) -> PathBuf {
     let suffix = std::env::consts::EXE_SUFFIX;
     let name = format!("{DESKTOP_PROGRAM}{suffix}");

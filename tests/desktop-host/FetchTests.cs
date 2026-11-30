@@ -2,9 +2,9 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Media;
 using Avalonia.VisualTree;
-using RorolalaDesktop;
-using RorolalaDesktop.Contract;
-using RorolalaDesktop.Hosting;
+using Plinth;
+using Plinth.Contract;
+using Plinth.Hosting;
 using RorolalaVCSPlugin;
 
 namespace RorolalaDesktopHost.IntegrationTests;

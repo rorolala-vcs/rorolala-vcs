@@ -8,14 +8,14 @@ using Avalonia.Threading;
 using Avalonia.VisualTree;
 using System.Reflection;
 using FileSystemPlugin;
-using RorolalaDesktop;
-using RorolalaDesktop.Configuration;
-using RorolalaDesktop.Contract;
-using RorolalaDesktop.Docking;
-using RorolalaDesktop.Hosting;
-using RorolalaDesktop.Theming;
-using ContractMenuItem = RorolalaDesktop.Contract.MenuItem;
-using DesktopIcons = RorolalaDesktop.Icons;
+using Plinth;
+using Plinth.Configuration;
+using Plinth.Contract;
+using Plinth.Docking;
+using Plinth.Hosting;
+using Plinth.Theming;
+using ContractMenuItem = Plinth.Contract.MenuItem;
+using DesktopIcons = Plinth.Icons;
 using FileSystem = global::FileSystemPlugin.FileSystemPlugin;
 using MenuItem = Avalonia.Controls.MenuItem;
 using Terminal = global::TerminalPlugin.TerminalPlugin;
@@ -207,9 +207,9 @@ public sealed class DockIconTests
     [Fact]
     public void TheMacMenuButtonIsInsideTheRow()
     {
-        var original = Program.WindowStyle;
-        var style = typeof(Program).GetProperty(
-            nameof(Program.WindowStyle),
+        var original = HostState.WindowStyle;
+        var style = typeof(HostState).GetProperty(
+            nameof(HostState.WindowStyle),
             BindingFlags.Public | BindingFlags.Static
         )!;
 

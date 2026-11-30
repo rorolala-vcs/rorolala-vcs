@@ -1,6 +1,6 @@
 using FileSystemPlugin;
 using RolaSharp;
-using RorolalaDesktop.Contract;
+using Plinth.Contract;
 
 namespace RorolalaVCSPlugin;
 

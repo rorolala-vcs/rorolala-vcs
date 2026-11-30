@@ -3,7 +3,7 @@ using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
-using RorolalaDesktop.Theming;
+using Plinth.Theming;
 using RorolalaLauncher.Controls;
 using RorolalaLauncher.Theming;
 

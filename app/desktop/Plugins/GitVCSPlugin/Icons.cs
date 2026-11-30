@@ -1,6 +1,6 @@
 using System.Diagnostics.CodeAnalysis;
 using Avalonia.Media.Imaging;
-using RorolalaDesktop.Contract;
+using Plinth.Contract;
 
 namespace GitVCSPlugin;
 

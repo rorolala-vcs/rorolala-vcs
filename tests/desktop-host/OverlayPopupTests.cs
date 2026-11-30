@@ -3,7 +3,7 @@ using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Avalonia.Headless;
 using Avalonia.Threading;
-using RorolalaDesktop.Contract;
+using Plinth.Contract;
 
 namespace RorolalaDesktopHost.IntegrationTests;
 

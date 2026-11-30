@@ -1,6 +1,6 @@
 using FileSystemPlugin;
-using RorolalaDesktop.Contract;
-using RorolalaDesktop.Hosting;
+using Plinth.Contract;
+using Plinth.Hosting;
 using RorolalaVCSPlugin;
 using FileSystem = global::FileSystemPlugin.FileSystemPlugin;
 using Vcs = global::RorolalaVCSPlugin.RorolalaVCSPlugin;

@@ -268,27 +268,62 @@ pub fn run_integration_suites(
     })
 }
 
-/// Publishes the Desktop program into the directory named.
+/// Lays the product implementation beside the host that runs it.
 ///
-/// `dotnet publish` is the form that produces a program with everything beside it that running it
-/// needs, which is what an export holds; a plain build leaves a program whose dependencies are only
-/// in the build tree. `self_contained` decides whether the .NET runtime travels with it: a developer's
-/// export leaves it to the machine, and a package that has to run after one install carries it.
+/// The implementation is a library, and what it carries is the answers Plinth cannot know: the
+/// configuration root, the window's picture and the dock a called run opens. Only its assembly is
+/// laid under `application/`, because its dependencies are the host's own and a second copy of any
+/// of them would be a second type of the same name.
 ///
-/// The managed code is published ready to run for the runtime identifier, so the startup path is not read
-/// as IL and compiled on every launch. It is a publish setting rather than a change to the program.
+/// # Errors
+///
+/// Reports the build's own failure or a copy's.
+pub fn publish_application(
+    workspace: &Workspace,
+    into: &Path,
+    userdata_name: &str,
+) -> Result<(), Error> {
+    let project = workspace.application_project();
+    build_project(workspace, &project, userdata_name)?;
+
+    let built = workspace
+        .cs_target_dir()?
+        .join("RorolalaDesktop")
+        .join("bin")
+        .join(CONFIGURATION)
+        .join("net8.0")
+        .join("RorolalaDesktop.dll");
+    let destination = into.join("application");
+
+    std::fs::create_dir_all(&destination).map_err(|error| Error::Io {
+        doing: "creating the implementation's directory",
+        detail: format!("{}: {error}", destination.display()),
+    })?;
+
+    copy_file(&built, &destination.join("RorolalaDesktop.dll"))
+}
+
+/// Publishes the host that starts the shell into the directory named.
+///
+/// The host is published into the same directory as the implementation and the launcher: it finds
+/// the implementation under `application/` beside itself and is found by `rola` in the same way.
+/// `self_contained` is the launcher publish's, for the same reason: the two are one layout, not two
+/// programs that may disagree about which runtime they carry.
 ///
 /// # Errors
 ///
 /// Reports the restore, the publish, or a copy's own failure.
-pub fn publish_desktop(
+pub fn publish_plinth_host(
     workspace: &Workspace,
     into: &Path,
     self_contained: bool,
     userdata_name: &str,
 ) -> Result<(), Error> {
     let rid = runtime_identifier()?;
-    let project = workspace.desktop_project().to_string_lossy().into_owned();
+    let project = workspace
+        .plinth_host_project()
+        .to_string_lossy()
+        .into_owned();
     let destination = into.to_string_lossy().into_owned();
     let contained = if self_contained { "true" } else { "false" };
 
@@ -351,48 +386,6 @@ pub fn publish_desktop(
             copy_directory(&set, &destination.join(name))?;
         }
     }
-
-    Ok(())
-}
-
-/// Publishes the host that starts the Desktop program into the directory named.
-///
-/// The host is published into the same directory as the Desktop and the launcher: it finds the
-/// Desktop beside itself and is found by `rola` in the same way. `self_contained` is the Desktop
-/// publish's, for the same reason: the two are one layout, not two programs that may disagree about
-/// which runtime they carry.
-///
-/// # Errors
-///
-/// Reports the restore or the publish.
-pub fn publish_host(
-    workspace: &Workspace,
-    into: &Path,
-    self_contained: bool,
-    userdata_name: &str,
-) -> Result<(), Error> {
-    let rid = runtime_identifier()?;
-    let project = workspace.host_project().to_string_lossy().into_owned();
-    let destination = into.to_string_lossy().into_owned();
-    let contained = if self_contained { "true" } else { "false" };
-
-    restore(workspace, &[&project, "-r", &rid])?;
-    Tool::dotnet().run_with_env(
-        &userdata_env(userdata_name),
-        [
-            "publish",
-            &project,
-            "-c",
-            CONFIGURATION,
-            "--no-restore",
-            "-r",
-            &rid,
-            "--self-contained",
-            contained,
-            "-o",
-            &destination,
-        ],
-    )?;
 
     Ok(())
 }
@@ -517,8 +510,8 @@ fn build_project(workspace: &Workspace, project: &Path, userdata_name: &str) -> 
     )
 }
 
-/// Builds the three programs that make the Desktop: the window, the host that starts it, and the
-/// launcher.
+/// Builds the three programs that make the Desktop: its implementation, the host that runs the shell
+/// over it, and the launcher.
 ///
 /// Nothing else is built: the plugins are their own command, and the solution is not built as a
 /// whole, since that would build the plugins and the tests with it. Each project is restored and
@@ -529,8 +522,8 @@ fn build_project(workspace: &Workspace, project: &Path, userdata_name: &str) -> 
 /// Reports the restore or the build's own failure of whichever project failed.
 pub fn build_desktop_programs(workspace: &Workspace, userdata_name: &str) -> Result<(), Error> {
     for project in [
-        workspace.desktop_project(),
-        workspace.host_project(),
+        workspace.application_project(),
+        workspace.plinth_host_project(),
         workspace.launcher_project(),
     ] {
         build_project(workspace, &project, userdata_name)?;

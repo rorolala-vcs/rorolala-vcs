@@ -1,4 +1,4 @@
-using RorolalaDesktop.Logging;
+using Plinth.Logging;
 
 namespace RorolalaDesktopHost.IntegrationTests;
 

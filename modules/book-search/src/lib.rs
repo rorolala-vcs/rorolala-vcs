@@ -31,6 +31,6 @@ pub const BOOK_FILE_NAME: &str = "builtin.book";
 /// The path the book is read from, relative to the root a program is installed under.
 ///
 /// A program at `bin/rola` is answered by walking to `docs/builtin.book`; the Desktop program at
-/// `bin/desktop/RorolalaDesktop.exe` by walking one more directory up. Both are the same walk,
+/// `bin/desktop/PlinthHost.exe` by walking one more directory up. Both are the same walk,
 /// which is why the file is placed beside `bin/` rather than beside either program.
 pub const BOOK_RELATIVE_PATH: &str = "docs/builtin.book";

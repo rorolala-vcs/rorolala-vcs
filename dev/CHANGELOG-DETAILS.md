@@ -2,7 +2,7 @@
 
 This document records all Changelog entries for Rorolala VCS starting from 0.1.0, managed by the `cargo changelog` command built into this project.
 
-# 0.4.1 (Unreleased)
+# 0.5.0 (Unreleased)
 
 ## Feature
 
@@ -18,6 +18,25 @@ Installing replaces a skill directory whole, so a file an older version left and
 carry is removed with it. Uninstalling touches only the skill names this build carries, leaves every
 other skill under the user directory alone, and reports a skill that is already gone rather than
 treating it as a failure.
+
+## Refactor
+
+### 1. **\[BREAKING!\]** [`modules`] [`plinth-host`] Extract the desktop host into the Plinth framework
+
+The desktop host is now the Plinth framework under `modules/plinth-host`. `Plinth.Contract` is the
+plugin boundary, `Plinth` is the shell, and `PlinthHost` is the program. The product is the
+implementation under `app/desktop`: `RorolalaDesktop.dll` supplies the configuration root, the
+window's picture and the dock a called run opens, and the plugins are unchanged in what they do. A
+Plinth built without an implementation runs the same shell with no plugins.
+
+`RorolalaDesktop.exe` and `RorolalaDesktopHost.exe` are gone. `rola desktop` and `ROLALauncher`
+start `PlinthHost.exe`, which runs the shell and reports a run that ends badly in the same way. The
+export keeps `plugins/`, `i18n/`, the icon sets and the configuration paths where they were, and
+adds `application/RorolalaDesktop.dll` beside the host.
+
+A plugin must be built against `Plinth.Contract` rather than `RorolalaDesktop.Contract`, and a
+caller that named either old program must name `PlinthHost.exe`. The readiness line and the exit
+code a call ends with are unchanged.
 
 # 0.4.0 (2026-11-30)
 

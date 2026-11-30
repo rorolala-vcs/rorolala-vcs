@@ -5,7 +5,7 @@ using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
-using RorolalaDesktop.Hosting;
+using Plinth.Hosting;
 using RorolalaDesktop.I18n;
 using RorolalaLauncher.Theming;
 using ShapeRectangle = Avalonia.Controls.Shapes.Rectangle;

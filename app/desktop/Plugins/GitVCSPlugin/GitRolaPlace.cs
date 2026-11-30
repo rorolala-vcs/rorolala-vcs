@@ -1,7 +1,7 @@
 using System.Collections.Concurrent;
 using Avalonia.Threading;
 using FileSystemPlugin;
-using RorolalaDesktop.Contract;
+using Plinth.Contract;
 using RorolalaDesktop.I18n;
 
 namespace GitVCSPlugin;

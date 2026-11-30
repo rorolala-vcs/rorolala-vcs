@@ -3,9 +3,9 @@ using Avalonia.Headless;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using FileSystemPlugin;
-using RorolalaDesktop;
-using RorolalaDesktop.Contract;
-using RorolalaDesktop.Hosting;
+using Plinth;
+using Plinth.Contract;
+using Plinth.Hosting;
 using RorolalaDesktop.I18n;
 using FileSystem = global::FileSystemPlugin.FileSystemPlugin;
 
@@ -250,11 +250,11 @@ public sealed class DirectoryTitleTests
             var tab = main
                 .GetVisualDescendants()
                 .OfType<Button>()
-                .Single(button => button.Classes.Contains(RorolalaDesktop.Docking.DockArea.TitleClass));
+                .Single(button => button.Classes.Contains(Plinth.Docking.DockArea.TitleClass));
 
             // The tab's word is the path, shortened at its front where a strip of tabs has no room for all of it.
             Assert.Equal(
-                RorolalaDesktop.Docking.DockArea.TabTitle(dock.Title!),
+                Plinth.Docking.DockArea.TabTitle(dock.Title!),
                 ((Grid)tab.Content!).Children.OfType<TextBlock>().First().Text
             );
         }

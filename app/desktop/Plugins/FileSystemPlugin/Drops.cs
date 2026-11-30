@@ -3,7 +3,7 @@ using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Platform.Storage;
 using Avalonia.Threading;
-using RorolalaDesktop.Contract;
+using Plinth.Contract;
 
 namespace FileSystemPlugin;
 

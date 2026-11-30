@@ -1,8 +1,8 @@
 using System.Diagnostics;
 using FileSystemPlugin;
 using GitVCSPlugin;
-using RorolalaDesktop.Contract;
-using RorolalaDesktop.Hosting;
+using Plinth.Contract;
+using Plinth.Hosting;
 using FileSystem = global::FileSystemPlugin.FileSystemPlugin;
 
 namespace RorolalaDesktopHost.IntegrationTests;

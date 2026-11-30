@@ -1,4 +1,4 @@
-using RorolalaDesktop.Contract;
+using Plinth.Contract;
 
 namespace ItThrows;
 

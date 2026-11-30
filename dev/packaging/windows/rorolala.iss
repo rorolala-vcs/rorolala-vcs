@@ -262,10 +262,10 @@ Name: "{group}\Uninstall Rorolala"; Filename: "{uninstallexe}"
 ; Both are written with the Desktop component, since the item is a way into that program and an item whose
 ; program is not installed would open nothing.
 Root: HKCU; Subkey: "Software\Classes\Directory\Background\shell\RorolalaDesktop"; ValueType: string; ValueName: ""; ValueData: "{cm:OpenWith}"; Components: extras\desktop; Flags: uninsdeletekey
-Root: HKCU; Subkey: "Software\Classes\Directory\Background\shell\RorolalaDesktop"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\bin\desktop\RorolalaDesktop.exe"; Components: extras\desktop
+Root: HKCU; Subkey: "Software\Classes\Directory\Background\shell\RorolalaDesktop"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\bin\desktop\PlinthHost.exe"; Components: extras\desktop
 Root: HKCU; Subkey: "Software\Classes\Directory\Background\shell\RorolalaDesktop\command"; ValueType: string; ValueName: ""; ValueData: "wscript.exe //B //Nologo ""{app}\bin\desktop-here.vbs"" ""%V"""; Components: extras\desktop; Flags: uninsdeletekey
 Root: HKCU; Subkey: "Software\Classes\Directory\shell\RorolalaDesktop"; ValueType: string; ValueName: ""; ValueData: "{cm:OpenWith}"; Components: extras\desktop; Flags: uninsdeletekey
-Root: HKCU; Subkey: "Software\Classes\Directory\shell\RorolalaDesktop"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\bin\desktop\RorolalaDesktop.exe"; Components: extras\desktop
+Root: HKCU; Subkey: "Software\Classes\Directory\shell\RorolalaDesktop"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\bin\desktop\PlinthHost.exe"; Components: extras\desktop
 Root: HKCU; Subkey: "Software\Classes\Directory\shell\RorolalaDesktop\command"; ValueType: string; ValueName: ""; ValueData: "wscript.exe //B //Nologo ""{app}\bin\desktop-here.vbs"" ""%V"""; Components: extras\desktop; Flags: uninsdeletekey
 
 [Code]

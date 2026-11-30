@@ -1,7 +1,7 @@
 using System.Diagnostics;
 using System.Text;
 using FileSystemPlugin;
-using RorolalaDesktop.Contract;
+using Plinth.Contract;
 
 namespace GitVCSPlugin;
 

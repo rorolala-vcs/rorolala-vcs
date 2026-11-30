@@ -1,5 +1,5 @@
-using RorolalaDesktop.Contract;
-using RorolalaDesktop.Hosting;
+using Plinth.Contract;
+using Plinth.Hosting;
 
 namespace RorolalaDesktopHost.IntegrationTests;
 

@@ -8,7 +8,7 @@ using Avalonia.Markup.Xaml.MarkupExtensions;
 using Avalonia.Media;
 using Avalonia.Media.Transformation;
 using Avalonia.Threading;
-using RorolalaDesktop.Contract;
+using Plinth.Contract;
 using Path = Avalonia.Controls.Shapes.Path;
 
 namespace RorolalaVCSPlugin;

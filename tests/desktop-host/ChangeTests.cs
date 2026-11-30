@@ -1,5 +1,5 @@
 using FileSystemPlugin;
-using RorolalaDesktop.Contract;
+using Plinth.Contract;
 using FileSystem = global::FileSystemPlugin.FileSystemPlugin;
 
 namespace RorolalaDesktopHost.IntegrationTests;

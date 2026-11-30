@@ -1,6 +1,6 @@
 using FileSystemPlugin;
-using RorolalaDesktop.Contract;
-using RorolalaDesktop.Hosting;
+using Plinth.Contract;
+using Plinth.Hosting;
 using FileSystem = global::FileSystemPlugin.FileSystemPlugin;
 using Git = global::GitVCSPlugin.GitVCSPlugin;
 

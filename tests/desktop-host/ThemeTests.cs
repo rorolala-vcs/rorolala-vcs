@@ -2,9 +2,9 @@ using Avalonia.Controls;
 using Avalonia.Media;
 using Avalonia.Styling;
 using FileSystemPlugin;
-using RorolalaDesktop.Configuration;
-using RorolalaDesktop.Contract;
-using RorolalaDesktop.Theming;
+using Plinth.Configuration;
+using Plinth.Contract;
+using Plinth.Theming;
 
 namespace RorolalaDesktopHost.IntegrationTests;
 
@@ -23,7 +23,7 @@ public sealed class ThemeTests
     /// <summary>
     /// The look over a palette of the test's own, which is not the one a run starts with.
     /// </summary>
-    private static RorolalaTheme Look() =>
+    private static PlinthTheme Look() =>
         new(LookPalette, InkOfLime, WindowStyle.Windows);
 
     /// <summary>The two configured colours of the look every test here builds.</summary>
@@ -41,7 +41,7 @@ public sealed class ThemeTests
     /// <param name="look">The look to read.</param>
     /// <param name="variant">Which of the two variants to read.</param>
     /// <returns>What that variant holds.</returns>
-    private static ResourceDictionary Variant(RorolalaTheme look, ThemeVariant variant) =>
+    private static ResourceDictionary Variant(PlinthTheme look, ThemeVariant variant) =>
         Assert.IsAssignableFrom<ResourceDictionary>(look.Palette.ThemeDictionaries[variant]);
 
     /// <summary>An accent light enough to read black on is written in black.</summary>
@@ -51,7 +51,7 @@ public sealed class ThemeTests
     [InlineData("#FFFFFF")]
     [InlineData("#C8D8E8")]
     public void WhatIsWrittenOnALightAccentIsBlack(string accent) =>
-        Assert.Equal(Colors.Black, RorolalaTheme.InkOn(Color.Parse(accent)));
+        Assert.Equal(Colors.Black, PlinthTheme.InkOn(Color.Parse(accent)));
 
     /// <summary>An accent dark enough to read white on is written in white.</summary>
     /// <param name="accent">The accent to work out the ink for.</param>
@@ -60,7 +60,7 @@ public sealed class ThemeTests
     [InlineData("#000000")]
     [InlineData("#8B0000")]
     public void WhatIsWrittenOnADarkAccentIsWhite(string accent) =>
-        Assert.Equal(Colors.White, RorolalaTheme.InkOn(Color.Parse(accent)));
+        Assert.Equal(Colors.White, PlinthTheme.InkOn(Color.Parse(accent)));
 
     /// <summary>
     /// Every ink a mark is drawn in, and every ground it stands on, is a colour the look holds.
@@ -132,8 +132,8 @@ public sealed class ThemeTests
     {
         var light = ThemePalette.DefaultLight;
         var dark = ThemePalette.DefaultDark;
-        var lightLook = new RorolalaTheme(light, null, WindowStyle.Windows);
-        var darkLook = new RorolalaTheme(dark, null, WindowStyle.Windows);
+        var lightLook = new PlinthTheme(light, null, WindowStyle.Windows);
+        var darkLook = new PlinthTheme(dark, null, WindowStyle.Windows);
 
         var names = new (string Key, Color Light, Color Dark)[]
         {
@@ -195,7 +195,7 @@ public sealed class ThemeTests
             ThemeLightAllow = Color.Parse("#323334"),
         };
 
-        var look = new RorolalaTheme(chosen.LightTheme, null, WindowStyle.Windows);
+        var look = new PlinthTheme(chosen.LightTheme, null, WindowStyle.Windows);
 
         Assert.Equal(chosen.ThemeLightBright, Fill(Variant(look, ThemeVariant.Light), PaletteKeys.Bright));
         Assert.Equal(chosen.ThemeLightMid, Fill(Variant(look, ThemeVariant.Light), PaletteKeys.Mid));
@@ -204,7 +204,7 @@ public sealed class ThemeTests
         Assert.Equal(chosen.ThemeLightSplitter, Fill(Variant(look, ThemeVariant.Light), PaletteKeys.Splitter));
         Assert.Equal(chosen.ThemeLightAllow, Fill(Variant(look, ThemeVariant.Light), PaletteKeys.Allow));
 
-        var dark = new RorolalaTheme(chosen.Theme, null, WindowStyle.Windows);
+        var dark = new PlinthTheme(chosen.Theme, null, WindowStyle.Windows);
 
         Assert.Equal(chosen.ThemeDarkBright, Fill(Variant(dark, ThemeVariant.Dark), PaletteKeys.Bright));
         Assert.Equal(chosen.ThemeDarkMid, Fill(Variant(dark, ThemeVariant.Dark), PaletteKeys.Mid));
@@ -230,8 +230,8 @@ public sealed class ThemeTests
     [Fact]
     public void AFileThatNamesNothingIsTheLookTheProgramShipsWith()
     {
-        var look = new RorolalaTheme(new ThemeConfiguration().LightTheme, null, WindowStyle.Windows);
-        var dark = new RorolalaTheme(new ThemeConfiguration().Theme, null, WindowStyle.Windows);
+        var look = new PlinthTheme(new ThemeConfiguration().LightTheme, null, WindowStyle.Windows);
+        var dark = new PlinthTheme(new ThemeConfiguration().Theme, null, WindowStyle.Windows);
 
         foreach (var (key, light, shade) in new (string Key, Color Light, Color Dark)[]
         {
@@ -257,7 +257,7 @@ public sealed class ThemeTests
     [Fact]
     public void TheLightLookStatesItsStatesInTheBrightSet()
     {
-        var look = new RorolalaTheme(new ThemeConfiguration().LightTheme, null, WindowStyle.Windows);
+        var look = new PlinthTheme(new ThemeConfiguration().LightTheme, null, WindowStyle.Windows);
         var light = Variant(look, ThemeVariant.Light);
 
         Assert.Equal(ThemePalette.DefaultDark.Semantic.Success, Fill(light, PaletteKeys.Success));
@@ -280,7 +280,7 @@ public sealed class ThemeTests
     [Fact]
     public void AConfiguredInkIsWhatIsWrittenOnThePrimary()
     {
-        var look = new RorolalaTheme(LookPalette, InkOfLime, WindowStyle.Windows);
+        var look = new PlinthTheme(LookPalette, InkOfLime, WindowStyle.Windows);
 
         Assert.Equal(InkOfLime, Fill(Variant(look, ThemeVariant.Light), PaletteKeys.PrimaryText));
         Assert.Equal(InkOfLime, Fill(Variant(look, ThemeVariant.Dark), PaletteKeys.PrimaryText));

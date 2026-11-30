@@ -6,10 +6,10 @@ using Avalonia.Media;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 
-using RorolalaDesktop;
-using RorolalaDesktop.Contract;
-using RorolalaDesktop.Docking;
-using RorolalaDesktop.Hosting;
+using Plinth;
+using Plinth.Contract;
+using Plinth.Docking;
+using Plinth.Hosting;
 
 namespace RorolalaDesktopHost.IntegrationTests;
 

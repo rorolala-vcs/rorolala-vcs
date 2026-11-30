@@ -1,7 +1,7 @@
 using System.Diagnostics;
 using Avalonia.Controls;
 using Avalonia.Input.Platform;
-using RorolalaDesktop.Contract;
+using Plinth.Contract;
 
 namespace FileSystemPlugin;
 

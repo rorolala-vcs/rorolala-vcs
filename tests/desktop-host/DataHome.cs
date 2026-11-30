@@ -1,6 +1,7 @@
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 
+using Plinth.Configuration;
 using Rorolala;
 
 namespace RorolalaDesktopHost.IntegrationTests;
@@ -30,6 +31,10 @@ internal static class DataHome
         Directory.CreateDirectory(Root);
         Name("ROLA_DATA_HOME", Root);
         Name("XDG_DATA_HOME", Root);
+
+        // The framework's own default is a Plinth directory; this suite is the product's, so it names
+        // the same directory the implementation and the launcher name.
+        ConfigPaths.Root = UserDataPaths.Desktop;
 
         // The VCS plugin's fetch loop reaches a Vault; a test host has none, and a background
         // exchange between tests is a test waiting on a network it did not ask for.

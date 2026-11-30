@@ -3,9 +3,9 @@ using Avalonia.Controls;
 using Avalonia.Headless;
 using Avalonia.Input;
 using Avalonia.Threading;
-using RorolalaDesktop;
-using RorolalaDesktop.Contract;
-using RorolalaDesktop.Hosting;
+using Plinth;
+using Plinth.Contract;
+using Plinth.Hosting;
 using RorolalaVCSPlugin;
 using FileSystem = global::FileSystemPlugin.FileSystemPlugin;
 

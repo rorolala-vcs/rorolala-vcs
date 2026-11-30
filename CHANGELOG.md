@@ -2,11 +2,15 @@
 
 This document records all Changelog entries for Rorolala VCS starting from 0.1.0, managed by the `cargo changelog` command built into this project.
 
-# 0.4.1 (Unreleased)
+# 0.5.0 (Unreleased)
 
 ## Feature
 
 1. [`app`] [`rola`] [`skills`] Add `rola skills` to install and remove the bundled skills. [See details](dev/CHANGELOG-DETAILS.md#1-app-rola-skills-add-rola-skills-to-install-and-remove-the-bundled-skills)
+
+## Refactor
+
+1. **\[BREAKING!\]** [`modules`] [`plinth-host`] Extract the desktop host into the Plinth framework. [See details](dev/CHANGELOG-DETAILS.md#1-breaking-modules-plinth-host-extract-the-desktop-host-into-the-plinth-framework)
 
 # 0.4.0 (2026-11-30)
 

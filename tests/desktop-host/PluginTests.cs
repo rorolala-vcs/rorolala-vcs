@@ -1,6 +1,6 @@
-using RorolalaDesktop.Configuration;
-using RorolalaDesktop.Contract;
-using RorolalaDesktop.Plugins;
+using Plinth.Configuration;
+using Plinth.Contract;
+using Plinth.Plugins;
 
 namespace RorolalaDesktopHost.IntegrationTests;
 

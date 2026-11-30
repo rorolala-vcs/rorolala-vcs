@@ -2,7 +2,7 @@ using Avalonia;
 using Avalonia.Headless;
 using Avalonia.Media;
 using Avalonia.Threading;
-using RorolalaDesktop.Configuration;
+using Plinth.Configuration;
 
 namespace RorolalaDesktopHost.IntegrationTests;
 

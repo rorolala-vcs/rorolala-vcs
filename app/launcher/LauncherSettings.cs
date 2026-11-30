@@ -1,4 +1,4 @@
-using RorolalaDesktop.Theming;
+using Plinth.Theming;
 
 namespace RorolalaLauncher;
 

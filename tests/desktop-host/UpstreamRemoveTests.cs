@@ -1,7 +1,7 @@
-using RorolalaDesktop.Progress;
+using Plinth.Progress;
 using FileSystemPlugin;
 using Rorolala;
-using RorolalaDesktop.Contract;
+using Plinth.Contract;
 using RorolalaVCSPlugin;
 
 namespace RorolalaDesktopHost.IntegrationTests;

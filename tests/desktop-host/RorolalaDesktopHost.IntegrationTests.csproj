@@ -28,9 +28,20 @@
   </ItemGroup>
 
   <ItemGroup>
-    <!-- The host itself. This suite drives its own types, the configuration, the plugin manager,
+    <!-- The suite names the directory the program under test writes to, so it compiles the same
+         rule the program does rather than restating it. -->
+    <Compile
+            Include="../../modules/rola-sharp/UserDataPaths.cs"
+            Link="UserDataPaths.cs"
+        />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- The shell itself. This suite drives its own types, the configuration, the plugin manager,
          the registries, the log, rather than only the contract it publishes. -->
-    <ProjectReference Include="../../app/desktop/Core/RorolalaDesktop.csproj" />
+    <ProjectReference
+            Include="../../modules/plinth-host/Plinth/Plinth.csproj"
+        />
     <!-- The face the programs are drawn in, which the suites measure text with. -->
     <ProjectReference
             Include="../../utils/desktop-fonts/RorolalaDesktopFonts.csproj"

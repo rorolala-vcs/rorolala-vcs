@@ -7,10 +7,10 @@ using Avalonia.Styling;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using FileSystemPlugin;
-using RorolalaDesktop.Contract;
-using RorolalaDesktop.Hosting;
+using Plinth.Contract;
+using Plinth.Hosting;
 using RorolalaDesktop.I18n;
-using RorolalaDesktop.Theming;
+using Plinth.Theming;
 using FileSystem = global::FileSystemPlugin.FileSystemPlugin;
 using ShapePath = Avalonia.Controls.Shapes.Path;
 
@@ -491,7 +491,7 @@ public sealed class TreeRowTests
     /// <param name="window">The window to dress.</param>
     private static void AppTheme(Window window)
     {
-        var look = new RorolalaTheme(ThemePalette.DefaultDark, null, WindowStyle.Windows);
+        var look = new PlinthTheme(ThemePalette.DefaultDark, null, WindowStyle.Windows);
 
         foreach (var style in look.Styles)
         {

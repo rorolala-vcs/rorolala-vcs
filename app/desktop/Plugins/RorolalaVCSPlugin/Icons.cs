@@ -5,7 +5,7 @@ using Avalonia.Data;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Media.Imaging;
-using RorolalaDesktop.Contract;
+using Plinth.Contract;
 
 namespace RorolalaVCSPlugin;
 

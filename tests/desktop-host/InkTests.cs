@@ -6,8 +6,8 @@ using Avalonia.Controls.Shapes;
 using Avalonia.Markup.Xaml.MarkupExtensions;
 using Avalonia.Media;
 using Avalonia.Styling;
-using RorolalaDesktop.Contract;
-using RorolalaDesktop.Theming;
+using Plinth.Contract;
+using Plinth.Theming;
 
 namespace RorolalaDesktopHost.IntegrationTests;
 
@@ -66,7 +66,7 @@ public sealed class InkTests
     [Fact]
     public void EveryStateFilledWithThePrimarySaysWhatIsWrittenOnIt()
     {
-        var look = new RorolalaTheme(
+        var look = new PlinthTheme(
             ThemePalette.DefaultLight with
             {
                 Primary = Color.Parse("#BFFF00"),

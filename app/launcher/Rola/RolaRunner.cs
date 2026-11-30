@@ -1,6 +1,6 @@
 using System.Diagnostics;
 using System.Text;
-using RorolalaDesktop.Theming;
+using Plinth.Theming;
 
 namespace RorolalaLauncher.Rola;
 

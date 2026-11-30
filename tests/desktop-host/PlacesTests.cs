@@ -1,6 +1,6 @@
 using Avalonia.Controls;
 using FileSystemPlugin;
-using RorolalaDesktop.Contract;
+using Plinth.Contract;
 using MenuItem = Avalonia.Controls.MenuItem;
 
 namespace RorolalaDesktopHost.IntegrationTests;

@@ -14,7 +14,7 @@
   <ItemGroup>
     <!-- The contract is the only thing the host and a plugin agree on; the translations are read by the
          same reader the host uses, so what this plugin says is said the way the host says it. -->
-    <ProjectReference Include="../../Contract/RorolalaDesktop.Contract.csproj" />
+    <ProjectReference Include="../../../../modules/plinth-host/Plinth.Contract/Plinth.Contract.csproj" />
     <ProjectReference Include="../../../../utils/desktop-i18n/RorolalaDesktopI18n.csproj" />
     <!-- The File System plugin, whose hide-provider extension point this one reaches into: the reference
          is what a dependent plugin is, and the manifest names the same plugin in its dependencies so that

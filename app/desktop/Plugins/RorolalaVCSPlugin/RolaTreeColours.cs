@@ -1,7 +1,7 @@
 using System.Text;
 using Avalonia.Media;
 using FileSystemPlugin;
-using RorolalaDesktop.Contract;
+using Plinth.Contract;
 
 namespace RorolalaVCSPlugin;
 

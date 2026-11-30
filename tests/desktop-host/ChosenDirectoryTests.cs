@@ -1,6 +1,6 @@
 using FileSystemPlugin;
 
-using RorolalaDesktop.Contract;
+using Plinth.Contract;
 
 namespace RorolalaDesktopHost.IntegrationTests;
 

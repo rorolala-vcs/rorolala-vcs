@@ -2,7 +2,7 @@ using Avalonia.Threading;
 using FileSystemPlugin;
 using RolaSharp;
 using RolaSharp.Write;
-using RorolalaDesktop.Contract;
+using Plinth.Contract;
 using RorolalaDesktop.I18n;
 
 namespace RorolalaVCSPlugin;

@@ -6,12 +6,12 @@ using Avalonia.Input.Raw;
 using Avalonia.Layout;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
-using RorolalaDesktop;
-using RorolalaDesktop.Contract;
-using RorolalaDesktop.Docking;
-using RorolalaDesktop.Hosting;
-using RorolalaDesktop.Theming;
-using ContractMenuItem = RorolalaDesktop.Contract.MenuItem;
+using Plinth;
+using Plinth.Contract;
+using Plinth.Docking;
+using Plinth.Hosting;
+using Plinth.Theming;
+using ContractMenuItem = Plinth.Contract.MenuItem;
 
 namespace RorolalaDesktopHost.IntegrationTests;
 
@@ -603,7 +603,7 @@ public sealed class WindowTests
     public void AWindowOfOneDockNamesItInARowAsTallAsTheMainWindows()
     {
         var (services, _) = Windows();
-        RorolalaDesktop.Icons.Declare(services.Icons);
+        Plinth.Icons.Declare(services.Icons);
         var registration = new DockRegistration(
             Core.Id,
             "it.dock.titled",
@@ -627,11 +627,11 @@ public sealed class WindowTests
         var caption = own
             .GetVisualDescendants()
             .OfType<TextBlock>()
-            .First(text => text.Classes.Contains(RorolalaTheme.WindowTitleClass));
+            .First(text => text.Classes.Contains(PlinthTheme.WindowTitleClass));
         var row = own
             .GetVisualDescendants()
             .OfType<Border>()
-            .First(border => border.Classes.Contains(RorolalaTheme.TitleBarClass));
+            .First(border => border.Classes.Contains(PlinthTheme.TitleBarClass));
 
         Assert.Equal("it.dock.titled.title", caption.Text);
         Assert.Equal(MainWindow.TitleBarHeight, row.Bounds.Height);
@@ -679,9 +679,9 @@ public sealed class WindowTests
     [Fact]
     public void AMacWindowKeepsItsMenuAtTheRightAndItsHandInsideIt()
     {
-        var original = Program.WindowStyle;
-        var style = typeof(Program).GetProperty(
-            nameof(Program.WindowStyle),
+        var original = HostState.WindowStyle;
+        var style = typeof(HostState).GetProperty(
+            nameof(HostState.WindowStyle),
             System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static
         )!;
 
@@ -690,7 +690,7 @@ public sealed class WindowTests
         try
         {
             var (services, _) = Windows();
-            RorolalaDesktop.Icons.Declare(services.Icons);
+            Plinth.Icons.Declare(services.Icons);
             var registration = new DockRegistration(
                 Core.Id,
                 "it.dock.mac",
@@ -725,7 +725,7 @@ public sealed class WindowTests
 
             var caption = own.GetVisualDescendants()
                 .OfType<TextBlock>()
-                .First(text => text.Classes.Contains(RorolalaTheme.WindowTitleClass));
+                .First(text => text.Classes.Contains(PlinthTheme.WindowTitleClass));
             var centre = caption.TranslatePoint(new Point(caption.Bounds.Width / 2, 0), own);
 
             Assert.NotNull(centre);

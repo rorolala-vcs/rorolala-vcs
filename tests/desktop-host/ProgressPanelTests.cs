@@ -3,10 +3,10 @@ using Avalonia.Headless;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 
-using RorolalaDesktop;
-using RorolalaDesktop.Hosting;
+using Plinth;
+using Plinth.Hosting;
 using RorolalaDesktop.I18n;
-using RorolalaDesktop.Progress;
+using Plinth.Progress;
 
 namespace RorolalaDesktopHost.IntegrationTests;
 

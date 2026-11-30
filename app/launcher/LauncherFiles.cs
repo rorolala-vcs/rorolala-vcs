@@ -1,4 +1,4 @@
-using RorolalaDesktop.Configuration;
+using Plinth.Configuration;
 
 namespace RorolalaLauncher;
 
@@ -55,8 +55,8 @@ internal sealed record LauncherFiles(string Root, string Beside)
     /// <summary>The daemon's window, which is the program that starts and stops it.</summary>
     public string DaemonGui => Path.Combine(Beside, "..", "rola-daemon-gui" + Suffix);
 
-    /// <summary>The Desktop program, in the same directory as this one.</summary>
-    public string Desktop => Path.Combine(Beside, "RorolalaDesktop" + Suffix);
+    /// <summary>The host program, in the same directory as this one.</summary>
+    public string Desktop => Path.Combine(Beside, "PlinthHost" + Suffix);
 
     /// <summary>What a platform puts after a program's name, if anything.</summary>
     private static string Suffix => OperatingSystem.IsWindows() ? ".exe" : string.Empty;

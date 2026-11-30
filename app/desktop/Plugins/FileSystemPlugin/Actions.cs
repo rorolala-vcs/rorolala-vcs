@@ -1,5 +1,5 @@
 using Avalonia.Controls;
-using RorolalaDesktop.Contract;
+using Plinth.Contract;
 using RorolalaDesktop.I18n;
 using RorolalaDesktop.Menus;
 using MenuItem = Avalonia.Controls.MenuItem;

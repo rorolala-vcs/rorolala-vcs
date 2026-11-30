@@ -1,5 +1,5 @@
 using System.Globalization;
-using RorolalaDesktop.Contract;
+using Plinth.Contract;
 
 namespace TerminalPlugin;
 

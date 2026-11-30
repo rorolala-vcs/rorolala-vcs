@@ -1,5 +1,5 @@
 using System.ComponentModel;
-using RorolalaDesktop.Contract;
+using Plinth.Contract;
 
 namespace FileSystemPlugin;
 

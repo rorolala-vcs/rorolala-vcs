@@ -1,7 +1,7 @@
 using Avalonia;
 using Avalonia.Media;
-using RorolalaDesktop.CoreDocks;
-using RorolalaDesktop.Theming;
+using Plinth.CoreDocks;
+using Plinth.Theming;
 
 namespace RorolalaDesktopHost.IntegrationTests;
 

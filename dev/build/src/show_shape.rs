@@ -116,8 +116,12 @@ fn shape() -> Result<Vec<String>, Error> {
         String::new(),
         format!("solution = {}", workspace.solution().display()),
         format!(
-            "desktop project = {}",
-            workspace.desktop_project().display()
+            "application project = {}",
+            workspace.application_project().display()
+        ),
+        format!(
+            "plinth host project = {}",
+            workspace.plinth_host_project().display()
         ),
         format!(
             "launcher project = {}",

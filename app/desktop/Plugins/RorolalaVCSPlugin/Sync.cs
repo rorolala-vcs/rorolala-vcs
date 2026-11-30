@@ -3,7 +3,7 @@ using System.Text;
 using Avalonia.Threading;
 using RolaSharp;
 using RolaSharp.Write;
-using RorolalaDesktop.Contract;
+using Plinth.Contract;
 using RorolalaDesktop.I18n;
 using WritePlan = RolaSharp.Write.SyncPlan;
 

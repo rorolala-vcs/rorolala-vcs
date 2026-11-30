@@ -1,4 +1,4 @@
-using RorolalaDesktop.Contract;
+using Plinth.Contract;
 using System.Text.Json;
 
 namespace RorolalaVCSPlugin;
