@@ -10,7 +10,8 @@ Each tool is a workspace of its own rather than a member of the root one.
   `check` is what composes them in the order they are read in.
 - A build step under `dev/build`, which runs as `cargo dev <name>` and produces what the tree ships.
 - A generator: `dev/bindgen` writes the C header, `dev/rsharp-bindgen` the C# binding,
-  `dev/book-index` the built-in book's search file and `dev/i18n-check` the translation scan.
+  `dev/book-index` the built-in book's search file, `dev/daemon-schema` the preference table both
+  windows over the daemon draw, and `dev/i18n-check` the translation scan.
 - A harness: `dev/chunker-harness`, reached as `cargo dev chunker`, and `dev/sync-harness`.
 - A report: `dev/project-orientation` lists what each area is, `dev/ask-contributing` lists what
   each area offers a contributor, and `dev/worktree-check` reports the state of the repository

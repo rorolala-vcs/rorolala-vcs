@@ -27,12 +27,15 @@ use rorolala_utils_cli_theme::{err_line, help_line, trd};
 use rust_i18n::t;
 
 use crate::{
+    auto_creation::AutoCreationSetup,
     cmd_start::StateStart,
     exit_codes::{EC_HELP, EC_UNKNOWN_COMMAND},
     failure::failure,
     port::PortSetup,
 };
 
+mod auto_creation;
+mod cmd_cfg;
 mod cmd_check;
 mod cmd_list;
 mod cmd_register;
@@ -58,6 +61,7 @@ fn main() {
     program.with_setup(ColorizeSetup);
     program.with_setup(ConcurrencySetup);
     program.with_setup(PortSetup);
+    program.with_setup(AutoCreationSetup);
     program.with_setup(FormatSetup::new(t!("format.conflict_json").to_string()));
     program.exec_and_exit();
 }

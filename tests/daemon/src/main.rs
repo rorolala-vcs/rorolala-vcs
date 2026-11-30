@@ -7,7 +7,7 @@
 //! which is what makes that true on Windows, where `XDG_DATA_HOME` names nothing.
 
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use rorolala_utils_sandbox::{Guard, command, run};
@@ -26,7 +26,38 @@ fn main() {
     make_vault(&vault);
     fs::create_dir_all(&plain).expect("the plain directory");
 
-    // A table nothing has been registered in is empty rather than missing.
+    // A table nothing has been registered in still names the machine's own Vault, so a machine
+    // has somewhere to put work before anybody has registered one by hand.
+    let said = run(&mut daemon(&data, &["list"]));
+    said.expect_success();
+    assert_eq!(said.stdout.trim(), "localhost", "the default namespace is listed");
+
+    // The default Vault is not made until the daemon starts, so a check of it fails here rather
+    // than pretending a directory holds a Vault it does not.
+    let said = run(&mut daemon(&data, &["check"]));
+    assert_eq!(said.code, Some(36), "a missing default Vault fails the check");
+    assert!(
+        said.stdout.contains("[FAIL] localhost ("),
+        "the default row was expected to fail, got {:?}",
+        said.stdout
+    );
+
+    // The row is always there while the preference says so, so removing it is refused rather than
+    // reporting a removal that the next reading would undo.
+    let said = run(&mut daemon(&data, &["remove", "localhost"]));
+    assert_eq!(
+        said.code,
+        Some(32),
+        "the default row should not be removable while it is always named"
+    );
+
+    // The row can be turned off, and what is left is the table a person wrote.
+    let said = run(&mut daemon(
+        &data,
+        &["cfg", "registry.register-default-vault", "false"],
+    ));
+    said.expect_success();
+
     let said = run(&mut daemon(&data, &["list"]));
     said.expect_success();
     assert_eq!(said.stdout.trim(), "", "an empty table lists nothing");
@@ -164,6 +195,89 @@ fn main() {
         "registering with no path outside a Vault should fail, got {:?}",
         said.code
     );
+
+    // Every key of the schema is listed with the value in force, one a line.
+    let said = run(&mut daemon(&data, &["cfg"]));
+    said.expect_success();
+    assert!(
+        said.stdout.contains("auto-create.directories = true"),
+        "the creation switches were expected, got {:?}",
+        said.stdout
+    );
+    assert!(
+        said.stdout
+            .contains("registry.register-default-vault = false"),
+        "the value that was written was expected, got {:?}",
+        said.stdout
+    );
+
+    // A key shows its value, and `--value` shows the value alone.
+    let said = run(&mut daemon(&data, &["cfg", "security.ssh-connection"]));
+    said.expect_success();
+    assert_eq!(said.stdout.trim(), "security.ssh-connection = true");
+
+    let said = run(&mut daemon(
+        &data,
+        &["cfg", "security.ssh-connection", "--value"],
+    ));
+    said.expect_success();
+    assert_eq!(said.stdout.trim(), "true");
+
+    // A value is written and read back.
+    let said = run(&mut daemon(&data, &["cfg", "auto-create.vaults", "false"]));
+    said.expect_success();
+    assert_eq!(said.stdout.trim(), "auto-create.vaults = false");
+
+    let said = run(&mut daemon(&data, &["cfg", "auto-create.vaults", "--value"]));
+    said.expect_success();
+    assert_eq!(said.stdout.trim(), "false");
+
+    // A key or a value the schema does not hold is refused, and the file is not touched.
+    let said = run(&mut daemon(&data, &["cfg", "nonsense.value", "true"]));
+    assert_eq!(said.code, Some(32), "an unknown key should be refused");
+
+    let said = run(&mut daemon(&data, &["cfg", "auto-create.vaults", "maybe"]));
+    assert_eq!(said.code, Some(32), "a value of the wrong kind should be refused");
+
+    // The file is the one the daemon reads, so its path is the user data's daemon directory.
+    let preference = preference_file(&data);
+    assert!(preference.is_file(), "the preferences were written by the sets above");
+
+    let said = run(&mut daemon(&data, &["cfg", "--check"]));
+    said.expect_success();
+    assert!(
+        said.stdout.contains("schema"),
+        "a check that passed says so, got {:?}",
+        said.stdout
+    );
+
+    // A key the schema does not name is refused by a check, and a set refuses the file it would
+    // reduce rather than dropping the key.
+    let mut text = fs::read_to_string(&preference).expect("the preference file");
+    text.push_str("unknown = 1\n");
+    fs::write(&preference, text).expect("the unknown key");
+
+    let said = run(&mut daemon(&data, &["cfg", "--check"]));
+    assert_eq!(said.code, Some(38), "a key the schema refuses fails the check");
+    assert!(
+        said.stderr.contains("unknown"),
+        "the key was expected in the report, got {:?}",
+        said.stderr
+    );
+
+    let said = run(&mut daemon(&data, &["cfg", "auto-create.vaults", "true"]));
+    assert_eq!(
+        said.code,
+        Some(38),
+        "a set should refuse a file it would reduce"
+    );
+}
+
+/// The preference file this machine's daemon reads.
+fn preference_file(data: &Path) -> PathBuf {
+    librorolala::location::user_data_dir_in(data)
+        .join("daemon")
+        .join("preference.toml")
 }
 
 /// A directory that is a Vault, as far as the registry is concerned.

@@ -26,6 +26,10 @@ rorolala-dev-bindgen = { path = "../bindgen" }
 # export and a check cannot disagree about what the generated layer says.
 rororala-dev-cpp-bindgen = { path = "../cpp-bindgen" }
 
+# The preference table the window over the daemon draws is written from the schema the daemon
+# generates, so the window lists and describes a key with the sentence the daemon itself holds.
+rorolala-dev-daemon-schema = { path = "../daemon-schema" }
+
 # What a build's user data directory is called and what sits under it. The C windows are told the
 # same paths this crate composes, so the layout is not restated in their scripts.
 rorolala-utils-constants = { path = "../../utils/constants" }

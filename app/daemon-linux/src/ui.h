@@ -28,6 +28,7 @@ GtkWidget *daemon_page_new(void);
 GtkWidget *registry_page_new(void);
 GtkWidget *keys_page_new(void);
 GtkWidget *admins_page_new(void);
+GtkWidget *preferences_page_new(void);
 
 void daemon_page_sync_status(void);
 void daemon_page_start(void);
@@ -35,3 +36,4 @@ void daemon_page_append_output(const char *text);
 void registry_page_reload(void);
 void keys_page_reload(void);
 void admins_page_vaults_changed(void);
+void preferences_page_reload(void);

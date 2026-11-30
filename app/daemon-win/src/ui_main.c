@@ -161,7 +161,7 @@ static void layout_pages(void) {
   TabCtrl_AdjustRect(g_app.tabs, FALSE, &area);
   MapWindowPoints(g_app.tabs, g_app.main, (POINT *)&area, 2);
 
-  for (index = 0; index < 4; ++index) {
+  for (index = 0; index < PAGE_COUNT; ++index) {
     if (!g_app.pages[index]) {
       continue;
     }
@@ -174,11 +174,11 @@ static void layout_pages(void) {
 static void show_page(int index) {
   int i;
 
-  if (index < 0 || index > 3) {
+  if (index < 0 || index >= PAGE_COUNT) {
     return;
   }
 
-  for (i = 0; i < 4; ++i) {
+  for (i = 0; i < PAGE_COUNT; ++i) {
     if (g_app.pages[i]) {
       ShowWindow(g_app.pages[i], i == index ? SW_SHOW : SW_HIDE);
     }
@@ -197,6 +197,9 @@ static void show_page(int index) {
   case 3:
     admins_page_vaults_changed();
     break;
+  case 4:
+    preferences_page_reload();
+    break;
   default:
     break;
   }
@@ -204,7 +207,8 @@ static void show_page(int index) {
 
 static void create_pages(HWND main) {
   TCITEMW item;
-  static const WCHAR *titles[] = {L"Daemon", L"Registry", L"Keys", L"Admins"};
+  static const WCHAR *titles[] = {L"Daemon", L"Registry", L"Keys", L"Admins",
+                                  L"Preferences"};
   int index;
 
   g_app.pages[0] = CreateDialogParamW(
@@ -216,10 +220,13 @@ static void create_pages(HWND main) {
       g_app.instance, MAKEINTRESOURCEW(IDD_KEYS), main, KeysPageProc, 0);
   g_app.pages[3] = CreateDialogParamW(
       g_app.instance, MAKEINTRESOURCEW(IDD_ADMINS), main, AdminsPageProc, 0);
+  g_app.pages[4] =
+      CreateDialogParamW(g_app.instance, MAKEINTRESOURCEW(IDD_PREFERENCES),
+                         main, PreferencesPageProc, 0);
 
   ZeroMemory(&item, sizeof(item));
   item.mask = TCIF_TEXT;
-  for (index = 0; index < 4; ++index) {
+  for (index = 0; index < PAGE_COUNT; ++index) {
     item.pszText = (LPWSTR)titles[index];
     TabCtrl_InsertItem(g_app.tabs, index, &item);
   }
@@ -320,8 +327,8 @@ static INT_PTR CALLBACK MainDialogProc(HWND dialog, UINT message, WPARAM wparam,
 }
 
 /* `--run` is the only argument this program reads. It is the word the launcher
-   passes when the daemon is to be started as the window opens; any other word is
-   left alone, which is what a run that only wants the window passes. */
+   passes when the daemon is to be started as the window opens; any other word
+   is left alone, which is what a run that only wants the window passes. */
 static BOOL command_line_wants_start(void) {
   int argc = 0;
   LPWSTR *argv = CommandLineToArgvW(GetCommandLineW(), &argc);
@@ -355,7 +362,8 @@ int WINAPI wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE previous,
   g_app.start_on_open = command_line_wants_start();
 
   controls.dwSize = sizeof(controls);
-  controls.dwICC = ICC_TAB_CLASSES | ICC_STANDARD_CLASSES | ICC_WIN95_CLASSES;
+  controls.dwICC = ICC_TAB_CLASSES | ICC_STANDARD_CLASSES | ICC_WIN95_CLASSES |
+                   ICC_TREEVIEW_CLASSES;
   InitCommonControlsEx(&controls);
 
   if (FAILED(CoInitializeEx(NULL, COINIT_APARTMENTTHREADED |

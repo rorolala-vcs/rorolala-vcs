@@ -127,6 +127,7 @@ version = "0.1.0"
 dependencies = [
  "mingling",
  "rorolala-dev-bindgen",
+ "rorolala-dev-daemon-schema",
  "rorolala-utils-constants",
  "rororala-dev-cpp-bindgen",
  "serde",
@@ -150,6 +151,13 @@ dependencies = [
  "proc-macro2",
  "quote",
  "rorolala-utils-lazyffi-core",
+ "syn 3.0.9",
+]
+
+[[package]]
+name = "rorolala-dev-daemon-schema"
+version = "0.5.0"
+dependencies = [
  "syn 3.0.9",
 ]
 

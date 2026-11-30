@@ -14,14 +14,14 @@ use mingling::{
     res::ResExitCode,
 };
 use rorolala_cli_setups::ResFormat;
-use rorolala_daemon::{Namespaces, registry_path};
+use rorolala_daemon::{Namespaces, Preference, registry_path};
 use rorolala_utils_cli_theme::{err_line, trd};
 use rust_i18n::t;
 use serde::Serialize;
 
 use crate::{
     Next,
-    errors::{ErrorNoDataDir, ErrorRegistry},
+    errors::{ErrorNoDataDir, ErrorPreference, ErrorRegistry},
     exit_codes::{EC_CHECK_FAILED, EC_ERR_FORMAT, EC_HELP},
 };
 
@@ -67,9 +67,12 @@ pub fn handle_check(_state: StateCheck, format: &mut ResFormat, ec: &mut ResExit
         return ErrorNoDataDir.into();
     };
 
-    let namespaces = match Namespaces::read_from(&path) {
-        Ok(namespaces) => namespaces,
-        Err(error) => return ErrorRegistry::new(path, error.to_string()).into(),
+    let namespaces = match Preference::read_or_default() {
+        Ok(preference) => match Namespaces::read_serving(&path, &preference) {
+            Ok(namespaces) => namespaces,
+            Err(error) => return ErrorRegistry::new(path, error.to_string()).into(),
+        },
+        Err(error) => return ErrorPreference::new(path, error.to_string()).into(),
     };
 
     let checks: Vec<CheckItem> = namespaces

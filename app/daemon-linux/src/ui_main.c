@@ -125,6 +125,9 @@ static void show_page(guint page) {
   case 3:
     admins_page_vaults_changed();
     break;
+  case 4:
+    preferences_page_reload();
+    break;
   default:
     break;
   }
@@ -169,6 +172,8 @@ static GtkWidget *build_window(GtkApplication *application) {
                            gtk_label_new("Keys"));
   gtk_notebook_append_page(GTK_NOTEBOOK(notebook), admins_page_new(),
                            gtk_label_new("Admins"));
+  gtk_notebook_append_page(GTK_NOTEBOOK(notebook), preferences_page_new(),
+                           gtk_label_new("Preferences"));
 
   gtk_label_set_xalign(GTK_LABEL(status), 0.0f);
   gtk_label_set_ellipsize(GTK_LABEL(status), PANGO_ELLIPSIZE_END);
@@ -220,20 +225,21 @@ static void activate(GtkApplication *application, gpointer user_data) {
   }
 
   /* `--run` is a request made for the window this run reaches: Start is pressed
-     once that window is up, whether this is the first run or one handed over from a
-     window that is already open. */
+     once that window is up, whether this is the first run or one handed over
+     from a window that is already open. */
   if (g_app.start_on_open) {
     g_app.start_on_open = FALSE;
     daemon_page_start();
   }
 }
 
-/* Every run that reaches here is a request to show the window: a first run, or one
-   handed over from a window that is already open. `--run` is read from that run's
-   own arguments, which is how a start reaches the window the launcher finds already
-   up rather than a second process that exits at once. GApplication parses its
-   arguments before this point and refuses an option it does not know, so the
-   command line is handled here rather than left to that parsing. */
+/* Every run that reaches here is a request to show the window: a first run, or
+   one handed over from a window that is already open. `--run` is read from that
+   run's own arguments, which is how a start reaches the window the launcher
+   finds already up rather than a second process that exits at once.
+   GApplication parses its arguments before this point and refuses an option it
+   does not know, so the command line is handled here rather than left to that
+   parsing. */
 static gint on_command_line(GApplication *application,
                             GApplicationCommandLine *command_line,
                             gpointer user_data) {

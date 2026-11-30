@@ -36,7 +36,8 @@ pub use preference::*;
 ///
 /// The daemon serves the Vaults registered under `registry`, on `port`. It belongs to the
 /// machine rather than to a directory, so neither the working directory nor any one Vault is
-/// part of what starts it.
+/// part of what starts it. The machine's preferences are read as it starts, and the default
+/// Vault is made when they allow it.
 ///
 /// This function builds a new multi-threaded Tokio runtime with all features
 /// enabled ([`tokio::runtime::Builder::enable_all`]) and then blocks the
@@ -77,7 +78,10 @@ pub fn daemon_begin(registry: &Path, port: u16) -> DaemonExit {
 /// own async executor.
 ///
 /// The daemon's own identity is resolved as it starts, before anything is
-/// served: a daemon that cannot prove itself cannot serve at all.
+/// served: a daemon that cannot prove itself cannot serve at all. The machine's
+/// preferences are read as well, and the default Vault is made when they allow
+/// it, since an entry that names no switch allows what a machine that has said
+/// nothing allows.
 ///
 /// # Standard Out
 ///
@@ -88,13 +92,15 @@ pub fn daemon_begin(registry: &Path, port: u16) -> DaemonExit {
 /// This function is intended for asynchronous use and is not exposed over the
 /// FFI boundary on its own; use [`daemon_begin`] for blocking/FFI callers.
 pub async fn daemon_begin_async(registry: &Path, port: u16) -> DaemonExit {
-    daemon_begin_with_async(registry, port, None).await
+    daemon_begin_with_async(registry, port, None, true).await
 }
 
-/// As [`daemon_begin_async`], with the run's own bound on how much the daemon carries at once.
+/// As [`daemon_begin_async`], with the run's own bound on how much the daemon carries at once and
+/// its own say about creating the default Vault.
 ///
 /// `max_concurrency` is what `--concurrency` named, or `None` to keep the number a machine-wide
-/// daemon serves with.
+/// daemon serves with. `auto_creation` is whether the default Vault may be made when it is not
+/// there, which `--disable-auto-creation` turns off.
 ///
 /// # Standard Out
 ///
@@ -103,34 +109,45 @@ pub async fn daemon_begin_with_async(
     registry: &Path,
     port: u16,
     max_concurrency: Option<u16>,
+    auto_creation: bool,
 ) -> DaemonExit {
     let cancel = init_close_channel();
 
-    let (exit, ()) = tokio::join!(
-        // Daemon core logic
-        crate::begin::daemon(DaemonInput {
-            registry,
-            port,
-            max_concurrency,
-            signal: cancel.get_rx()
-        }),
-        // Ctrl + C
-        cancel.future,
-    );
+    let mut daemon = Box::pin(crate::begin::daemon(DaemonInput {
+        registry,
+        port,
+        max_concurrency,
+        auto_creation,
+        signal: cancel.get_rx(),
+    }));
+    let mut cancel = Box::pin(cancel.future);
 
-    exit
+    // Whichever comes first ends the wait. A daemon that could not start stops the run rather than
+    // sitting on a signal nobody will send it, and a cancellation is waited for so what is in flight
+    // is ended rather than dropped in the middle of a write.
+    tokio::select! {
+        exit = &mut daemon => exit,
+        () = &mut cancel => daemon.await,
+    }
 }
 
-/// As [`daemon_begin`], with the run's own bound on how much the daemon carries at once.
+/// As [`daemon_begin`], with the run's own bound on how much the daemon carries at once and its own
+/// say about creating the default Vault.
 ///
 /// `max_concurrency` is what `--concurrency` named, or `None` to keep the number a machine-wide
-/// daemon serves with.
+/// daemon serves with. `auto_creation` is whether the default Vault may be made when it is not
+/// there, which `--disable-auto-creation` turns off.
 ///
 /// # Panics
 ///
 /// Panics if the multi-threaded Tokio runtime fails to build.
 #[must_use]
-pub fn daemon_begin_with(registry: &Path, port: u16, max_concurrency: Option<u16>) -> DaemonExit {
+pub fn daemon_begin_with(
+    registry: &Path,
+    port: u16,
+    max_concurrency: Option<u16>,
+    auto_creation: bool,
+) -> DaemonExit {
     // UNWRAP: `daemon_begin_with` is the entry `--concurrency` reaches, and it answers with
     // `DaemonExit` rather than a `Result`: there is no exit code for a runtime that will not
     // build, so the failure is one it has no shape to report. What `build()` reads is this process
@@ -139,7 +156,12 @@ pub fn daemon_begin_with(registry: &Path, port: u16, max_concurrency: Option<u16
         .enable_all()
         .build()
         .expect("Failed to build the runtime")
-        .block_on(daemon_begin_with_async(registry, port, max_concurrency))
+        .block_on(daemon_begin_with_async(
+            registry,
+            port,
+            max_concurrency,
+            auto_creation,
+        ))
 }
 
 /// Serves one connection over this process's standard streams, and stops when it ends.
@@ -352,7 +374,7 @@ mod tests {
     use std::time::Duration;
 
     use super::{
-        daemon_begin_async, daemon_serve_vault, daemon_serve_vault_async, init_close_channel,
+        daemon_begin_with_async, daemon_serve_vault, daemon_serve_vault_async, init_close_channel,
     };
 
     fn missing(label: &str) -> PathBuf {
@@ -391,19 +413,24 @@ mod tests {
 
     /// Starting a daemon reaches the point where it serves and waits for a cancellation, so what
     /// is checked is that it starts rather than fails: the wait is cut short here because the
-    /// console signal is not something a test can send.
+    /// console signal is not something a test can send. A machine that cannot prove itself has no
+    /// daemon to wait for, and the entry stops rather than sitting on a signal nobody will send.
     #[tokio::test]
     async fn a_started_daemon_waits_for_a_cancellation() {
         let registry = missing("registry");
 
         let started = tokio::time::timeout(Duration::from_millis(800), async {
-            daemon_begin_async(&registry, 0).await
+            daemon_begin_with_async(&registry, 0, None, false).await
         })
         .await;
 
-        assert!(
-            started.is_err(),
-            "a daemon that started serves until cancelled"
-        );
+        match started {
+            Err(_) => {}
+            Ok(exit) => assert_eq!(
+                exit.code(),
+                super::exit::NO_IDENTITY,
+                "a daemon with no identity stops rather than waits"
+            ),
+        }
     }
 }

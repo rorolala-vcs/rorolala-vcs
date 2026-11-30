@@ -12,6 +12,7 @@ members = [
     "dev/book-index",
     "dev/chunker-harness",
     "dev/cpp-bindgen",
+    "dev/daemon-schema",
     "dev/i18n-check",
     "dev/icons",
     "dev/rsharp-bindgen",

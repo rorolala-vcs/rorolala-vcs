@@ -110,6 +110,7 @@ mod tests {
 
         Arc::new(Registry {
             path: file,
+            preference: Arc::new(Preference::default()),
             served: StdMutex::new(HashMap::new()),
         })
     }

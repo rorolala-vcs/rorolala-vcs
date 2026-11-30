@@ -53,3 +53,9 @@
 /* Add administrator dialog */
 #define IDD_NAME 170
 #define IDC_NAME_COMBO 171
+
+/* Preferences page */
+#define IDD_PREFERENCES 180
+#define IDC_PREF_TREE 181
+#define IDC_PREF_DESC 182
+#define IDC_PREF_REFRESH 183

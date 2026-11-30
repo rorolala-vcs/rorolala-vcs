@@ -15,14 +15,17 @@ use mingling::{
     picker::EntryPicker,
     res::ResExitCode,
 };
-use rorolala_daemon::{NamespaceError, Namespaces, registry_path};
+use rorolala_daemon::{DEFAULT_NAMESPACE, NamespaceError, Namespaces, Preference, registry_path};
 use rorolala_utils_cli_theme::trd;
 use rust_i18n::t;
 use serde::Serialize;
 
 use crate::{
     Next,
-    errors::{ErrorArgument, ErrorNoDataDir, ErrorNotRegistered, ErrorRegistry},
+    errors::{
+        ErrorArgument, ErrorDefaultNamespace, ErrorNoDataDir, ErrorNotRegistered, ErrorPreference,
+        ErrorRegistry,
+    },
     exit_codes::EC_HELP,
 };
 
@@ -49,7 +52,10 @@ pub fn complete_remove(ctx: ShellContext) -> Suggest {
     let Some(path) = registry_path() else {
         return suggest!();
     };
-    let Ok(namespaces) = Namespaces::read_from(&path) else {
+    let Ok(preference) = Preference::read_or_default() else {
+        return suggest!();
+    };
+    let Ok(namespaces) = Namespaces::read_serving(&path, &preference) else {
         return suggest!();
     };
 
@@ -91,6 +97,19 @@ pub fn handle_remove(state: StateRemove) -> Next {
     let Some(registry) = registry_path() else {
         return ErrorNoDataDir.into();
     };
+
+    // The table always names `localhost` while the preference says so, so removing the row would
+    // only have it return on the next reading. The preference is what turns it off.
+    if namespace == DEFAULT_NAMESPACE {
+        let preference = match Preference::read_or_default() {
+            Ok(preference) => preference,
+            Err(error) => return ErrorPreference::new(registry, error.to_string()).into(),
+        };
+
+        if preference.registry().register_default_vault() {
+            return ErrorDefaultNamespace.into();
+        }
+    }
 
     let mut namespaces = match Namespaces::read_from(&registry) {
         Ok(namespaces) => namespaces,

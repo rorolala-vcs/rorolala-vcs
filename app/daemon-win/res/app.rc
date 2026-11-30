@@ -1,4 +1,5 @@
 ﻿#include <windows.h>
+#include <commctrl.h>
 #include "resource.h"
 
 /* One manifest resource: COMCTL32 v6 for the Windows 10 control theme. */
@@ -66,6 +67,15 @@ BEGIN
     PUSHBUTTON "Remove", IDC_ADMIN_REMOVE, 296, 48, 94, 16
     PUSHBUTTON "Edit vault.toml...", IDC_ADMIN_EDIT, 296, 72, 94, 16
     LTEXT "Administrators may move any file in the Vault's layout.", IDC_ADMIN_NOTE, 8, 222, 382, 10, SS_ENDELLIPSIS
+END
+
+IDD_PREFERENCES DIALOGEX 0, 0, 398, 238
+STYLE DS_SETFONT | WS_CHILD | WS_CLIPSIBLINGS
+FONT 9, "Segoe UI", 400, 0, 1
+BEGIN
+    CONTROL "", IDC_PREF_TREE, "SysTreeView32", WS_TABSTOP | WS_BORDER | TVS_HASBUTTONS | TVS_HASLINES | TVS_LINESATROOT | TVS_SHOWSELALWAYS | WS_VSCROLL, 8, 8, 382, 186
+    PUSHBUTTON "Refresh", IDC_PREF_REFRESH, 8, 200, 60, 16
+    LTEXT "", IDC_PREF_DESC, 74, 202, 316, 28, SS_LEFT | SS_NOPREFIX
 END
 
 IDD_ENTRY DIALOGEX 0, 0, 260, 74

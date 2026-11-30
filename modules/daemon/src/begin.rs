@@ -41,6 +41,7 @@ use rorolala_auth::{
     KeyLocateRule, Member, PublicKey, SecureStream, SigningKey, env_keys_dir, find_member,
     global_keys_dir, is_valid_key_name, locate_accounts, user_keys_dir,
 };
+use rorolala_errors::Failure as _;
 use rorolala_protocol::{ActionContext, ActionError, Socket};
 use rorolala_utils_cli_theme::{err_line, help_line, warn_line};
 use rorolala_utils_configure::Configure as _;
@@ -56,7 +57,7 @@ use tokio::sync::watch;
 
 use crate::{
     ActionEntry, CancelSignal, DaemonExit, Namespaces, build_action_registry, do_action_with, exit,
-    preference::Preference, preference_path, wire,
+    local_vault_dir, preference::AutoCreate, preference::Preference, preference_path, wire,
 };
 
 /// Input provided to the daemon for its operation.
@@ -68,6 +69,8 @@ pub(crate) struct DaemonInput<'a> {
     /// The most transfers the daemon carries at once, when the run named one: `None` keeps what a
     /// machine-wide daemon serves with.
     pub(crate) max_concurrency: Option<u16>,
+    /// Whether the run allows the daemon to make the default Vault when it is not there.
+    pub(crate) auto_creation: bool,
     /// The signal used to cancel the daemon.
     pub(crate) signal: CancelSignal,
 }
@@ -88,8 +91,23 @@ pub(crate) async fn daemon(input: DaemonInput<'_>) -> DaemonExit {
         registry,
         port,
         max_concurrency,
+        auto_creation,
         signal,
     } = input;
+
+    // What this machine allows is read once, and before anything is served: the table's default row
+    // and what the daemon may create at startup are both this file's to say.
+    let preference = match Preference::read() {
+        Ok(preference) => preference,
+        Err(error) => {
+            eprintln!("{}", err_line!("{error}"));
+            return DaemonExit::with_code(exit::PREFERENCE_UNREADABLE);
+        }
+    };
+
+    if auto_creation && let Some(dir) = local_vault_dir() {
+        ensure_local_vault(&dir, preference.auto_create());
+    }
 
     let Some(host) = host(max_concurrency) else {
         return DaemonExit::with_code(exit::NO_IDENTITY);
@@ -98,7 +116,7 @@ pub(crate) async fn daemon(input: DaemonInput<'_>) -> DaemonExit {
     // Read once here so a table that will not parse stops the daemon at the start rather than
     // on the first connection. What it holds is read again per connection, since a namespace
     // added while the daemon runs is meant to be served without a restart.
-    if let Err(error) = Namespaces::read_from(registry) {
+    if let Err(error) = Namespaces::read_serving(registry, &preference) {
         eprintln!(
             "{}",
             err_line!(
@@ -123,6 +141,8 @@ pub(crate) async fn daemon(input: DaemonInput<'_>) -> DaemonExit {
 
     let registry = Arc::new(Registry {
         path: registry.to_path_buf(),
+        // What the table always names, and what the daemon may create, were read as it started.
+        preference: Arc::new(preference),
         // Nothing has been asked for yet, so nothing has been resolved.
         served: StdMutex::new(HashMap::new()),
     });
@@ -153,6 +173,8 @@ pub(crate) struct Host {
 struct Registry {
     /// The file naming the Vaults this daemon serves.
     path: PathBuf,
+    /// What this machine says about the table it serves, read once as the daemon starts.
+    preference: Arc<Preference>,
     /// The Vaults requests have named, as they were resolved, so a table and two configurations are
     /// not read again for every connection. A resolution whose sources have changed is made again
     /// rather than served from here.
@@ -267,6 +289,175 @@ fn in_ssh_session() -> bool {
     ["SSH_CONNECTION", "SSH_USER_AUTH"]
         .iter()
         .any(|name| std::env::var_os(name).is_some())
+}
+
+/// Makes the machine's own Vault when the preferences allow it.
+///
+/// Only the default Vault's directory is touched: a directory somebody registered is theirs to
+/// fill, so nothing is made in one. A Vault is made only in an empty directory, and a directory
+/// holding anything else is left alone whether or not it holds a Vault this program can read.
+///
+/// # Standard Error
+///
+/// Writes a warning when the directory or the Vault cannot be made. The daemon carries on: what it
+/// serves is decided by the table, and one Vault that cannot be made is not a reason to refuse
+/// every other.
+fn ensure_local_vault(dir: &Path, auto_create: &AutoCreate) {
+    let exists = match dir.try_exists() {
+        Ok(exists) => exists,
+        Err(error) => {
+            eprintln!(
+                "{}",
+                warn_line!(
+                    "The default Vault's directory at {} could not be read: {error}",
+                    (dir.display())
+                )
+            );
+            return;
+        }
+    };
+
+    if !exists {
+        if !auto_create.directories() {
+            return;
+        }
+
+        if let Err(error) = std::fs::create_dir_all(dir) {
+            eprintln!(
+                "{}",
+                warn_line!(
+                    "The default Vault's directory at {} could not be created: {error}",
+                    (dir.display())
+                )
+            );
+            return;
+        }
+    }
+
+    if dir.join(CONFIG_PATH).is_file() {
+        return;
+    }
+
+    if !auto_create.vaults() {
+        return;
+    }
+
+    let empty = match std::fs::read_dir(dir) {
+        Ok(mut entries) => entries.next().is_none(),
+        Err(error) => {
+            eprintln!(
+                "{}",
+                warn_line!(
+                    "The default Vault's directory at {} could not be read: {error}",
+                    (dir.display())
+                )
+            );
+            return;
+        }
+    };
+
+    if !empty {
+        return;
+    }
+
+    if let Err(error) = Vault::create(dir) {
+        let reason = error.reason();
+        eprintln!(
+            "{}",
+            warn_line!(
+                "The default Vault at {} could not be created: {}",
+                (dir.display()),
+                reason
+            )
+        );
+    }
+}
+
+#[cfg(test)]
+mod default_vault_tests {
+    use std::fs;
+    use std::path::PathBuf;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use crate::preference::AutoCreate;
+
+    use super::ensure_local_vault;
+
+    /// A directory of its own, emptied first so a rerun starts clean.
+    fn scratch(label: &str) -> PathBuf {
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+
+        let dir = std::env::temp_dir().join(format!(
+            "rorolala-default-vault-{}-{label}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+
+        dir
+    }
+
+    /// The switches as a run would have them.
+    fn auto_create(directories: bool, vaults: bool) -> AutoCreate {
+        let mut auto_create = AutoCreate::default();
+        auto_create.set_directories(directories);
+        auto_create.set_vaults(vaults);
+        auto_create
+    }
+
+    #[test]
+    fn a_missing_directory_and_an_empty_one_become_a_vault() {
+        let dir = scratch("made").join("local-vault");
+
+        ensure_local_vault(&dir, &auto_create(true, true));
+
+        assert!(dir.join("vault.toml").is_file());
+    }
+
+    #[test]
+    fn a_refused_directory_is_not_made_and_the_vault_is_not_either() {
+        let dir = scratch("unmade").join("local-vault");
+
+        ensure_local_vault(&dir, &auto_create(false, true));
+
+        assert!(!dir.exists());
+    }
+
+    #[test]
+    fn a_directory_that_is_not_empty_is_left_alone() {
+        let dir = scratch("occupied");
+        fs::write(dir.join("notes.txt"), "mine").unwrap();
+
+        ensure_local_vault(&dir, &auto_create(true, true));
+
+        assert!(!dir.join("vault.toml").exists());
+        assert_eq!(fs::read_to_string(dir.join("notes.txt")).unwrap(), "mine");
+    }
+
+    #[test]
+    fn a_refused_vault_leaves_the_empty_directory_empty() {
+        let dir = scratch("empty");
+
+        ensure_local_vault(&dir, &auto_create(true, false));
+
+        assert!(dir.is_dir());
+        assert!(!dir.join("vault.toml").exists());
+    }
+
+    #[test]
+    fn a_vault_that_is_there_is_not_made_again() {
+        let dir = scratch("existing");
+        fs::write(dir.join("vault.toml"), "kept\n").unwrap();
+
+        ensure_local_vault(&dir, &auto_create(true, true));
+
+        assert_eq!(
+            fs::read_to_string(dir.join("vault.toml")).unwrap(),
+            "kept\n"
+        );
+    }
 }
 
 /// The two streams this process was handed, as one connection.
@@ -935,7 +1126,7 @@ impl Registry {
             return None;
         }
 
-        let namespaces = match Namespaces::read_from(&self.path) {
+        let namespaces = match Namespaces::read_serving(&self.path, &self.preference) {
             Ok(namespaces) => namespaces,
             Err(error) => {
                 eprintln!(
@@ -1107,6 +1298,7 @@ mod coverage_tests {
     use rorolala_vault::Vault;
     use tokio::io::AsyncReadExt as _;
 
+    use crate::Preference;
     use crate::test_support::{run, scratch};
 
     use super::{
@@ -1300,6 +1492,7 @@ mod coverage_tests {
 
         let registry = Registry {
             path: table,
+            preference: Arc::new(Preference::default()),
             served: StdMutex::new(HashMap::new()),
         };
         let host = host(None).unwrap_or_else(|| Host {
@@ -1325,6 +1518,7 @@ mod coverage_tests {
 
         let registry = Registry {
             path: table,
+            preference: Arc::new(Preference::default()),
             served: StdMutex::new(HashMap::new()),
         };
         let host = Host {
@@ -1356,6 +1550,7 @@ mod coverage_tests {
 
         let registry = Registry {
             path: table,
+            preference: Arc::new(Preference::default()),
             served: StdMutex::new(HashMap::new()),
         };
         let host = Host {
@@ -1382,6 +1577,7 @@ mod coverage_tests {
             registry: &table,
             port: 0,
             max_concurrency: None,
+            auto_creation: false,
             signal: CancelSignal { rx: receiver },
         })
         .await;
@@ -1403,6 +1599,7 @@ mod coverage_tests {
             registry: &table,
             port: 0,
             max_concurrency: None,
+            auto_creation: false,
             signal: CancelSignal { rx: receiver },
         })
         .await;
@@ -1422,6 +1619,7 @@ mod coverage_tests {
         let dir = dir("listen");
         let registry = Registry {
             path: dir.join("registry.toml"),
+            preference: Arc::new(Preference::default()),
             served: StdMutex::new(HashMap::new()),
         };
         let host = Arc::new(Host {

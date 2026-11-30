@@ -30,3 +30,6 @@ pub const EC_CHECK_FAILED: i32 = 36;
 
 /// `exit_codes.format`
 pub const EC_ERR_FORMAT: i32 = 37;
+
+/// `exit_codes.preference`
+pub const EC_ERR_PREFERENCE: i32 = 38;

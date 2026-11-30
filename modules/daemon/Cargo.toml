@@ -32,6 +32,9 @@ tokio = { workspace = true, features = [
 blake3.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+# The preference file is checked against its schema as it is written, which is TOML, before it is
+# parsed into the types that would drop what they do not know.
+toml.workspace = true
 uuid.workspace = true
 
 # The one signal this crate touches: a session is a pipe, and a pipe whose reader has gone
@@ -45,5 +48,3 @@ just_template.workspace = true
 
 [dev-dependencies]
 ed25519-dalek = { workspace = true, features = ["pem", "pkcs8"] }
-# The preference file's own tests read it as it is written, which is TOML.
-toml.workspace = true

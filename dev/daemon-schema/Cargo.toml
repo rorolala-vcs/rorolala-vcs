@@ -1,0 +1,15 @@
+[package]
+name = "rorolala-dev-daemon-schema"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+syn.workspace = true
+
+[lib]
+name = "rorolala_dev_daemon_schema"
+path = "src/lib.rs"
+
+[[bin]]
+name = "daemon-schema"
+path = "src/main.rs"

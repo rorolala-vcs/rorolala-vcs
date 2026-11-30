@@ -284,6 +284,14 @@ pub const USERDATA_NAME: &str = match option_env!("ROLA_USERDATA_NAME") {
 /// reach Rust, C and C# alike.
 pub const USERDATA_NAME_ENV_VAR: &str = "ROLA_USERDATA_NAME";
 
+/// The directory, under a userdata name, the Vault a machine always has sits in
+///
+/// It is the Vault the namespace `localhost` names when the table does not name one of its own, so
+/// that a machine has somewhere to put work before anybody has registered a Vault by hand. It sits
+/// under [`USER_DATA_DIR`] and [`USERDATA_NAME`], beside the files the machine's daemon keeps rather
+/// than under them: it is a Vault, not a file about one.
+pub const LOCAL_VAULT_DIR: &str = "local-vault";
+
 /// The directory, under a userdata name, the machine's daemon keeps its files in
 ///
 /// It sits under [`USER_DATA_DIR`] and [`USERDATA_NAME`].

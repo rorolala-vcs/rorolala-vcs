@@ -4,6 +4,11 @@
 //! fallback turns an empty run into this state; a run that names something else is a mistake and
 //! says so.
 
+// The framework injects a resource as a reference, which is the one shape every handler takes, so
+// the run's answer is read through one even though it is a single byte. `#[chain]` copies a
+// function's attributes onto the struct it generates, which is why the exception is this wide.
+#![allow(clippy::trivially_copy_pass_by_ref)]
+
 use std::path::PathBuf;
 
 use mingling::{
@@ -19,8 +24,9 @@ use rust_i18n::t;
 
 use crate::{
     Next,
+    auto_creation::ResAutoCreation,
     errors::ErrorNoDataDir,
-    exit_codes::{EC_ERR_DAEMON_CONFIG, EC_ERR_IDENTITY, EC_ERR_PORT},
+    exit_codes::{EC_ERR_DAEMON_CONFIG, EC_ERR_IDENTITY, EC_ERR_PORT, EC_ERR_PREFERENCE},
     failure::failure,
     port::{PortError, ResPort},
 };
@@ -30,7 +36,12 @@ use crate::{
 pub struct StateStart;
 
 #[chain]
-pub fn handle_start(_state: StateStart, port: &ResPort, concurrency: &ResConcurrency) -> Next {
+pub fn handle_start(
+    _state: StateStart,
+    port: &ResPort,
+    concurrency: &ResConcurrency,
+    auto_creation: &ResAutoCreation,
+) -> Next {
     let port = match port.get() {
         Ok(port) => port,
         Err(error) => return ErrorPort { error }.into(),
@@ -46,11 +57,12 @@ pub fn handle_start(_state: StateStart, port: &ResPort, concurrency: &ResConcurr
         .explicit()
         .then(|| u16::try_from(**concurrency).unwrap_or(u16::MAX));
 
-    let stopped = daemon_begin_with(&registry, port, max_concurrency);
+    let stopped = daemon_begin_with(&registry, port, max_concurrency, auto_creation.enabled());
 
     match stopped.code() {
         exit::NO_IDENTITY => ErrorNoIdentity.into(),
         exit::REGISTRY_UNREADABLE => ErrorRegistryUnreadable { path: registry }.into(),
+        exit::PREFERENCE_UNREADABLE => ErrorPreferenceUnreadable.into(),
         exit::PORT_TAKEN => ErrorPortTaken { port }.into(),
         _ => ResultStopped.into(),
     }
@@ -132,6 +144,29 @@ pub fn render_error_registry_unreadable(error: ErrorRegistryUnreadable, ec: &mut
     r_eprintln!("{}", err_line!(error.reason()).trim());
     r_eprintln!("{}", help_line!(t!("start.err_registry_help").trim()));
     ec.exit_code = EC_ERR_DAEMON_CONFIG;
+}
+
+/// Error: this machine's preferences could not be read.
+#[derive(Grouped)]
+pub struct ErrorPreferenceUnreadable;
+
+impl Failure for ErrorPreferenceUnreadable {
+    fn name(&self) -> &'static str {
+        "error_preference_unreadable"
+    }
+
+    fn reason(&self) -> String {
+        t!("start.err_preference").to_string()
+    }
+}
+
+failure!(ErrorPreferenceUnreadable);
+
+#[renderer(buffer)]
+pub fn render_error_preference_unreadable(_: ErrorPreferenceUnreadable, ec: &mut ResExitCode) {
+    r_eprintln!("{}", err_line!(t!("start.err_preference").trim()));
+    r_eprintln!("{}", help_line!(t!("start.err_preference_help").trim()));
+    ec.exit_code = EC_ERR_PREFERENCE;
 }
 
 /// Error: the port is already taken.

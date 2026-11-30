@@ -4,32 +4,36 @@ daemon:
   help:
     en: |
       # Serve every Vault registered for this user
-      **Usage**: rola-daemon [--port <PORT>] [--concurrency <N>] [COMMAND]
+      **Usage**: rola-daemon [--port <PORT>] [--concurrency <N>] [--disable-auto-creation] [COMMAND]
       **Commands**:
           list                           List the namespaces this machine serves
           register <NAMESPACE> [PATH]    Serve the Vault at PATH, or the one here, under NAMESPACE
           remove <NAMESPACE>             Stop serving a namespace
           check                          Check that every namespace reaches a Vault
+          cfg [KEY] [VALUE]              Read or change this machine's preferences
           serve <PATH>                   Serve the Vault at PATH over this process's standard
                                          input and output, for `rola` to reach over SSH
       **Flags**:
            __--port__ <PORT>                 Listen on PORT
            __--concurrency__ <N>             Carry at most N transfers at once
+           __--disable-auto-creation__       Start without creating the default Vault
            __--json__                        Write the result as data
            __--format__="..."                Draw the result through a template
     zh-CN: |
       # 为本用户注册的每一个保险库服务
-      **用法**：rola-daemon [--port <端口>] [--concurrency <N>] [命令]
+      **用法**：rola-daemon [--port <端口>] [--concurrency <N>] [--disable-auto-creation] [命令]
       **命令**：
           list                          列出本机服务的所有命名空间
           register <命名空间> [路径]    将位于路径的保险库以该命名空间注册
           remove <命名空间>             停止服务某个命名空间
           check                         检查每个命名空间是否仍指向保险库
+          cfg [键] [值]                 读取或修改本机的偏好设置
           serve <路径>                  通过本进程的标准输入输出服务位于路径的保险库，
                                         供 `rola` 经 SSH 访问
       **标识**：
            __--port__ <端口>                监听该端口
            __--concurrency__ <N>            同时最多承载 N 个传输
+           __--disable-auto-creation__      启动时不创建默认保险库
            __--json__                       以数据形式输出结果
            __--format__="..."               通过模板绘制结果
 
@@ -77,6 +81,14 @@ start:
   err_registry_help:
     en: Please check that the file exists and parses, or remove it to start with an empty table
     zh-CN: 请检查该文件存在且可解析，或删除它以从空表开始
+
+  err_preference:
+    en: The daemon's preferences could not be read
+    zh-CN: 无法读取守护进程的偏好设置
+
+  err_preference_help:
+    en: What was wrong with the file was reported above; `rola-daemon cfg --check` names every key it refuses
+    zh-CN: 文件的具体问题已在上方给出；`rola-daemon cfg --check` 会指出它拒绝的每一个键
 
   err_port_taken:
     en: The daemon could not listen on port %{port}
@@ -199,6 +211,82 @@ serve:
     en: What the daemon said about the failure was reported above; it goes to the standard error the caller sees
     zh-CN: 守护进程关于该失败原因的说明已在上方给出；它写在调用方能看到的标准错误上
 
+cfg:
+  help:
+    en: |
+      # Read or change this machine's preferences
+      **Usage**: rola-daemon [[GREEN]]__cfg__[[/]] [KEY] [VALUE] [--value] [--check]
+
+      Without a key, every preference is listed as `key = value`. A key shows its value, and a
+      key with a value writes it. `--value` shows only the value of the named key, and `--check`
+      checks the file against the schema without changing it.
+    zh-CN: |
+      # 读取或修改本机的偏好设置
+      **用法**：rola-daemon [[GREEN]]__cfg__[[/]] [键] [值] [--value] [--check]
+
+      不给出键时，逐行列出每项偏好，写作 `键 = 值`。给出键则显示它的值，再给出值则写入它。
+      `--value` 只输出所给键的值，`--check` 按 schema 检查文件且不作修改。
+
+  description:
+    en: Read or change this machine's preferences
+    zh-CN: 读取或修改本机的偏好设置
+
+  check_ok:
+    en: The preferences match their schema
+    zh-CN: 偏好设置符合它的 schema
+
+  kind_bool:
+    en: a boolean, `true` or `false`
+    zh-CN: 布尔值（`true` 或 `false`）
+
+  err_file:
+    en: "The preferences at %{path} could not be reached: %{reason}"
+    zh-CN: "无法访问位于 %{path} 的偏好设置：%{reason}"
+
+  err_file_help:
+    en: Please check that the file and the directory holding it are readable and writable
+    zh-CN: 请检查该文件及其所在目录是否可读写
+
+  err_invalid:
+    en: The preferences at %{path} do not match their schema
+    zh-CN: 位于 %{path} 的偏好设置不符合它的 schema
+
+  err_invalid_help:
+    en: Each key the schema refuses is listed above; run `rola-daemon cfg` to see every key it has
+    zh-CN: 上方列出了 schema 拒绝的每一个键；运行 `rola-daemon cfg` 查看它具有的全部键
+
+  err_unknown_key:
+    en: "`%{key}` is not a preference this machine has"
+    zh-CN: "`%{key}` 不是本机具有的偏好设置"
+
+  err_unknown_key_help:
+    en: Run `rola-daemon cfg` to see every key it has
+    zh-CN: 运行 `rola-daemon cfg` 查看它具有的全部键
+
+  err_value:
+    en: "`%{value}` is not %{kind} `%{key}` holds"
+    zh-CN: "`%{value}` 不是 `%{key}` 所保存的 %{kind}"
+
+  err_value_help:
+    en: "Run `rola-daemon cfg <key>` to see the value it holds"
+    zh-CN: "运行 `rola-daemon cfg <键>` 查看它保存的值"
+
+  err_check_with_key:
+    en: "`--check` reads the whole file, so it names no key"
+    zh-CN: "`--check` 检查整个文件，因此不给出键"
+
+  err_check_with_key_help:
+    en: "Run `rola-daemon cfg --check` without a key, or omit `--check` to read one"
+    zh-CN: "运行不带键的 `rola-daemon cfg --check`，或去掉 `--check` 以读取某一项"
+
+  err_value_without_key:
+    en: "`--value` shows the value of a key, and the run named none"
+    zh-CN: "`--value` 用于显示某一项的值，而本次运行没有给出键"
+
+  err_value_without_key_help:
+    en: "Name a key: `rola-daemon cfg <key> --value`"
+    zh-CN: "请给出键：`rola-daemon cfg <键> --value`"
+
 error:
   no_data_dir:
     en: This machine names no place for the user's own files
@@ -247,6 +335,14 @@ error:
   not_registered_help:
     en: Run `rola-daemon list` to see the namespaces this machine serves
     zh-CN: 运行 `rola-daemon list` 查看本机服务的命名空间
+
+  default_namespace:
+    en: The table always names `localhost`, so its row cannot be removed
+    zh-CN: 该表始终包含 `localhost`，因此无法移除这一行
+
+  default_namespace_help:
+    en: "Turn `register-default-vault` off with `rola-daemon cfg registry.register-default-vault false`, then remove the row"
+    zh-CN: "先用 `rola-daemon cfg registry.register-default-vault false` 关闭 `register-default-vault`，再移除该行"
 
   not_a_vault:
     en: "%{path} does not hold a Vault"

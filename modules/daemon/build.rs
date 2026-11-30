@@ -40,8 +40,8 @@ use std::process::exit;
 
 use just_template::Template;
 use syn::{
-    Attribute, Expr, ExprLit, FnArg, GenericArgument, ImplItem, ImplItemFn, Item, Lit, Meta, Pat,
-    PathArguments, Type, TypePath,
+    Attribute, Expr, ExprLit, Fields, FnArg, GenericArgument, ImplItem, ImplItemFn, Item,
+    ItemStruct, Lit, Meta, Pat, PathArguments, Type, TypePath,
 };
 
 /// Where the actions are read from, relative to the manifest directory.
@@ -70,6 +70,12 @@ const MODULES_TEMPLATE: &str = "tmpl/mod.tmpl";
 /// directory.
 const MODULES_OUTPUT: &str = "src/actions/mod.rs";
 
+/// The file the preference schema is read from, relative to the manifest directory.
+const PREFERENCE_SOURCE: &str = "src/preference.rs";
+
+/// The file the preference schema is written to, relative to the manifest directory.
+const PREFERENCE_OUTPUT: &str = "src/preference_schema.rs";
+
 /// The trait an action implements, matched by the last segment of its path.
 const ACTION_TRAIT: &str = "Action";
 
@@ -87,6 +93,7 @@ fn main() {
     println!("cargo:rerun-if-changed={TEMPLATE}");
     println!("cargo:rerun-if-changed={REGISTRY_TEMPLATE}");
     println!("cargo:rerun-if-changed={MODULES_TEMPLATE}");
+    println!("cargo:rerun-if-changed={PREFERENCE_SOURCE}");
     println!("cargo:rerun-if-changed=build.rs");
 
     // UNWRAP: cargo sets `CARGO_MANIFEST_DIR` for every build script it runs, so the variable is
@@ -151,6 +158,9 @@ fn main() {
         &manifest.join(MODULES_OUTPUT),
         &render_modules(&manifest, &modules),
     );
+
+    let preference = preference_schema(&manifest).unwrap_or_else(|error| fail(&error));
+    write_if_changed(&manifest.join(PREFERENCE_OUTPUT), &preference);
 }
 
 /// One action, as its `impl Action for ...` block spells it.
@@ -796,6 +806,433 @@ fn snake_case(name: &str) -> String {
     }
 
     rendered
+}
+
+/// One section of the preference file, as `preference.rs` declares it.
+struct PreferenceSection {
+    /// The table's name, as the file writes it.
+    key: String,
+    /// The section's own documentation.
+    description: String,
+    /// The keys it holds.
+    fields: Vec<PreferenceField>,
+}
+
+/// One key of the preference file, as `preference.rs` declares it.
+struct PreferenceField {
+    /// The key as the file writes it, `section.name`.
+    key: String,
+    /// The table it sits under.
+    section: String,
+    /// The `Preference` field that holds the section.
+    section_field: String,
+    /// The name it is written under inside that table.
+    name: String,
+    /// The field that reads and writes it.
+    field: String,
+    /// What it holds.
+    kind: PreferenceValueKind,
+    /// The documentation written beside it.
+    description: String,
+}
+
+/// The kinds a preference value may hold.
+#[derive(Clone, Copy)]
+enum PreferenceValueKind {
+    /// A `true` or `false`.
+    Bool,
+}
+
+impl PreferenceValueKind {
+    /// The variant it is written as in the generated schema.
+    const fn variant(self) -> &'static str {
+        match self {
+            Self::Bool => "Bool",
+        }
+    }
+
+    /// The function that reads a value of this kind from the text a run wrote.
+    const fn parser(self) -> &'static str {
+        match self {
+            Self::Bool => "parse_bool",
+        }
+    }
+}
+
+/// Renders the preference schema from the fields and documentation under `src/preference.rs`.
+///
+/// The structs are read rather than restated: a key added to a section is a key of the schema, a
+/// document written beside it is the sentence drawn for it, and a kind this generator cannot read
+/// stops the build rather than leaving a key out of what a check or a window sees.
+fn preference_schema(manifest: &Path) -> Result<String, String> {
+    let path = manifest.join(PREFERENCE_SOURCE);
+    let source = fs::read_to_string(&path)
+        .map_err(|error| format!("reading {}: {error}", path.display()))?;
+    let file =
+        syn::parse_file(&source).map_err(|error| format!("parsing {}: {error}", path.display()))?;
+
+    let preference = struct_named(&file, "Preference")
+        .ok_or_else(|| format!("{}: no `Preference` struct", path.display()))?;
+
+    let sections = preference_sections(&file, preference)
+        .map_err(|error| format!("{}: {error}", path.display()))?;
+
+    Ok(render_preference_schema(&sections))
+}
+
+/// The struct `file` declares under `name`.
+fn struct_named<'a>(file: &'a syn::File, name: &str) -> Option<&'a ItemStruct> {
+    file.items.iter().find_map(|item| match item {
+        Item::Struct(item) if item.ident == name => Some(item),
+        _ => None,
+    })
+}
+
+/// The sections `Preference` declares, each with the keys its own struct declares.
+fn preference_sections(
+    file: &syn::File,
+    preference: &ItemStruct,
+) -> Result<Vec<PreferenceSection>, String> {
+    let Fields::Named(fields) = &preference.fields else {
+        return Err("`Preference` must have named fields".to_owned());
+    };
+    let rename = rename_all(&preference.attrs)?;
+    let mut sections = Vec::new();
+
+    for field in &fields.named {
+        let Some(name) = field.ident.as_ref() else {
+            continue;
+        };
+        let Some(type_name) = plain_name(&field.ty) else {
+            return Err(format!("`{name}` must name a section type plainly"));
+        };
+        let section = struct_named(file, &type_name).ok_or_else(|| {
+            format!("`{name}` names `{type_name}`, which the file does not declare")
+        })?;
+
+        let key = serde_name(&name.to_string(), rename.as_deref())?;
+        let description = doc_text(&field.attrs);
+        if description.is_empty() {
+            return Err(format!("`{name}` has no documentation"));
+        }
+
+        let Fields::Named(keys) = &section.fields else {
+            return Err(format!("`{type_name}` must have named fields"));
+        };
+        let key_rename = rename_all(&section.attrs)?;
+        let mut rendered = Vec::new();
+
+        for key_field in &keys.named {
+            let Some(key_name) = key_field.ident.as_ref() else {
+                continue;
+            };
+            let kind = value_kind(&key_field.ty)?;
+            let key_description = doc_text(&key_field.attrs);
+            if key_description.is_empty() {
+                return Err(format!("`{type_name}.{key_name}` has no documentation"));
+            }
+            let leaf = serde_name(&key_name.to_string(), key_rename.as_deref())?;
+
+            rendered.push(PreferenceField {
+                key: format!("{key}.{leaf}"),
+                section: key.clone(),
+                section_field: name.to_string(),
+                name: leaf,
+                field: key_name.to_string(),
+                kind,
+                description: key_description,
+            });
+        }
+
+        if rendered.is_empty() {
+            return Err(format!("`{type_name}` declares no keys"));
+        }
+
+        sections.push(PreferenceSection {
+            key,
+            description,
+            fields: rendered,
+        });
+    }
+
+    if sections.is_empty() {
+        return Err("`Preference` declares no sections".to_owned());
+    }
+
+    Ok(sections)
+}
+
+/// The kind a field holds, when the generator knows it.
+fn value_kind(ty: &Type) -> Result<PreferenceValueKind, String> {
+    match plain_name(ty).as_deref() {
+        Some("bool") => Ok(PreferenceValueKind::Bool),
+        Some(other) => Err(format!(
+            "`{other}` is not a kind the preference schema knows"
+        )),
+        None => Err("a preference value must be a plain type".to_owned()),
+    }
+}
+
+/// The renaming rule a `#[serde(...)]` attribute names, if it names one.
+fn rename_all(attributes: &[Attribute]) -> Result<Option<String>, String> {
+    let mut found = None;
+
+    for attribute in attributes {
+        if !attribute.path().is_ident("serde") {
+            continue;
+        }
+
+        let mut rule = None;
+        attribute
+            .parse_nested_meta(|meta| {
+                if !meta.path.is_ident("rename_all") {
+                    return Ok(());
+                }
+                let value = meta.value()?;
+                let literal = value.parse::<syn::LitStr>()?;
+                rule = Some(literal.value());
+                Ok(())
+            })
+            .map_err(|error| format!("a `serde` attribute could not be read: {error}"))?;
+
+        if rule.is_some() {
+            found = rule;
+            break;
+        }
+    }
+
+    if let Some(rule) = &found
+        && !matches!(rule.as_str(), "snake_case" | "kebab-case")
+    {
+        return Err(format!(
+            "`rename_all = \"{rule}\"` is not a rule the preference schema knows"
+        ));
+    }
+
+    Ok(found)
+}
+
+/// The name a field is written under, once its struct's renaming rule is applied.
+fn serde_name(name: &str, rule: Option<&str>) -> Result<String, String> {
+    match rule {
+        None | Some("snake_case") => Ok(name.to_owned()),
+        Some("kebab-case") => Ok(name.replace('_', "-")),
+        Some(rule) => Err(format!(
+            "`rename_all = \"{rule}\"` is not a rule the preference schema knows"
+        )),
+    }
+}
+
+/// The documentation written beside an item, as one line.
+///
+/// A doc comment wraps to the width of the source, while the sentence it carries is drawn in one
+/// line wherever the schema is read, so the lines are joined by the space the wrap stood for.
+fn doc_text(attributes: &[Attribute]) -> String {
+    let mut lines = Vec::new();
+
+    for attribute in attributes {
+        if !attribute.path().is_ident("doc") {
+            continue;
+        }
+
+        let Meta::NameValue(name_value) = &attribute.meta else {
+            continue;
+        };
+        let Expr::Lit(ExprLit {
+            lit: Lit::Str(text),
+            ..
+        }) = &name_value.value
+        else {
+            continue;
+        };
+
+        let line = text.value();
+        let line = line.trim();
+        if !line.is_empty() {
+            lines.push(line.to_owned());
+        }
+    }
+
+    lines.join(" ")
+}
+
+/// The text of the generated schema.
+fn render_preference_schema(sections: &[PreferenceSection]) -> String {
+    let mut rendered = String::new();
+
+    rendered.push_str(
+        "// Generated by `build.rs` from the documentation under `src/preference.rs`.\n\
+         // Do not edit: change the field and its documentation, or the generator, and this follows.\n\n",
+    );
+
+    rendered.push_str("/// The kind of value a key of the preference file holds.\n");
+    rendered.push_str("#[derive(Debug, Clone, Copy, PartialEq, Eq)]\n");
+    rendered.push_str("pub enum PreferenceKind {\n");
+    rendered.push_str("    /// A `true` or `false`.\n");
+    rendered.push_str("    Bool,\n");
+    rendered.push_str("}\n\n");
+
+    rendered.push_str("impl PreferenceKind {\n");
+    rendered.push_str("    /// What a value of this kind is, in the words a sentence uses.\n");
+    rendered.push_str("    #[must_use]\n");
+    rendered.push_str("    pub const fn name(self) -> &'static str {\n");
+    rendered.push_str("        match self {\n");
+    rendered.push_str("            Self::Bool => \"a boolean, `true` or `false`\",\n");
+    rendered.push_str("        }\n");
+    rendered.push_str("    }\n\n");
+
+    rendered.push_str("    /// The kind `value` is, when it is one the schema knows.\n");
+    rendered.push_str("    #[must_use]\n");
+    rendered.push_str("    pub const fn of(value: &toml::Value) -> Option<Self> {\n");
+    rendered.push_str("        match value {\n");
+    rendered.push_str("            toml::Value::Boolean(_) => Some(Self::Bool),\n");
+    rendered.push_str("            _ => None,\n");
+    rendered.push_str("        }\n");
+    rendered.push_str("    }\n");
+    rendered.push_str("}\n\n");
+
+    rendered
+        .push_str("/// One section of the preference file, as the file and the schema know it.\n");
+    rendered.push_str("#[derive(Debug, Clone, Copy)]\n");
+    rendered.push_str("pub struct PreferenceSection {\n");
+    rendered.push_str("    /// The table the keys are written under.\n");
+    rendered.push_str("    pub key: &'static str,\n");
+    rendered.push_str("    /// What the section's own documentation says about it.\n");
+    rendered.push_str("    pub description: &'static str,\n");
+    rendered.push_str("}\n\n");
+
+    rendered.push_str("/// Every section, in the order the file declares them.\n");
+    rendered.push_str("pub const PREFERENCE_SECTIONS: &[PreferenceSection] = &[\n");
+    for section in sections {
+        rendered.push_str("    PreferenceSection {\n");
+        rendered.push_str(&format!("        key: {},\n", quoted(&section.key)));
+        rendered.push_str(&format!(
+            "        description: {},\n",
+            quoted(&section.description)
+        ));
+        rendered.push_str("    },\n");
+    }
+    rendered.push_str("];\n\n");
+
+    rendered.push_str("/// One key of the preference file, as the file and the schema know it.\n");
+    rendered.push_str("#[derive(Debug, Clone, Copy)]\n");
+    rendered.push_str("pub struct PreferenceKey {\n");
+    rendered.push_str("    /// The key as it is written, `section.name`.\n");
+    rendered.push_str("    pub key: &'static str,\n");
+    rendered.push_str("    /// The table it sits under.\n");
+    rendered.push_str("    pub section: &'static str,\n");
+    rendered.push_str("    /// The name it is written under inside that table.\n");
+    rendered.push_str("    pub name: &'static str,\n");
+    rendered.push_str("    /// What it holds.\n");
+    rendered.push_str("    pub kind: PreferenceKind,\n");
+    rendered.push_str("    /// What the field's own documentation says about it.\n");
+    rendered.push_str("    pub description: &'static str,\n");
+    rendered.push_str("}\n\n");
+
+    rendered.push_str("/// Every key, in the order the sections and their fields are declared.\n");
+    rendered.push_str("pub const PREFERENCE_SCHEMA: &[PreferenceKey] = &[\n");
+    for section in sections {
+        for field in &section.fields {
+            rendered.push_str("    PreferenceKey {\n");
+            rendered.push_str(&format!("        key: {},\n", quoted(&field.key)));
+            rendered.push_str(&format!("        section: {},\n", quoted(&field.section)));
+            rendered.push_str(&format!("        name: {},\n", quoted(&field.name)));
+            rendered.push_str(&format!(
+                "        kind: PreferenceKind::{},\n",
+                field.kind.variant()
+            ));
+            rendered.push_str(&format!(
+                "        description: {},\n",
+                quoted(&field.description)
+            ));
+            rendered.push_str("    },\n");
+        }
+    }
+    rendered.push_str("];\n\n");
+
+    rendered.push_str("/// The `true` or `false` `value` writes.\n");
+    rendered.push_str("fn parse_bool(value: &str) -> Option<bool> {\n");
+    rendered.push_str("    match value {\n");
+    rendered.push_str("        \"true\" => Some(true),\n");
+    rendered.push_str("        \"false\" => Some(false),\n");
+    rendered.push_str("        _ => None,\n");
+    rendered.push_str("    }\n");
+    rendered.push_str("}\n\n");
+
+    rendered.push_str("impl Preference {\n");
+    rendered.push_str("    /// The value `key` holds, as it is written, or `None` when the schema does not name it.\n");
+    rendered.push_str("    #[must_use]\n");
+    rendered.push_str("    pub fn value(&self, key: &str) -> Option<String> {\n");
+    rendered.push_str("        match key {\n");
+    for field in sections.iter().flat_map(|section| &section.fields) {
+        let arm = format!(
+            "            {} => Some(self.{}.{}.to_string()),\n",
+            quoted(&field.key),
+            field.section_field,
+            field.field
+        );
+        // The generated file is committed, and `cargo fmt --check` reads it: an arm that would be
+        // over the width a line may take is written the way the formatter would leave it.
+        if arm.trim_end().len() > 100 {
+            rendered.push_str(&format!("            {} => {{\n", quoted(&field.key)));
+            rendered.push_str(&format!(
+                "                Some(self.{}.{}.to_string())\n",
+                field.section_field, field.field
+            ));
+            rendered.push_str("            }\n");
+        } else {
+            rendered.push_str(&arm);
+        }
+    }
+    rendered.push_str("            _ => None,\n");
+    rendered.push_str("        }\n");
+    rendered.push_str("    }\n\n");
+
+    rendered.push_str("    /// Writes `value` into `key`.\n");
+    rendered.push_str("    ///\n");
+    rendered.push_str("    /// # Errors\n");
+    rendered.push_str("    ///\n");
+    rendered.push_str("    /// Returns [`PreferenceValueError::UnknownKey`] when the schema does not name `key`, and\n");
+    rendered.push_str(
+        "    /// [`PreferenceValueError::InvalidValue`] when `value` is not what the key holds.\n",
+    );
+    rendered.push_str(
+        "    pub fn set_value(&mut self, key: &str, value: &str) -> Result<(), PreferenceValueError> {\n",
+    );
+    rendered.push_str("        match key {\n");
+    for field in sections.iter().flat_map(|section| &section.fields) {
+        rendered.push_str(&format!("            {} => {{\n", quoted(&field.key)));
+        rendered.push_str(&format!(
+            "                self.{}.{} = {}(value).ok_or_else(|| {{\n",
+            field.section_field,
+            field.field,
+            field.kind.parser()
+        ));
+        rendered.push_str("                    PreferenceValueError::InvalidValue {\n");
+        rendered.push_str("                        key: key.to_owned(),\n");
+        rendered.push_str("                        value: value.to_owned(),\n");
+        rendered.push_str(&format!(
+            "                        kind: PreferenceKind::{},\n",
+            field.kind.variant()
+        ));
+        rendered.push_str("                    }\n");
+        rendered.push_str("                })?;\n");
+        rendered.push_str("            }\n");
+    }
+    rendered.push_str(
+        "            _ => return Err(PreferenceValueError::UnknownKey(key.to_owned())),\n",
+    );
+    rendered.push_str("        }\n");
+    rendered.push_str("        Ok(())\n");
+    rendered.push_str("    }\n");
+    rendered.push_str("}\n");
+
+    rendered
+}
+
+/// A string as a Rust literal, escapes and all.
+fn quoted(text: &str) -> String {
+    format!("{text:?}")
 }
 
 /// Writes `contents` to `path`, unless it already says exactly that.

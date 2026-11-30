@@ -14,9 +14,19 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use rorolala_utils_configure::{Config as Staged, Configure};
-use rorolala_utils_constants::{DAEMON_DIR, DAEMON_PREFERENCE_FILE, DAEMON_REGISTRY_FILE};
+use rorolala_utils_constants::{
+    DAEMON_DIR, DAEMON_PREFERENCE_FILE, DAEMON_REGISTRY_FILE, LOCAL_VAULT_DIR,
+};
 use rorolala_utils_location::user_data_dir;
 use serde::{Deserialize, Serialize};
+
+use crate::preference::Preference;
+
+/// The namespace the machine's own Vault is always reached under.
+///
+/// It is the one name a machine has before anybody registered anything, so a client that knows
+/// the address of a machine knows where to look for the Vault somebody put there for it.
+pub const DEFAULT_NAMESPACE: &str = "localhost";
 
 /// Where the machine's daemon looks for the Vaults it serves, if this machine, or the run,
 /// names a place.
@@ -41,6 +51,15 @@ pub fn preference_path() -> Option<PathBuf> {
             .join(DAEMON_DIR)
             .join(DAEMON_PREFERENCE_FILE),
     )
+}
+
+/// Where the Vault the [`DEFAULT_NAMESPACE`] names sits, if this machine names a place for it.
+///
+/// It is the machine's own Vault, under the data directory a build keeps its files in, so that a
+/// machine has somewhere to put work before anybody has registered a Vault by hand.
+#[must_use]
+pub fn local_vault_dir() -> Option<PathBuf> {
+    Some(user_data_dir()?.join(LOCAL_VAULT_DIR))
 }
 
 /// Whether `name` is one a namespace may be written as.
@@ -90,6 +109,34 @@ impl Namespaces {
         }
 
         Self::read_from_path(path)
+    }
+
+    /// Reads the table at `path`, naming the machine's own Vault when the table does not.
+    ///
+    /// The namespace [`DEFAULT_NAMESPACE`] is added when the file does not name it, so a machine
+    /// always has a Vault something can reach. A table that names it keeps what it names: a person
+    /// who pointed `localhost` elsewhere is not overruled. A machine whose preference turns the row
+    /// off is served exactly what it registered.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`NamespaceError::Unreadable`] when the file is there but cannot be read or does
+    /// not parse as a table.
+    pub fn read_serving(path: &Path, preference: &Preference) -> Result<Self, NamespaceError> {
+        let mut namespaces = Self::read_from(path)?;
+
+        if preference.registry().register_default_vault()
+            && let Some(local) = local_vault_dir()
+        {
+            // What the file names is what the file means: only a table without a `localhost` row
+            // gets the default one, rather than the default replacing a row somebody wrote.
+            namespaces
+                .entries
+                .entry(DEFAULT_NAMESPACE.to_owned())
+                .or_insert(local);
+        }
+
+        Ok(namespaces)
     }
 
     /// Reads the table at `path` through the format the extension names.
@@ -275,7 +322,9 @@ mod tests {
     use std::path::PathBuf;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
-    use super::{Namespaces, is_namespace};
+    use crate::preference::Preference;
+
+    use super::{DEFAULT_NAMESPACE, Namespaces, is_namespace, local_vault_dir};
 
     /// A directory of its own, emptied first so a rerun starts clean.
     fn scratch(label: &str) -> PathBuf {
@@ -377,6 +426,63 @@ mod tests {
             read.get("beta"),
             Some(PathBuf::from("/vaults/beta").as_path())
         );
+    }
+
+    /// A table a person wrote is written back as it is: the default row is added when the table is
+    /// served, not to the file a later edit replaces.
+    #[test]
+    fn a_served_table_names_the_machine_own_vault_without_writing_it() {
+        let dir = scratch("serving");
+        let file = dir.join("registry.toml");
+        let mut table = Namespaces::default();
+        table.register("alpha", "/vaults/alpha").unwrap();
+        table.write_to(&file).unwrap();
+
+        let served = Namespaces::read_serving(&file, &Preference::default()).unwrap();
+
+        assert_eq!(
+            served.get("alpha"),
+            Some(PathBuf::from("/vaults/alpha").as_path())
+        );
+        if let Some(local) = local_vault_dir() {
+            assert_eq!(served.get(DEFAULT_NAMESPACE), Some(local.as_path()));
+        }
+
+        // The file itself is unchanged: `register` and `remove` read this one, and a row they did
+        // not write is not one they should write back.
+        let raw = Namespaces::read_from(&file).unwrap();
+        assert!(raw.get(DEFAULT_NAMESPACE).is_none());
+    }
+
+    #[test]
+    fn a_table_that_names_localhost_keeps_what_it_names() {
+        let dir = scratch("own-localhost");
+        let file = dir.join("registry.toml");
+        fs::write(&file, "localhost = \"/somewhere/mine\"\n").unwrap();
+
+        let served = Namespaces::read_serving(&file, &Preference::default()).unwrap();
+
+        assert_eq!(
+            served.get(DEFAULT_NAMESPACE),
+            Some(PathBuf::from("/somewhere/mine").as_path())
+        );
+    }
+
+    #[test]
+    fn a_preference_that_turns_the_default_off_leaves_the_table_alone() {
+        let dir = scratch("no-default");
+        let file = dir.join("registry.toml");
+        let mut table = Namespaces::default();
+        table.register("alpha", "/vaults/alpha").unwrap();
+        table.write_to(&file).unwrap();
+
+        let mut preference = Preference::default();
+        preference.registry_mut().set_register_default_vault(false);
+
+        let served = Namespaces::read_serving(&file, &preference).unwrap();
+
+        assert!(served.get(DEFAULT_NAMESPACE).is_none());
+        assert_eq!(served.iter().count(), 1);
     }
 
     /// A table and each of its failures are sentences a person reads.

@@ -3801,6 +3801,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "rorolala-dev-daemon-schema"
+version = "0.5.0"
+dependencies = [
+ "syn 3.0.5",
+]
+
+[[package]]
 name = "rorolala-dev-i18n-check"
 version = "0.5.0"
 dependencies = [

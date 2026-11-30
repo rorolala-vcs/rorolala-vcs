@@ -27,7 +27,25 @@ carry is removed with it. Uninstalling touches only the skill names this build c
 other skill under the user directory alone, and reports a skill that is already gone rather than
 treating it as a failure.
 
-### 2. [`modules`] [`chunking`] [`policies`] Add the maya-binary-basic chunking policy
+### 2. [`app`] [`rola-daemon`] [`cfg`] Add `rola-daemon cfg` to read and change the machine's preferences
+
+`rola-daemon cfg` lists every preference as `key = value`, one a line. `cfg <KEY>` shows one key,
+`--value` shows only its value, `cfg <KEY> <VALUE>` writes it, and `--check` checks the file
+against the schema, refusing a key the schema does not name and a value of the wrong kind. A write
+refuses a file it would reduce, so an unknown key is reported rather than dropped. The listing is
+also drawn through `--format` and `--json`.
+
+`--disable-auto-creation` is a run flag: a daemon started with it makes neither the default
+Vault's directory nor the Vault.
+
+### 3. [`app`] [`rola-daemon-gui`] [`preferences`] Add a Preferences page to the window over the daemon
+
+Both windows, the Win32 one and the GTK 4 one, gain a Preferences tab. It lists every key under
+its section, shows the sentence the daemon's schema holds for it, and checks or clears a switch by
+calling `rola-daemon cfg`. The keys, kinds and sentences are compiled in from a header generated
+by `cargo dev daemon-gui` from the schema, so the page cannot list a key the daemon does not have.
+
+### 4. [`modules`] [`chunking`] [`policies`] Add the maya-binary-basic chunking policy
 
 `maya-binary-basic` cuts a Maya binary document at its scene nodes, at content-defined runs inside
 the groups large enough to split, at runs of connection records inside the connection list, and at
@@ -38,6 +56,21 @@ touch as chunks the store already holds. The policy claims `.mb`.
 The corpus of ten patterns is captured from Maya 2023, over a Steve character chain and a cake
 chain. Over it the policy scores 0.697 against 0.589 for `cdc-1k`, the best general cut, and the
 score is recorded in `modules/chunking/corpus/maya-binary-basic/SCORE.md`.
+
+### 5. [`modules`] [`daemon`] [`preference`] Give the daemon a preference schema, a default localhost Vault and automatic creation
+
+The daemon's `preference.toml` now has `[auto-create]` (`directories`, `vaults`) and `[registry]`
+(`register-default-vault`) beside `[security]`. Every key is declared once as a field, and the
+build reads the fields, their kinds and their documentation into a schema: the `cfg` command and
+the window over the daemon list, write and check a key from that one table.
+
+The namespace table always names `localhost`, pointing at the Vault under `local-vault` in the
+machine's data directory, unless the file names one of its own or `register-default-vault` is
+false. A listening daemon makes that Vault when it starts: the directory when `directories` allows
+it, and the Vault in an empty directory when `vaults` allows it. `--disable-auto-creation` turns
+both off for one run. A directory holding anything is left alone.
+
+A daemon that cannot start now stops rather than waiting for a cancellation it will never be sent.
 
 ## Refactor
 

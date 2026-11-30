@@ -44,3 +44,7 @@ exit_codes:
   format:
     en: The result could not be drawn through `--format`
     zh-CN: 无法通过 `--format` 绘制该结果
+
+  preference:
+    en: The daemon's preferences are not readable or do not match their schema
+    zh-CN: 守护进程的偏好设置无法读取或不符合它的 schema

@@ -51,6 +51,13 @@ pub fn build_daemon_gui(userdata_name: &str) -> Result<(), crate::Error> {
     // A running window holds its own executable open, and Windows refuses to replace one.
     crate::ops::programs::stop_running_programs()?;
 
+    // What the window lists and draws is the daemon's own schema, so the table is written before
+    // the source that includes it is compiled.
+    rorolala_dev_daemon_schema::generate(workspace.root()).map_err(|detail| crate::Error::Io {
+        doing: "writing the preference tables the daemon window draws",
+        detail,
+    })?;
+
     build_daemon_window(&workspace, userdata_name)
 }
 

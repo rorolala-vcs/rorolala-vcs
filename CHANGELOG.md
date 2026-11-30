@@ -11,7 +11,10 @@ This document records all Changelog entries for Rorolala VCS starting from 0.1.0
 ## Feature
 
 1. [`app`] [`rola`] [`skills`] Add `rola skills` to install and remove the bundled skills. [See details](dev/CHANGELOG-DETAILS.md#1-app-rola-skills-add-rola-skills-to-install-and-remove-the-bundled-skills)
-2. [`modules`] [`chunking`] [`policies`] Add the maya-binary-basic chunking policy. [See details](dev/CHANGELOG-DETAILS.md#2-modules-chunking-policies-add-the-maya-binary-basic-chunking-policy)
+2. [`app`] [`rola-daemon`] [`cfg`] Add `rola-daemon cfg` to read and change the machine's preferences. [See details](dev/CHANGELOG-DETAILS.md#2-app-rola-daemon-cfg-add-rola-daemon-cfg-to-read-and-change-the-machines-preferences)
+3. [`app`] [`rola-daemon-gui`] [`preferences`] Add a Preferences page to the window over the daemon. [See details](dev/CHANGELOG-DETAILS.md#3-app-rola-daemon-gui-preferences-add-a-preferences-page-to-the-window-over-the-daemon)
+4. [`modules`] [`chunking`] [`policies`] Add the maya-binary-basic chunking policy. [See details](dev/CHANGELOG-DETAILS.md#4-modules-chunking-policies-add-the-maya-binary-basic-chunking-policy)
+5. [`modules`] [`daemon`] [`preference`] Give the daemon a preference schema, a default localhost Vault and automatic creation. [See details](dev/CHANGELOG-DETAILS.md#5-modules-daemon-preference-give-the-daemon-a-preference-schema-a-default-localhost-vault-and-automatic-creation)
 
 ## Refactor
 
