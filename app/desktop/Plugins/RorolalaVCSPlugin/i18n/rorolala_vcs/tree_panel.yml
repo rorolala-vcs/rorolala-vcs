@@ -23,11 +23,32 @@ rorolala_vcs:
 
     description:
       placeholder:
-        en: Description of this tree
-        zh-CN: 对该树的描述
+        en: Description
+        zh-CN: Description
       failed:
         en: The description could not be written
         zh-CN: 无法写入描述
+
+    title:
+      placeholder:
+        en: TITLE
+        zh-CN: TITLE
+
+    track:
+      en: TRACK
+      zh-CN: TRACK
+    track_tip:
+      en: Record the staged work as one version, with the first line as its message
+      zh-CN: 把暂存的内容记录为一个版本，第一行作为该版本的说明
+    track_needs_staged:
+      en: Stage something first, then it can be recorded
+      zh-CN: 先暂存内容，然后才能记录
+    track_failed:
+      en: The version could not be recorded
+      zh-CN: 无法记录该版本
+    message_too_long:
+      en: The first line may not pass %{bytes} bytes
+      zh-CN: 第一行不能超过 %{bytes} 字节
 
     staged:
       en: Staged

@@ -136,7 +136,7 @@ dependencies = [
 
 [[package]]
 name = "rorolala-dev-bindgen"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "annotate-snippets",
  "proc-macro2",
@@ -147,14 +147,14 @@ dependencies = [
 
 [[package]]
 name = "rorolala-utils-constants"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "rorolala-utils-lazyffi",
 ]
 
 [[package]]
 name = "rorolala-utils-lazyffi"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "rorolala-utils-lazyffi-core",
  "rorolala-utils-lazyffi-macros",
@@ -162,14 +162,14 @@ dependencies = [
 
 [[package]]
 name = "rorolala-utils-lazyffi-core"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "just_fmt",
 ]
 
 [[package]]
 name = "rorolala-utils-lazyffi-macros"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "just_fmt",
  "proc-macro2",
@@ -180,7 +180,7 @@ dependencies = [
 
 [[package]]
 name = "rororala-dev-cpp-bindgen"
-version = "0.4.0"
+version = "0.4.1"
 
 [[package]]
 name = "ryu"

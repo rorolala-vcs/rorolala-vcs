@@ -1,8 +1,10 @@
+using System.Text;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Avalonia.Controls.Templates;
 using Avalonia.Input;
+using Avalonia.Interactivity;
 using Avalonia.Layout;
 using Avalonia.Markup.Xaml.MarkupExtensions;
 using Avalonia.Media;
@@ -16,16 +18,17 @@ using RorolalaDesktop.I18n;
 using RorolalaDesktop.Menus;
 
 using ShapePath = Avalonia.Controls.Shapes.Path;
+using Key = Avalonia.Input.Key;
 
 namespace RorolalaVCSPlugin;
 
 /// <summary>
-/// The Tree dock: one tree's description, its staging area and the changes beside it.
+/// The Tree dock: one tree's title and description, its staging area and the changes beside it.
 /// </summary>
 /// <remarks>
 /// The tree is the unit of work, so what this shows is the tree rather than a listing of its files.
-/// Recording is the Version Graph's and the work's own standing is the Overview's; a panel that also
-/// recorded or judged the work would be a second answer to both.
+/// The work's own standing is the Overview's; what this panel records is the one tree it shows, through
+/// the button under the description, which is the same tree target the Version Graph's row offers.
 /// </remarks>
 internal sealed class TreePanelDock : IDockView, IDockTitle
 {
@@ -73,7 +76,7 @@ internal sealed class TreePanelDock : IDockView, IDockTitle
 }
 
 /// <summary>
-/// One tree's description, its staged tree and the work beside it.
+/// One tree's title and description, its staged tree and the work beside it.
 /// </summary>
 /// <remarks>
 /// The tree is chosen by the browser rather than by this panel: the file or directory last clicked
@@ -81,9 +84,11 @@ internal sealed class TreePanelDock : IDockView, IDockTitle
 /// is chosen. The panel is named by that tree, since the dock's tab and a window of its own should
 /// say which tree is being looked at.
 /// <para>
-/// The description is written as it is typed rather than on a button: it is a file of the tree's
-/// mark, and a save button would be a second state to remember for a write the command line makes
-/// immediately.
+/// What is written is the next version's message and its description at once: the first line is
+/// the message, which the track button under the description records, and what follows it is the
+/// description. It is written as it is typed rather than on a button, because it is a file of the
+/// tree's mark and a save button would be a second state to remember for a write the command line
+/// makes immediately.
 /// </para>
 /// <para>
 /// The staged area is a tree because a tree is what a version records, and the changes beside it are
@@ -99,8 +104,27 @@ internal sealed class TreePanelView : UserControl
     /// <summary>The width above which the two lists stand beside each other.</summary>
     private const double Wide = 320;
 
-    /// <summary>How tall the description's five lines and its padding are.</summary>
-    private const double DescriptionHeight = 100;
+    /// <summary>How tall the title, the description and their padding are.</summary>
+    private const double DescriptionHeight = 132;
+
+    /// <summary>How tall the title line is, which is larger than the description's lines.</summary>
+    private const double TitleHeight = 30;
+
+    /// <summary>The title's size, a little larger than the body's, so the first line reads as a heading.</summary>
+    private const double TitleSize = 16.0;
+
+    /// <summary>
+    /// The longest a version's message may be, in bytes.
+    /// </summary>
+    /// <remarks>
+    /// It is the limit the `Message` index object carries in `modules/vcs/src/message.rs`, kept here so the
+    /// title turns red at the same length the writer would refuse. The count is of UTF-8 bytes rather than
+    /// characters, because that is what the object measures.
+    /// </remarks>
+    private const int MessageLimit = 256;
+
+    /// <summary>The room the track button keeps under the description's last line.</summary>
+    private const double TrackHeight = 26;
 
     /// <summary>The host, for what a run reaches and what a failure is shown by.</summary>
     private readonly IPluginHost _host;
@@ -114,8 +138,17 @@ internal sealed class TreePanelView : UserControl
     /// <summary>The line under the description, which tells it from the two lists.</summary>
     private readonly Border _split;
 
-    /// <summary>The description of the next version, which fills the top of the panel.</summary>
-    private readonly TextBox _description;
+    /// <summary>The surface the title and the description are written on, with the track button inside it.</summary>
+    private readonly Border _editor;
+
+    /// <summary>The first line of the description, which is the next version's message.</summary>
+    private readonly TextBox _titleBox;
+
+    /// <summary>What follows the first line, which is the next version's description.</summary>
+    private readonly TextBox _body;
+
+    /// <summary>The button that records the staged work as one version.</summary>
+    private readonly Button _trackButton;
 
     /// <summary>The two lists, arranged one way when narrow and another when wide.</summary>
     private readonly Grid _lists;
@@ -162,6 +195,9 @@ internal sealed class TreePanelView : UserControl
     /// <summary>Whether the field is being filled from the file rather than typed in.</summary>
     private bool _loading;
 
+    /// <summary>Whether a paste into the title is being moved down into the description.</summary>
+    private bool _splitting;
+
     /// <summary>Whether a run this panel began is going.</summary>
     private bool _busy;
 
@@ -197,7 +233,32 @@ internal sealed class TreePanelView : UserControl
         _hub = hub;
         _trees = trees;
 
-        _description = new TextBox
+        _titleBox = new TextBox
+        {
+            PlaceholderText = RolaI18N.Get("rorolala_vcs.tree_panel.title.placeholder"),
+            AcceptsReturn = false,
+            TextWrapping = TextWrapping.NoWrap,
+            TextAlignment = TextAlignment.Left,
+            VerticalContentAlignment = VerticalAlignment.Center,
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            VerticalAlignment = VerticalAlignment.Top,
+            Height = TitleHeight,
+            FontSize = TitleSize,
+            FontWeight = FontWeight.Bold,
+            Padding = new Thickness(5, 3, 5, 1),
+            BorderThickness = new Thickness(0),
+            Background = Brushes.Transparent,
+            IsEnabled = false,
+            Cursor = new Cursor(StandardCursorType.Ibeam),
+        };
+
+        _titleBox[!TemplatedControl.ForegroundProperty] = new DynamicResourceExtension(
+            PaletteKeys.Front
+        );
+        _titleBox.FocusAdorner = null;
+        Unframed(_titleBox);
+
+        _body = new TextBox
         {
             PlaceholderText = RolaI18N.Get("rorolala_vcs.tree_panel.description.placeholder"),
             AcceptsReturn = true,
@@ -205,53 +266,95 @@ internal sealed class TreePanelView : UserControl
             TextAlignment = TextAlignment.Left,
             VerticalContentAlignment = VerticalAlignment.Top,
             HorizontalAlignment = HorizontalAlignment.Stretch,
-            VerticalAlignment = VerticalAlignment.Top,
+            VerticalAlignment = VerticalAlignment.Stretch,
+            Padding = new Thickness(5, 1, 5, TrackHeight + 4),
+            BorderThickness = new Thickness(0),
+            Background = Brushes.Transparent,
+            IsEnabled = false,
+            Cursor = new Cursor(StandardCursorType.Ibeam),
+        };
+
+        _body[!TemplatedControl.ForegroundProperty] = new DynamicResourceExtension(
+            PaletteKeys.Front
+        );
+        _body.FocusAdorner = null;
+        Unframed(_body);
+
+        ScrollViewer.SetVerticalScrollBarVisibility(_body, ScrollBarVisibility.Hidden);
+        ScrollViewer.SetHorizontalScrollBarVisibility(_body, ScrollBarVisibility.Disabled);
+
+        _titleBox.TextChanged += (_, _) => TitleTyped();
+        _body.TextChanged += (_, _) =>
+        {
+            QueueDescription();
+            PaintTrack();
+        };
+
+        _titleBox.LostFocus += (_, _) => WriteDescription();
+        _body.LostFocus += (_, _) => WriteDescription();
+
+        // The keys are taken in the tunnel phase, before the field's own handling: the title and the
+        // description behave as one text, and a key that is pressed at the boundary between them must
+        // move the keyboard rather than be consumed by the field it was pressed in.
+        _titleBox.AddHandler(
+            InputElement.KeyDownEvent,
+            (_, pressed) => TitleKey(pressed),
+            RoutingStrategies.Tunnel
+        );
+        _body.AddHandler(
+            InputElement.KeyDownEvent,
+            (_, pressed) => BodyKey(pressed),
+            RoutingStrategies.Tunnel
+        );
+
+        _trackButton = new Button
+        {
+            Content = RolaI18N.Get("rorolala_vcs.tree_panel.track"),
+            HorizontalAlignment = HorizontalAlignment.Right,
+            VerticalAlignment = VerticalAlignment.Bottom,
+            Margin = new Thickness(0, 0, 4, 4),
+            Padding = new Thickness(8, 1),
+            FontSize = 12,
+            IsEnabled = false,
+            Background = Brushes.Transparent,
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(0),
+        };
+
+        _trackButton[!TemplatedControl.BorderBrushProperty] = new DynamicResourceExtension(
+            PaletteKeys.Splitter
+        );
+        _trackButton[!TemplatedControl.ForegroundProperty] = new DynamicResourceExtension(
+            PaletteKeys.Faint
+        );
+        _trackButton.Click += (_, _) => Track();
+
+        var editor = new Grid { RowDefinitions = new RowDefinitions("Auto,*") };
+
+        Grid.SetRow(_titleBox, 0);
+        Grid.SetRow(_body, 1);
+        editor.Children.Add(_titleBox);
+        editor.Children.Add(_body);
+
+        // The button sits over the description's lower right, inside the same surface, with the
+        // description's own padding keeping its last line above it.
+        Grid.SetRow(_trackButton, 1);
+        editor.Children.Add(_trackButton);
+
+        _editor = new Border
+        {
+            Child = editor,
             Height = DescriptionHeight,
             MinHeight = DescriptionHeight,
             MaxHeight = DescriptionHeight,
-            Padding = new Thickness(5),
             BorderThickness = new Thickness(0),
-            IsEnabled = false,
         };
 
-        _description[!TextBox.BackgroundProperty] = new DynamicResourceExtension(
-            PaletteKeys.Dark
-        );
-        _description.FocusAdorner = null;
-        _description.Cursor = new Cursor(StandardCursorType.Ibeam);
+        _editor[!Border.BackgroundProperty] = new DynamicResourceExtension(PaletteKeys.Dark);
 
-        // The look draws a field's focus as a border and a ring on the border part of the
-        // template, which a local border of nothing on the part is the only way to take off: the
-        // selectors that draw it are the look's, and this field is a surface rather than a control
-        // to be pointed at. The values are set on the part so that the focus style, which is
-        // written on that part, cannot bring them back.
-        _description.TemplateApplied += (_, _) =>
-        {
-            foreach (var border in _description.GetVisualDescendants().OfType<Border>())
-            {
-                if (string.Equals(border.Name, "border", StringComparison.Ordinal))
-                {
-                    border.BorderThickness = new Thickness(0);
-                    border.BoxShadow = default;
-                }
-            }
-        };
-
-        ScrollViewer.SetVerticalScrollBarVisibility(_description, ScrollBarVisibility.Hidden);
-        ScrollViewer.SetHorizontalScrollBarVisibility(_description, ScrollBarVisibility.Disabled);
-
-        _description.TextChanged += (_, _) => QueueDescription();
-        _description.LostFocus += (_, _) => WriteDescription();
-
-        // The field fills the strip, and a press anywhere in it is a press in the field: what is
-        // asked for is a large editing surface rather than a line with room beside it.
-        _description.PointerPressed += (_, _) =>
-        {
-            if (!_description.IsFocused)
-            {
-                _description.Focus();
-            }
-        };
+        // A press on the room the two fields leave around themselves is a press in the editor: it puts
+        // the keyboard in the description, while a press on a field is that field's own.
+        _editor.PointerPressed += (_, pressed) => FocusEditor(pressed);
 
         _staged = TreeList();
         _staged.ItemTemplate = new FuncDataTemplate<Flat>(
@@ -302,10 +405,10 @@ internal sealed class TreePanelView : UserControl
             RowSpacing = 0,
         };
 
-        Grid.SetRow(_description, 0);
+        Grid.SetRow(_editor, 0);
         Grid.SetRow(_split, 1);
         Grid.SetRow(_lists, 2);
-        root.Children.Add(_description);
+        root.Children.Add(_editor);
         root.Children.Add(_split);
         root.Children.Add(_lists);
 
@@ -612,7 +715,8 @@ internal sealed class TreePanelView : UserControl
         _signature = null;
         _reloadDescription = false;
 
-        _description.IsEnabled = false;
+        _titleBox.IsEnabled = false;
+        _body.IsEnabled = false;
         SetDescription(string.Empty);
 
         _staged.ItemsSource = null;
@@ -626,9 +730,10 @@ internal sealed class TreePanelView : UserControl
         _changesBulk.IsEnabled = false;
 
         SetTitle(null, null);
+        PaintTrack();
     }
 
-    /// <summary>Names the tree and fills the description field when it is another tree.</summary>
+    /// <summary>Names the tree and fills the editor when it is another tree.</summary>
     /// <param name="tree">The tree's root.</param>
     private void ShowTree(string tree)
     {
@@ -642,15 +747,18 @@ internal sealed class TreePanelView : UserControl
             _warned = false;
         }
 
-        _description.IsEnabled = true;
+        _titleBox.IsEnabled = true;
+        _body.IsEnabled = true;
 
         SetTitle(TreeName(tree), tree);
 
-        if (_reloadDescription || !_description.IsFocused)
+        if (_reloadDescription || !(_titleBox.IsFocused || _body.IsFocused))
         {
             ReadDescription(tree);
             _reloadDescription = false;
         }
+
+        PaintTrack();
     }
 
     /// <summary>Draws what a reading of the tree came to.</summary>
@@ -659,6 +767,7 @@ internal sealed class TreePanelView : UserControl
     private void ShowReading(string tree, TreeStatus reading)
     {
         _reading = reading;
+        PaintTrack();
 
         var described = File.Exists(TreePanelCommands.Description.PathOf(tree));
         var signature = SignatureOf(reading, described, _busy);
@@ -1559,33 +1668,34 @@ internal sealed class TreePanelView : UserControl
                 : relative;
     }
 
-    /// <summary>Reads the description a tree has staged into the field.</summary>
+    /// <summary>Reads the description a tree has staged into the editor.</summary>
     /// <param name="tree">The tree's root.</param>
     private void ReadDescription(string tree)
     {
-        var described = TreePanelCommands.Description.Read(tree) ?? string.Empty;
-
-        _described = described;
-        _loading = true;
-        _description.Text = described;
-        _loading = false;
+        SetDescription(TreePanelCommands.Description.Read(tree) ?? string.Empty);
     }
 
-    /// <summary>Replaces the field's text without writing it back to a tree that did not say it.</summary>
-    /// <param name="text">What the field is to say.</param>
+    /// <summary>Replaces the editor's text without writing it back to a tree that did not say it.</summary>
+    /// <param name="text">What the editor is to say.</param>
     private void SetDescription(string text)
     {
         _described = text;
+
+        var (title, body) = Split(text);
+
         _loading = true;
-        _description.Text = text;
+        _titleBox.Text = title;
+        _body.Text = body;
         _loading = false;
+
+        PaintTrack();
     }
 
     /// <summary>Writes the description as it is typed, with no save button and no waiting.</summary>
     /// <remarks>
     /// A write is a few bytes to a file of the tree's mark, and a keystroke that has not reached it
     /// is a description the tree does not hold: the text is written on every change, and the write
-    /// is skipped only while the field is being filled from the file.
+    /// is skipped only while the editor is being filled from the file.
     /// </remarks>
     private void QueueDescription()
     {
@@ -1597,7 +1707,12 @@ internal sealed class TreePanelView : UserControl
         WriteDescription();
     }
 
-    /// <summary>Writes the description the field holds, when it says something else than the tree.</summary>
+    /// <summary>Writes what the editor holds, when it says something else than the tree.</summary>
+    /// <remarks>
+    /// The whole of the editor is written, the title line with it, because the title is part of the
+    /// draft this panel restores when it comes back to a tree. The title is taken off only when the
+    /// draft becomes a version, where it is the version's message rather than its description.
+    /// </remarks>
     private void WriteDescription()
     {
         if (_loading || _tree is not { Length: > 0 } tree)
@@ -1605,7 +1720,7 @@ internal sealed class TreePanelView : UserControl
             return;
         }
 
-        var text = _description.Text ?? string.Empty;
+        var text = FullText();
 
         if (string.Equals(text, _described, StringComparison.Ordinal))
         {
@@ -1643,6 +1758,297 @@ internal sealed class TreePanelView : UserControl
         }
     }
 
+    /// <summary>The first line, which is the next version's message.</summary>
+    private string TitleText => _titleBox.Text ?? string.Empty;
+
+    /// <summary>What follows the first line, which is the next version's description.</summary>
+    private string BodyText => _body.Text ?? string.Empty;
+
+    /// <summary>The editor as one text, the title line and a newline and the description.</summary>
+    /// <returns>What the tree's draft file holds.</returns>
+    private string FullText()
+    {
+        var body = BodyText;
+
+        return body.Length == 0 ? TitleText : TitleText + "\n" + body;
+    }
+
+    /// <summary>Cuts a description into the title line and the rest.</summary>
+    /// <param name="text">The text to cut.</param>
+    /// <returns>The first line and what follows it.</returns>
+    private static (string Title, string Body) Split(string text)
+    {
+        var lineFeed = text.IndexOf('\n', StringComparison.Ordinal);
+        var carriage = text.IndexOf('\r', StringComparison.Ordinal);
+        var at = lineFeed < 0 ? carriage : carriage < 0 ? lineFeed : Math.Min(lineFeed, carriage);
+
+        if (at < 0)
+        {
+            return (text, string.Empty);
+        }
+
+        var next = at + 1;
+
+        if (text[at] == '\r' && next < text.Length && text[next] == '\n')
+        {
+            next++;
+        }
+
+        return (text[..at], text[next..]);
+    }
+
+    /// <summary>Handles a title as it is typed, moving what follows a pasted newline into the description.</summary>
+    private void TitleTyped()
+    {
+        if (_splitting)
+        {
+            return;
+        }
+
+        var text = TitleText;
+        var (title, rest) = Split(text);
+
+        // A newline pasted into the title is the boundary the two fields stand for: the first line is
+        // kept as the title and what follows is put at the head of the description, so the two fields
+        // read as one text that was pasted into.
+        if (title.Length != text.Length)
+        {
+            _splitting = true;
+            try
+            {
+                _titleBox.Text = title;
+                _titleBox.CaretIndex = title.Length;
+
+                var held = BodyText;
+                _body.Text = rest.Length == 0
+                    ? held
+                    : held.Length == 0
+                        ? rest
+                        : rest + "\n" + held;
+                _body.CaretIndex = 0;
+            }
+            finally
+            {
+                _splitting = false;
+            }
+        }
+
+        QueueDescription();
+        PaintTrack();
+    }
+
+    /// <summary>Draws the track button as the title and the tree's staging area say it is.</summary>
+    private void PaintTrack()
+    {
+        var message = TitleText.Trim();
+        var tooLong = Encoding.UTF8.GetByteCount(message) > MessageLimit;
+
+        _titleBox[!TemplatedControl.ForegroundProperty] = new DynamicResourceExtension(
+            tooLong ? PaletteKeys.Error : PaletteKeys.Front
+        );
+
+        var staged = _reading is { } reading && reading.Staged.Count > 0;
+        var ready =
+            !_busy
+            && _tree is { Length: > 0 }
+            && message.Length > 0
+            && !tooLong
+            && staged;
+
+        _trackButton.IsEnabled = ready;
+        _trackButton[!TemplatedControl.ForegroundProperty] = new DynamicResourceExtension(
+            ready ? PaletteKeys.Front : PaletteKeys.Faint
+        );
+
+        // A tree with nothing staged has nothing a version would record, and recording the description
+        // alone would take the editor's words into that version and clear them from the draft. The
+        // button is held until there is staged work, so the description stays as it was written.
+        ToolTip.SetTip(
+            _trackButton,
+            tooLong
+                ? RolaI18N.Get("rorolala_vcs.tree_panel.message_too_long", MessageLimit)
+                : staged
+                    ? RolaI18N.Get("rorolala_vcs.tree_panel.track_tip")
+                    : RolaI18N.Get("rorolala_vcs.tree_panel.track_needs_staged")
+        );
+    }
+
+    /// <summary>Whether the key was pressed with nothing held that shapes it.</summary>
+    /// <param name="pressed">The key event.</param>
+    /// <returns>Whether no modifier is down.</returns>
+    private static bool Plain(KeyEventArgs pressed) => pressed.KeyModifiers == KeyModifiers.None;
+
+    /// <summary>Whether the field's caret is a point rather than a selection.</summary>
+    /// <param name="field">The field.</param>
+    /// <returns>Whether nothing is selected.</returns>
+    private static bool Unselected(TextBox field) => field.SelectionStart == field.SelectionEnd;
+
+    /// <summary>Moves the keyboard into the description when the title's own keys reach its end.</summary>
+    /// <param name="pressed">The key event.</param>
+    private void TitleKey(KeyEventArgs pressed)
+    {
+        switch (pressed.Key)
+        {
+            case Key.Enter:
+                MoveToBody(0);
+                pressed.Handled = true;
+                return;
+
+            case Key.Down:
+                if (Plain(pressed))
+                {
+                    MoveToBody(Math.Min(_titleBox.CaretIndex, FirstLineLength(BodyText)));
+                    pressed.Handled = true;
+                }
+
+                return;
+
+            case Key.Right:
+                if (Plain(pressed) && Unselected(_titleBox) && _titleBox.CaretIndex >= TitleText.Length)
+                {
+                    MoveToBody(0);
+                    pressed.Handled = true;
+                }
+
+                return;
+
+            case Key.Delete:
+                if (Plain(pressed) && Unselected(_titleBox) && _titleBox.CaretIndex >= TitleText.Length)
+                {
+                    var body = BodyText;
+
+                    if (body.Length > 0)
+                    {
+                        _body.Text = body[FirstLength(body)..];
+                        _body.CaretIndex = 0;
+                    }
+
+                    pressed.Handled = true;
+                }
+
+                return;
+        }
+    }
+
+    /// <summary>Moves the keyboard back into the title when the description's own keys reach its start.</summary>
+    /// <param name="pressed">The key event.</param>
+    private void BodyKey(KeyEventArgs pressed)
+    {
+        switch (pressed.Key)
+        {
+            case Key.Left:
+                if (Plain(pressed) && Unselected(_body) && _body.CaretIndex == 0)
+                {
+                    MoveToTitle(TitleText.Length);
+                    pressed.Handled = true;
+                }
+
+                return;
+
+            case Key.Back:
+                if (Plain(pressed) && Unselected(_body) && _body.CaretIndex == 0)
+                {
+                    MoveToTitle(TitleText.Length);
+                    pressed.Handled = true;
+                }
+
+                return;
+
+            case Key.Up:
+                if (Plain(pressed) && Unselected(_body) && _body.CaretIndex <= FirstLineLength(BodyText))
+                {
+                    MoveToTitle(Math.Min(_body.CaretIndex, TitleText.Length));
+                    pressed.Handled = true;
+                }
+
+                return;
+        }
+    }
+
+    /// <summary>Puts the keyboard in the description at a caret position.</summary>
+    /// <param name="caret">Where the caret is to be.</param>
+    private void MoveToBody(int caret)
+    {
+        var at = Math.Clamp(caret, 0, BodyText.Length);
+
+        _body.Focus();
+        _body.SelectionStart = at;
+        _body.SelectionEnd = at;
+        _body.CaretIndex = at;
+    }
+
+    /// <summary>Puts the keyboard in the title at a caret position.</summary>
+    /// <param name="caret">Where the caret is to be.</param>
+    private void MoveToTitle(int caret)
+    {
+        var at = Math.Clamp(caret, 0, TitleText.Length);
+
+        _titleBox.Focus();
+        _titleBox.SelectionStart = at;
+        _titleBox.SelectionEnd = at;
+        _titleBox.CaretIndex = at;
+    }
+
+    /// <summary>The length of the first code point, which is two when it is a surrogate pair.</summary>
+    /// <param name="text">The text.</param>
+    /// <returns>How many chars the first code point takes.</returns>
+    private static int FirstLength(string text) =>
+        text.Length >= 2 && char.IsSurrogatePair(text[0], text[1]) ? 2 : 1;
+
+    /// <summary>How long the first line of a text is, which is where that line ends.</summary>
+    /// <param name="text">The text.</param>
+    /// <returns>The index of the first newline, or the whole length when there is none.</returns>
+    private static int FirstLineLength(string text)
+    {
+        for (var at = 0; at < text.Length; at++)
+        {
+            if (text[at] is '\r' or '\n')
+            {
+                return at;
+            }
+        }
+
+        return text.Length;
+    }
+
+    /// <summary>Puts the keyboard in the description when the editor's own room is pressed.</summary>
+    /// <param name="pressed">The press.</param>
+    private void FocusEditor(PointerPressedEventArgs pressed)
+    {
+        _ = pressed;
+
+        if (_titleBox.IsFocused || _body.IsFocused)
+        {
+            return;
+        }
+
+        _body.Focus();
+    }
+
+    /// <summary>Gives a field's template the nothing it is to draw as its frame.</summary>
+    /// <remarks>
+    /// The look draws a field's focus as a border and a ring on the border part of the template,
+    /// which a local border of nothing on the part is the only way to take off: the selectors that
+    /// draw it are the look's, and this field is a surface rather than a control to be pointed at.
+    /// The values are set on the part so that the focus style, written on that part, cannot bring
+    /// them back.
+    /// </remarks>
+    /// <param name="field">The field.</param>
+    private static void Unframed(TextBox field)
+    {
+        field.TemplateApplied += (_, _) =>
+        {
+            foreach (var border in field.GetVisualDescendants().OfType<Border>())
+            {
+                if (string.Equals(border.Name, "border", StringComparison.Ordinal))
+                {
+                    border.BorderThickness = new Thickness(0);
+                    border.BoxShadow = default;
+                }
+            }
+        };
+    }
+
     /// <summary>Begins one run, and draws the tree again when it ends.</summary>
     /// <param name="tree">The tree the run acts on.</param>
     /// <param name="titleKey">What the run is called on the progress stack.</param>
@@ -1662,6 +2068,7 @@ internal sealed class TreePanelView : UserControl
 
         _busy = true;
         _signature = null;
+        PaintTrack();
 
         if (_reading is { } reading)
         {
@@ -1689,6 +2096,7 @@ internal sealed class TreePanelView : UserControl
                 _busy = false;
                 _signature = null;
                 _trees.Forget();
+                PaintTrack();
 
                 if (_reading is { } held)
                 {
@@ -1708,6 +2116,102 @@ internal sealed class TreePanelView : UserControl
                         _host.Dialogs,
                         _host.Icons,
                         RolaI18N.Get("rorolala_vcs.tree_panel.failed"),
+                        answer.Said is { Length: > 0 }
+                            ? answer.Said
+                            : RolaI18N.Get("rorolala_vcs.tree_panel.no_words")
+                    );
+                }
+
+                Draw();
+            });
+        });
+    }
+
+    /// <summary>Records the staged work as one version, with the title as its message.</summary>
+    /// <remarks>
+    /// The first line of the editor is the version's message and what follows the first line is its
+    /// description. The writer reads a tree's description from the tree's own draft file rather than
+    /// from a request, so the description is written there first, with the title left out; a run that
+    /// fails puts the whole editor back, since the draft is what the panel shows and the graph draws.
+    /// <para>
+    /// The run is over the tree rather than over the paths the panel lists: a tree is one subject, and
+    /// its staged structure together with its description is what its version records.
+    /// </para>
+    /// </remarks>
+    private void Track()
+    {
+        if (_busy || _tree is not { Length: > 0 } tree)
+        {
+            return;
+        }
+
+        var text = FullText();
+        var message = TitleText.Trim();
+        var body = BodyText;
+
+        if (message.Length == 0 || Encoding.UTF8.GetByteCount(message) > MessageLimit)
+        {
+            return;
+        }
+
+        _busy = true;
+        _signature = null;
+        PaintTrack();
+
+        if (_reading is { } reading)
+        {
+            ShowReading(tree, reading);
+        }
+
+        var card = _hub.Begin("rorolala_vcs.progress.track");
+
+        _ = Task.Run(() =>
+        {
+            (bool Done, string Said) answer;
+
+            try
+            {
+                answer = TreePanelCommands.Description.Write(tree, body, out var said)
+                    ? TrackCommand.Run(tree, [tree], message)
+                    : (false, said);
+            }
+            catch (Exception error) when (error is not OutOfMemoryException)
+            {
+                answer = (false, error.Message);
+            }
+
+            Dispatcher.UIThread.Post(() =>
+            {
+                _hub.End(card);
+                _busy = false;
+                _signature = null;
+                _trees.Forget();
+
+                if (answer.Done)
+                {
+                    // The writer clears the staging area and the draft description with it.
+                    SetDescription(string.Empty);
+                }
+                else
+                {
+                    // Put the whole editor back, so the draft says what the panel shows again.
+                    TreePanelCommands.Description.Write(tree, text, out _);
+                }
+
+                if (_reading is { } held)
+                {
+                    ShowReading(tree, held);
+                }
+
+                _host.Files.Touch();
+                PaintTrack();
+
+                if (!answer.Done)
+                {
+                    FailureNotice.Show(
+                        _host.Dialogs,
+                        _host.Icons,
+                        RolaI18N.Get("rorolala_vcs.tree_panel.track_failed"),
                         answer.Said is { Length: > 0 }
                             ? answer.Said
                             : RolaI18N.Get("rorolala_vcs.tree_panel.no_words")

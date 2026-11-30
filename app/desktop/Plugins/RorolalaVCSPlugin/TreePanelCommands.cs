@@ -28,6 +28,12 @@ internal static class TreePanelCommands
     /// description is staged work, not a note beside it, and the graph reads its presence to draw a
     /// draft. Writing it here is writing the file the command line would write, which is why the
     /// file's name and encoding are stated in one place.
+    /// <para>
+    /// The Tree panel writes the whole of its editor here while a draft is being written, the title
+    /// line with it, because the title is what the panel restores when it comes back to a tree. The
+    /// panel takes the title off before a track, so what a version records as its description is
+    /// what followed the title, which is what the command line's file means.
+    /// </para>
     /// </remarks>
     internal static class Description
     {
