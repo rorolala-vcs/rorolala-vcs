@@ -27,6 +27,18 @@ carry is removed with it. Uninstalling touches only the skill names this build c
 other skill under the user directory alone, and reports a skill that is already gone rather than
 treating it as a failure.
 
+### 2. [`modules`] [`chunking`] [`policies`] Add the maya-binary-basic chunking policy
+
+`maya-binary-basic` cuts a Maya binary document at its scene nodes, at content-defined runs inside
+the groups large enough to split, at runs of connection records inside the connection list, and at
+content-defined runs inside a leaf wider than 64 KiB. A save rewrites the file from its first byte,
+so a cut at these inner boundaries leaves the nodes, connections and mesh bytes the save did not
+touch as chunks the store already holds. The policy claims `.mb`.
+
+The corpus of ten patterns is captured from Maya 2023, over a Steve character chain and a cake
+chain. Over it the policy scores 0.697 against 0.589 for `cdc-1k`, the best general cut, and the
+score is recorded in `modules/chunking/corpus/maya-binary-basic/SCORE.md`.
+
 ## Refactor
 
 ### 1. **\[BREAKING!\]** [`modules`] [`plinth-host`] Extract the desktop host into the Plinth framework

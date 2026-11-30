@@ -11,6 +11,7 @@ This document records all Changelog entries for Rorolala VCS starting from 0.1.0
 ## Feature
 
 1. [`app`] [`rola`] [`skills`] Add `rola skills` to install and remove the bundled skills. [See details](dev/CHANGELOG-DETAILS.md#1-app-rola-skills-add-rola-skills-to-install-and-remove-the-bundled-skills)
+2. [`modules`] [`chunking`] [`policies`] Add the maya-binary-basic chunking policy. [See details](dev/CHANGELOG-DETAILS.md#2-modules-chunking-policies-add-the-maya-binary-basic-chunking-policy)
 
 ## Refactor
 

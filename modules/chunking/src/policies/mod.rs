@@ -10,5 +10,8 @@
 pub mod blend;
 pub use blend::*;
 
+pub mod maya_basic;
+pub use maya_basic::*;
+
 pub mod psd_basic;
 pub use psd_basic::*;

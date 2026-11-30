@@ -13,6 +13,11 @@ pub static POLICIES: &[crate::PolicyEntry] = &[
         chunker: &crate::policies::blend::Blend,
     },
     crate::PolicyEntry {
+        name: crate::policies::maya_basic::MayaBasic::NAME,
+        extensions: crate::policies::maya_basic::MayaBasic::EXTENSIONS,
+        chunker: &crate::policies::maya_basic::MayaBasic,
+    },
+    crate::PolicyEntry {
         name: crate::policies::psd_basic::PsdBasic::NAME,
         extensions: crate::policies::psd_basic::PsdBasic::EXTENSIONS,
         chunker: &crate::policies::psd_basic::PsdBasic,

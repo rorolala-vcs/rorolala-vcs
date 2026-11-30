@@ -1,0 +1,4 @@
+name = "maya-binary-basic"
+format = "mb"
+made-with = "Maya 2023; the Steve chain rigs a character, adds animation, removes the mesh, joints and controllers on separate branches, changes metadata, saves again and adds other models; the cake chain moves a cake and adds details, subdivides it, deletes parts, changes metadata and saves again"
+patterns = ["big-file", "in-place-edit", "metadata-only", "full-rewrite", "shared-asset"]
