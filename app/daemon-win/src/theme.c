@@ -281,6 +281,28 @@ static LRESULT CALLBACK theme_tab_proc(HWND tab, UINT message, WPARAM wparam,
   return result;
 }
 
+/* The tree's own colours, which its theme does not set on every Windows: a dark
+ * frame around a white tree is what a themed but uncoloured control looks like. */
+static void theme_apply_tree(HWND tree) {
+  COLORREF background;
+  COLORREF text;
+  COLORREF line;
+
+  if (g_theme.dark) {
+    background = THEME_COLOR_CONTROL;
+    text = THEME_COLOR_TEXT;
+    line = THEME_COLOR_MUTED;
+  } else {
+    background = GetSysColor(COLOR_WINDOW);
+    text = GetSysColor(COLOR_WINDOWTEXT);
+    line = GetSysColor(COLOR_GRAYTEXT);
+  }
+
+  (void)SendMessageW(tree, TVM_SETBKCOLOR, 0, (LPARAM)background);
+  (void)SendMessageW(tree, TVM_SETTEXTCOLOR, 0, (LPARAM)text);
+  (void)SendMessageW(tree, TVM_SETLINECOLOR, 0, (LPARAM)line);
+}
+
 static BOOL CALLBACK theme_apply_child(HWND child, LPARAM dark) {
   WCHAR class_name[64];
   const WCHAR *name;
@@ -312,6 +334,10 @@ static BOOL CALLBACK theme_apply_child(HWND child, LPARAM dark) {
     (void)SetWindowTheme(child, name, NULL);
   } else {
     (void)SetWindowTheme(child, NULL, NULL);
+  }
+
+  if (wcscmp(class_name, L"SysTreeView32") == 0) {
+    theme_apply_tree(child);
   }
 
   return TRUE;
@@ -566,4 +592,3 @@ static BOOL CALLBACK theme_refresh_window(HWND window, LPARAM unused) {
   theme_apply(window);
   return TRUE;
 }
-

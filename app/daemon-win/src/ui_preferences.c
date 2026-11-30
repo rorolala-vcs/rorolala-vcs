@@ -55,20 +55,27 @@ static BOOL is_checked(HTREEITEM item) {
   return ((info.state >> 12) & 0xF) == 2;
 }
 
-static void set_checked(HTREEITEM item, BOOL checked) {
+static void set_item_state(HTREEITEM item, int image, BOOL bold) {
   TVITEMW info;
+
   ZeroMemory(&info, sizeof(info));
   info.mask = TVIF_STATE;
-  info.stateMask = TVIS_STATEIMAGEMASK;
-  info.state = INDEXTOSTATEIMAGEMASK(checked ? 2 : 1);
+  info.stateMask = TVIS_STATEIMAGEMASK | TVIS_BOLD;
+  info.state = INDEXTOSTATEIMAGEMASK(image) | (bold ? TVIS_BOLD : 0);
   info.hItem = item;
 
-  SendMessageW(g_tree, TVM_SETITEMW, 0, (LPARAM)&info);
+  (void)SendMessageW(g_tree, TVM_SETITEMW, 0, (LPARAM)&info);
+}
+
+static void set_checked(HTREEITEM item, BOOL checked) {
+  set_item_state(item, checked ? 2 : 1, FALSE);
 }
 
 static HTREEITEM insert_item(HTREEITEM parent, const WCHAR *text, LPARAM data,
                              int image) {
   TVINSERTSTRUCTW insert;
+  HTREEITEM item;
+
   ZeroMemory(&insert, sizeof(insert));
   insert.hParent = parent;
   insert.hInsertAfter = TVI_LAST;
@@ -78,7 +85,17 @@ static HTREEITEM insert_item(HTREEITEM parent, const WCHAR *text, LPARAM data,
   insert.item.pszText = (LPWSTR)text;
   insert.item.lParam = data;
 
-  return (HTREEITEM)SendMessageW(g_tree, TVM_INSERTITEMW, 0, (LPARAM)&insert);
+  item = (HTREEITEM)SendMessageW(g_tree, TVM_INSERTITEMW, 0,
+                                 (LPARAM)&insert);
+
+  /* A section is inserted with no state image, and the control puts the
+     unchecked one there instead: the empty image has to be set once the item is
+     in the tree, and the section is written in bold while it is set. */
+  if (item && image == 0) {
+    set_item_state(item, 0, TRUE);
+  }
+
+  return item;
 }
 
 static BOOL value_is_true(const char *key) {
@@ -270,6 +287,9 @@ static INT_PTR CALLBACK PreferencesPageProcImpl(HWND dialog, UINT message,
     preferences_init(&g_values);
     enable_checkboxes();
     reload(FALSE);
+    /* The check boxes are made after the theme was first applied, so the tree's
+       colours are set once more with them in place. */
+    theme_apply(dialog);
     return TRUE;
 
   case WM_COMMAND:
