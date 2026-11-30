@@ -3148,7 +3148,7 @@ internal sealed class DockArea : UserControl
             return DockSide.Center;
         }
 
-        foreach (var shape in Aim(approach.Leaf))
+        foreach (var shape in Aimed(approach.Leaf))
         {
             if (Contains(shape.Outline, at))
             {
@@ -3169,7 +3169,17 @@ internal sealed class DockArea : UserControl
     /// </remarks>
     /// <param name="leaf">The rectangle of the group.</param>
     /// <returns>The aim, the centre first.</returns>
-    internal IReadOnlyList<DockPointShape> Aim(Rect leaf)
+    internal static IReadOnlyList<DockPointShape> Aim(Rect leaf) => Shapes(leaf, ShowsRoom);
+
+    /// <summary>The same points, kept for the group under the pointer so a moving pointer does not build them again.</summary>
+    /// <remarks>
+    /// The group under the pointer is one answer for as long as the drag is over it, and a drag asks for it on every
+    /// move. The points are kept until the group or the motion level changes, which is what makes them another
+    /// answer rather than the same one.
+    /// </remarks>
+    /// <param name="leaf">The rectangle of the group.</param>
+    /// <returns>The aim, the centre first.</returns>
+    private IReadOnlyList<DockPointShape> Aimed(Rect leaf)
     {
         var inset = ShowsRoom;
 
@@ -3177,7 +3187,7 @@ internal sealed class DockArea : UserControl
         {
             _pointLeaf = leaf;
             _pointInset = inset;
-            _pointShapes = Shapes(leaf, inset);
+            _pointShapes = Aim(leaf);
         }
 
         return _pointShapes;
@@ -3955,10 +3965,10 @@ internal sealed class DockArea : UserControl
         _shapes.Clear();
 
         IReadOnlyList<DockPointShape> shapes = approach.Edge is { } edge
-            ? [.. Aim(approach.Leaf).Where(shape => shape.Side == edge)]
+            ? [.. Aimed(approach.Leaf).Where(shape => shape.Side == edge)]
             : approach.Group is null
                 ? Whole(approach.Leaf)
-                : Aim(approach.Leaf);
+                : Aimed(approach.Leaf);
 
         foreach (var shape in shapes)
         {
