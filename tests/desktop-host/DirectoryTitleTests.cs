@@ -127,6 +127,11 @@ public sealed class DirectoryTitleTests
             whole.Go(elsewhere);
             Pump();
 
+            Wait.For(
+                () => string.Equals(control.Title, elsewhere, StringComparison.Ordinal),
+                "the dock was never named for the directory it walked into"
+            );
+
             Assert.Equal(elsewhere, control.Title);
             Assert.Equal(elsewhere, control.Detail);
         }
@@ -148,14 +153,26 @@ public sealed class DirectoryTitleTests
             whole.Go(drive);
             Pump();
 
+            Wait.For(
+                () => string.Equals(control.Title, drive, StringComparison.Ordinal),
+                "the dock was never named for the drive it walked to"
+            );
+
             // A root is a directory with nothing for a name, so it is shown as the step it is.
             Assert.Equal(drive, control.Title);
 
             whole.Go(Browser.Computer);
             Pump();
 
-            Assert.Equal(RolaI18N.Get("rorolala_file_system.computer"), control.Title);
-            Assert.Equal(RolaI18N.Get("rorolala_file_system.computer"), control.Detail);
+            var computer = RolaI18N.Get("rorolala_file_system.computer");
+
+            Wait.For(
+                () => string.Equals(control.Title, computer, StringComparison.Ordinal),
+                "the dock was never named for the computer"
+            );
+
+            Assert.Equal(computer, control.Title);
+            Assert.Equal(computer, control.Detail);
         }
         finally
         {
@@ -223,6 +240,11 @@ public sealed class DirectoryTitleTests
             whole.Go(art);
             Pump();
 
+            Wait.For(
+                () => string.Equals(dock.Title, Path.GetRelativePath(shared.BaseDir, art), StringComparison.Ordinal),
+                "the dock was never named for the directory it walked into"
+            );
+
             Assert.Equal(Path.GetRelativePath(shared.BaseDir, art), dock.Title);
 
             var tab = main
@@ -255,10 +277,20 @@ public sealed class DirectoryTitleTests
             whole.Go(art);
             Pump();
 
+            Wait.For(
+                () => string.Equals(control.Title, Path.GetRelativePath(shared.BaseDir, art), StringComparison.Ordinal),
+                "the dock was never named for the directory it walked into"
+            );
+
             Assert.Equal(Path.GetRelativePath(shared.BaseDir, art), control.Title);
 
             shared.BaseDir = elsewhere;
             Pump();
+
+            Wait.For(
+                () => string.Equals(control.Title, art, StringComparison.Ordinal),
+                "the dock was never renamed for the new base"
+            );
 
             Assert.Equal(art, control.Title);
             Assert.Equal(art, control.Detail);
