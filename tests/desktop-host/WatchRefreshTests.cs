@@ -47,6 +47,9 @@ public sealed class WatchRefreshTests
         using var showing = new Browser(host.Log, shared, one, host.LogicalViews);
         using var elsewhere = new Browser(host.Log, shared, other, host.LogicalViews);
 
+        Until(() => showing.Entries.Count > 0);
+        Until(() => elsewhere.Entries.Count > 0);
+
         var here = 0;
         var there = 0;
 
@@ -54,9 +57,9 @@ public sealed class WatchRefreshTests
         elsewhere.Changed += () => there++;
 
         shared.DirectoryChanged(one);
-        Pump();
 
-        Assert.Equal(1, here);
+        Until(() => here == 1);
+
         Assert.Equal(0, there);
     }
 
@@ -231,19 +234,21 @@ public sealed class WatchRefreshTests
             alphaRow.IsExpanded = true;
             betaRow.IsExpanded = true;
 
-            Until(() => betaRow.Items.OfType<TreeViewItem>().Any());
-            Until(() => alphaRow.Items.OfType<TreeViewItem>().Any());
+            Until(() => betaRow.Items.OfType<TreeViewItem>().Any(row => row.Tag is string));
+            Until(() => alphaRow.Items.OfType<TreeViewItem>().Any(row => row.Tag is string));
 
             var before = betaRow.Items.OfType<TreeViewItem>().ToArray();
+            var added = Path.Combine(alpha, "new.txt");
 
-            File.WriteAllText(Path.Combine(alpha, "new.txt"), "y");
+            File.WriteAllText(added, "y");
             shared.DirectoryChanged(alpha);
-            Pump();
+
+            Until(() => RowByPath(window, added) is not null);
 
             Assert.Equal(before, betaRow.Items.OfType<TreeViewItem>().ToArray());
             Assert.Contains(
                 alphaRow.Items.OfType<TreeViewItem>(),
-                row => Same(row.Tag as string, Path.Combine(alpha, "new.txt"))
+                row => Same(row.Tag as string, added)
             );
         }
         finally

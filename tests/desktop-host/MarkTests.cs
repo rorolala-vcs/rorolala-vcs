@@ -97,11 +97,16 @@ public sealed class MarkTests
         var host = services.For(new PluginId(FileSystem.Identity), 1);
         var shared = new Shared(root, new HideRegistry(host.Config), host.Config, host.Files);
         var browser = new Browser(host.Log, shared, root, host.LogicalViews);
+
+        Wait.For(() => browser.Shown.Count > 0, "the first listing never arrived");
+
         var clip = new Clip(host.Log);
         var files = new Files(host, browser, new BrowserActions(host, browser, clip), clip);
         var counting = new CountingMarkProvider(root);
 
         EntryMarkProviders.Register(counting);
+
+        Wait.For(() => files.Items.Count > 0, "the first listing never arrived");
 
         foreach (var entry in files.Items)
         {

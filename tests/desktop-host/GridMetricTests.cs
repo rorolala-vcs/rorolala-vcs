@@ -44,6 +44,9 @@ public sealed class GridMetricTests
         var host = services.For(new PluginId(FileSystem.Identity), 1);
         var shared = new Shared(root, new HideRegistry(host.Config), host.Config, host.Files);
         var browser = new Browser(host.Log, shared, root, host.LogicalViews);
+
+        Wait.For(() => browser.Shown.Count > 0, "the first listing never arrived");
+
         var clip = new Clip(host.Log);
         var files = new Files(host, browser, new BrowserActions(host, browser, clip), clip);
         var grid = new GridBrowser<Entry>(host, files, 64);
@@ -53,7 +56,10 @@ public sealed class GridMetricTests
 
         try
         {
-            Pump();
+            Wait.For(
+                () => grid.GetVisualDescendants().OfType<ListBoxItem>().Any(),
+                "the grid never drew its rows"
+            );
 
             var items = grid.GetVisualDescendants().OfType<ListBoxItem>().ToArray();
 

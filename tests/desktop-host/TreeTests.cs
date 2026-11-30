@@ -462,6 +462,8 @@ public sealed class TreeTests
 
         var root = Until(window, () => Root(window));
 
+        Pump(window, () => root.Items.Count == 0);
+
         Assert.Empty(root.Items);
         Assert.Null(EmptyWord(window));
 

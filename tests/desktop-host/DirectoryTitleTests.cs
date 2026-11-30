@@ -73,11 +73,21 @@ public sealed class DirectoryTitleTests
             whole.Go(art);
             Pump();
 
+            Wait.For(
+                () => string.Equals(control.Title, Path.GetRelativePath(shared.BaseDir, art), StringComparison.Ordinal),
+                "the dock was never named for the directory it walked into"
+            );
+
             Assert.Equal(Path.GetRelativePath(shared.BaseDir, art), control.Title);
             Assert.Equal(art, control.Detail);
 
             whole.Go(deep);
             Pump();
+
+            Wait.For(
+                () => string.Equals(control.Title, Path.GetRelativePath(shared.BaseDir, deep), StringComparison.Ordinal),
+                "the dock was never named for the directory it walked into"
+            );
 
             Assert.Equal(Path.GetRelativePath(shared.BaseDir, deep), control.Title);
             Assert.Equal(deep, control.Detail);

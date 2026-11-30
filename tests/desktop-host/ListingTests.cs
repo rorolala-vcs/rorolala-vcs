@@ -53,6 +53,8 @@ public sealed class ListingTests
         var shared = new global::FileSystemPlugin.Shared(directory, hides, config, new FileChanges());
         var browser = new global::FileSystemPlugin.Browser(host.Log, shared, directory, host.LogicalViews);
 
+        Wait.For(() => browser.Shown.Count > 0, "the first listing never arrived");
+
         // The plugin's own one-liner, repeated here because this is the location alone rather than the
         // plugin: a change to what is shown is a listing staged again out of what was read.
         config.Changed += setting =>
@@ -125,6 +127,8 @@ public sealed class ListingTests
 
         var shared = new global::FileSystemPlugin.Shared(directory, hides, config, new FileChanges());
         var browser = new global::FileSystemPlugin.Browser(host.Log, shared, directory, host.LogicalViews);
+
+        Wait.For(() => browser.Shown.Count > 0, "the first listing never arrived");
 
         config.Changed += setting =>
         {

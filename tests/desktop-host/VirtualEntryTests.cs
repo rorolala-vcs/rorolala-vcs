@@ -52,6 +52,8 @@ public sealed class VirtualEntryTests
 
         var (_, browser) = Client(directory);
 
+        Wait.For(() => browser.Shown.Count > 0, "the first listing never arrived");
+
         Assert.Equal(new[] { "a-dir", "b.txt", "c.txt", "d.txt" }, Names(browser));
         Assert.False(File.Exists(pending));
     }
@@ -68,6 +70,8 @@ public sealed class VirtualEntryTests
         File.WriteAllText(path, "x");
 
         var (_, browser) = Client(directory);
+
+        Wait.For(() => browser.Shown.Count > 0, "the first listing never arrived");
 
         Assert.Null(VirtualEntries.Find(path));
         Assert.Single(browser.Shown, entry => string.Equals(entry.Path, path, StringComparison.Ordinal));

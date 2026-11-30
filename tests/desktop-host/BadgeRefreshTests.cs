@@ -79,11 +79,11 @@ public sealed class BadgeRefreshTests
             // The listing's refresh reads its own directory again. The tree reads the same directories, and what a
             // row wears is read from those same answers.
             browser.Refresh();
-            Pump();
+
+            Wait.For(() => marking.Asked > asked, "the tree kept rows it should have asked again");
 
             row = Until(() => window.GetVisualDescendants().OfType<TreeViewItem>().FirstOrDefault(step => Same(step.Tag as string, file)));
 
-            Assert.True(marking.Asked > asked, "the tree kept rows it should have asked again");
             Assert.NotNull(host.Icons.Find(Icons.Dot));
 
             var again = Until(() =>
@@ -129,9 +129,8 @@ public sealed class BadgeRefreshTests
         try
         {
             control.OpenAt(root);
-            Pump();
 
-            Assert.True(marking.Asked > 0, "the rows were never asked what they wear");
+            Wait.For(() => marking.Asked > 0, "the rows were never asked what they wear");
 
             var before = marking.Asked;
             var shown = browser.Shown;
@@ -142,11 +141,11 @@ public sealed class BadgeRefreshTests
             // A command of the program's changes what an answer says. It is said through the plugin, which is what
             // lets go of the answers and reads the directory again; the rows drawn from them are asked again.
             browser.Touch();
-            Pump();
 
-            Assert.True(changed > 0, "the touch never reached the location");
+            Wait.For(() => changed > 0, "the touch never reached the location");
+            Wait.For(() => marking.Asked > before, "the grid kept rows it should have asked again");
+
             Assert.NotSame(shown, browser.Shown);
-            Assert.True(marking.Asked > before, "the grid kept rows it should have asked again");
         }
         finally
         {

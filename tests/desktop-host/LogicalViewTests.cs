@@ -269,6 +269,8 @@ public sealed class LogicalViewTests
         // has to be gone to rather than taken for where it already is.
         Assert.True(browser.Go(directory));
 
+        Wait.For(() => browser.Entries.Count > 0, "the directory was never read");
+
         Assert.False(browser.IsLogical);
         Assert.Equal(directory, browser.Current);
         Assert.Equal(["file.txt"], browser.Entries.Select(entry => Path.GetFileName(entry.Path)));
