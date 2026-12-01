@@ -105,6 +105,7 @@ fn main() {
     let mut checked = Checked::default();
 
     identity(&rola, &empty, &mut checked);
+    migrate(&rola, &empty, &mut checked);
     docs(&rola, &empty, &mut checked);
     creation(&rola, &empty, &initme, &ws, &vault, &mut checked);
     support(&rola, &empty, &ws, &vault, &mut checked);
@@ -196,6 +197,38 @@ fn identity(rola: &Rola, dir: &Path, checked: &mut Checked) {
     checked.exits("a word that names no command is refused", &ran, 12);
     checked.stderr_has("the refusal names what was typed", &ran, "bogus");
     checked.stdout_empty("the refusal is not a result", &ran);
+}
+
+/// What the program beside `rola` answers when a run names a migration tool.
+///
+/// `migrate` is not a command of `rola`'s: the word is handed to `rola-migrate` beside it, which
+/// answers in its own words and ends the run with its own code.
+fn migrate(rola: &Rola, dir: &Path, checked: &mut Checked) {
+    let ran = rola.run(dir, &["migrate"]);
+    checked.exits(
+        "`rola migrate` is answered by the program beside it",
+        &ran,
+        0,
+    );
+    checked.stdout_has("the program states its usage", &ran, "rola migrate <tool>");
+    checked.stdout_has(
+        "the tools it carries are named",
+        &ran,
+        "Tools this build carries:",
+    );
+
+    let ran = rola.run(dir, &["migrate", "no-such-tool"]);
+    checked.exits("a word that names no tool is refused", &ran, 2);
+    checked.stderr_has("the refusal names the word", &ran, "no-such-tool");
+    checked.stdout_empty("the refusal is not a result", &ran);
+
+    let ran = rola.run(dir, &["migrate", "--help"]);
+    checked.exits("`rola migrate --help` is answered by the program", &ran, 0);
+    checked.stdout_has(
+        "the help states the usage",
+        &ran,
+        "Usage: rola migrate <tool>",
+    );
 }
 
 /// The book `rola docs` reads, written into the sandbox's own `docs/`.

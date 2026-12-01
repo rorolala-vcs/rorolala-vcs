@@ -1,0 +1,20 @@
+[package]
+name = "rola-migrate"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+# The argument parser, used on its own rather than through mingling: this program takes the tool a
+# run names and the flag that asks what it carries, and each tool takes its own flags with the same
+# parser. The version has to be the one mingling resolves to, so the `Pickable` impls behind a
+# string or a flag are the traits both crates reach for.
+arg-picker.workspace = true
+rust-i18n.workspace = true
+
+[build-dependencies]
+# A tool is named by its file, `tree_bumper` is `tree-bumper`, so the spelling is the build's to
+# work out rather than a second one a person keeps in step.
+just_fmt.workspace = true
+# A tool file is read as a reader sees it: one `pub fn migrate_tool_entry`, which is what the table
+# is generated from.
+syn.workspace = true

@@ -15,8 +15,11 @@ pub const PROGRAMS: [&str; 2] = ["rola", "rola-daemon"];
 ///
 /// They are built and laid out beside the others, and what an export copies for them differs.
 /// `git-rola` is reached by Git rather than by a word of `rola`'s, but it is laid out beside the
-/// others so that Git finds it on the same path.
-pub const PROGRAMS_WITHOUT_COMPLETIONS: [&str; 3] = ["git-rola", "rola-jj", "rola-edit"];
+/// others so that Git finds it on the same path. `rola-migrate` is reached by a word of `rola`'s and
+/// parses its own with `arg-picker` rather than through mingling, so it has no command tree a
+/// completion script is written from.
+pub const PROGRAMS_WITHOUT_COMPLETIONS: [&str; 4] =
+    ["git-rola", "rola-jj", "rola-edit", "rola-migrate"];
 
 /// The shells mingling writes a completion script for.
 pub const COMPLETION_SHELLS: [&str; 4] = ["sh", "zsh", "fish", "ps1"];

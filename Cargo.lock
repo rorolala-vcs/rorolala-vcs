@@ -3688,6 +3688,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "rola-migrate"
+version = "0.5.0"
+dependencies = [
+ "arg-picker",
+ "just_fmt 0.2.1",
+ "rust-i18n",
+ "syn 3.0.5",
+]
+
+[[package]]
 name = "rorolala-auth"
 version = "0.5.0"
 dependencies = [

@@ -6,6 +6,7 @@ members = [
     "app/cli/rola-daemon",
     "app/cli/rola-edit",
     "app/cli/rola-jj",
+    "app/cli/rola-migrate",
     "app/cli/setups",
     "app/ffi",
     "dev/bindgen",

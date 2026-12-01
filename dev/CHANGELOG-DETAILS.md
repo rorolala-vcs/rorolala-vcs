@@ -63,7 +63,15 @@ its section, shows the sentence the daemon's schema holds for it, and checks or 
 calling `rola-daemon cfg`. The keys, kinds and sentences are compiled in from a header generated
 by `cargo dev daemon-gui` from the schema, so the page cannot list a key the daemon does not have.
 
-### 6. [`modules`] [`chunking`] [`policies`] Add the maya-binary-basic chunking policy
+### 6. [`app`] [`rola-migrate`] Add `rola-migrate`, the program a migration tool ships as
+
+`rola migrate <tool>` is handed to `rola-migrate` beside the program, the way `rola daemon` reaches `rola-daemon`, and every word after `migrate` is passed on as it was written. The program carries a table of tools, lists what it carries when asked for nothing or for `--help`, and ends a run with the tool's own code: 0 when it finished, 1 when it did not, and 2 when the word named no tool this build carries.
+
+A tool is one file under `app/cli/rola-migrate/src/tools`: its name is the file's in kebab case, `tree_bumper.rs` is `tree-bumper`, and the first line of its `pub fn migrate_tool_entry` doc is what the listing shows. The table and the module that declares the files are written from the directory by the build script and compared by `cargo ci generated`, so adding a tool is adding a file. The program parses its own flag with `arg-picker` and leaves each tool to parse the rest the same way, without mingling.
+
+No tool ships with this version yet. The program is laid out by `cargo dev export-cli` beside the others, and its README states what a tool is and what a machine needs to check one.
+
+### 7. [`modules`] [`chunking`] [`policies`] Add the maya-binary-basic chunking policy
 
 `maya-binary-basic` cuts a Maya binary document at its scene nodes, at content-defined runs inside
 the groups large enough to split, at runs of connection records inside the connection list, and at
@@ -75,7 +83,7 @@ The corpus of ten patterns is captured from Maya 2023, over a Steve character ch
 chain. Over it the policy scores 0.697 against 0.589 for `cdc-1k`, the best general cut, and the
 score is recorded in `modules/chunking/corpus/maya-binary-basic/SCORE.md`.
 
-### 7. [`modules`] [`daemon`] [`preference`] Give the daemon a preference schema, a default localhost Vault and automatic creation
+### 8. [`modules`] [`daemon`] [`preference`] Give the daemon a preference schema, a default localhost Vault and automatic creation
 
 The daemon's `preference.toml` now has `[auto-create]` (`directories`, `vaults`) and `[registry]`
 (`register-default-vault`) beside `[security]`. Every key is declared once as a field, and the

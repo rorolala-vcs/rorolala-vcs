@@ -1,0 +1,28 @@
+_version: 2
+
+migrate:
+  usage:
+    en: |
+      Migrate what an earlier version wrote.
+
+      Usage: rola migrate <tool> [flags]
+    zh-CN: |
+      迁移更早的版本写下的内容。
+
+      用法：rola migrate <工具> [旗标]
+
+  tools:
+    en: "Tools this build carries:"
+    zh-CN: "本构建携带的工具："
+
+  none:
+    en: none yet
+    zh-CN: 暂时没有
+
+  unknown:
+    en: "`%{name}` is not a tool this build carries"
+    zh-CN: "`%{name}` 不是本构建携带的工具"
+
+  unknown_help:
+    en: Run `rola migrate` to list the tools this build carries
+    zh-CN: 运行 `rola migrate` 可以看到本构建携带的工具
