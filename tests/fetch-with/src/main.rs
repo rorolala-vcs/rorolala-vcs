@@ -21,7 +21,7 @@ use std::time::Duration;
 
 use librorolala::layout::{Layout, LayoutPath, MutableData};
 use librorolala::storage::Key;
-use librorolala::tree::TreeStructure;
+use librorolala::tree::TreeReader;
 use librorolala::vault::{INDEX_DIR, KEYS_DIR, LAYOUT_DIR, Vault};
 use librorolala::vcs::{ComputeBlake3 as _, Creator, Message, VCSIndex, VCSIndexObject, Version};
 use librorolala::workspace::{Workspace, locate_workspace};
@@ -186,10 +186,9 @@ async fn main() {
 
     let (tree_uuid, tree_version) = entry(&vault_layout, "main");
     let tree_key = storage_of(&vault_index, tree_version).await;
-    let structure = vault_store
-        .read_object(&tree_key)
+    let structure = TreeReader::new(&vault_store, tree_key)
+        .structure()
         .await
-        .map(|bytes| TreeStructure::decode(&bytes).expect("a tree structure"))
         .expect("the tree's structure");
     let tree_contents = structure.content_keys();
 
@@ -210,10 +209,9 @@ async fn main() {
     let (_, hashed_tree_version) = entry(&vault_layout, "hashed-tree");
     let hashed_tree_variant = variant_of(&vault_index, hashed_tree_version).await;
     let hashed_tree_key = storage_of(&vault_index, hashed_tree_version).await;
-    let hashed_structure = vault_store
-        .read_object(&hashed_tree_key)
+    let hashed_structure = TreeReader::new(&vault_store, hashed_tree_key)
+        .structure()
         .await
-        .map(|bytes| TreeStructure::decode(&bytes).expect("a tree structure"))
         .expect("the hashed tree's structure");
     let hashed_tree_contents = hashed_structure.content_keys();
 

@@ -678,6 +678,7 @@ async fn take_direction(
     // different answers about one key.
     let mut objects: BTreeSet<Key> = BTreeSet::new();
     let mut manifests: BTreeMap<Key, Vec<Key>> = BTreeMap::new();
+    let mut trees: BTreeSet<Key> = BTreeSet::new();
     let mut failure = None;
 
     loop {
@@ -759,6 +760,17 @@ async fn take_direction(
                 continue;
             }
 
+            if entry.lead.is_tree() {
+                match batch.add_tree(&entry.key, bytes).await {
+                    Ok(()) => {
+                        trees.insert(entry.key);
+                    }
+                    Err(error) => failure = Some(store_failed(error)),
+                }
+
+                continue;
+            }
+
             match batch.add(&entry.key, bytes).await {
                 Ok(()) => {
                     objects.insert(entry.key);
@@ -795,7 +807,7 @@ async fn take_direction(
     // the store: every entry it accepted is an entry it wrote, and publishing made them its own.
     let missing: Vec<Key> = units
         .iter()
-        .filter(|unit| !holds(unit, &objects, &manifests))
+        .filter(|unit| !holds(unit, &objects, &manifests, &trees))
         .map(|unit| unit.key)
         .collect();
 
@@ -813,15 +825,21 @@ async fn take_direction(
 /// key a batch accepted is a key in the store. Should a batch ever start passing over what is already
 /// there, this has to count "was already there" as held as well, or it would report a unit missing
 /// that the store has.
-fn holds(unit: &Unit, objects: &BTreeSet<Key>, manifests: &BTreeMap<Key, Vec<Key>>) -> bool {
+fn holds(
+    unit: &Unit,
+    objects: &BTreeSet<Key>,
+    manifests: &BTreeMap<Key, Vec<Key>>,
+    trees: &BTreeSet<Key>,
+) -> bool {
     match unit.kind {
         UnitKind::Manifest => manifests.contains_key(&unit.key),
         UnitKind::Object => objects.contains(&unit.key),
-        // The whole of what the key names: the object itself, or the manifest and every chunk the
-        // manifest names. A caller that does not know which it is, `Discover`, asked for the same
-        // whole, so it is answered the same way.
+        // The whole of what the key names: the object itself, the tree node itself, or the manifest
+        // and every chunk the manifest names. A caller that does not know which it is, `Discover`,
+        // asked for the same whole, so it is answered the same way.
         UnitKind::Whole | UnitKind::Discover => {
             objects.contains(&unit.key)
+                || trees.contains(&unit.key)
                 || manifests
                     .get(&unit.key)
                     .is_some_and(|chunks| chunks.iter().all(|chunk| objects.contains(chunk)))
@@ -944,83 +962,125 @@ async fn add_unit(
                 task,
                 to,
                 &unit.key,
-                true,
+                Lead::of(true, false),
                 Bytes::from(manifest.encode()),
             )
             .await
         }
-        // A whole unit is the manifest and then every chunk it names, and an object unit is the
-        // object whatever the store keeps beside it: the caller asked for one thing, so one thing
-        // crosses.
-        UnitKind::Whole => match manifest {
-            None => {
-                let bytes = local
-                    .read_object_unchecked(&unit.key)
-                    .await
-                    .map_err(store_failed)?;
-
-                push(ctx, outgoing, task, to, &unit.key, false, bytes).await
-            }
-            Some(manifest) => {
-                push(
-                    ctx,
-                    outgoing,
-                    task,
-                    to,
-                    &unit.key,
-                    true,
-                    Bytes::from(manifest.encode()),
-                )
-                .await?;
-
-                // The chunks are read with the window kept full, and each read outlives the one in
-                // hand: a store read is a hand-over to a thread that blocks, and beginning the next
-                // window only after the last has finished is a sync that spends the sending of a
-                // packet with the disk idle. What is sent is still the manifest's order, and the
-                // reads are taken in the order they were begun rather than the order they finish.
-                let keys: Vec<Key> = manifest.chunks().iter().map(Chunk::key).collect();
-                let mut prefetch = Prefetch::open(local, keys, window).await?;
-
-                while let Some((key, bytes)) = prefetch.next().await? {
-                    push(ctx, outgoing, task, to, &key, false, bytes).await?;
-                }
-
-                Ok(())
-            }
-        },
         UnitKind::Object => {
             let bytes = local
                 .read_object_unchecked(&unit.key)
                 .await
                 .map_err(store_failed)?;
 
-            push(ctx, outgoing, task, to, &unit.key, false, bytes).await
+            push(
+                ctx,
+                outgoing,
+                task,
+                to,
+                &unit.key,
+                Lead::of(false, false),
+                bytes,
+            )
+            .await
         }
-        // What is sent is decided here rather than announced: the taker learns from the entry that
-        // carries it whether what arrived is a manifest or an object, so there is no lead value and
-        // no round of asking.
-        UnitKind::Discover => {
-            if let Some(manifest) = manifest {
-                push(
-                    ctx,
-                    outgoing,
-                    task,
-                    to,
-                    &unit.key,
-                    true,
-                    Bytes::from(manifest.encode()),
-                )
-                .await
-            } else {
-                let bytes = local
-                    .read_object_unchecked(&unit.key)
-                    .await
-                    .map_err(store_failed)?;
-
-                push(ctx, outgoing, task, to, &unit.key, false, bytes).await
-            }
+        // A whole unit is the whole of what the key names, and one whose shape the caller does not
+        // know is the same thing: the side holding it is the side that says what it is.
+        UnitKind::Whole | UnitKind::Discover => {
+            add_whole(ctx, local, unit, to, outgoing, task, window, manifest).await
         }
     }
+}
+
+/// Adds the whole of what one unit's key names, in whichever shape the store keeps it.
+///
+/// A content kept as chunks is its manifest and then every chunk the manifest names; a tree is the
+/// node its key is; and anything else is an object. The shape is said by the entry that carries it,
+/// so the side taking it never has to ask, and a caller that did not know the shape asked for the
+/// same whole.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "a unit is carried through the packet's own state, and each of these is that state: the store it is read from, the exchange it crosses, and the bar it moves"
+)]
+async fn add_whole(
+    ctx: &mut ActionContext<'_>,
+    local: &StorageSet,
+    unit: &Unit,
+    to: Side,
+    outgoing: &mut Outgoing,
+    task: &mut Task,
+    window: usize,
+    manifest: Option<Manifest>,
+) -> Result<(), ActionError> {
+    let Some(manifest) = manifest else {
+        return add_single(ctx, local, unit, to, outgoing, task).await;
+    };
+
+    push(
+        ctx,
+        outgoing,
+        task,
+        to,
+        &unit.key,
+        Lead::of(true, false),
+        Bytes::from(manifest.encode()),
+    )
+    .await?;
+
+    // The chunks are read with the window kept full, and each read outlives the one in hand: a store
+    // read is a hand-over to a thread that blocks, and beginning the next window only after the last
+    // has finished is a sync that spends the sending of a packet with the disk idle. What is sent is
+    // still the manifest's order, and the reads are taken in the order they were begun rather than
+    // the order they finish.
+    let keys: Vec<Key> = manifest.chunks().iter().map(Chunk::key).collect();
+    let mut prefetch = Prefetch::open(local, keys, window).await?;
+
+    while let Some((key, bytes)) = prefetch.next().await? {
+        push(ctx, outgoing, task, to, &key, Lead::of(false, false), bytes).await?;
+    }
+
+    Ok(())
+}
+
+/// Adds what the store keeps under one key when it is not a manifest: a tree node or an object.
+async fn add_single(
+    ctx: &mut ActionContext<'_>,
+    local: &StorageSet,
+    unit: &Unit,
+    to: Side,
+    outgoing: &mut Outgoing,
+    task: &mut Task,
+) -> Result<(), ActionError> {
+    if local.holds_tree(&unit.key).await.map_err(store_failed)? {
+        let bytes = local.read_tree(&unit.key).await.map_err(store_failed)?;
+
+        return push(
+            ctx,
+            outgoing,
+            task,
+            to,
+            &unit.key,
+            Lead::tree(false),
+            Bytes::from(bytes),
+        )
+        .await;
+    }
+
+    let bytes = local
+        .read_object_unchecked(&unit.key)
+        .await
+        .map_err(store_failed)?;
+
+    push(
+        ctx,
+        outgoing,
+        task,
+        to,
+        &unit.key,
+        Lead::of(false, false),
+        bytes,
+    )
+    .await
 }
 
 /// Adds one entry to the packet being built, sending the packet first when it has no room left.
@@ -1036,13 +1096,13 @@ pub(crate) async fn push(
     task: &mut Task,
     to: Side,
     key: &Key,
-    manifest: bool,
+    lead: Lead,
     bytes: Bytes,
 ) -> Result<(), ActionError> {
     let length = usize::try_from(bytes.len()).unwrap_or(usize::MAX);
 
     if length > PIECE {
-        return push_large(ctx, outgoing, task, to, key, manifest, bytes).await;
+        return push_large(ctx, outgoing, task, to, key, lead, bytes).await;
     }
 
     let over = !outgoing.carried.is_empty() && !outgoing.room_for(length);
@@ -1050,7 +1110,7 @@ pub(crate) async fn push(
         flush(ctx, outgoing, task).await?;
     }
 
-    outgoing.add(Carried::new(*key, Lead::of(manifest, false), bytes));
+    outgoing.add(Carried::new(*key, lead, bytes));
 
     Ok(())
 }
@@ -1066,18 +1126,14 @@ async fn push_large(
     task: &mut Task,
     to: Side,
     key: &Key,
-    manifest: bool,
+    lead: Lead,
     bytes: Bytes,
 ) -> Result<(), ActionError> {
     if !outgoing.carried.is_empty() {
         flush(ctx, outgoing, task).await?;
     }
 
-    outgoing.add(Carried::new(
-        *key,
-        Lead::of(manifest, true),
-        Bytes::default(),
-    ));
+    outgoing.add(Carried::new(*key, lead.as_large(), Bytes::default()));
     flush(ctx, outgoing, task).await?;
 
     carry_blob_moving(ctx, to, Some(bytes), Some(task)).await?;
@@ -1201,39 +1257,66 @@ const fn packet_header(finished: u32, count: u32) -> [u8; PACKET_HEADER] {
 
 /// What one entry carries, as the byte that leads it says.
 ///
-/// Two questions in one byte: whether the bytes are a manifest naming chunks or content of its own,
-/// and whether they are in the packet at all or follow it as a blob. The second is what a content
-/// kept whole and bigger than one value needs, see [`push`].
+/// Three questions in one byte: whether the bytes are a manifest naming chunks, a tree node, or
+/// content of its own; and whether they are in the packet at all or follow it as a blob. The second
+/// is what a content kept whole and bigger than one value needs, see [`push`].
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Lead(u8);
 
 impl Lead {
+    /// The bit that says the bytes are a manifest.
+    const MANIFEST: u8 = 1;
+    /// The bit that says the bytes follow the packet as a blob.
+    const LARGE: u8 = 2;
+    /// The bit that says the bytes are a tree node.
+    const TREE: u8 = 4;
+
     /// The byte an entry whose bytes are of this kind has.
-    const fn of(manifest: bool, large: bool) -> Self {
+    pub(crate) const fn of(manifest: bool, large: bool) -> Self {
         let mut lead = 0_u8;
         if manifest {
-            lead |= 1;
+            lead |= Self::MANIFEST;
         }
         if large {
-            lead |= 2;
+            lead |= Self::LARGE;
         }
 
         Self(lead)
     }
 
+    /// The byte an entry holding a tree node has.
+    pub(crate) const fn tree(large: bool) -> Self {
+        Self(Self::TREE | if large { Self::LARGE } else { 0 })
+    }
+
     /// Whether the entry is a manifest naming chunks rather than content of its own.
     pub(crate) const fn manifest(self) -> bool {
-        self.0 & 1 == 1
+        self.0 & Self::MANIFEST == Self::MANIFEST
+    }
+
+    /// Whether the entry is a tree node rather than content.
+    pub(crate) const fn is_tree(self) -> bool {
+        self.0 & Self::TREE == Self::TREE
     }
 
     /// Whether the entry's bytes follow it as a blob rather than being in the packet.
     pub(crate) const fn large(self) -> bool {
-        self.0 & 2 == 2
+        self.0 & Self::LARGE == Self::LARGE
+    }
+
+    /// The same lead, saying the bytes follow the packet as a blob.
+    const fn as_large(self) -> Self {
+        Self(self.0 | Self::LARGE)
     }
 
     /// The lead a byte stands for, if this build knows it.
     const fn read(byte: u8) -> Option<Self> {
-        if byte <= 3 { Some(Self(byte)) } else { None }
+        // A byte naming a manifest and a tree node at once names two shapes, which no entry is.
+        if byte <= 7 && byte & (Self::MANIFEST | Self::TREE) != (Self::MANIFEST | Self::TREE) {
+            Some(Self(byte))
+        } else {
+            None
+        }
     }
 }
 
@@ -1686,19 +1769,22 @@ mod tests {
     fn a_manifest_unit_is_held_when_its_manifest_arrived() {
         let named = key(1);
         let objects = BTreeSet::new();
+        let trees = BTreeSet::new();
         let mut manifests = BTreeMap::new();
 
         assert!(!holds(
             &unit(named, UnitKind::Manifest),
             &objects,
-            &manifests
+            &manifests,
+            &trees
         ));
 
         manifests.insert(named, Vec::new());
         assert!(holds(
             &unit(named, UnitKind::Manifest),
             &objects,
-            &manifests
+            &manifests,
+            &trees
         ));
     }
 
@@ -1706,12 +1792,23 @@ mod tests {
     fn an_object_unit_is_held_when_the_object_arrived() {
         let named = key(2);
         let manifests = BTreeMap::new();
+        let trees = BTreeSet::new();
         let mut objects = BTreeSet::new();
 
-        assert!(!holds(&unit(named, UnitKind::Object), &objects, &manifests));
+        assert!(!holds(
+            &unit(named, UnitKind::Object),
+            &objects,
+            &manifests,
+            &trees
+        ));
 
         objects.insert(named);
-        assert!(holds(&unit(named, UnitKind::Object), &objects, &manifests));
+        assert!(holds(
+            &unit(named, UnitKind::Object),
+            &objects,
+            &manifests,
+            &trees
+        ));
     }
 
     #[test]
@@ -1720,11 +1817,45 @@ mod tests {
         // An object kept whole: the content is the object, and there is no manifest.
         let mut objects = BTreeSet::new();
         let manifests = BTreeMap::new();
+        let trees = BTreeSet::new();
 
-        assert!(!holds(&unit(named, UnitKind::Whole), &objects, &manifests));
+        assert!(!holds(
+            &unit(named, UnitKind::Whole),
+            &objects,
+            &manifests,
+            &trees
+        ));
 
         objects.insert(named);
-        assert!(holds(&unit(named, UnitKind::Whole), &objects, &manifests));
+        assert!(holds(
+            &unit(named, UnitKind::Whole),
+            &objects,
+            &manifests,
+            &trees
+        ));
+    }
+
+    #[test]
+    fn a_whole_unit_is_held_when_the_node_arrived() {
+        let named = key(7);
+        let objects = BTreeSet::new();
+        let manifests = BTreeMap::new();
+        let mut trees = BTreeSet::new();
+
+        assert!(!holds(
+            &unit(named, UnitKind::Whole),
+            &objects,
+            &manifests,
+            &trees
+        ));
+
+        trees.insert(named);
+        assert!(holds(
+            &unit(named, UnitKind::Whole),
+            &objects,
+            &manifests,
+            &trees
+        ));
     }
 
     #[test]
@@ -1732,25 +1863,42 @@ mod tests {
         let named = key(4);
         let first = key(5);
         let second = key(6);
+        let trees = BTreeSet::new();
 
         // A content kept as chunks: the manifest and the two chunks it names are three entries.
         let mut objects = BTreeSet::new();
         let mut manifests = BTreeMap::new();
         manifests.insert(named, vec![first, second]);
 
-        assert!(!holds(&unit(named, UnitKind::Whole), &objects, &manifests));
+        assert!(!holds(
+            &unit(named, UnitKind::Whole),
+            &objects,
+            &manifests,
+            &trees
+        ));
 
         objects.insert(first);
-        assert!(!holds(&unit(named, UnitKind::Whole), &objects, &manifests));
+        assert!(!holds(
+            &unit(named, UnitKind::Whole),
+            &objects,
+            &manifests,
+            &trees
+        ));
 
         objects.insert(second);
-        assert!(holds(&unit(named, UnitKind::Whole), &objects, &manifests));
+        assert!(holds(
+            &unit(named, UnitKind::Whole),
+            &objects,
+            &manifests,
+            &trees
+        ));
     }
 
     #[test]
     fn a_discover_unit_is_held_whichever_way_the_content_came() {
         let named = key(7);
         let chunk = key(8);
+        let trees = BTreeSet::new();
 
         // The caller did not know how the content is kept, so either shape answers for it.
         let mut objects = BTreeSet::new();
@@ -1758,14 +1906,16 @@ mod tests {
         assert!(!holds(
             &unit(named, UnitKind::Discover),
             &objects,
-            &manifests
+            &manifests,
+            &trees
         ));
 
         objects.insert(named);
         assert!(holds(
             &unit(named, UnitKind::Discover),
             &objects,
-            &manifests
+            &manifests,
+            &trees
         ));
 
         let mut objects = BTreeSet::new();
@@ -1774,14 +1924,16 @@ mod tests {
         assert!(!holds(
             &unit(named, UnitKind::Discover),
             &objects,
-            &manifests
+            &manifests,
+            &trees
         ));
 
         objects.insert(chunk);
         assert!(holds(
             &unit(named, UnitKind::Discover),
             &objects,
-            &manifests
+            &manifests,
+            &trees
         ));
     }
 }
@@ -1843,7 +1995,7 @@ mod frame_tests {
         assert!(Packet::decode(&short).is_none());
 
         let mut bad_lead = packet_header(0, 1).to_vec();
-        bad_lead.push(4);
+        bad_lead.push(5);
         bad_lead.extend_from_slice(&[0; 32]);
         bad_lead.extend_from_slice(&0_u32.to_be_bytes());
         assert!(Packet::decode(&bad_lead).is_none());
@@ -1872,7 +2024,13 @@ mod frame_tests {
             assert!(lead == Lead::read(byte).unwrap());
         }
 
-        assert!(Lead::read(4).is_none());
+        // A tree node is a kind of its own, and an entry is one kind at a time.
+        let tree = Lead::tree(false);
+        assert!(tree.is_tree());
+        assert!(!tree.manifest());
+        assert!(tree == Lead::read(4).unwrap());
+        assert!(Lead::read(5).is_none());
+        assert!(Lead::read(8).is_none());
     }
 
     #[test]
@@ -1907,20 +2065,21 @@ mod frame_tests {
     fn a_whole_unit_is_held_when_its_object_or_every_chunk_is() {
         let manifest = key(1);
         let chunk = key(2);
+        let trees = BTreeSet::new();
         let mut objects = BTreeSet::new();
         let mut manifests = BTreeMap::new();
 
-        assert!(!holds(&Unit::whole(manifest), &objects, &manifests));
+        assert!(!holds(&Unit::whole(manifest), &objects, &manifests, &trees));
 
         objects.insert(chunk);
         manifests.insert(manifest, vec![chunk]);
-        assert!(holds(&Unit::whole(manifest), &objects, &manifests));
+        assert!(holds(&Unit::whole(manifest), &objects, &manifests, &trees));
 
         manifests.insert(manifest, vec![chunk, key(3)]);
-        assert!(!holds(&Unit::whole(manifest), &objects, &manifests));
+        assert!(!holds(&Unit::whole(manifest), &objects, &manifests, &trees));
 
         objects.insert(manifest);
-        assert!(holds(&Unit::whole(manifest), &objects, &manifests));
+        assert!(holds(&Unit::whole(manifest), &objects, &manifests, &trees));
 
         assert!(holds(
             &Unit {
@@ -1928,7 +2087,8 @@ mod frame_tests {
                 kind: UnitKind::Manifest
             },
             &objects,
-            &manifests
+            &manifests,
+            &trees
         ));
         assert!(holds(
             &Unit {
@@ -1936,7 +2096,8 @@ mod frame_tests {
                 kind: UnitKind::Object
             },
             &objects,
-            &manifests
+            &manifests,
+            &trees
         ));
     }
 

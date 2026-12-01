@@ -21,8 +21,12 @@ pub const STAGED_TREE: &str = "tree";
 /// The tree's baseline, inside the mark.
 pub const BASELINE: &str = "base";
 
-/// The recorded structure copy, inside the baseline.
-pub const BASELINE_TREE: &str = "tree";
+/// The root node key of the recorded version, inside the baseline.
+///
+/// A tree version is a node tree rather than one flat object, so what the baseline keeps is the key
+/// of the root node: the nodes themselves live in the store, and a reading of the baseline goes
+/// there for them.
+pub const BASELINE_ROOT: &str = "tree";
 
 /// The Layout version the baseline copy belongs to, inside the baseline.
 pub const BASELINE_VERSION: &str = "version";

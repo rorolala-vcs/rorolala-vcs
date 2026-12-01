@@ -928,7 +928,7 @@ fn editing(held: &Workspace, layout: &Layout, path: &LayoutPath) -> Result<bool,
             return Ok(true);
         }
 
-        let Some(recorded) = tree.baseline().tree().map_err(|error| error.to_string())? else {
+        let Some(recorded) = baseline_structure(held, &tree)? else {
             return Ok(false);
         };
         let rules = tree
@@ -946,6 +946,22 @@ fn editing(held: &Workspace, layout: &Layout, path: &LayoutPath) -> Result<bool,
         .map_err(|error| error.to_string())?;
 
     Ok(diff.modified.contains(path))
+}
+
+/// The recorded structure of `tree`, read from the Workspace's store through its baseline.
+///
+/// It is `None` when the tree keeps no baseline, which is a tree whose work has never been read
+/// against a version; a failure to read one is a failure of the run.
+fn baseline_structure(
+    held: &Workspace,
+    tree: &Tree,
+) -> Result<Option<librorolala::tree::TreeStructure>, String> {
+    let store = held.storage_set().map_err(|error| error.to_string())?;
+    let runtime = tokio::runtime::Runtime::new().map_err(|error| error.to_string())?;
+
+    runtime
+        .block_on(tree.baseline().structure(&store))
+        .map_err(|error| error.to_string())
 }
 
 /// One path that moved, as `status` shows it.

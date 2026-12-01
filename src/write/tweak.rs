@@ -2099,7 +2099,7 @@ fn bring_tree_up_to_date(
 
     let baseline = tree.baseline();
     if !clean {
-        baseline.write(&new, &to)?;
+        baseline.write_structure(&new, &to)?;
 
         return Ok(Vec::new());
     }
@@ -2129,7 +2129,7 @@ fn bring_tree_up_to_date(
     // What was just written is read again, so the cache names the files now on disk rather than the
     // ones the reading started from.
     let after = tree.scan(&rules, false)?;
-    baseline.write(&new, &to)?;
+    baseline.write_structure(&new, &to)?;
     baseline.write_entries(&after.cache)?;
     tree.write_local_id(id)?;
 
@@ -2145,16 +2145,16 @@ fn recorded_structure(
     tree: &Tree,
     version: Blake3Hash,
 ) -> Result<TreeStructure, TweakRefusal> {
-    let baseline = tree.baseline();
-    if baseline.fresh_for(&version)
-        && let Some(structure) = baseline.tree()?
-    {
-        return Ok(structure);
-    }
-
     let Some(store) = request.store else {
         return Err(WriteError::NoStore.into());
     };
+
+    let baseline = tree.baseline();
+    if baseline.fresh_for(&version)
+        && let Some(structure) = runtime.block_on(baseline.structure(store))?
+    {
+        return Ok(structure);
+    }
 
     runtime
         .block_on(read_structure(index, store, &version))

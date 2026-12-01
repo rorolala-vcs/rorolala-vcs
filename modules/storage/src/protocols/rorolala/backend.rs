@@ -10,7 +10,7 @@ use std::path::Path;
 use rorolala_utils_mapped::Mapped;
 
 use super::RorolalaStorage;
-use super::consts::{HOLDS_AT_ONCE, MANIFEST_DIR, OBJECTS_DIR, PackKind, SNIFF_LEN};
+use super::consts::{HOLDS_AT_ONCE, MANIFEST_DIR, OBJECTS_DIR, PackKind, SNIFF_LEN, TREE_DIR};
 use super::entry::{collect, exists, verify};
 use crate::{
     AlgorithmChoice, Bytes, Error, Key, Presence, ProtocolMagic, StorageBackend,
@@ -76,15 +76,15 @@ impl StorageBackend for RorolalaStorage {
     async fn list_all_keys(&self) -> Result<Vec<Key>, Self::Error> {
         let mut keys = BTreeSet::new();
 
-        for directory in [OBJECTS_DIR, MANIFEST_DIR] {
+        for directory in [OBJECTS_DIR, MANIFEST_DIR, TREE_DIR] {
             collect(&self.root.join(directory), &mut keys).await?;
         }
 
         // What a pack holds is still held, and a caller listing a store wants every key in it
-        // whichever way the content happens to be kept. A manifest pack names keys of its own, so
-        // both kinds are asked.
+        // whichever way the content happens to be kept. A manifest pack names keys of its own, and
+        // a tree pack names the nodes of a version, so every kind is asked.
         let state = self.root_state();
-        for kind in [PackKind::Object, PackKind::Manifest] {
+        for kind in PackKind::ALL {
             for index in self.packs_of(&state, kind).await? {
                 let Some(directory) = self.pack_index(&state, kind, index).await? else {
                     continue;
@@ -136,10 +136,10 @@ impl StorageBackend for RorolalaStorage {
         // spoken for is a cleanup's to do, so removing a key that is still wanted is the caller's
         // to know better than.
         //
-        // A key may name an object, a manifest, or both, and the two are two entries in two kinds of
-        // pack, so both kinds are asked and both loose files are dropped.
+        // A key may name an object, a manifest, or a tree node, and the three are three entries in
+        // three kinds of pack, so every kind is asked and every loose file is dropped.
         let mut loose = Vec::new();
-        for kind in [PackKind::Object, PackKind::Manifest] {
+        for kind in PackKind::ALL {
             let path = self.entry_path(kind, key);
 
             if exists(&path).await? {
@@ -151,7 +151,7 @@ impl StorageBackend for RorolalaStorage {
         // two packs, and one left behind would be a key `remove` said it had taken away and a read
         // would still answer with.
         let mut packed = Vec::new();
-        for kind in [PackKind::Object, PackKind::Manifest] {
+        for kind in PackKind::ALL {
             for index in self.packs_of(&state, kind).await? {
                 if self
                     .pack_index(&state, kind, index)

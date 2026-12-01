@@ -9,7 +9,7 @@ use rorolala_layout::{Batch, Layout, LayoutPath};
 use rorolala_protocol::VaultAddress;
 use rorolala_storage::{Key, StorageSet};
 use rorolala_tree::{
-    Baseline, EntryKind as TreeEntryKind, Staging, Tree, TreeEntry, TreeStructure,
+    Baseline, EntryKind as TreeEntryKind, Staging, Tree, TreeEntry, TreeReader, TreeStructure,
 };
 use rorolala_utils_constants::VAULT_LAYOUT_NAME;
 use rorolala_utils_lazyffi::lazyffi;
@@ -534,9 +534,15 @@ fn indexed(carry: &Carry<'_>) -> Vec<Key> {
         let mut inside = Vec::new();
 
         for key in &keys {
-            if let Ok(bytes) = carry.runtime.block_on(store.read_object(key))
-                && let Ok(structure) = crate::tree::TreeStructure::decode(&bytes)
-            {
+            // A tree variant names the key of its root node, and the nodes below it are what the
+            // version is kept as: both the nodes and what they name have to cross for the tree to
+            // be put back somewhere else.
+            let reader = TreeReader::new(store, *key);
+
+            if let Ok(nodes) = carry.runtime.block_on(reader.node_keys()) {
+                inside.extend(nodes);
+            }
+            if let Ok(structure) = carry.runtime.block_on(reader.structure()) {
                 inside.extend(structure.content_keys());
             }
         }
@@ -637,11 +643,11 @@ fn count(entries: &[&Entry], down: bool) -> u64 {
     u64::try_from(moved).unwrap_or(u64::MAX)
 }
 
-/// Brings what a tree's structure names, after the structure crossed with the first exchange.
+/// Brings what a tree's nodes say the tree holds, after the root crossed with the first exchange.
 ///
-/// The version's storage key is the structure, and only reading it says which keys the files inside
-/// hold. The second exchange asks for those, so a pulled tree's files are here before the Layout
-/// names the version that holds them.
+/// The version's storage key is the key of its root node, and the nodes below it are what says
+/// which files the inside holds. The second exchange asks for those, so a pulled tree's files are
+/// here before the Layout names the version that holds them.
 fn bring_tree_inside(
     entries: &[&Entry],
     carry: &Carry<'_>,
@@ -662,12 +668,15 @@ fn bring_tree_inside(
             continue;
         };
 
-        if let Ok(keys) = carry.runtime.block_on(sync::tree_internal_keys(
-            carry.index,
-            store,
-            version.digest(),
-        )) {
-            inside.extend(keys);
+        let Ok(Some(root)) = carry
+            .runtime
+            .block_on(sync::store_of(carry.index, version.digest()))
+        else {
+            continue;
+        };
+
+        if let Ok(Some(structure)) = sources.bring_tree(store, root) {
+            inside.extend(structure.content_keys());
         }
     }
 
@@ -815,13 +824,12 @@ fn receive_tree(
     store: &StorageSet,
     runtime: &tokio::runtime::Runtime,
 ) -> Result<(), String> {
-    let bytes = runtime
-        .block_on(store.read_object(stored))
+    let structure = runtime
+        .block_on(TreeReader::new(store, *stored).structure())
         .map_err(|error| error.to_string())?;
-    let structure = TreeStructure::decode(&bytes).map_err(|error| error.to_string())?;
 
-    if let Some(previous) = Baseline::new(root)
-        .tree()
+    if let Some(previous) = runtime
+        .block_on(Baseline::new(root).structure(store))
         .map_err(|error| error.to_string())?
     {
         remove_stale(root, &previous, &structure);
@@ -834,7 +842,7 @@ fn receive_tree(
         .map_err(|error| error.to_string())?;
     let tree = Tree::open(workspace_root, root).map_err(|error| error.to_string())?;
     tree.baseline()
-        .write(&structure, version)
+        .write_structure(&structure, version)
         .map_err(|error| error.to_string())?;
     tree.write_local_id(id).map_err(|error| error.to_string())?;
 
@@ -1672,7 +1680,7 @@ impl WriteSyncApply {
 #[cfg(test)]
 mod tests {
     use rorolala_storage::{Codec, RorolalaStorage, StorageSet};
-    use rorolala_tree::{Baseline, FileMode, TreeEntry, TreeStructure};
+    use rorolala_tree::{Baseline, FileMode, TreeEntry, TreeNodes, TreeStructure};
     use uuid::Uuid;
 
     use super::{receive_tree, sync_at};
@@ -1754,11 +1762,19 @@ mod tests {
         let previous =
             TreeStructure::build(None, [TreeEntry::file("gone.txt", FileMode::Regular, kept)])
                 .unwrap();
-        Baseline::new(&tree).write(&previous, &[0; 32]).unwrap();
-
-        let stored = runtime
-            .block_on(store.write_object(&structure.encode(), Codec::Raw))
+        let previous_nodes = TreeNodes::from_structure(&previous).unwrap();
+        for (_, bytes) in previous_nodes.encoded() {
+            runtime.block_on(store.write_tree(&bytes)).unwrap();
+        }
+        Baseline::new(&tree)
+            .write_structure(&previous, &[0; 32])
             .unwrap();
+
+        let nodes = TreeNodes::from_structure(&structure).unwrap();
+        for (_, bytes) in nodes.encoded() {
+            runtime.block_on(store.write_tree(&bytes)).unwrap();
+        }
+        let stored = nodes.root();
 
         receive_tree(
             &tree,

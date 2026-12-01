@@ -1193,7 +1193,13 @@ fn tree_changed(
         return true;
     }
 
-    let Ok(Some(recorded)) = tree.baseline().tree() else {
+    let Ok(store) = workspace.storage_set() else {
+        return false;
+    };
+    let Ok(runtime) = tokio::runtime::Runtime::new() else {
+        return false;
+    };
+    let Ok(Some(recorded)) = runtime.block_on(tree.baseline().structure(&store)) else {
         return false;
     };
     let Ok(rules) = tree.rules(rules.clone()) else {

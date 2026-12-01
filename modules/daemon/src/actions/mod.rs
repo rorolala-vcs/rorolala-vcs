@@ -58,5 +58,8 @@ pub use sync_index::*;
 mod sync_storage;
 pub use sync_storage::*;
 
+mod sync_tree;
+pub use sync_tree::*;
+
 mod write_remote_entries;
 pub use write_remote_entries::*;

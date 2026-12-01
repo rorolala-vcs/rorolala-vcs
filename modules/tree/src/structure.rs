@@ -6,19 +6,6 @@ use std::collections::BTreeMap;
 use crate::TreeError;
 use unicode_normalization::UnicodeNormalization as _;
 
-/// What a structure object starts with, so one this build did not write is refused rather than
-/// misread.
-const MAGIC: &[u8; 4] = b"RLTR";
-
-/// The version of the structure format this build writes.
-///
-/// A version this build does not know is refused by name rather than left to a decoder that would
-/// read the entries of another shape as this one's.
-const VERSION: u8 = 1;
-
-/// The bit of the flags byte that says a description reference follows.
-const HAS_DESCRIPTION: u8 = 1;
-
 /// What one entry of a tree is.
 ///
 /// The numbers are the ones the structure is written down by, and they are this crate's own: a tree
@@ -181,9 +168,9 @@ impl TreeEntry {
 /// What a tree version holds.
 ///
 /// The entries are canonical: ordered by path, every file's and every link's directories present as
-/// directory entries, and no path named twice. A structure is built through [`build`](Self::build),
-/// which makes it canonical, or read back through [`decode`](Self::decode), which refuses one that
-/// is not.
+/// directory entries, and no path named twice. A structure is a projection of the nodes a version is
+/// made of, built through [`build`](Self::build), which makes it canonical, or read back through
+/// [`TreeReader`](crate::TreeReader), which walks the nodes a version names.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct TreeStructure {
     /// The key of the description object, when the version has one.
@@ -352,121 +339,6 @@ impl TreeStructure {
             .ok()
             .map(|at| &self.entries[at])
     }
-
-    /// The structure written down, as [`decode`](Self::decode) reads it.
-    ///
-    /// The bytes are canonical because the structure is: the same files make the same bytes and so
-    /// the same [`hash`](Self::hash), whatever order they were given in.
-    #[must_use]
-    pub fn encode(&self) -> Vec<u8> {
-        let mut bytes = Vec::new();
-        bytes.extend_from_slice(MAGIC);
-        bytes.push(VERSION);
-
-        let flags = if self.description.is_some() {
-            HAS_DESCRIPTION
-        } else {
-            0
-        };
-        bytes.push(flags);
-
-        if let Some(description) = &self.description {
-            bytes.extend_from_slice(description.digest());
-        }
-
-        let count = u64::try_from(self.entries.len()).unwrap_or(u64::MAX);
-        bytes.extend_from_slice(&count.to_be_bytes());
-
-        for entry in &self.entries {
-            put_entry(&mut bytes, entry);
-        }
-
-        bytes
-    }
-
-    /// The key this structure is stored under: the BLAKE3 hash of its bytes.
-    #[must_use]
-    pub fn hash(&self) -> Key {
-        Key::new(*blake3::hash(&self.encode()).as_bytes())
-    }
-
-    /// Whether `bytes` begin a structure this build writes.
-    ///
-    /// A caller that holds only the opening of a content, the first chunk of one kept cut, uses this
-    /// to tell a tree's structure from a file's content before it reads the whole of it. What is
-    /// read is the magic and the format version, not the entries: a content that begins one is meant
-    /// as a structure, and [`decode`](Self::decode) is what says whether it holds together.
-    #[must_use]
-    pub fn begins(bytes: &[u8]) -> bool {
-        bytes.starts_with(MAGIC) && bytes.get(MAGIC.len()) == Some(&VERSION)
-    }
-
-    /// The structure `bytes` hold, which [`encode`](Self::encode) is what made.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`TreeError::Malformed`] when the bytes are not a structure this build wrote, or are
-    /// not canonical, and the path and entry failures [`build`](Self::build) gives for a path a tree
-    /// may not name.
-    pub fn decode(bytes: &[u8]) -> Result<Self, TreeError> {
-        let mut rest = bytes;
-
-        let (magic, after) = rest
-            .split_at_checked(MAGIC.len())
-            .ok_or(TreeError::Malformed)?;
-        if magic != MAGIC {
-            return Err(TreeError::Malformed);
-        }
-        rest = after;
-
-        let (&version, after) = rest.split_first().ok_or(TreeError::Malformed)?;
-        if version != VERSION {
-            return Err(TreeError::Malformed);
-        }
-        rest = after;
-
-        let (&flags, after) = rest.split_first().ok_or(TreeError::Malformed)?;
-        if flags & !HAS_DESCRIPTION != 0 {
-            return Err(TreeError::Malformed);
-        }
-        rest = after;
-
-        let description = if flags & HAS_DESCRIPTION != 0 {
-            let (digest, after) = rest.split_at_checked(32).ok_or(TreeError::Malformed)?;
-            let digest: [u8; 32] = digest.try_into().map_err(|_| TreeError::Malformed)?;
-            rest = after;
-
-            Some(Key::new(digest))
-        } else {
-            None
-        };
-
-        let (count, after) = rest.split_at_checked(8).ok_or(TreeError::Malformed)?;
-        let count = usize::try_from(u64::from_be_bytes(count.try_into().unwrap_or_default()))
-            .map_err(|_| TreeError::Malformed)?;
-        rest = after;
-
-        let mut entries = Vec::with_capacity(count.min(1024));
-        for _ in 0..count {
-            let (entry, after) = take_entry(rest)?;
-            entries.push(entry);
-            rest = after;
-        }
-
-        if !rest.is_empty() {
-            return Err(TreeError::Malformed);
-        }
-
-        // A structure read back must already be canonical. What a build would add is a path this
-        // reading will not: a file whose directory is not named is a structure this build did not
-        // write, and reading it as canonical would make two byte strings one tree.
-        validate_canonical(&entries)?;
-
-        Ok(Self {
-            description,
-            entries,
-        })
-    }
 }
 
 /// The path `text` names, normalized, or a refusal.
@@ -538,151 +410,11 @@ fn validate_entry(entry: &TreeEntry) -> Result<(), TreeError> {
     Ok(())
 }
 
-/// Fails unless `entries` are what a structure read back must be: canonical.
-fn validate_canonical(entries: &[TreeEntry]) -> Result<(), TreeError> {
-    let mut previous: Option<&str> = None;
-    let mut by_path: BTreeMap<&str, &TreeEntry> = BTreeMap::new();
-
-    for entry in entries {
-        let path = normalize_path(&entry.path)?;
-        if path != entry.path {
-            return Err(TreeError::Malformed);
-        }
-
-        validate_entry(entry)?;
-
-        if previous.is_some_and(|before| before >= entry.path.as_str()) {
-            return Err(TreeError::Malformed);
-        }
-        previous = Some(&entry.path);
-        by_path.insert(&entry.path, entry);
-    }
-
-    // Every directory a path is under is an entry of this structure, and it is a directory. The
-    // entries are in path order, so the map is read once and every parent is a lookup.
-    for entry in entries {
-        let mut at = entry.path.as_str();
-        while let Some((parent, _)) = at.rsplit_once('/') {
-            if parent.is_empty() {
-                break;
-            }
-
-            match by_path.get(parent) {
-                Some(held) if held.kind == EntryKind::Directory => {}
-                _ => return Err(TreeError::Malformed),
-            }
-
-            at = parent;
-        }
-    }
-
-    Ok(())
-}
-
-/// Writes `entry` as the structure writes one.
-fn put_entry(out: &mut Vec<u8>, entry: &TreeEntry) {
-    out.push(entry.kind.id());
-    put_text(out, &entry.path);
-
-    match entry.kind {
-        EntryKind::File => {
-            out.push(entry.mode.unwrap_or(FileMode::Regular).id());
-            if let Some(storage) = &entry.storage {
-                out.extend_from_slice(storage.digest());
-            }
-        }
-        EntryKind::Directory => {}
-        EntryKind::Symlink => put_text(out, entry.target.as_deref().unwrap_or_default()),
-    }
-}
-
-/// Writes a string: how long it is, then its UTF-8 bytes.
-fn put_text(out: &mut Vec<u8>, text: &str) {
-    let bytes = text.as_bytes();
-    let length = u32::try_from(bytes.len()).unwrap_or(u32::MAX);
-    out.extend_from_slice(&length.to_be_bytes());
-
-    // The bytes past what the length can say are not part of the string this format writes, which
-    // only happens for a name longer than any path a Layout may hold anyway.
-    let keep = bytes.len().min(usize::try_from(length).unwrap_or(0));
-    out.extend_from_slice(&bytes[..keep]);
-}
-
-/// Reads one entry.
-fn take_entry(bytes: &[u8]) -> Result<(TreeEntry, &[u8]), TreeError> {
-    let (&kind, rest) = bytes.split_first().ok_or(TreeError::Malformed)?;
-    let kind = EntryKind::from_id(kind).ok_or(TreeError::Malformed)?;
-
-    let (path, rest) = take_text(rest)?;
-    let (entry, rest) = match kind {
-        EntryKind::File => {
-            let (&mode, rest) = rest.split_first().ok_or(TreeError::Malformed)?;
-            let mode = FileMode::from_id(mode).ok_or(TreeError::Malformed)?;
-            let (storage, rest) = rest.split_at_checked(32).ok_or(TreeError::Malformed)?;
-            let storage: [u8; 32] = storage.try_into().map_err(|_| TreeError::Malformed)?;
-
-            (
-                TreeEntry {
-                    path,
-                    kind,
-                    mode: Some(mode),
-                    storage: Some(Key::new(storage)),
-                    target: None,
-                },
-                rest,
-            )
-        }
-        EntryKind::Directory => (
-            TreeEntry {
-                path,
-                kind,
-                mode: None,
-                storage: None,
-                target: None,
-            },
-            rest,
-        ),
-        EntryKind::Symlink => {
-            let (target, rest) = take_text(rest)?;
-
-            (
-                TreeEntry {
-                    path,
-                    kind,
-                    mode: None,
-                    storage: None,
-                    target: Some(target),
-                },
-                rest,
-            )
-        }
-    };
-
-    Ok((entry, rest))
-}
-
-/// Reads a length and the UTF-8 bytes after it.
-fn take_text(bytes: &[u8]) -> Result<(String, &[u8]), TreeError> {
-    let (head, rest) = bytes.split_at_checked(4).ok_or(TreeError::Malformed)?;
-    let length = usize::try_from(u32::from_be_bytes(head.try_into().unwrap_or_default()))
-        .map_err(|_| TreeError::Malformed)?;
-
-    let (text, rest) = rest.split_at_checked(length).ok_or(TreeError::Malformed)?;
-    let text = std::str::from_utf8(text)
-        .map_err(|_| TreeError::Malformed)?
-        .to_owned();
-
-    Ok((text, rest))
-}
-
 #[cfg(test)]
 mod tests {
     use rorolala_storage::Key;
 
-    use super::{
-        EntryKind, FileMode, HAS_DESCRIPTION, MAGIC, TreeEntry, TreeStructure, VERSION, put_entry,
-        validate_entry,
-    };
+    use super::{EntryKind, FileMode, TreeEntry, TreeStructure, validate_entry};
     use crate::TreeError;
 
     /// A key standing for content a test does not need.
@@ -705,37 +437,13 @@ mod tests {
         .unwrap()
     }
 
-    /// The bytes of `entries` as a structure this build writes, without making them canonical.
-    fn raw(entries: &[TreeEntry], description: Option<Key>) -> Vec<u8> {
-        let mut bytes = Vec::new();
-        bytes.extend_from_slice(MAGIC);
-        bytes.push(VERSION);
-        bytes.push(if description.is_some() {
-            HAS_DESCRIPTION
-        } else {
-            0
-        });
-        if let Some(description) = description {
-            bytes.extend_from_slice(description.digest());
-        }
-        bytes.extend_from_slice(&u64::try_from(entries.len()).unwrap().to_be_bytes());
-        for entry in entries {
-            put_entry(&mut bytes, entry);
-        }
-
-        bytes
-    }
-
     #[test]
-    fn a_structure_round_trips_with_every_kind_of_entry() {
+    fn a_structure_holds_every_kind_of_entry_in_path_order() {
         let structure = full();
-        let read = TreeStructure::decode(&structure.encode()).unwrap();
 
-        assert_eq!(read, structure);
-        assert_eq!(read.description(), Some(&key(9)));
+        assert_eq!(structure.description(), Some(&key(9)));
 
-        let entries = read.entries();
-        let paths: Vec<&str> = entries.iter().map(TreeEntry::path).collect();
+        let paths: Vec<&str> = structure.entries().iter().map(TreeEntry::path).collect();
         assert_eq!(
             paths,
             [
@@ -768,7 +476,7 @@ mod tests {
     }
 
     #[test]
-    fn the_same_files_make_the_same_bytes_whatever_order_they_arrive_in() {
+    fn the_same_files_make_the_same_structure_whatever_order_they_arrive_in() {
         let one = TreeStructure::build(
             None,
             [
@@ -787,8 +495,8 @@ mod tests {
         .unwrap();
 
         assert_eq!(one, two);
-        assert_eq!(one.hash(), two.hash());
-        assert_eq!(one.encode(), two.encode());
+        let paths: Vec<&str> = one.entries().iter().map(TreeEntry::path).collect();
+        assert_eq!(paths, ["a.psd", "b.psd"]);
     }
 
     #[test]
@@ -796,10 +504,9 @@ mod tests {
         let structure = TreeStructure::empty();
 
         assert!(structure.is_empty());
-        assert_eq!(
-            TreeStructure::decode(&structure.encode()).unwrap(),
-            structure
-        );
+        assert_eq!(structure.len(), 0);
+        assert_eq!(structure.entries(), []);
+        assert_eq!(structure.description(), None);
     }
 
     #[test]
@@ -866,44 +573,6 @@ mod tests {
         ] {
             assert!(validate_entry(&entry).is_err(), "{entry:?}");
         }
-    }
-
-    #[test]
-    fn a_structure_whose_directory_is_not_named_is_not_read_back() {
-        let bytes = raw(
-            &[TreeEntry::file("a/b.psd", FileMode::Regular, key(1))],
-            None,
-        );
-
-        assert_eq!(TreeStructure::decode(&bytes), Err(TreeError::Malformed));
-    }
-
-    #[test]
-    fn a_structure_that_is_not_ordered_or_not_whole_is_not_read_back() {
-        let bytes = raw(
-            &[TreeEntry::directory("b"), TreeEntry::directory("a")],
-            None,
-        );
-        assert_eq!(TreeStructure::decode(&bytes), Err(TreeError::Malformed));
-
-        let mut truncated = raw(&[TreeEntry::directory("a")], None);
-        truncated.pop();
-        assert_eq!(TreeStructure::decode(&truncated), Err(TreeError::Malformed));
-
-        let mut extra = raw(&[TreeEntry::directory("a")], None);
-        extra.push(0);
-        assert_eq!(TreeStructure::decode(&extra), Err(TreeError::Malformed));
-    }
-
-    #[test]
-    fn a_magic_or_version_this_build_does_not_know_is_refused() {
-        let mut bytes = TreeStructure::empty().encode();
-        bytes[0] = b'X';
-        assert_eq!(TreeStructure::decode(&bytes), Err(TreeError::Malformed));
-
-        let mut bytes = TreeStructure::empty().encode();
-        bytes[MAGIC.len()] = VERSION.wrapping_add(1);
-        assert_eq!(TreeStructure::decode(&bytes), Err(TreeError::Malformed));
     }
 
     impl TreeEntry {

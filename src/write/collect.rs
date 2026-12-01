@@ -79,7 +79,7 @@ pub fn plans(
     let storage = if sweep_storage {
         Some(
             runtime
-                .block_on(store.collect_plan(live.objects(), live.manifests(), grace))
+                .block_on(store.collect_plan(live.objects(), live.manifests(), live.trees(), grace))
                 .map_err(|error| error.to_string())?,
         )
     } else {

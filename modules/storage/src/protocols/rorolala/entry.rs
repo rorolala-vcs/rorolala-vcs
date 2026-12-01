@@ -11,7 +11,7 @@ use std::str::FromStr as _;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use super::RorolalaStorage;
-use super::consts::{MANIFEST_DIR, OBJECTS_DIR, PACKED_DIR, TEMPORARY_SUFFIX};
+use super::consts::{MANIFEST_DIR, OBJECTS_DIR, PACKED_DIR, TEMPORARY_SUFFIX, TREE_DIR};
 use crate::{Error, Frame, Key};
 use rorolala_utils_mapped::Bytes;
 
@@ -80,7 +80,7 @@ impl RorolalaStorage {
     pub async fn clear_temporaries(&self) -> Result<usize, Error> {
         let mut removed = 0;
 
-        for directory in [OBJECTS_DIR, MANIFEST_DIR, PACKED_DIR] {
+        for directory in [OBJECTS_DIR, MANIFEST_DIR, PACKED_DIR, TREE_DIR] {
             sweep(&self.root.join(directory), &mut removed).await?;
         }
 

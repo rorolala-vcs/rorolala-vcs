@@ -1342,6 +1342,67 @@ async fn whole_objects(store: &RorolalaStorage, contents: &[&[u8]]) -> Vec<Key> 
 }
 
 #[tokio::test]
+async fn a_tree_node_is_kept_apart_from_content_under_the_same_key() {
+    let (parent, store) = store("tree-node");
+    let bytes = b"RLTN the bytes of a node";
+    let node = store.write_tree(bytes).await.unwrap();
+    let object = store.write_object(bytes, Codec::Raw).await.unwrap();
+
+    // One key names one entry per kind: the same bytes as content and as a node are two entries, and
+    // each read answers with the kind it was asked for.
+    assert_eq!(node, object);
+    assert_eq!(store.read_tree(&node).await.unwrap(), bytes);
+    assert_eq!(store.read_object(&object).await.unwrap(), bytes);
+
+    // A node is a key the store vouches for, and one it packs and reads back as a node.
+    assert!(holds(&store, &node).await);
+    store.lock().await.unwrap().pack(&[node]).await.unwrap();
+    assert_eq!(store.read_tree(&node).await.unwrap(), bytes);
+    assert_eq!(store.read_object(&object).await.unwrap(), bytes);
+
+    // A key names both entries, so taking it away takes both.
+    store.remove(&node).await.unwrap();
+    assert!(store.read_tree(&node).await.is_err());
+    assert!(store.read_object(&object).await.is_err());
+
+    let _ = fs::remove_dir_all(&parent);
+}
+
+#[tokio::test]
+async fn a_collecting_plan_keeps_the_tree_nodes_a_root_names() {
+    let (parent, store) = store("collect-tree");
+    let kept = store.write_tree(b"RLTN kept").await.unwrap();
+    let taken = store.write_tree(b"RLTN taken away").await.unwrap();
+
+    let file = fs::File::options()
+        .write(true)
+        .open(store.tree_path(&taken))
+        .unwrap();
+    file.set_modified(SystemTime::UNIX_EPOCH).unwrap();
+
+    let trees: BTreeSet<Key> = std::iter::once(kept).collect();
+    let plan = store
+        .collect_plan(&BTreeSet::new(), &BTreeSet::new(), &trees, grace())
+        .await
+        .unwrap();
+
+    assert_eq!(plan.removed(), 1);
+    assert_eq!(plan.kept_by_grace(), 0);
+
+    // A node no root names is not content, and a collecting run takes it the way it takes any
+    // entry nothing reaches.
+    let guard = store.lock().await.unwrap();
+    let report = guard.collect(&plan, &Progress::silent()).await.unwrap();
+    drop(guard);
+
+    assert_eq!(report.removed(), 1);
+    assert!(store.read_tree(&kept).await.is_ok());
+    assert!(store.read_tree(&taken).await.is_err());
+
+    let _ = fs::remove_dir_all(&parent);
+}
+
+#[tokio::test]
 async fn a_collecting_plan_takes_what_no_key_names_and_is_not_fresh() {
     let (parent, store) = store("collect-plan");
     let keys = whole_objects(&store, &[b"kept one", b"kept two", b"taken away"]).await;
@@ -1349,7 +1410,7 @@ async fn a_collecting_plan_takes_what_no_key_names_and_is_not_fresh() {
 
     let objects: BTreeSet<Key> = keys[..2].iter().copied().collect();
     let plan = store
-        .collect_plan(&objects, &BTreeSet::new(), grace())
+        .collect_plan(&objects, &BTreeSet::new(), &BTreeSet::new(), grace())
         .await
         .unwrap();
 
@@ -1375,7 +1436,7 @@ async fn a_collecting_takes_away_what_the_plan_names_and_keeps_the_rest_readable
 
     let objects: BTreeSet<Key> = keys[..2].iter().copied().collect();
     let plan = store
-        .collect_plan(&objects, &BTreeSet::new(), grace())
+        .collect_plan(&objects, &BTreeSet::new(), &BTreeSet::new(), grace())
         .await
         .unwrap();
     let guard = store.lock().await.unwrap();
@@ -1406,7 +1467,12 @@ async fn an_entry_just_written_is_kept_by_the_grace() {
     // Nothing names the entry, but it was written inside the grace, so the plan keeps it and says
     // so rather than taking it away.
     let plan = store
-        .collect_plan(&BTreeSet::new(), &BTreeSet::new(), grace())
+        .collect_plan(
+            &BTreeSet::new(),
+            &BTreeSet::new(),
+            &BTreeSet::new(),
+            grace(),
+        )
         .await
         .unwrap();
     assert_eq!(plan.removed(), 0);
@@ -1416,7 +1482,12 @@ async fn an_entry_just_written_is_kept_by_the_grace() {
     // packed here is as fresh as the pack that holds it.
     store.lock().await.unwrap().pack(&keys).await.unwrap();
     let packed = store
-        .collect_plan(&BTreeSet::new(), &BTreeSet::new(), grace())
+        .collect_plan(
+            &BTreeSet::new(),
+            &BTreeSet::new(),
+            &BTreeSet::new(),
+            grace(),
+        )
         .await
         .unwrap();
     assert_eq!(packed.removed(), 0);
@@ -1433,7 +1504,12 @@ async fn a_grace_of_zero_suppresses_the_keeping() {
     // Nothing names the entry, and the run asked for no grace at all: what was written a moment
     // ago is what the plan takes, the caller having said it wants nothing held back.
     let plan = store
-        .collect_plan(&BTreeSet::new(), &BTreeSet::new(), Duration::ZERO)
+        .collect_plan(
+            &BTreeSet::new(),
+            &BTreeSet::new(),
+            &BTreeSet::new(),
+            Duration::ZERO,
+        )
         .await
         .unwrap();
     assert_eq!(plan.removed(), 1);
@@ -1451,7 +1527,12 @@ async fn a_collecting_that_keeps_nothing_empties_the_store() {
     }
 
     let plan = store
-        .collect_plan(&BTreeSet::new(), &BTreeSet::new(), grace())
+        .collect_plan(
+            &BTreeSet::new(),
+            &BTreeSet::new(),
+            &BTreeSet::new(),
+            grace(),
+        )
         .await
         .unwrap();
     assert_eq!(plan.removed(), 3);
@@ -1482,7 +1563,7 @@ async fn an_entry_gone_between_the_plan_and_the_collecting_is_skipped() {
 
     let objects: BTreeSet<Key> = keys[..1].iter().copied().collect();
     let plan = store
-        .collect_plan(&objects, &BTreeSet::new(), grace())
+        .collect_plan(&objects, &BTreeSet::new(), &BTreeSet::new(), grace())
         .await
         .unwrap();
     assert_eq!(plan.removed(), 1);

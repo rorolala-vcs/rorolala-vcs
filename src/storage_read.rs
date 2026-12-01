@@ -13,6 +13,7 @@ use std::path::Path;
 use std::str::FromStr as _;
 
 use rorolala_storage::{Error as StorageError, Key, StorageSet};
+use rorolala_tree::TreeReader;
 use rorolala_utils_lazyffi::lazyffi;
 
 /// What reading a store failed with.
@@ -210,11 +211,12 @@ pub fn manifest(directory: &Path, hash: &str) -> Result<StorageManifest, Storage
     Ok(StorageManifest { chunks })
 }
 
-/// The structure stored under `hash`, as the entries a tree version names.
+/// The structure of the tree whose root node is stored under `hash`, as the entries a tree version
+/// names.
 ///
-/// A tree entry's storage key is the structure itself, written whole; a caller that has the key but
-/// not the format has no way to reach the files inside it. The bytes are decoded here and cross as
-/// entries, the same shape [`tree_entries`](crate::tree_entries) reads from hex.
+/// A tree entry's storage key is the key of its root node, and the nodes below it say what the
+/// version holds. A caller that has the key but not the format has no way to reach those nodes, so
+/// they are read here and cross as entries.
 ///
 /// # FFI
 ///
@@ -225,9 +227,9 @@ pub fn manifest(directory: &Path, hash: &str) -> Result<StorageManifest, Storage
 ///
 /// Returns [`StorageReadError::NoStore`] when no Workspace or Vault holds `directory`,
 /// [`StorageReadError::Malformed`] when `hash` is not a key this build reads,
-/// [`StorageReadError::NotFound`] when the store does not hold the key,
-/// [`StorageReadError::NotAStructure`] when the content does not decode as a tree structure, and
-/// [`StorageReadError::Read`] when the content cannot be read.
+/// [`StorageReadError::NotFound`] when the store does not hold a tree under the key,
+/// [`StorageReadError::NotAStructure`] when the store holds a tree the reader cannot read, and
+/// [`StorageReadError::Read`] when the store cannot be read.
 #[lazyffi(export = rola_tree_structure)]
 pub fn tree_structure(
     directory: &Path,
@@ -237,17 +239,22 @@ pub fn tree_structure(
     let key = Key::from_str(hash).map_err(|_| StorageReadError::Malformed)?;
     let runtime = runtime()?;
 
-    let Some(bytes) = runtime.block_on(set.content(&key)).map_err(storage_error)? else {
+    // A tree is kept apart from content, so a key with no tree under it is not one this entry can
+    // read: the caller asked for a tree, and a content is another entry's.
+    let held = runtime
+        .block_on(set.holds_tree(&key))
+        .map_err(storage_error)?;
+    if !held {
         return Err(StorageReadError::NotFound {
             key: key.to_string(),
         });
-    };
+    }
 
-    // A structure is one object, so what was read is one range or one buffer: the decoder takes it
-    // as it lies rather than through a copy made to give it one run of bytes.
-    let encoded = bytes.as_slice().ok_or(StorageReadError::NotAStructure)?;
+    let structure = runtime
+        .block_on(TreeReader::new(&set, key).structure())
+        .map_err(|_| StorageReadError::NotAStructure)?;
 
-    crate::TreeEntries::decode(encoded).ok_or(StorageReadError::NotAStructure)
+    Ok(crate::TreeEntries::of(&structure))
 }
 
 /// The chunks of a chunked object.
@@ -340,7 +347,7 @@ mod tests {
 
     use rorolala_storage::Codec;
     use rorolala_storage::RorolalaStorage;
-    use rorolala_tree::{FileMode, TreeEntry, TreeStructure};
+    use rorolala_tree::{FileMode, TreeEntry, TreeNodes, TreeStructure};
     use rorolala_utils_location::Locate as _;
 
     use super::{StorageReadError, extract, manifest, manifests, objects, tree_structure};
@@ -495,9 +502,11 @@ mod tests {
             .unwrap();
         let structure =
             TreeStructure::build(None, [TreeEntry::file("a", FileMode::Regular, content)]).unwrap();
-        let key = runtime
-            .block_on(store.write_object(&structure.encode(), Codec::Raw))
-            .unwrap();
+        let nodes = TreeNodes::from_structure(&structure).unwrap();
+        for (_, bytes) in nodes.encoded() {
+            runtime.block_on(store.write_tree(&bytes)).unwrap();
+        }
+        let key = nodes.root();
 
         let entries = tree_structure(&dir, &key.to_string()).unwrap();
 

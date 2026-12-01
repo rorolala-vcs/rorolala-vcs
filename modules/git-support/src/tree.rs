@@ -10,7 +10,7 @@ use std::io;
 use std::path::Path;
 
 use rola_define_format::ContentHash;
-use rorolala_tree::{EntryKind, TreeStructure};
+use rorolala_tree::{EntryKind, MAX_DEPTH, NodeEntryKind, TreeEntry, TreeNode, TreeStructure};
 
 use crate::content::{ContentSource, digest_of};
 use crate::error::Error;
@@ -35,20 +35,63 @@ pub enum DifferenceKind {
 
 /// The structure the content `content` is, read through `source`.
 ///
+/// A tree version is the nodes it is made of, so what is read is the root node and then every node
+/// its directories name: only the nodes a tree holds are read, and one directory is one read.
+///
 /// # Errors
 ///
 /// Returns [`Error::Unavailable`] when no source holds the content, [`Error::Io`] when it cannot be
-/// read, and [`Error::Structure`] when what is held is not a structure this build reads.
+/// read, and [`Error::Structure`] when what is held is not a tree of nodes this build reads.
 pub fn structure(source: &dyn ContentSource, content: ContentHash) -> Result<TreeStructure, Error> {
-    let bytes = source.read(content)?;
+    let mut entries = Vec::new();
+    let mut stack = vec![(content, String::new(), 0_usize)];
+    let mut description = None;
 
-    // A structure is one object, so what a source hands back is one range or one buffer. A run of
-    // more than one piece is content that is not a structure this build reads.
-    let encoded = bytes.as_slice().ok_or_else(|| Error::Structure {
-        content: content.to_token(),
-    })?;
+    while let Some((content, prefix, depth)) = stack.pop() {
+        if depth > MAX_DEPTH {
+            return Err(Error::Structure {
+                content: content.to_token(),
+            });
+        }
 
-    TreeStructure::decode(encoded).map_err(|_| Error::Structure {
+        let bytes = source.read(content)?;
+
+        // A node is one object of its own, so what a source hands back is one range or one buffer. A
+        // run of more than one piece is content that is not a node this build reads.
+        let encoded = bytes.as_slice().ok_or_else(|| Error::Structure {
+            content: content.to_token(),
+        })?;
+        let node = TreeNode::decode(encoded).map_err(|_| Error::Structure {
+            content: content.to_token(),
+        })?;
+
+        if depth == 0 {
+            description = node.description().copied();
+        }
+
+        for entry in node.entries() {
+            let at = if prefix.is_empty() {
+                entry.name().to_owned()
+            } else {
+                format!("{prefix}/{}", entry.name())
+            };
+
+            match entry.kind() {
+                NodeEntryKind::File { mode, storage } => {
+                    entries.push(TreeEntry::file(at, *mode, *storage));
+                }
+                NodeEntryKind::Symlink { target } => {
+                    entries.push(TreeEntry::symlink(at, target.clone()));
+                }
+                NodeEntryKind::Directory { node } => {
+                    entries.push(TreeEntry::directory(at.clone()));
+                    stack.push((ContentHash::from_digest(*node.digest()), at, depth + 1));
+                }
+            }
+        }
+    }
+
+    TreeStructure::build(description, entries).map_err(|_| Error::Structure {
         content: content.to_token(),
     })
 }
@@ -380,11 +423,12 @@ fn copy_link(from: &Path, to: &Path) -> io::Result<()> {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeMap;
     use std::fs;
 
     use rola_define_format::ContentHash;
     use rorolala_storage::Key;
-    use rorolala_tree::{FileMode, TreeEntry, TreeStructure};
+    use rorolala_tree::{FileMode, TreeEntry, TreeNodes, TreeStructure};
     use rorolala_utils_mapped::Bytes;
 
     use super::{
@@ -479,10 +523,43 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
-    /// A source that answers every content with the bytes it holds, in one piece or in two.
+    /// A source that answers file content with `bytes`, and tree nodes by the key they are held
+    /// under.
     struct Held {
         bytes: Vec<u8>,
+        nodes: BTreeMap<ContentHash, Vec<u8>>,
         split: bool,
+    }
+
+    impl Held {
+        /// A source whose file content is `bytes`.
+        fn new(bytes: &[u8]) -> Self {
+            Self {
+                bytes: bytes.to_vec(),
+                nodes: BTreeMap::new(),
+                split: false,
+            }
+        }
+
+        /// A source holding every node `structure` is made of, and the key its root is held under.
+        fn holding(structure: &TreeStructure) -> (Self, ContentHash) {
+            let nodes = TreeNodes::from_structure(structure).unwrap();
+            let mut held = Self::new(b"");
+
+            for (key, bytes) in nodes.encoded() {
+                held.nodes
+                    .insert(ContentHash::from_digest(*key.digest()), bytes);
+            }
+
+            (held, ContentHash::from_digest(*nodes.root().digest()))
+        }
+
+        /// This source, answering every content in two pieces.
+        fn split(mut self) -> Self {
+            self.split = true;
+
+            self
+        }
     }
 
     impl ContentSource for Held {
@@ -494,64 +571,58 @@ mod tests {
             fs::write(path, &self.bytes).map_err(Error::Io)
         }
 
-        fn read(&self, _content: ContentHash) -> Result<Bytes, Error> {
-            if !self.split {
-                return Ok(Bytes::from_vec(self.bytes.clone()));
+        fn read(&self, content: ContentHash) -> Result<Bytes, Error> {
+            let bytes = self
+                .nodes
+                .get(&content)
+                .cloned()
+                .unwrap_or_else(|| self.bytes.clone());
+
+            if !self.split || bytes.len() < 2 {
+                return Ok(Bytes::from_vec(bytes));
             }
 
-            let mut run = Bytes::from_vec(self.bytes[..1].to_vec());
-            run.push(Bytes::from_vec(self.bytes[1..].to_vec()));
+            let mut run = Bytes::from_vec(bytes[..1].to_vec());
+            run.push(Bytes::from_vec(bytes[1..].to_vec()));
 
             Ok(run)
         }
     }
 
     #[test]
-    fn a_structure_is_read_from_one_piece_and_refused_from_more() {
-        let structure = TreeStructure::build(None, [TreeEntry::directory("assets")]).unwrap();
-        let encoded = structure.encode();
+    fn a_structure_is_read_node_by_node_and_a_split_node_is_refused() {
+        let built = TreeStructure::build(
+            None,
+            [
+                TreeEntry::directory("assets"),
+                TreeEntry::file("assets/hero.psd", FileMode::Regular, key(b"a")),
+                TreeEntry::symlink("latest", "assets/hero.psd"),
+            ],
+        )
+        .unwrap();
 
-        let one = Held {
-            bytes: encoded.clone(),
-            split: false,
-        };
-        let read = structure_of(&one);
+        let (source, root) = Held::holding(&built);
+        assert_eq!(structure(&source, root).unwrap(), built);
 
-        assert_eq!(read.unwrap().entries().len(), 1);
-
-        let many = Held {
-            bytes: encoded,
-            split: true,
-        };
-
-        assert!(matches!(structure_of(&many), Err(Error::Structure { .. })));
-
-        let rubbish = Held {
-            bytes: b"not a structure".to_vec(),
-            split: false,
-        };
-
+        // A node that arrives in more than one piece is not one a source can hand back.
+        let (split, root) = Held::holding(&built);
         assert!(matches!(
-            structure_of(&rubbish),
+            structure(&split.split(), root),
             Err(Error::Structure { .. })
         ));
-    }
 
-    /// The content a source holds, read as the structure it is meant to be.
-    fn structure_of(source: &Held) -> Result<TreeStructure, Error> {
-        structure(
-            source,
-            ContentHash::from_digest(*blake3::hash(&source.bytes).as_bytes()),
-        )
+        let rubbish = Held::new(b"not a node");
+        let content = ContentHash::from_digest(*blake3::hash(b"not a node").as_bytes());
+        assert!(matches!(
+            structure(&rubbish, content),
+            Err(Error::Structure { .. })
+        ));
     }
 
     #[test]
     fn replacing_writes_the_root_and_refuses_a_directory_where_a_file_goes() {
         let dir = scratch("replace");
-        let source = Held {
-            bytes: b"content".to_vec(),
-            split: false,
-        };
+        let source = Held::new(b"content");
         let key = key(b"content");
         let structure = TreeStructure::build(
             None,

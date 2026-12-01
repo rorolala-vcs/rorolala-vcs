@@ -4,10 +4,11 @@
 //! as they sat loose and is found, and committed, by its index. The work here is keeping that true
 //! when packs are written, read, and taken apart again.
 //!
-//! A pack holds one [kind](PackKind) of entry: objects, which are the content itself, or manifests,
-//! which say how a chunked content was cut. A pack number names one pack of one kind, the kinds are
-//! told apart by where their indexes sit, and by nothing else, so an object and a manifest under one
-//! key are two entries in two packs, and neither is mistaken for the other.
+//! A pack holds one [kind](PackKind) of entry: objects, which are the content itself, manifests,
+//! which say how a chunked content was cut, or tree nodes, which are what a tree version is made of.
+//! A pack number names one pack of one kind, the kinds are told apart by where their indexes sit, and
+//! by nothing else, so an object and a manifest under one key are two entries in two packs, and
+//! neither is mistaken for the other.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs;
@@ -23,7 +24,7 @@ use rorolala_utils_progress::{Progress, Task};
 use tokio::sync::Mutex as AsyncMutex;
 
 use super::RorolalaStorage;
-use super::consts::{MANIFEST_DIR, OBJECTS_DIR, PACKED_DIR, PackKind};
+use super::consts::{MANIFEST_DIR, OBJECTS_DIR, PACKED_DIR, PackKind, TREE_DIR};
 use super::entry::{
     collect, is_directory, key_of, read_range, sync_directory, write_whole_durably,
 };
@@ -189,11 +190,15 @@ impl RorolalaStorage {
         ordered.sort_unstable();
         ordered.dedup();
 
-        let packed: [(PackKind, BTreeSet<Key>); 2] = [
+        let packed: [(PackKind, BTreeSet<Key>); 3] = [
             (PackKind::Object, self.packed_keys(PackKind::Object).await?),
             (
                 PackKind::Manifest,
                 self.packed_keys(PackKind::Manifest).await?,
+            ),
+            (
+                PackKind::TreeIndex,
+                self.packed_keys(PackKind::TreeIndex).await?,
             ),
         ];
         let mut entries = Vec::new();
@@ -369,7 +374,7 @@ impl RorolalaStorage {
         let mut existing: Vec<(PackKind, u64, Arc<PackIndex>)> = Vec::new();
         let mut entries: BTreeMap<(PackKind, Key), (u64, Source)> = BTreeMap::new();
 
-        for kind in [PackKind::Object, PackKind::Manifest] {
+        for kind in PackKind::ALL {
             for index in self.packs_of(state, kind).await? {
                 let Some(directory) = self.pack_index(state, kind, index).await? else {
                     continue;
@@ -396,7 +401,7 @@ impl RorolalaStorage {
         // A loose entry is read from the file it is in, and it is written in place of a pack entry
         // that names the same kind and key: the two are the same bytes, so this decides only which
         // copy is dropped afterwards.
-        for kind in [PackKind::Object, PackKind::Manifest] {
+        for kind in PackKind::ALL {
             for key in self.loose_keys(kind).await? {
                 let path = self.entry_path(kind, &key);
 
@@ -413,12 +418,12 @@ impl RorolalaStorage {
         Ok((entries, existing))
     }
 
-    /// Works out what a collecting run that keeps `objects` and `manifests` would take away.
+    /// Works out what a collecting run that keeps `objects`, `manifests` and `trees` would take away.
     ///
     /// Every entry the store holds is asked whether one of the keys handed in names it: an object
-    /// entry survives on `objects`, a manifest entry survives on `manifests`. What survives on
-    /// neither is what the plan takes away, with one exception: an entry whose bytes were written
-    /// within the `grace` is kept all the same, and counted in
+    /// entry survives on `objects`, a manifest entry on `manifests`, and a tree node on `trees`. What
+    /// survives on none of them is what the plan takes away, with one exception: an entry whose bytes
+    /// were written within the `grace` is kept all the same, and counted in
     /// [`kept_by_grace`](CollectPlan::kept_by_grace) instead.
     ///
     /// The grace is what keeps a run that wrote an entry after the references were read from
@@ -441,6 +446,7 @@ impl RorolalaStorage {
         &self,
         objects: &BTreeSet<Key>,
         manifests: &BTreeSet<Key>,
+        trees: &BTreeSet<Key>,
         grace: Duration,
     ) -> Result<CollectPlan, Error> {
         let state = self.root_state();
@@ -458,6 +464,7 @@ impl RorolalaStorage {
             let named = match kind {
                 PackKind::Object => objects.contains(&key),
                 PackKind::Manifest => manifests.contains(&key),
+                PackKind::TreeIndex => trees.contains(&key),
             };
             if named {
                 continue;
@@ -836,6 +843,7 @@ impl RorolalaStorage {
             store: self.clone(),
             objects: None,
             manifests: None,
+            trees: None,
             written: BTreeSet::new(),
             max: self.max_pack_size().await,
             codec,
@@ -1052,8 +1060,10 @@ impl RorolalaStorage {
     /// Returns [`Error::Io`] if a directory an index is kept in cannot be read.
     pub(crate) async fn packs(&self) -> Result<Vec<u64>, Error> {
         let state = self.root_state();
-        let mut indices = self.packs_of(&state, PackKind::Object).await?;
-        indices.extend(self.packs_of(&state, PackKind::Manifest).await?);
+        let mut indices = Vec::new();
+        for kind in PackKind::ALL {
+            indices.extend(self.packs_of(&state, kind).await?);
+        }
         indices.sort_unstable();
         indices.dedup();
 
@@ -1089,7 +1099,7 @@ impl RorolalaStorage {
         let state = self.root_state();
         let mut broken = Vec::new();
 
-        for kind in [PackKind::Object, PackKind::Manifest] {
+        for kind in PackKind::ALL {
             for index in self.packs_of(&state, kind).await? {
                 let index_path = self.index_path(kind, index);
                 let bytes = match tokio::fs::read(&index_path).await {
@@ -1268,7 +1278,7 @@ impl RorolalaStorage {
         Ok(keys)
     }
 
-    /// The number of the object pack holding `key`, under a state the caller already holds.
+    /// The number of the pack of `kind` holding `key`, under a state the caller already holds.
     ///
     /// What a run of lookups shares is this: [`root_state`](Self::root_state) canonicalises the
     /// store's root for every call, and a content of a thousand chunks would pay that a thousand
@@ -1276,11 +1286,12 @@ impl RorolalaStorage {
     pub(super) async fn find_packed_in(
         &self,
         state: &RootState,
+        kind: PackKind,
         key: &Key,
     ) -> Result<Option<u64>, Error> {
-        for index in self.packs_of(state, PackKind::Object).await? {
+        for index in self.packs_of(state, kind).await? {
             if self
-                .pack_index(state, PackKind::Object, index)
+                .pack_index(state, kind, index)
                 .await?
                 .is_some_and(|directory| directory.find(key).is_some())
             {
@@ -1423,6 +1434,7 @@ impl RorolalaStorage {
         self.root.join(match kind {
             PackKind::Object => OBJECTS_DIR,
             PackKind::Manifest => MANIFEST_DIR,
+            PackKind::TreeIndex => TREE_DIR,
         })
     }
 
@@ -1431,6 +1443,7 @@ impl RorolalaStorage {
         self.root.join(match kind {
             PackKind::Object => PACKED_DIR,
             PackKind::Manifest => MANIFEST_DIR,
+            PackKind::TreeIndex => TREE_DIR,
         })
     }
 }
@@ -1452,6 +1465,8 @@ pub struct Batch {
     objects: Option<Packing>,
     /// The manifest pack being written, once a manifest has arrived.
     manifests: Option<Packing>,
+    /// The tree node pack being written, once a node has arrived.
+    trees: Option<Packing>,
     /// Every entry this batch has already written, as its kind and its key.
     ///
     /// One key has one entry *per kind*: an object and a manifest under the same key are two
@@ -1541,6 +1556,19 @@ impl Batch {
         Ok(key)
     }
 
+    /// Writes `plain` as the tree node kept under `key`.
+    ///
+    /// The key must be the hash of `plain`, which the side taking a transfer checks before it
+    /// writes what arrived, so what a batch holds is one entry a reader can believe.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::Io`] if the pack cannot be written.
+    pub async fn add_tree(&mut self, key: &Key, plain: &[u8]) -> Result<(), Error> {
+        self.put(PackKind::TreeIndex, key, Layout::Single, plain)
+            .await
+    }
+
     /// Writes `manifest` as how the content under `key` is put back together.
     ///
     /// # Errors
@@ -1585,10 +1613,11 @@ impl Batch {
     pub async fn publish(mut self) -> Result<usize, Error> {
         let written = self.entries;
 
-        for kind in [PackKind::Object, PackKind::Manifest] {
+        for kind in PackKind::ALL {
             let slot = match kind {
                 PackKind::Object => self.objects.take(),
                 PackKind::Manifest => self.manifests.take(),
+                PackKind::TreeIndex => self.trees.take(),
             };
             let Some(packing) = slot else {
                 continue;
@@ -1701,6 +1730,7 @@ impl Batch {
         match kind {
             PackKind::Object => self.objects.as_ref(),
             PackKind::Manifest => self.manifests.as_ref(),
+            PackKind::TreeIndex => self.trees.as_ref(),
         }
     }
 
@@ -1709,6 +1739,7 @@ impl Batch {
         match kind {
             PackKind::Object => &mut self.objects,
             PackKind::Manifest => &mut self.manifests,
+            PackKind::TreeIndex => &mut self.trees,
         }
     }
 

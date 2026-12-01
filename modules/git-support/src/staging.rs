@@ -569,7 +569,7 @@ mod tests {
 
     use rola_define_format::{ContentHash, Lock, LockPath, Material, MaterialKind};
     use rorolala_storage::Key;
-    use rorolala_tree::{FileMode, TreeEntry, TreeStructure};
+    use rorolala_tree::{FileMode, TreeEntry, TreeNodes, TreeStructure};
     use rorolala_utils_mapped::Bytes;
 
     use super::{Placed, Private, State, attach, detach, placement, restore};
@@ -1007,7 +1007,11 @@ mod tests {
             ],
         )
         .unwrap();
-        let content = blocks.hold(&structure.encode());
+        let nodes = TreeNodes::from_structure(&structure).unwrap();
+        for (_, bytes) in nodes.encoded() {
+            blocks.hold(&bytes);
+        }
+        let content = ContentHash::from_digest(*nodes.root().digest());
 
         (structure, content)
     }

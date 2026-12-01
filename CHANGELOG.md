@@ -19,7 +19,8 @@ This document records all Changelog entries for Rorolala VCS starting from 0.1.0
 ## Refactor
 
 1. **\[BREAKING!\]** [`modules`] [`plinth-host`] Extract the desktop host into the Plinth framework. [See details](dev/CHANGELOG-DETAILS.md#1-breaking-modules-plinth-host-extract-the-desktop-host-into-the-plinth-framework)
-2. **\[BREAKING!\]** [`utils`] Name the desktop tools under Plinth. [See details](dev/CHANGELOG-DETAILS.md#2-breaking-utils-name-the-desktop-tools-under-plinth)
+2. **\[BREAKING!\]** [`modules`] [`tree`] Record a tree as nodes and refuse the flat structure. [See details](dev/CHANGELOG-DETAILS.md#2-breaking-modules-tree-record-a-tree-as-nodes-and-refuse-the-flat-structure)
+3. **\[BREAKING!\]** [`utils`] Name the desktop tools under Plinth. [See details](dev/CHANGELOG-DETAILS.md#3-breaking-utils-name-the-desktop-tools-under-plinth)
 
 # 0.4.0 (2026-11-30)
 

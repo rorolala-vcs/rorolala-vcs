@@ -1109,6 +1109,7 @@ dependencies = [
  "blake3",
  "librorolala",
  "rorolala-utils-sandbox",
+ "tokio",
 ]
 
 [[package]]
@@ -1955,6 +1956,7 @@ dependencies = [
  "rorolala-layout",
  "rorolala-protocol",
  "rorolala-storage",
+ "rorolala-tree",
  "rorolala-utils-cli-theme",
  "rorolala-utils-configure",
  "rorolala-utils-constants",

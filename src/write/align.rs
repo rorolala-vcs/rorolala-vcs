@@ -1817,7 +1817,9 @@ fn restore_tree(
     // tree put back from a deleted directory has no baseline left otherwise, and the next reading
     // would have to rebuild one before it could tell that the work agrees.
     let baseline = tree.baseline();
-    baseline.write(&target, &version).map_err(internal)?;
+    baseline
+        .write_structure(&target, &version)
+        .map_err(internal)?;
     baseline.write_entries(&scanned.cache).map_err(internal)?;
     // A tree put back is one the Layout still names, so the id it keeps locally is the entry's.
     tree.write_local_id(id).map_err(internal)?;

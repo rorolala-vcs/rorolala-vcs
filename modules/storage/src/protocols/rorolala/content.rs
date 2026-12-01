@@ -15,7 +15,7 @@ use tokio::io::{AsyncReadExt as _, AsyncSeekExt as _, AsyncWriteExt as _};
 use super::RorolalaStorage;
 use super::consts::{HOLDS_AT_ONCE, MANIFEST_DIR, PackKind};
 use super::entry::{
-    collect, exists, key_of, plain_len_of, read_range, temporary_beside, verify_content,
+    collect, exists, key_of, plain_len_of, read_range, temporary_beside, verify, verify_content,
 };
 use crate::{
     AlgorithmChoice, Chunk, Chunker as _, Codec, Error, FRAME_HEADER_LEN, FRAME_VERSION, Frame,
@@ -181,6 +181,89 @@ impl RorolalaStorage {
             .read_unchecked(key)
             .await?
             .to_vec())
+    }
+
+    /// Writes `plain` as a tree node of its own, and answers with its key.
+    ///
+    /// A node is content-addressed as an object is, and it is kept apart from the objects and the
+    /// manifests: a tree node is a version's own shape rather than content a file stands for, and a
+    /// walk of the trees is one directory rather than every pack the store holds.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::Io`] if the node cannot be written.
+    pub async fn write_tree(&self, plain: &[u8]) -> Result<Key, Error> {
+        let key = key_of(plain);
+
+        // A node that is already there is the very bytes in hand, since a key is the hash of what
+        // lies under it, so writing it again would only put a second copy where a read finds one.
+        if self.holds_tree(&key).await? {
+            return Ok(key);
+        }
+
+        let frame = Frame {
+            version: FRAME_VERSION,
+            codec: Codec::Raw,
+            layout: Layout::Single,
+            plain_len: plain.len() as u64,
+        };
+
+        self.write_entry(&self.tree_path(&key), &frame, plain)
+            .await?;
+
+        Ok(key)
+    }
+
+    /// Reads the tree node stored under `key`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::NotFound`] if no node is stored under `key`, [`Error::Malformed`] if what
+    /// is stored is not framed as this build can read, and [`Error::Corrupt`] if what comes back
+    /// does not hash to `key`.
+    pub async fn read_tree(&self, key: &Key) -> Result<Vec<u8>, Error> {
+        let Some(mut bytes) = self.entry_of(PackKind::TreeIndex, key).await? else {
+            return Err(Error::NotFound(*key));
+        };
+        let (frame, header) = Frame::decode(&bytes)?;
+        if frame.layout != Layout::Single {
+            return Err(Error::Malformed);
+        }
+
+        bytes.drain(..header);
+        let plain = frame.codec.decode_moving(bytes, plain_len_of(&frame)?)?;
+        verify(key, &plain)?;
+
+        Ok(plain)
+    }
+
+    /// Whether a tree node is stored under `key`, loose or in a pack.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::Io`] if the node cannot be looked for.
+    pub async fn holds_tree(&self, key: &Key) -> Result<bool, Error> {
+        if exists(&self.tree_path(key)).await? {
+            return Ok(true);
+        }
+
+        let state = self.root_state();
+
+        Ok(self
+            .find_packed_in(&state, PackKind::TreeIndex, key)
+            .await?
+            .is_some())
+    }
+
+    /// The framed entry of `kind` stored under `key`, loose or in a pack.
+    async fn entry_of(&self, kind: PackKind, key: &Key) -> Result<Option<Vec<u8>>, Error> {
+        match tokio::fs::read(self.entry_path(kind, key)).await {
+            Ok(bytes) => Ok(Some(bytes)),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                self.packed_head(kind, key, u64::MAX).await
+            }
+            Err(error) => Err(error.into()),
+        }
     }
 
     /// Writes the manifest of the content stored under `key`, framed as a chunked entry.
@@ -796,9 +879,17 @@ impl RorolalaStorage {
     /// A cut content is held when its chunks are, not when a file with its name is: what a key
     /// promises is the content, and the content is the chunks. A manifest that does not read, or one
     /// whose chunks are not all there, does not decide anything either, so what the key promises
-    /// rests on the object beside it, the same answer a read gives, and the same way round.
+    /// rests on the object beside it, the same answer a read gives, and the same way round. A key
+    /// that names a tree node is held as well: a node is what a tree version is made of, and a
+    /// transfer asks about keys rather than about kinds.
     pub(super) async fn holds_content(&self, key: &Key) -> Result<bool, Error> {
         use futures::StreamExt as _;
+
+        // A key names a tree node as readily as it names content: a transfer asks about keys, and
+        // which kind holds one is the store's business rather than the asker's.
+        if self.holds_tree(key).await? {
+            return Ok(true);
+        }
 
         let manifest = match self.read_manifest(key).await {
             Ok(manifest) => manifest,
@@ -849,7 +940,10 @@ impl RorolalaStorage {
             return Ok(true);
         }
 
-        Ok(self.find_packed_in(state, key).await?.is_some())
+        Ok(self
+            .find_packed_in(state, PackKind::Object, key)
+            .await?
+            .is_some())
     }
 
     /// Whether the content stored under `key` is kept as a manifest of chunks.

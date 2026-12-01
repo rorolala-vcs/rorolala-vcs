@@ -750,6 +750,58 @@ impl StorageSet {
         store.write_object(bytes, codec).await
     }
 
+    /// Reads the tree node stored under `key`, from the first store that answers.
+    ///
+    /// # Errors
+    ///
+    /// Returns the first hard failure when no store answers with the node, and [`Error::NotFound`]
+    /// when every store says it does not hold it.
+    pub async fn read_tree(&self, key: &Key) -> Result<Vec<u8>, Error> {
+        let mut first_error = None;
+
+        for store in self.stores() {
+            match store.read_tree(key).await {
+                Ok(bytes) => return Ok(bytes),
+                Err(Error::NotFound(_)) => {}
+                Err(error) => {
+                    first_error.get_or_insert(error);
+                }
+            }
+        }
+
+        Err(first_error.unwrap_or(Error::NotFound(*key)))
+    }
+
+    /// Writes a tree node to the store a write goes to.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::ReadOnly`] when the chosen store cannot be written, and the store's own
+    /// failure when it accepts the write and fails it.
+    pub async fn write_tree(&self, bytes: &[u8]) -> Result<Key, Error> {
+        let (store, writable) = self.target();
+        refuse_read_only(store, writable)?;
+
+        store.write_tree(bytes).await
+    }
+
+    /// Whether any store holds a tree node under `key`.
+    ///
+    /// A store that cannot answer counts as not holding one.
+    ///
+    /// # Errors
+    ///
+    /// This does not fail.
+    pub async fn holds_tree(&self, key: &Key) -> Result<bool, Error> {
+        for store in self.stores() {
+            if store.holds_tree(key).await.unwrap_or(false) {
+                return Ok(true);
+            }
+        }
+
+        Ok(false)
+    }
+
     /// Writes a file's content to the store a write goes to.
     ///
     /// `cut` and `codec` are what the caller forces; what is not named is the store's own choice,

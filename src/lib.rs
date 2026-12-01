@@ -245,9 +245,9 @@ pub fn account_find(account_name: &str, rule: &KeyLocateRule) -> Option<Account>
 
 /// The entries of a tree's structure.
 ///
-/// A tree's structure crosses as its bytes, and the format behind those bytes is this crate's own.
-/// A caller that read them back would be keeping a second copy of the format; it hands them here
-/// instead, as hex, and reads the entries as data.
+/// A tree crosses as the entries its nodes project to rather than as its bytes: the format behind
+/// those bytes is this crate's own, and a caller that read them back would be keeping a second copy
+/// of it. What a caller is handed is the paths, the kinds and the content each names.
 #[lazyffi(export = RolaTreeEntries)]
 #[derive(Debug, Clone, Default)]
 pub struct TreeEntries {
@@ -271,19 +271,17 @@ impl TreeEntries {
 }
 
 impl TreeEntries {
-    /// The entries of `bytes`, when they decode as a structure this build reads.
+    /// The entries `structure` holds, in the order it writes them.
     #[must_use]
-    pub fn decode(bytes: &[u8]) -> Option<Self> {
-        let structure = tree::TreeStructure::decode(bytes).ok()?;
-
-        Some(Self {
+    pub fn of(structure: &tree::TreeStructure) -> Self {
+        Self {
             entries: structure
                 .entries()
                 .iter()
                 .cloned()
                 .map(|entry| TreeEntry { entry })
                 .collect(),
-        })
+        }
     }
 }
 
@@ -340,38 +338,6 @@ impl TreeEntry {
     }
 }
 
-/// The entries of a tree's structure, decoded from the hex a caller holds.
-///
-/// # FFI
-///
-/// A `RolaTreeEntries *` the caller releases with `free_rola_tree_entries`, or null when the text is
-/// not hex or the bytes are not a structure this build reads.
-#[must_use]
-#[lazyffi(export = rola_tree_entries)]
-pub fn tree_entries(structure_hex: &str) -> Option<TreeEntries> {
-    let bytes = unhex(structure_hex)?;
-
-    TreeEntries::decode(&bytes)
-}
-
-/// The bytes `text` writes as hex, when every pair is a hex digit.
-fn unhex(text: &str) -> Option<Vec<u8>> {
-    if !text.len().is_multiple_of(2) {
-        return None;
-    }
-
-    let digits = text.as_bytes();
-    let mut bytes = Vec::with_capacity(digits.len() / 2);
-
-    for pair in digits.windows(2).step_by(2) {
-        let high = char::from(pair[0]).to_digit(16)?;
-        let low = char::from(pair[1]).to_digit(16)?;
-        bytes.push(u8::try_from(high * 16 + low).ok()?);
-    }
-
-    Some(bytes)
-}
-
 #[cfg(test)]
 mod tests {
     use rorolala_storage::Key;
@@ -380,18 +346,7 @@ mod tests {
     use super::TreeEntries;
     use super::{account_find, member_find};
 
-    fn hex(bytes: &[u8]) -> String {
-        use std::fmt::Write as _;
-
-        let mut text = String::with_capacity(bytes.len() * 2);
-        for byte in bytes {
-            let _ = write!(text, "{byte:02x}");
-        }
-
-        text
-    }
-
-    fn encoded() -> Vec<u8> {
+    fn structure() -> TreeStructure {
         TreeStructure::build(
             None,
             [
@@ -402,12 +357,11 @@ mod tests {
             ],
         )
         .unwrap()
-        .encode()
     }
 
     #[test]
-    fn a_structure_decodes_into_entries_with_their_words() {
-        let entries = TreeEntries::decode(&encoded()).unwrap();
+    fn a_structure_becomes_entries_with_their_words() {
+        let entries = TreeEntries::of(&structure());
 
         assert_eq!(entries.count(), 4);
         assert!(entries.at(4).is_none());
@@ -444,13 +398,5 @@ mod tests {
 
         assert!(account_find("rola-cov-nobody", &rule).is_none());
         assert!(member_find("rola-cov-nobody", &rule).is_none());
-    }
-
-    #[test]
-    fn the_hex_a_caller_holds_is_read_or_refused() {
-        assert!(super::tree_entries(&hex(&encoded())).is_some());
-        assert!(super::tree_entries("0").is_none());
-        assert!(super::tree_entries("zz").is_none());
-        assert!(super::tree_entries(&hex(&[0, 1, 2])).is_none());
     }
 }

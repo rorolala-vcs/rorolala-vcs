@@ -2186,6 +2186,26 @@ internal struct RolaDaemonSyncIndexAllRequest
 }
 
 /// <summary>
+/// The roots a tree sync is given, and the ask for how much is read at once.
+///
+/// A `RolaDaemonSyncTreeRequest` the caller fills. `roots` and `ask` are borrowed for the call and
+/// released by the caller; `roots` holds the root keys separated by whitespace, and an empty `ask`
+/// leaves both ends on the default window.
+/// </summary>
+[StructLayout(LayoutKind.Sequential)]
+internal struct RolaDaemonSyncTreeRequest
+{
+    /// <summary>
+    /// The keys of the roots the trees are read from, separated by whitespace.
+    /// </summary>
+    public nint roots;
+    /// <summary>
+    /// How much the sending side reads at once, `c:&lt;n&gt;`, or empty for the default.
+    /// </summary>
+    public nint ask;
+}
+
+/// <summary>
 /// One entry a sync asks the Vault to create.
 ///
 /// A `RolaDaemonRemoteCreate *` array the caller fills. Every `const char *` is borrowed for the
@@ -4695,17 +4715,6 @@ internal static partial class RorolalaBinding
     internal static extern nint rola_account_find(nint account_name, nint rule);
 
     /// <summary>
-    /// The entries of a tree's structure, decoded from the hex a caller holds.
-    ///
-    /// A `RolaTreeEntries *` the caller releases with `free_rola_tree_entries`, or null when the text is
-    /// not hex or the bytes are not a structure this build reads.
-    ///
-    /// Returns an owned `RolaTreeEntries *`, or `NULL` when there is nothing; release it with `free_rola_tree_entries`.
-    /// </summary>
-    [DllImport("rorolala", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
-    internal static extern nint rola_tree_entries(nint structure_hex);
-
-    /// <summary>
     /// Prepares a Workspace's ownership answers for the directory `directory` sits in.
     ///
     /// A `RolaOwnership` the caller releases with `free_rola_ownership`, or null when there is nothing
@@ -4825,7 +4834,7 @@ internal static partial class RorolalaBinding
     internal static extern RorolalaResult rola_storage_manifest(nint directory, nint hash);
 
     /// <summary>
-    /// The structure stored under `hash`, as the entries a tree version names.
+    /// The structure of the tree whose root node is stored under `hash`, as the entries a tree version
     ///
     /// A `RolaTreeEntries *` the caller releases with `free_rola_tree_entries`. A failure is a
     /// `RolaStorageError *` the caller releases with `free_rola_storage_error`.
@@ -6043,6 +6052,16 @@ internal static partial class RorolalaBinding
     /// </summary>
     [DllImport("rorolala", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
     internal static extern RorolalaResult rola_daemon_action_remove_remote_path(nint workspace, nint account, nint target, nint request);
+
+    /// <summary>
+    /// Runs the [`ActionSyncTree`](crate::ActionSyncTree) action, blocking until it has.
+    ///
+    /// Returns a result:
+    /// - `Ok`: `char *`, owned; release it with `free_string`
+    /// - `Err`: `RolaActionError *`, owned; release it with `free_rola_action_error`
+    /// </summary>
+    [DllImport("rorolala", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+    internal static extern RorolalaResult rola_daemon_action_sync_tree(nint workspace, nint account, nint target, nint request);
 
     /// <summary>
     /// Entry logic for the Rorolala Daemon, driven by a Tokio multi-threaded

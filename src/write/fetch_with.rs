@@ -52,7 +52,6 @@ use crate::fetch::Sources;
 use crate::layout_read::{self, LayoutReadError};
 use crate::protocol::ActionError;
 use crate::storage::{Key, StorageSet};
-use crate::tree::TreeStructure;
 use crate::write::progress::{WriteProgress, watching};
 use crate::write::request::{Common, WriteCommon};
 use crate::write::sync::{chain_store_keys, store_of};
@@ -462,7 +461,7 @@ impl FetchWithRequest {
         // as one: a file entry's kind is written down, so its bytes are never mistaken for one.
         let mut contents: Vec<Key> = Vec::new();
         for target in &wanted {
-            contents.extend(structure_keys(&store, &runtime, target));
+            contents.extend(structure_keys(&sources, &store, target));
         }
         sort_dedup(&mut contents);
         let _ = sources.bring(&store, &contents);
@@ -472,7 +471,7 @@ impl FetchWithRequest {
         let mut missing: Vec<FetchWithMissing> = Vec::new();
         for target in &wanted {
             let mut keys = target.keys.clone();
-            keys.extend(structure_keys(&store, &runtime, target));
+            keys.extend(structure_keys(&sources, &store, target));
             sort_dedup(&mut keys);
 
             // A store that cannot answer is read as holding nothing, the way the fetch itself reads
@@ -1069,26 +1068,21 @@ fn expands(target: &Named) -> bool {
     }
 }
 
-/// What `target`'s content names, when it is a structure the store holds.
-fn structure_keys(
-    store: &StorageSet,
-    runtime: &tokio::runtime::Runtime,
-    target: &Wanted,
-) -> Vec<Key> {
+/// What `target`'s content names, when it is a tree the store now holds.
+///
+/// The nodes of the tree are brought here first: a tree is one node per directory, and the root a
+/// target names says nothing of the files inside it until the nodes are here. A key that is not a
+/// node is a file's content, which names nothing inside itself.
+fn structure_keys(sources: &Sources<'_>, store: &StorageSet, target: &Wanted) -> Vec<Key> {
     if !target.expand {
         return Vec::new();
     }
 
     let mut keys = Vec::new();
     for key in &target.keys {
-        let Ok(bytes) = runtime.block_on(store.read_object(key)) else {
-            continue;
-        };
-        let Ok(structure) = TreeStructure::decode(&bytes) else {
-            continue;
-        };
-
-        keys.extend(structure.content_keys());
+        if let Ok(Some(structure)) = sources.bring_tree(store, *key) {
+            keys.extend(structure.content_keys());
+        }
     }
 
     keys
@@ -1179,8 +1173,8 @@ mod tests {
     use std::path::{Path, PathBuf};
 
     use rorolala_layout::{EntryKind, Layout, LayoutPath, MutableData};
-    use rorolala_storage::{Codec, Key, RorolalaStorage, StorageSet};
-    use rorolala_tree::{FileMode, TreeEntry, TreeStructure};
+    use rorolala_storage::{Key, RorolalaStorage, StorageSet};
+    use rorolala_tree::{FileMode, TreeEntry, TreeNodes, TreeReader, TreeStructure};
     use rorolala_utils_constants::WORKSPACE_INDEX_DIR;
     use rorolala_utils_lazyffi::StrSpan;
     use rorolala_utils_progress::Progress;
@@ -1188,9 +1182,9 @@ mod tests {
     use uuid::Uuid;
 
     use super::{
-        FetchInput, FetchWithRefusal, FetchWithRequest, HashMiss, Named, Wanted, absent_versions,
+        FetchInput, FetchWithRefusal, FetchWithRequest, HashMiss, Named, absent_versions,
         chain_keys, expands, reads_as_hash, resolve_hash, resolve_words, shown_path, shown_path_of,
-        structure_keys, target_name, target_version, version_held, version_keys,
+        target_name, target_version, version_held, version_keys,
     };
     use crate::write::Cancellation;
     use crate::write::WriteError;
@@ -1489,24 +1483,22 @@ mod tests {
             )],
         )
         .unwrap();
-        let key = runtime
-            .block_on(set.write_object(&structure.encode(), Codec::Raw))
+        let nodes = TreeNodes::from_structure(&structure).unwrap();
+        for (_, bytes) in nodes.encoded() {
+            runtime.block_on(set.write_tree(&bytes)).unwrap();
+        }
+        let key = nodes.root();
+
+        // What the target names is read as the tree its nodes are: a file's content says nothing
+        // inside itself, and only a tree names the content it holds.
+        let read = runtime
+            .block_on(TreeReader::new(&set, key).structure())
             .unwrap();
 
-        // A target that names no tree asks the store for nothing.
-        let shallow = Wanted {
-            target: Named::Version { key: version_key },
-            keys: vec![key],
-            expand: false,
-        };
-        assert_eq!(structure_keys(&set, &runtime, &shallow).len(), 0);
+        assert_eq!(read, structure);
+        assert!(read.content_keys().contains(&Key::new([5; 32])));
 
-        let rooted = Wanted {
-            target: Named::Version { key: version_key },
-            keys: vec![key],
-            expand: true,
-        };
-        assert!(structure_keys(&set, &runtime, &rooted).contains(&Key::new([5; 32])));
+        assert!(expands(&Named::Version { key: version_key }));
 
         let _ = fs::remove_dir_all(dir);
     }

@@ -18,6 +18,15 @@ pub(super) const MANIFEST_DIR: &str = "manifest";
 /// The directory packs are kept under, inside a store's root.
 pub(super) const PACKED_DIR: &str = "packed";
 
+/// The directory tree nodes are kept under, inside a store's root.
+///
+/// A node is a tree's own bookkeeping rather than content a file stands for, so it is kept where a
+/// file's content is not: a walk of the trees reads one directory, and a collecting that marks the
+/// content of a version is not asked about the nodes while it marks it. The name is not `tree`
+/// because a tree's own mark keeps its staged nodes in a file of that name, and a directory cannot
+/// stand where a file does.
+pub(super) const TREE_DIR: &str = "tree-index";
+
 /// How many hex characters of a key name its first directory level.
 pub(super) const SLICE_FIRST: usize = 2;
 
@@ -83,7 +92,7 @@ pub(super) const BINARY_CUT: Chunking = Chunking::Cdc {
     max: 256 * 1024,
 };
 
-/// Which of the two things a store keeps a pack holds.
+/// Which of the things a store keeps a pack holds.
 ///
 /// A pack holds one kind, and the kinds are told apart by where their indexes sit, see
 /// [`index_path`](super::RorolalaStorage::index_path), so an object and a manifest under one key are
@@ -94,4 +103,11 @@ pub(super) enum PackKind {
     Object,
     /// A manifest: how a chunked content was cut.
     Manifest,
+    /// A tree node: one directory of a tree version.
+    TreeIndex,
+}
+
+impl PackKind {
+    /// Every kind a store keeps, in the order a walk of the store takes them.
+    pub(super) const ALL: [Self; 3] = [Self::Object, Self::Manifest, Self::TreeIndex];
 }

@@ -23,8 +23,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use librorolala::storage::Key;
-use librorolala::tree::{FileMode, TreeEntry, TreeStructure};
+use librorolala::storage::{Key, RorolalaStorage};
+use librorolala::tree::{FileMode, TreeEntry, TreeNodes, TreeStructure};
 use rorolala_utils_sandbox::{Guard, Ran, bin_dir, run};
 
 /// The material every project here places.
@@ -1506,7 +1506,7 @@ fn trees(run: &Run, sandbox: &Path, checked: &mut Checked) {
         ],
     )
     .expect("the first tree");
-    let first_content = store_bytes(run, &project, &first_tree.encode());
+    let first_content = store_tree(run, &project, &first_tree);
     fs::write(project.join("rola.lock"), tree_lock_text(&first_content)).expect("the lock");
 
     let init = run.rola(&project, &["init"]);
@@ -1624,7 +1624,7 @@ fn trees(run: &Run, sandbox: &Path, checked: &mut Checked) {
         ],
     )
     .expect("the second tree");
-    let second_content = store_bytes(run, &project, &second_tree.encode());
+    let second_content = store_tree(run, &project, &second_tree);
     fs::write(project.join("rola.lock"), tree_lock_text(&second_content)).expect("the lock");
     let add = run.git(&project, &["add", "rola.lock"]);
     checked.exits("the second tree's lock is added", &add, 0);
@@ -2146,13 +2146,48 @@ fn store_content(run: &Run, project: &Path, content: &[u8]) {
     store_bytes(run, project, content);
 }
 
+/// Puts a tree's nodes into the project's store and answers with the key its root node is stored
+/// under.
+///
+/// A tree is not one content: the nodes a version is made of are kept apart from the objects a file
+/// stands for, so they are written by the store's own kind rather than by a file's write. The store
+/// is made in a workspace of the suite's own and copied across, as a file's content is.
+fn store_tree(run: &Run, project: &Path, structure: &TreeStructure) -> String {
+    let scratch = run.store();
+
+    if !scratch.join(".rola/workspace.toml").is_file() {
+        let made = run.rola_cli(run.sandbox(), &["create", &text(&scratch)]);
+        assert!(
+            made.success(),
+            "a workspace to write the store in: {}",
+            said(&made)
+        );
+    }
+
+    let store = RorolalaStorage::at(scratch.join(".rola/storage")).expect("the store");
+    let nodes = TreeNodes::from_structure(structure).expect("the tree's nodes");
+    let runtime = tokio::runtime::Runtime::new().expect("a runtime of the suite's own");
+
+    for (_, bytes) in nodes.encoded() {
+        runtime
+            .block_on(store.write_tree(&bytes))
+            .expect("a node is written");
+    }
+
+    copy_tree(
+        &scratch.join(".rola/storage"),
+        &project.join(".rola/storage"),
+    );
+
+    nodes.root().to_string()
+}
+
 /// Puts `bytes` into the project's store and answers with the content hash they are stored under.
 ///
 /// The store is made in a workspace of the suite's own and copied across, so the project is only
 /// ever what `git-rola` itself would leave there. The key the program answers with is checked
 /// against the content hash a lock names: the two are the same number, and that is what makes a
-/// lock's token the store's key. A tree's structure is written the same way a file's content is,
-/// since a structure is content like any other.
+/// lock's token the store's key. A tree is not one content and is written by [`store_tree`].
 fn store_bytes(run: &Run, project: &Path, bytes: &[u8]) -> String {
     let scratch = run.store();
 

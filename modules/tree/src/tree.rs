@@ -15,6 +15,7 @@ use crate::TreeError;
 use crate::baseline::Baseline;
 use crate::consts::{CONFLICT_MARK, DATA, ENTRY_ID, MARK};
 use crate::files;
+use crate::node::TreeReader;
 use crate::rules::TreeRules;
 use crate::scan::{Scanned, scan};
 use crate::staging::Staging;
@@ -211,7 +212,7 @@ impl Tree {
 
         let baseline = self.baseline();
         if baseline.fresh_for(&version)
-            && let Some(structure) = baseline.tree()?
+            && let Some(structure) = baseline.structure(store).await?
         {
             return Ok(Some(Recorded { version, structure }));
         }
@@ -240,7 +241,11 @@ impl Tree {
             return Ok(recorded.structure.clone());
         }
 
-        Ok(self.baseline().tree()?.unwrap_or_else(TreeStructure::empty))
+        Ok(self
+            .baseline()
+            .structure(store)
+            .await?
+            .unwrap_or_else(TreeStructure::empty))
     }
 
     /// The staging area of the tree.
@@ -376,38 +381,22 @@ impl Tree {
 
 /// The structure the version `version` names, read through its variant.
 ///
+/// A version's variant names the key of the root node of the tree it holds, and the tree is read
+/// from there one node at a time.
+///
 /// # Errors
 ///
 /// Returns [`TreeError::Index`] when the version or its variant cannot be read, and
-/// [`TreeError::Store`] when the content the variant names cannot be, and [`TreeError::Malformed`]
-/// when that content is not a structure.
+/// [`TreeError::Store`] when a node the root names cannot be, and [`TreeError::Malformed`] when a
+/// node does not read.
 pub async fn read_structure(
     index: &VCSIndex,
     store: &StorageSet,
     version: &[u8; 32],
 ) -> Result<TreeStructure, TreeError> {
-    let object = index
-        .read(Key::new(*version))
-        .await
-        .map_err(|error| TreeError::Index(error.reason()))?;
-    let version = object
-        .expect_version()
-        .map_err(|error| TreeError::Index(error.to_string()))?;
+    let root = read_storage(index, version).await?;
 
-    let object = index
-        .read(Key::new(*version.variant()))
-        .await
-        .map_err(|error| TreeError::Index(error.reason()))?;
-    let variant = object
-        .expect_variant()
-        .map_err(|error| TreeError::Index(error.to_string()))?;
-
-    let bytes = store
-        .read_object(&Key::new(*variant.storage_hash()))
-        .await
-        .map_err(|error| TreeError::Store(error.to_string()))?;
-
-    TreeStructure::decode(&bytes)
+    TreeReader::new(store, root).structure().await
 }
 
 /// The content key the version `version` stands for, read through its variant.
@@ -513,6 +502,7 @@ mod tests {
     use rorolala_vcs::{ComputeBlake3, Creator, Message, Version};
 
     use super::*;
+    use crate::node::TreeNodes;
 
     static NEXT: AtomicUsize = AtomicUsize::new(0);
 
@@ -700,9 +690,13 @@ mod tests {
             .block_on(store.write_object(b"what it says", Codec::Raw))
             .expect("a description");
         let structure = TreeStructure::build(Some(sentence), Vec::new()).expect("a structure");
-        let content = runtime
-            .block_on(store.write_object(&structure.encode(), Codec::Raw))
-            .expect("a structure object");
+        let nodes = TreeNodes::from_structure(&structure).expect("the nodes of the structure");
+        let mut content = None;
+        for (key, bytes) in nodes.encoded() {
+            runtime.block_on(store.write_tree(&bytes)).expect("a node");
+            content = Some(key);
+        }
+        let content = content.expect("the root node");
 
         let creator = Creator::try_from("me").expect("a creator");
         let message = Message::try_from("did").expect("a message");

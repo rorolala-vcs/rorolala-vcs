@@ -16,6 +16,7 @@ use crate::ignore::IgnoreRuleSet;
 use crate::layout::{EntryKind, Layout, LayoutPath};
 use crate::protocol::VaultAddress;
 use crate::storage::{Blake3Hash, Key, StorageSet};
+use crate::tree::TreeReader;
 use crate::vcs::{VCSIndex, VCSIndexObject, VCSIndexReadingError, Version};
 use crate::workspace::Workspace;
 use crate::workspace_analyze::tree_diff;
@@ -721,12 +722,24 @@ pub async fn chain_store_keys(
 
             if (expand_all || at == *head)
                 && let Some(store) = store
-                && let Ok(bytes) = store.read_object(&key).await
-                && let Ok(structure) = crate::tree::TreeStructure::decode(&bytes)
             {
-                for inside in structure.content_keys() {
-                    if seen.insert(*inside.digest()) {
-                        keys.push(inside);
+                // A tree is the nodes it is made of: the root is the storage key the version names,
+                // and every node below it is kept as a tree entry in the store it is pushed to.
+                let reader = TreeReader::new(store, key);
+
+                if let Ok(nodes) = reader.node_keys().await {
+                    for node in nodes {
+                        if seen.insert(*node.digest()) {
+                            keys.push(node);
+                        }
+                    }
+                }
+
+                if let Ok(structure) = reader.structure().await {
+                    for inside in structure.content_keys() {
+                        if seen.insert(*inside.digest()) {
+                            keys.push(inside);
+                        }
                     }
                 }
             }
@@ -743,34 +756,6 @@ pub async fn chain_store_keys(
     }
 
     Ok(keys)
-}
-
-/// What a tree version holds inside it: the description and every file's content.
-///
-/// The version's storage key is its structure, and the structure names what the version's files
-/// hold. A pull reads the structure after the first exchange and asks for these in a second: the
-/// structure is what says which keys the inside is made of.
-///
-/// # Errors
-///
-/// Returns a message when the version's chain cannot be read.
-pub async fn tree_internal_keys(
-    index: &VCSIndex,
-    store: &crate::storage::StorageSet,
-    version: &[u8; 32],
-) -> Result<Vec<Key>, String> {
-    let Some(structure_key) = store_of(index, version).await? else {
-        return Ok(Vec::new());
-    };
-
-    let Ok(bytes) = store.read_object(&structure_key).await else {
-        return Ok(Vec::new());
-    };
-    let Ok(structure) = crate::tree::TreeStructure::decode(&bytes) else {
-        return Ok(Vec::new());
-    };
-
-    Ok(structure.content_keys())
 }
 
 /// The version `digest` stands on, when the index holds the chain to it.
@@ -1392,7 +1377,7 @@ mod tests {
 
     use crate::layout::LayoutPath;
     use crate::storage::{Codec, Key, RorolalaStorage, StorageSet};
-    use crate::tree::{FileMode, TreeEntry, TreeStructure};
+    use crate::tree::{FileMode, TreeEntry, TreeNodes, TreeReader, TreeStructure};
     use crate::vcs::{VCSIndex, Variant, Version};
     use crate::write::{Cancellation, WriteError};
     use rorolala_utils_location::Locate as _;
@@ -1400,7 +1385,7 @@ mod tests {
 
     use super::{
         Direction, Kind, Relation, Relations, chain_store_keys, create_remote_path, decide, kept,
-        plan, split_extension, store_of, tree_internal_keys,
+        plan, split_extension, store_of,
     };
 
     const UUID: &str = "1a2b3c4d-0000-0000-0000-000000000000";
@@ -1521,7 +1506,8 @@ mod tests {
         }
     }
 
-    /// A tree structure naming one file, written into the store, and the key it is stored under.
+    /// A tree structure naming one file, written into the store as the nodes it is made of, and the
+    /// key its root node is stored under.
     fn tree_version(
         runtime: &tokio::runtime::Runtime,
         store: &RorolalaStorage,
@@ -1536,12 +1522,15 @@ mod tests {
             )],
         )
         .expect("a tree structure");
+        let nodes = TreeNodes::from_structure(&structure).expect("the nodes of a structure");
 
-        let key = runtime
-            .block_on(store.write_object(&structure.encode(), Codec::Raw))
-            .expect("the structure is written");
+        for (_, bytes) in nodes.encoded() {
+            runtime
+                .block_on(store.write_tree(&bytes))
+                .expect("a node is written");
+        }
 
-        *key.digest()
+        *nodes.root().digest()
     }
 
     #[test]
@@ -1861,25 +1850,16 @@ mod tests {
         ));
     }
 
-    /// A tree version names the content its structure holds, and a version with no structure, or
-    /// one whose structure does not read, names nothing.
+    /// A tree version names the nodes it is made of and the content they hold, and a version whose
+    /// storage key is an object names nothing.
     #[test]
-    fn a_tree_version_names_what_its_structure_holds() {
+    fn a_tree_version_names_its_nodes_and_what_they_hold() {
         let runtime = tokio::runtime::Runtime::new().unwrap();
         let store_dir =
             std::env::temp_dir().join(format!("rola-cov-sync-tree-inside-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&store_dir);
         let set = StorageSet::sole(RorolalaStorage::create(&store_dir));
         let index = index("tree-inside");
-
-        assert_eq!(
-            runtime
-                .block_on(tree_internal_keys(&index, &set, &[9_u8; 32]))
-                .unwrap()
-                .len(),
-            0,
-            "a version the index does not hold names nothing"
-        );
 
         let structure = TreeStructure::build(
             None,
@@ -1890,33 +1870,40 @@ mod tests {
             )],
         )
         .unwrap();
-        let stored = runtime
-            .block_on(set.write_object(&structure.encode(), Codec::Raw))
-            .unwrap();
-        let (held_hex, _) = record(
+        let nodes = TreeNodes::from_structure(&structure).unwrap();
+        for (_, bytes) in nodes.encoded() {
+            runtime.block_on(set.write_tree(&bytes)).unwrap();
+        }
+        let root = nodes.root();
+
+        let (version_hex, _) = record(
             &index,
-            &Version::root().new_variant(*stored.digest(), [0; 32], [0; 32]),
+            &Version::root().new_variant(*root.digest(), [0; 32], [0; 32]),
         );
-        let held = digest(&held_hex);
         let keys = runtime
-            .block_on(tree_internal_keys(&index, &set, &held))
+            .block_on(chain_store_keys(
+                &index,
+                &digest(&version_hex),
+                Some(&set),
+                true,
+            ))
             .unwrap();
+
+        // The root is what the version stores, and the nodes and the files the tree names travel
+        // with it: a Vault holding one without the others holds a version it cannot put back.
+        assert!(keys.contains(&root));
         assert!(keys.contains(&Key::new([5_u8; 32])));
 
+        // A key that names an object rather than a tree names no node, and a reader that asks for
+        // one is answered with nothing rather than refused.
         let junk = runtime
-            .block_on(set.write_object(b"not a structure", Codec::Raw))
+            .block_on(set.write_object(b"not a node", Codec::Raw))
             .unwrap();
-        let (junk_hex, _) = record(
-            &index,
-            &Version::root().new_variant(*junk.digest(), [0; 32], [0; 32]),
-        );
-        assert_eq!(
+        assert!(
             runtime
-                .block_on(tree_internal_keys(&index, &set, &digest(&junk_hex)))
-                .unwrap()
-                .len(),
-            0,
-            "an object that is not a structure names nothing"
+                .block_on(TreeReader::new(&set, junk).node_keys())
+                .is_err(),
+            "an object is not a node"
         );
 
         let _ = std::fs::remove_dir_all(&store_dir);

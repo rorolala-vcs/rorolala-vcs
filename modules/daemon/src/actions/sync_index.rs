@@ -20,7 +20,7 @@ use serde::{Deserialize, Serialize};
 
 use super::SyncDirection;
 use super::sync_storage::{
-    Outgoing, Packet, Side, Taken, carry_blob, carry_blob_moving, carry_frame, carry_value,
+    Lead, Outgoing, Packet, Side, Taken, carry_blob, carry_blob_moving, carry_frame, carry_value,
     direction, flush, opposite, packet_unread, push, reach_the_other_end, read_taken, say_taken,
     sending,
 };
@@ -322,7 +322,16 @@ async fn send_keys(
             return Err(ActionError::MissingObject);
         };
 
-        push(ctx, &mut outgoing, &mut task, to, key, false, content).await?;
+        push(
+            ctx,
+            &mut outgoing,
+            &mut task,
+            to,
+            key,
+            Lead::of(false, false),
+            content,
+        )
+        .await?;
 
         outgoing.completed = u32::try_from(at.saturating_add(1)).unwrap_or(u32::MAX);
         everything.advance(base.saturating_add(u64::from(outgoing.completed)));

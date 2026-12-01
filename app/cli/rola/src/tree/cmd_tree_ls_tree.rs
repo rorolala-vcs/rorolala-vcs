@@ -6,7 +6,7 @@
 
 use librorolala::layout::Layout;
 use librorolala::storage::{Key, StorageSet};
-use librorolala::tree::{EntryKind, TreeStructure, read_structure};
+use librorolala::tree::{EntryKind, TreeReader, TreeStructure, read_structure};
 use librorolala::vcs::{VCSIndex, VCSIndexObject};
 use librorolala::workspace::Workspace;
 use mingling::{
@@ -189,9 +189,10 @@ fn structure_of(
     runtime: &tokio::runtime::Runtime,
 ) -> Result<TreeStructure, Next> {
     if let Ok(VCSIndexObject::Variant(variant)) = runtime.block_on(index.read(*key)) {
-        return match runtime.block_on(store.read_object(&Key::new(*variant.storage_hash()))) {
-            Ok(bytes) => TreeStructure::decode(&bytes)
-                .map_err(|error| ErrorTreeFailed::new(error.to_string()).to_chain()),
+        let root = Key::new(*variant.storage_hash());
+
+        return match runtime.block_on(TreeReader::new(store, root).structure()) {
+            Ok(structure) => Ok(structure),
             Err(error) => Err(ErrorTreeFailed::new(error.to_string()).to_chain()),
         };
     }

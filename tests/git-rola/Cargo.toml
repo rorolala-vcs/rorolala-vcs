@@ -10,6 +10,9 @@ rorolala-utils-sandbox = { path = "../../utils/sandbox" }
 # The content a lock names is the content of the material, so the fixture's locks are written from
 # the same hash the store lays its objects down by.
 blake3 = "1.8.3"
-# A tree material's content is a structure, and the structure's canonical encoding is the tree
-# module's: a fixture that wrote those bytes by hand would be a second answer to the format.
+# A tree material is the nodes it is made of, and the nodes are the tree module's: a fixture that
+# wrote those bytes by hand would be a second answer to the format.
 librorolala = { path = "../.." }
+# The store writes a tree's nodes asynchronously, so the fixture's store writes meet it on a runtime
+# of the suite's own rather than a program's.
+tokio = { version = "1.53.1", features = ["rt-multi-thread"] }

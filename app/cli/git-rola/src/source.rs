@@ -66,8 +66,10 @@ impl ContentSource for Source {
 
 /// The bytes the `stores` hold under `content`.
 ///
-/// A tree material's content is its structure, which has to be read whole to say what the material
-/// holds. It meets the stores' runtime the same way a placement does, see [`write_from_stores`].
+/// A tree material's content is the key of its root node, and a tree is kept apart from content, so
+/// a key no object answers for is asked of the trees before it is reported missing. Whatever comes
+/// back is one object of its kind, read whole, which is what tells the two apart at the store rather
+/// than by the opening of a content.
 fn read_from_stores(stores: &StorageSet, content: ContentHash) -> Result<Bytes, Error> {
     let runtime = tokio::runtime::Builder::new_current_thread()
         .build()
@@ -79,9 +81,15 @@ fn read_from_stores(stores: &StorageSet, content: ContentHash) -> Result<Bytes, 
         Ok(bytes) => Ok(bytes),
         // A content no store holds is "no source here has it", which is what a caller reports as an
         // unplaced material rather than as a failed read.
-        Err(librorolala::storage::Error::NotFound(_)) => Err(Error::Unavailable {
-            content: content.to_token(),
-        }),
+        Err(librorolala::storage::Error::NotFound(_)) => {
+            match runtime.block_on(stores.read_tree(&key)) {
+                Ok(bytes) => Ok(Bytes::from(bytes)),
+                Err(librorolala::storage::Error::NotFound(_)) => Err(Error::Unavailable {
+                    content: content.to_token(),
+                }),
+                Err(error) => Err(Error::Io(io::Error::other(error.to_string()))),
+            }
+        }
         Err(error) => Err(Error::Io(io::Error::other(error.to_string()))),
     }
 }

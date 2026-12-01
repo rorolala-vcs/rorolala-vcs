@@ -510,7 +510,7 @@ pub mod batch {
     use rorolala_storage::{
         Chunking, Key, Lockable as _, StorageBackend as _, StorageSet, key_of_file,
     };
-    use rorolala_tree::{Staging, Tree};
+    use rorolala_tree::{Staging, Tree, TreeNodes};
     use rorolala_utils_constants::WORKSPACE_IGNORE_RULES_DIR;
     use rorolala_utils_lazyffi::{StrSpan, lazyffi};
     use rorolala_utils_location::{Locate as _, normalize};
@@ -2443,11 +2443,19 @@ pub mod batch {
                 })?;
         }
 
-        let structure_key = runtime
-            .block_on(store.write_object(&structure.encode(), rorolala_storage::Codec::Raw))
-            .map_err(|error| WriteError::Tree {
-                reason: error.to_string(),
-            })?;
+        // The tree is written as the nodes it is made of, children first and the root last: the
+        // version names the root's key, and a reader reaches a name by the nodes on the way to it.
+        let nodes = TreeNodes::from_structure(&structure).map_err(|error| WriteError::Tree {
+            reason: error.to_string(),
+        })?;
+        for (_, bytes) in nodes.encoded() {
+            runtime
+                .block_on(store.write_tree(&bytes))
+                .map_err(|error| WriteError::Tree {
+                    reason: error.to_string(),
+                })?;
+        }
+        let structure_key = nodes.root();
 
         let creator =
             Creator::try_from(creator_name.to_owned()).map_err(|error| WriteError::Internal {
@@ -2520,7 +2528,7 @@ pub mod batch {
 
         let baseline = tree.baseline();
         baseline
-            .write(&structure, version_key.digest())
+            .write_structure(&structure, version_key.digest())
             .map_err(|error| WriteError::Tree {
                 reason: error.to_string(),
             })?;

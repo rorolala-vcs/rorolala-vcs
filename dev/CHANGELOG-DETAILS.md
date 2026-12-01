@@ -92,7 +92,29 @@ A plugin must implement `IPlinthPlugin` and be built against `Plinth.Contract` 0
 `RorolalaDesktop.Contract`, and a caller that named either old program must name `PlinthHost.exe`.
 The readiness line and the exit code a call ends with are unchanged.
 
-### 2. **\[BREAKING!\]** [`utils`] Name the desktop tools under Plinth
+### 2. **\[BREAKING!\]** [`modules`] [`tree`] Record a tree as nodes and refuse the flat structure
+
+A tree version is now the nodes it is made of rather than one flat structure object. Each directory
+is a node holding its local names, what each name leads to, and the key of the node below it when
+the name is a directory, and the root node carries the description. The root key is the version's
+storage key. Nodes are kept in a `tree-index` pack of their own, apart from objects and manifests,
+and a reader loads only the directories on the way to a path, so a subtree costs the path to it
+rather than the whole tree.
+
+The flat `RLTR` structure is refused rather than migrated. A Workspace whose trees were recorded by
+an earlier version reports those versions as unreadable and has to record its work again; the old
+objects are kept by the collecting grace window and then taken away. There is no migration path,
+and `rola` does not read a tree written before this version.
+
+Staged trees and baselines are written in the new shape as well: the baseline keeps the version and
+the root key rather than a copy of the whole structure, so a reading of the recorded tree goes to
+the store it names. Status and diff compare node keys, so a directory both sides hold under one key
+is skipped whole, while a merge still names its paths and the subtrees neither side touched project
+back to the keys they had. A sync of a tree descends from its root a node at a time, and the FFI
+entry that took a flat structure as hex is gone: `rola_tree_structure` reads a tree by the directory
+it is in and the key of its root node.
+
+### 3. **\[BREAKING!\]** [`utils`] Name the desktop tools under Plinth
 
 `RolaI18N` is now `PlinthI18N` in `Plinth.I18n`, and the namespaces and assemblies
 `RorolalaDesktop.Menus`, `RorolalaDesktop.SysIcons` and `RorolalaDesktop.Fonts` are now

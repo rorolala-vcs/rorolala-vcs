@@ -1,9 +1,10 @@
 /*
- * The tree's structure across the ABI: bytes as hex in, entries as typed handles out.
+ * The tree across the ABI: a directory and the key of a tree's root node in, entries out.
  *
- * What a caller leans on. The structure format is the crate's own, so a caller hands the bytes over
- * as text rather than reading them itself; text that is not hex or bytes that are not a structure
- * answer as no handle at all, and the entries of one are read by index and released one by one.
+ * What a caller leans on. A tree is the nodes it is made of, so a caller that has a directory inside
+ * a Workspace and the key of a tree's root node is handed the entries the nodes project to; a key
+ * with no node under it is a failure the caller is told about, and the entries of one tree are read
+ * by index and released one by one.
  */
 
 #define _POSIX_C_SOURCE 200809L
@@ -15,21 +16,32 @@
 
 #include "harness.h"
 
+/* The fixture paths and key the runner names in the environment. */
+static const char *fixture(const char *name) {
+    const char *value = getenv(name);
+    return value == NULL ? "" : value;
+}
+
+/* Releases the error a failed tree read carried, whatever case it is. */
+static void released(RorolalaResult answer) {
+    if (answer.tag == RorolalaResult_Err && answer.payload != NULL) {
+        free_rola_storage_error(answer.payload);
+    }
+}
+
 int main(void) {
-    want(rola_tree_entries("not hex") == NULL, "text that is not hex has no entries");
-    want(rola_tree_entries("abc") == NULL, "an odd number of digits has no entries");
-    want(rola_tree_entries("00010203") == NULL, "bytes that are not a structure have no entries");
+    const char *tree = fixture("ROLA_TREE");
+    const char *workspace = fixture("ROLA_WORKSPACE");
+    const char *key = fixture("ROLA_TREE_KEY");
 
     /* A directory no Workspace holds has no tree to read. */
     want(rola_tree_status("/nonexistent/rola/tree") == NULL,
          "a directory outside a Workspace has no tree status");
 
     /* The mark is the cheap question a listing asks about every directory it draws. */
-    const char *tree = getenv("ROLA_TREE");
-    const char *workspace = getenv("ROLA_WORKSPACE");
-    want(tree != NULL && rola_tree_is_tree(tree), "a directory with the mark is a tree");
-    want(workspace != NULL, "the runner names the fixture Workspace");
-    if (workspace != NULL) {
+    want(tree[0] != '\0' && rola_tree_is_tree(tree), "a directory with the mark is a tree");
+    want(workspace[0] != '\0', "the runner names the fixture Workspace");
+    if (workspace[0] != '\0') {
         want(!rola_tree_is_tree(workspace), "a Workspace's root is not a tree");
     }
 
@@ -53,6 +65,65 @@ int main(void) {
 
     want(rola_tree_mark(workspace) == NULL,
          "a directory without the mark has no mark to read");
+
+    /* The tree itself is read by the directory it is in and the key of its root node. */
+    want(key[0] != '\0', "the runner names the fixture tree's root key");
+
+    RorolalaResult read = rola_tree_structure(workspace, key);
+    want(read.tag == RorolalaResult_Ok, "a tree reads back from its root key");
+    if (read.tag == RorolalaResult_Ok) {
+        RolaTreeEntries *entries = read.payload;
+        want(entries != NULL, "the tree answers as a handle");
+
+        if (entries != NULL) {
+            want(rola_tree_entries_count(entries) == 3,
+                 "the tree holds its two files and the directory between them");
+
+            int nested = 0;
+            int executable = 0;
+            for (uintptr_t at = 0; at < rola_tree_entries_count(entries); at++) {
+                RolaTreeEntry *entry = rola_tree_entries_at(entries, at);
+                if (entry == NULL) {
+                    continue;
+                }
+
+                char *path = rola_tree_entry_path(entry);
+                char *kind = rola_tree_entry_kind(entry);
+                char *mode = rola_tree_entry_mode(entry);
+
+                if (path != NULL && strcmp(path, "art/b.psd") == 0) {
+                    nested++;
+                    if (kind != NULL && strcmp(kind, "file") == 0 && mode != NULL &&
+                        strcmp(mode, "executable") == 0) {
+                        executable++;
+                    }
+                }
+
+                free_string(path);
+                free_string(kind);
+                free_string(mode);
+                free_rola_tree_entry(entry);
+            }
+
+            want(nested == 1, "the file under a directory is one of the entries");
+            want(executable == 1, "the file under a directory keeps its mode");
+
+            free_rola_tree_entries(entries);
+        }
+    } else {
+        released(read);
+    }
+
+    /* A key with no node under it is not a tree, and says so rather than answering nothing. */
+    const char *missing =
+        "blake3:2222222222222222222222222222222222222222222222222222222222222222";
+    RorolalaResult absent = rola_tree_structure(workspace, missing);
+    want(absent.tag == RorolalaResult_Err, "a key with no node under it is a failure");
+    if (absent.tag == RorolalaResult_Err) {
+        const RolaStorageError *error = absent.payload;
+        want(error->tag == RolaStorageError_NotFound, "it is reported as NotFound");
+        released(absent);
+    }
 
     return finish();
 }

@@ -2491,7 +2491,7 @@ fn retrack_tree(
         .map_err(|error| tree_error(&error))?;
     let baseline = tree.baseline();
     baseline
-        .write(&target, &target_hash)
+        .write_structure(&target, &target_hash)
         .map_err(|error| tree_error(&error))?;
     baseline
         .write_entries(&scanned.cache)
@@ -2656,7 +2656,7 @@ fn retrack_tree_entry(
         };
 
         tree.baseline()
-            .write(wanted, &there)
+            .write_structure(wanted, &there)
             .map_err(|error| tree_error(&error))?;
     }
 
@@ -2664,7 +2664,7 @@ fn retrack_tree_entry(
         && let Some(wanted) = wanted.as_ref()
     {
         tree.baseline()
-            .write(wanted, &there)
+            .write_structure(wanted, &there)
             .map_err(|error| tree_error(&error))?;
     }
     tree.write_local_id(target.id)

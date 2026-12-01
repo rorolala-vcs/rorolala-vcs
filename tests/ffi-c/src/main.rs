@@ -103,6 +103,8 @@ struct Fixture {
     tree: PathBuf,
     /// The key the fixture Workspace's store holds some content under.
     storage_key: String,
+    /// The key the fixture Workspace's store holds a small tree's root node under.
+    tree_key: String,
     /// A directory the C programs may write into, which is the scratch this run made.
     scratch: PathBuf,
 }
@@ -140,6 +142,7 @@ fn fixture(scratch: &Path) -> Fixture {
 
     let workspace = workspace_fixture(scratch);
     let storage_key = storage_fixture(&workspace, scratch);
+    let tree_key = tree_store_fixture(&workspace, scratch);
 
     Fixture {
         book,
@@ -148,6 +151,7 @@ fn fixture(scratch: &Path) -> Fixture {
         vault: vault_fixture(scratch),
         tree: tree_fixture(scratch),
         storage_key,
+        tree_key,
         scratch: scratch.to_path_buf(),
     }
 }
@@ -167,6 +171,50 @@ fn storage_fixture(workspace: &Path, scratch: &Path) -> String {
         .block_on(librorolala::storage::store_file(&store, &file))
         .expect("the fixture content is stored")
         .to_string()
+}
+
+/// Puts a small tree's nodes into the fixture Workspace's store, answering its root key.
+///
+/// It is what the C programs read through `rola_tree_structure`: a tree is the nodes it is made of,
+/// so a caller with a directory and a root key is handed the entries they project to.
+fn tree_store_fixture(workspace: &Path, scratch: &Path) -> String {
+    let located = Workspace::locate(workspace).expect("the fixture Workspace locates");
+    let store = located.get_or_create_rola_storage();
+    let file = scratch.join("fixture-tree-content.bin");
+    fs::write(&file, b"a file in the fixture tree").expect("the fixture tree's file is written");
+
+    let runtime = tokio::runtime::Runtime::new().expect("a runtime of the fixture's own");
+    let content = runtime
+        .block_on(librorolala::storage::store_file(&store, &file))
+        .expect("the fixture tree's content is stored");
+
+    let structure = librorolala::tree::TreeStructure::build(
+        None,
+        [
+            librorolala::tree::TreeEntry::file(
+                "a.psd",
+                librorolala::tree::FileMode::Regular,
+                content,
+            ),
+            librorolala::tree::TreeEntry::directory("art"),
+            librorolala::tree::TreeEntry::file(
+                "art/b.psd",
+                librorolala::tree::FileMode::Executable,
+                content,
+            ),
+        ],
+    )
+    .expect("the fixture tree's structure");
+    let nodes = librorolala::tree::TreeNodes::from_structure(&structure)
+        .expect("the fixture tree's nodes");
+
+    for (_, bytes) in nodes.encoded() {
+        runtime
+            .block_on(store.write_tree(&bytes))
+            .expect("a fixture tree node is written");
+    }
+
+    nodes.root().to_string()
 }
 
 /// A Workspace working in a Layout that names two entries, one of them deprecated.
@@ -327,6 +375,9 @@ const TREE_VARIABLE: &str = "ROLA_TREE";
 /// The environment variable a module is handed the key the fixture store holds content under.
 const STORAGE_KEY_VARIABLE: &str = "ROLA_STORAGE_KEY";
 
+/// The environment variable a module is handed the key the fixture store holds a tree's root under.
+const TREE_KEY_VARIABLE: &str = "ROLA_TREE_KEY";
+
 /// The environment variable a module is handed a directory it may write into.
 const SCRATCH_VARIABLE: &str = "ROLA_SCRATCH";
 
@@ -384,6 +435,7 @@ fn answers(
         .env(VAULT_VARIABLE, &fixture.vault)
         .env(TREE_VARIABLE, &fixture.tree)
         .env(STORAGE_KEY_VARIABLE, &fixture.storage_key)
+        .env(TREE_KEY_VARIABLE, &fixture.tree_key)
         .env(SCRATCH_VARIABLE, &fixture.scratch)
         .output()
         .unwrap_or_else(|error| panic!("running {}: {error}", executable.display()));

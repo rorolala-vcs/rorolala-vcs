@@ -12,14 +12,16 @@ use rorolala_utils_mapped::Mapped;
 use crate::TreeError;
 use crate::consts::{CONFLICTS, DESCRIPTION, LOCK, MARK, STAGED_TREE, STAGING};
 use crate::files;
+use crate::node::TreeNodes;
 use crate::scan::mode_of;
 use crate::structure::{TreeEntry, TreeStructure};
 
 /// The staging area of the tree at one root.
 ///
 /// The content is a store of its own under [`MARK`](crate::consts::MARK), so what is staged and
-/// then dropped leaves nothing behind in the Workspace's store. The structure is one file beside
-/// it: the whole of what a commit would record, rewritten as paths are added and removed.
+/// then dropped leaves nothing behind in the Workspace's store. The tree is one file beside it,
+/// holding the nodes the staged structure is made of: what a commit would record is the same shape
+/// whether it is staged or committed, and a root key is what a commit names.
 #[derive(Debug, Clone)]
 pub struct Staging {
     /// The root of the tree this staging belongs to.
@@ -71,23 +73,27 @@ impl Staging {
     ///
     /// # Errors
     ///
-    /// Returns [`TreeError::Malformed`] when the staged structure does not read, and
-    /// [`TreeError::Io`] when it cannot be read.
+    /// Returns [`TreeError::Malformed`] when the staged nodes do not read, and [`TreeError::Io`]
+    /// when they cannot be read.
     pub fn structure(&self) -> Result<Option<TreeStructure>, TreeError> {
         match files::read(&self.structure_path())? {
-            Some(bytes) => Ok(Some(TreeStructure::decode(&bytes)?)),
+            Some(bytes) => Ok(Some(TreeNodes::decode(&bytes)?.structure()?)),
             None => Ok(None),
         }
     }
 
-    /// Writes `structure` down as what is staged.
+    /// Writes down the nodes `structure` is made of as what is staged.
     ///
     /// # Errors
     ///
-    /// Returns [`TreeError::Io`] when the structure cannot be written.
+    /// Returns what [`TreeNodes::from_structure`] does for a structure that is not canonical, and
+    /// [`TreeError::Io`] when the nodes cannot be written.
     pub fn write_structure(&self, structure: &TreeStructure) -> Result<(), TreeError> {
         self.ensure_store()?;
-        files::write(&self.structure_path(), &structure.encode())
+
+        let nodes = TreeNodes::from_structure(structure)?;
+
+        files::write(&self.structure_path(), &nodes.encode())
     }
 
     /// The description staged for the next version, when one is.
@@ -276,7 +282,7 @@ impl Staging {
         self.root.join(MARK).join(STAGING)
     }
 
-    /// The file the staged structure is kept in.
+    /// The file the staged nodes are kept in.
     #[must_use]
     pub fn structure_path(&self) -> PathBuf {
         self.directory().join(STAGED_TREE)

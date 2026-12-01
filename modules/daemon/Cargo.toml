@@ -9,6 +9,7 @@ rorolala-errors.workspace = true
 rorolala-layout.workspace = true
 rorolala-protocol.workspace = true
 rorolala-storage.workspace = true
+rorolala-tree.workspace = true
 rorolala-utils-cli-theme.workspace = true
 rorolala-utils-configure.workspace = true
 rorolala-utils-constants.workspace = true

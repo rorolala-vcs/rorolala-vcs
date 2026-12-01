@@ -25,7 +25,7 @@ use librorolala::daemon::{
 use librorolala::layout::Layout;
 use librorolala::protocol::VaultAddress;
 use librorolala::storage::{Key, RorolalaStorage, StorageSet};
-use librorolala::tree::{TreeError, TreeStructure};
+use librorolala::tree::TreeReader;
 use librorolala::vcs::{VCSIndexObject, Variant, Version};
 use librorolala::workspace::{Workspace, locate_workspace};
 use rola_define_format::ContentHash;
@@ -76,27 +76,19 @@ pub fn tree_contents(
             .to_string()
         };
 
-        let bytes = runtime
-            .block_on(store.read_object(&Key::new(*content.digest())))
+        let structure = runtime
+            .block_on(TreeReader::new(store, Key::new(*content.digest())).structure())
             .map_err(|error| failed(error.to_string()))?;
-        let keys = tree_content_keys(&bytes).map_err(|error| failed(error.to_string()))?;
 
         contents.extend(
-            keys.into_iter()
+            structure
+                .content_keys()
+                .into_iter()
                 .map(|key| ContentHash::from_digest(*key.digest())),
         );
     }
 
     Ok(contents)
-}
-
-/// The content keys a tree's stored bytes name inside it.
-///
-/// # Errors
-///
-/// Returns [`TreeError::Malformed`] when the bytes are not a structure this build wrote.
-fn tree_content_keys(bytes: &[u8]) -> Result<Vec<Key>, TreeError> {
-    TreeStructure::decode(bytes).map(|structure| structure.content_keys())
 }
 
 /// The Vaults a project's mappings are resolved against, by name and address.
@@ -568,13 +560,11 @@ pub fn hex(hash: &[u8; 32]) -> String {
 #[cfg(test)]
 mod tests {
     use librorolala::storage::Key;
-    use librorolala::tree::{FileMode, TreeEntry, TreeStructure};
+    use librorolala::tree::{FileMode, TreeEntry, TreeNodes, TreeStructure};
 
-    use super::tree_content_keys;
-
-    /// The keys a structure names are the description's and its files', description first.
+    /// The keys a tree names are the description's and its files', description first.
     #[test]
-    fn the_keys_a_structure_names_are_the_description_and_its_files() {
+    fn the_keys_a_tree_names_are_the_description_and_its_files() {
         let description = Key::new([9; 32]);
         let first = Key::new([1; 32]);
         let second = Key::new([2; 32]);
@@ -588,14 +578,11 @@ mod tests {
         )
         .unwrap();
 
-        let keys = tree_content_keys(&structure.encode()).unwrap();
+        // What a material is brought from is the tree the nodes project back to: the description
+        // is the root's, and the files are the ones the names lead to.
+        let nodes = TreeNodes::from_structure(&structure).unwrap();
+        let keys = nodes.structure().unwrap().content_keys();
 
         assert_eq!(keys, [description, first, second]);
-    }
-
-    /// Bytes that are not a structure are refused rather than read as one.
-    #[test]
-    fn bytes_that_are_not_a_structure_are_refused() {
-        assert!(tree_content_keys(b"not a structure").is_err());
     }
 }

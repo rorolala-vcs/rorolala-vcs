@@ -21,7 +21,7 @@ use std::str::FromStr as _;
 
 use rorolala_layout::{EntryKind, Layout, LayoutPath};
 use rorolala_storage::{Key, StorageSet};
-use rorolala_tree::TreeStructure;
+use rorolala_tree::{TreeReader, TreeStructure};
 use rorolala_utils_lazyffi::lazyffi;
 use rorolala_utils_location::Locate as _;
 use rorolala_vcs::{VCSIndex, VCSIndexObject, Version};
@@ -335,42 +335,23 @@ async fn resolved_entry(layout: &Layout, index: &VCSIndex, path: &LayoutPath) ->
     resolved_version(index, Key::new(data.version()), kind).await
 }
 
-/// The structure stored under `key`.
+/// The structure stored under `key`, read as the nodes of the tree whose root it is.
+///
 async fn read_structure(store: &StorageSet, key: Key) -> Option<TreeStructure> {
-    let bytes = store.content(&key).await.ok().flatten()?;
-
-    // A structure is one object, so what is read is one range or one buffer, and never a run of
-    // pieces a decoder would have to be handed as a whole.
-    let encoded = bytes.as_slice()?;
-
-    TreeStructure::decode(encoded).ok()
+    TreeReader::new(store, key).structure().await.ok()
 }
 
-/// The structure stored under `key`, when what is stored there begins one.
+/// The structure stored under `key`, when the store keeps a tree under it.
 ///
-/// The opening of a content is what tells a structure from a file, and a content kept cut has its
-/// opening in its first chunk. Reading that much and stopping is what keeps a file of any size from
-/// being read whole only to learn it is not a structure; a content that begins one is read whole,
-/// since its entries are what the answer needs.
+/// A tree is kept apart from content, so which kind holds a key is a question the store answers
+/// rather than one a reader works out from the opening of a content: a key with no node under it is
+/// content, whatever its first bytes would look like.
 async fn sniff_structure(store: &StorageSet, key: Key) -> Option<TreeStructure> {
-    let manifest = store.manifest_of(&key).await.ok().flatten();
-
-    // Two or more chunks: the structure's bytes begin in the first of them. One chunk is the whole
-    // content, and no manifest is a content kept whole, so both are read as they are.
-    if let Some(manifest) = &manifest
-        && manifest.len() > 1
-        && let Some(chunk) = manifest.chunks().first()
-    {
-        let head = store.read_object(&chunk.key()).await.ok()?;
-
-        return if TreeStructure::begins(&head) {
-            read_structure(store, key).await
-        } else {
-            None
-        };
+    if store.holds_tree(&key).await.unwrap_or(false) {
+        return read_structure(store, key).await;
     }
 
-    read_structure(store, key).await
+    None
 }
 
 /// One target a reading asks about, as the C ABI carries it.
@@ -720,7 +701,7 @@ mod tests {
 
     use rorolala_layout::{EntryKind, Layout, LayoutPath, MutableData};
     use rorolala_storage::{Codec, Key, StorageBackend as _, StorageSet};
-    use rorolala_tree::{FileMode, TreeEntry, TreeStructure};
+    use rorolala_tree::{FileMode, TreeEntry, TreeNodes, TreeStructure};
     use rorolala_utils_location::Locate as _;
     use rorolala_vcs::{
         ComputeBlake3, Creator, Message, VCSIndex, VCSWrite as _, Variant, Version,
@@ -833,6 +814,18 @@ mod tests {
             self.runtime
                 .block_on(local(&self.layout, &self.index, Some(&self.store), targets))
         }
+
+        /// The root key of the nodes `structure` is made of, written into this fixture's store.
+        fn tree(&self, structure: &TreeStructure) -> Key {
+            let nodes = TreeNodes::from_structure(structure).unwrap();
+            for (_, bytes) in nodes.encoded() {
+                self.runtime
+                    .block_on(self.store.write_target().write_tree(&bytes))
+                    .unwrap();
+            }
+
+            nodes.root()
+        }
     }
 
     impl Drop for Held {
@@ -905,7 +898,7 @@ mod tests {
         let structure =
             TreeStructure::build(None, [TreeEntry::file("a.psd", FileMode::Regular, file)])
                 .unwrap();
-        let tree = held.content(&structure.encode());
+        let tree = held.tree(&structure);
         let (_variant, version) = held.version(&Version::root(), tree, 3);
         let path = held.entry("art", &version, EntryKind::Tree);
 
@@ -924,15 +917,15 @@ mod tests {
         assert_eq!(answers[0].missing, vec![file]);
     }
 
-    /// A tree named by a version rather than by an entry is found by what its content begins.
+    /// A tree named by a version rather than by an entry is found by the kind that holds it.
     #[test]
-    fn a_version_of_a_tree_is_expanded_from_its_content() {
+    fn a_version_of_a_tree_is_expanded_from_its_nodes() {
         let held = Held::new("sniff");
         let file = held.content(b"a file in the tree");
         let structure =
             TreeStructure::build(None, [TreeEntry::file("a.psd", FileMode::Regular, file)])
                 .unwrap();
-        let tree = held.content(&structure.encode());
+        let tree = held.tree(&structure);
         let (_variant, version) = held.version(&Version::root(), tree, 4);
 
         let answers = held.local(&[Target::Version(version.hash())]);

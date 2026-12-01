@@ -17,7 +17,8 @@ use rorolala_errors::Failure as _;
 use rorolala_layout::{EntryKind, Layout, LayoutPath, MutableData};
 use rorolala_storage::{Key, Resolved, ShortHash, StorageSet};
 use rorolala_tree::{
-    EntryKind as TreeKind, Staging, Tree, TreeStructure, conflict_copy, merge, read_structure,
+    EntryKind as TreeKind, Staging, Tree, TreeReader, TreeStructure, conflict_copy, merge,
+    read_structure,
 };
 use rorolala_utils_lazyffi::{StrSpan, lazyffi};
 use rorolala_utils_location::{Locate as _, normalize};
@@ -553,13 +554,22 @@ impl BringVariantRequest {
             return Err(VariantRefusal::Failed(WriteError::Cancelled));
         }
 
-        // A tree variant's content is a structure rather than a file's bytes: what is put beside
-        // the work is the whole directory the structure names, so the two sides can be compared as
-        // trees.
-        let tree_structure = runtime
-            .block_on(store.read_object(&content))
-            .ok()
-            .and_then(|bytes| TreeStructure::decode(&bytes).ok());
+        // A tree variant's content is the nodes it is made of rather than a file's bytes: what is
+        // put beside the work is the whole directory the nodes name, so the two sides can be
+        // compared as trees.
+        let tree_structure = if data.kind() == EntryKind::Tree {
+            let brought = sources
+                .as_ref()
+                .and_then(|sources| sources.bring_tree(&store, content).ok().flatten());
+
+            brought.or_else(|| {
+                runtime
+                    .block_on(TreeReader::new(&store, content).structure())
+                    .ok()
+            })
+        } else {
+            None
+        };
 
         if self.tree_merge
             && data.kind() == EntryKind::Tree
@@ -1860,21 +1870,10 @@ pub fn bring_in(
         // file content is brought in a second ask, and its baseline records the version the Vault
         // holds so the tree is clean as soon as it is here.
         if data.kind() == EntryKind::Tree {
-            let bytes = match runtime.block_on(store.read_object(&stored)) {
-                Ok(bytes) => bytes,
-                Err(error) => {
-                    failed.push(format!("{id}: {error}"));
+            let Ok(Some(structure)) = sources.bring_tree(store, stored) else {
+                failed.push(format!("{id}: {}", messages.no_content));
 
-                    continue;
-                }
-            };
-            let structure = match TreeStructure::decode(&bytes) {
-                Ok(structure) => structure,
-                Err(error) => {
-                    failed.push(format!("{id}: {error}"));
-
-                    continue;
-                }
+                continue;
             };
 
             sources.bring(store, &structure.content_keys());
@@ -1896,7 +1895,7 @@ pub fn bring_in(
 
                 continue;
             };
-            if let Err(error) = tree.baseline().write(&structure, &data.version()) {
+            if let Err(error) = tree.baseline().write_structure(&structure, &data.version()) {
                 failed.push(format!("{id}: {error}"));
 
                 continue;

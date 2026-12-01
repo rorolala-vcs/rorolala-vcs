@@ -2,7 +2,10 @@
 
 use std::collections::BTreeMap;
 
+use rorolala_storage::Key;
+
 use crate::consts::CONFLICT_MARK;
+use crate::node::{NodeEntry, NodeEntryKind, TreeNodes};
 use crate::structure::{EntryKind, TreeEntry, TreeStructure};
 
 /// What happened to one path.
@@ -155,81 +158,178 @@ pub fn diff(before: &TreeStructure, after: &TreeStructure) -> Vec<Change> {
 }
 
 /// The changes from `before` to `after`, without paths that only moved.
+///
+/// The walk is by node key rather than path by path: two directories with one key hold the same
+/// names with the same content, so a subtree both versions share is skipped whole and only the
+/// nodes that differ are looked into. What comes back is the same list of paths either way.
 fn difference(before: &TreeStructure, after: &TreeStructure) -> Vec<Change> {
-    let before = by_path(before);
-    let after = by_path(after);
+    let (Ok(before_nodes), Ok(after_nodes)) = (
+        TreeNodes::from_structure(before),
+        TreeNodes::from_structure(after),
+    ) else {
+        return Vec::new();
+    };
+
     let mut changes = Vec::new();
-
-    for (path, held) in &before {
-        match after.get(path) {
-            None => changes.push(Change {
-                path: path.to_string(),
-                kind: held.kind(),
-                change: ChangeKind::Deleted,
-                old_path: None,
-            }),
-            Some(other) => {
-                if let Some(change) = changed(path, held, other) {
-                    changes.push(change);
-                }
-            }
-        }
-    }
-
-    for (path, held) in &after {
-        if !before.contains_key(path) {
-            changes.push(Change {
-                path: path.to_string(),
-                kind: held.kind(),
-                change: ChangeKind::Added,
-                old_path: None,
-            });
-        }
-    }
+    compare_nodes(
+        &before_nodes,
+        before_nodes.root(),
+        &after_nodes,
+        after_nodes.root(),
+        "",
+        &mut changes,
+    );
 
     changes.sort_by(|left, right| left.path.cmp(&right.path));
 
     changes
 }
 
-/// How `after` differs from `before`, when it does.
-fn changed(path: &str, before: &TreeEntry, after: &TreeEntry) -> Option<Change> {
-    if before.kind() != after.kind() {
-        return Some(Change {
-            path: path.to_string(),
-            kind: after.kind(),
-            change: ChangeKind::TypeChanged,
-            old_path: None,
-        });
+/// Walks the nodes two versions are made of, skipping a subtree whose key both share.
+fn compare_nodes(
+    before: &TreeNodes,
+    before_key: Key,
+    after: &TreeNodes,
+    after_key: Key,
+    prefix: &str,
+    changes: &mut Vec<Change>,
+) {
+    if before_key == after_key {
+        return;
     }
 
-    match after.kind() {
-        EntryKind::File => {
-            if before.storage() != after.storage() {
-                Some(Change {
-                    path: path.to_string(),
-                    kind: after.kind(),
-                    change: ChangeKind::Modified,
-                    old_path: None,
-                })
-            } else if before.mode() != after.mode() {
-                Some(Change {
-                    path: path.to_string(),
-                    kind: after.kind(),
-                    change: ChangeKind::Metadata,
-                    old_path: None,
-                })
-            } else {
-                None
+    let (Some(left), Some(right)) = (before.node(&before_key), after.node(&after_key)) else {
+        return;
+    };
+
+    let mut names: Vec<&str> = left
+        .entries()
+        .iter()
+        .map(NodeEntry::name)
+        .chain(right.entries().iter().map(NodeEntry::name))
+        .collect();
+    names.sort_unstable();
+    names.dedup();
+
+    for name in names {
+        let at = if prefix.is_empty() {
+            name.to_owned()
+        } else {
+            format!("{prefix}/{name}")
+        };
+
+        match (left.entry(name), right.entry(name)) {
+            (Some(one), Some(other)) => {
+                if one.entry_kind() != other.entry_kind() {
+                    changes.push(Change {
+                        path: at,
+                        kind: other.entry_kind(),
+                        change: ChangeKind::TypeChanged,
+                        old_path: None,
+                    });
+
+                    continue;
+                }
+
+                match (one.kind(), other.kind()) {
+                    (
+                        NodeEntryKind::File {
+                            mode: was,
+                            storage: held,
+                        },
+                        NodeEntryKind::File {
+                            mode: now,
+                            storage: aimed,
+                        },
+                    ) => {
+                        if held != aimed {
+                            changes.push(Change {
+                                path: at,
+                                kind: EntryKind::File,
+                                change: ChangeKind::Modified,
+                                old_path: None,
+                            });
+                        } else if was != now {
+                            changes.push(Change {
+                                path: at,
+                                kind: EntryKind::File,
+                                change: ChangeKind::Metadata,
+                                old_path: None,
+                            });
+                        }
+                    }
+                    (
+                        NodeEntryKind::Symlink { target: held },
+                        NodeEntryKind::Symlink { target: aimed },
+                    ) => {
+                        if held != aimed {
+                            changes.push(Change {
+                                path: at,
+                                kind: EntryKind::Symlink,
+                                change: ChangeKind::Modified,
+                                old_path: None,
+                            });
+                        }
+                    }
+                    (
+                        NodeEntryKind::Directory { node: was },
+                        NodeEntryKind::Directory { node: now },
+                    ) => {
+                        compare_nodes(before, *was, after, *now, &at, changes);
+                    }
+                    // The kinds are equal, so the shapes are the pairs above.
+                    _ => {}
+                }
             }
+            (Some(one), None) => removed(before, one, &at, changes),
+            (None, Some(other)) => gained(after, other, &at, changes),
+            (None, None) => {}
         }
-        EntryKind::Symlink => (before.target() != after.target()).then(|| Change {
-            path: path.to_string(),
-            kind: after.kind(),
-            change: ChangeKind::Modified,
-            old_path: None,
-        }),
-        EntryKind::Directory => None,
+    }
+}
+
+/// Adds every path `entry` holds to `changes` as deleted.
+fn removed(nodes: &TreeNodes, entry: &NodeEntry, at: &str, changes: &mut Vec<Change>) {
+    changes.push(Change {
+        path: at.to_owned(),
+        kind: entry.entry_kind(),
+        change: ChangeKind::Deleted,
+        old_path: None,
+    });
+
+    if let Some(key) = entry.node()
+        && let Some(node) = nodes.node(key)
+    {
+        for child in node.entries() {
+            removed(nodes, child, &child_path(at, child.name()), changes);
+        }
+    }
+}
+
+/// Adds every path `entry` holds to `changes` as added.
+fn gained(nodes: &TreeNodes, entry: &NodeEntry, at: &str, changes: &mut Vec<Change>) {
+    changes.push(Change {
+        path: at.to_owned(),
+        kind: entry.entry_kind(),
+        change: ChangeKind::Added,
+        old_path: None,
+    });
+
+    if let Some(key) = entry.node()
+        && let Some(node) = nodes.node(key)
+    {
+        for child in node.entries() {
+            gained(nodes, child, &child_path(at, child.name()), changes);
+        }
+    }
+}
+
+/// The path one name of `parent` is at.
+fn child_path(parent: &str, name: &str) -> String {
+    if parent.is_empty() {
+        name.to_owned()
+    } else {
+        format!("{parent}/{name}")
     }
 }
 

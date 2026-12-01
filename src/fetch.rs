@@ -34,6 +34,7 @@ use crate::daemon::{
 };
 use crate::protocol::VaultAddress;
 use crate::storage::{Key, StorageSet};
+use crate::tree::{MAX_DEPTH, NodeEntryKind, TreeEntry, TreeNode, TreeStructure};
 use crate::workspace::Workspace;
 use rorolala_utils_progress::Progress;
 
@@ -252,6 +253,77 @@ impl<'a> Sources<'a> {
             .sum()
     }
 
+    /// Brings every node of the tree whose root is `root`, and answers the structure they make.
+    ///
+    /// The root is asked for when it is not here, and every node its directories name is asked for
+    /// the same way, so a tree is brought one directory at a time. `None` is a key no Vault holds a
+    /// node under, which is what a caller that does not know whether a content is a tree sees.
+    ///
+    /// # Errors
+    ///
+    /// Returns the key of the node that could not be read after it was asked for.
+    pub fn bring_tree(&self, store: &StorageSet, root: Key) -> Result<Option<TreeStructure>, Key> {
+        let mut entries = Vec::new();
+        let mut stack = vec![(root, String::new(), 0_usize)];
+        let mut description = None;
+
+        while let Some((key, prefix, depth)) = stack.pop() {
+            if depth > MAX_DEPTH {
+                return Err(key);
+            }
+
+            let Some(node) = self.node(store, key) else {
+                // A root that is not a node is content of another kind, while a node a tree names
+                // and cannot have is a tree this side cannot put back.
+                return if depth == 0 { Ok(None) } else { Err(key) };
+            };
+
+            if depth == 0 {
+                description = node.description().copied();
+            }
+
+            for entry in node.entries() {
+                let at = if prefix.is_empty() {
+                    entry.name().to_owned()
+                } else {
+                    format!("{prefix}/{}", entry.name())
+                };
+
+                match entry.kind() {
+                    NodeEntryKind::File { mode, storage } => {
+                        entries.push(TreeEntry::file(at, *mode, *storage));
+                    }
+                    NodeEntryKind::Symlink { target } => {
+                        entries.push(TreeEntry::symlink(at, target.clone()));
+                    }
+                    NodeEntryKind::Directory { node } => {
+                        entries.push(TreeEntry::directory(at.clone()));
+                        stack.push((*node, at, depth + 1));
+                    }
+                }
+            }
+        }
+
+        TreeStructure::build(description, entries)
+            .map(Some)
+            .map_err(|_| root)
+    }
+
+    /// The node stored under `key`, asked for from a Vault when it is not here.
+    fn node(&self, store: &StorageSet, key: Key) -> Option<TreeNode> {
+        if let Some(node) = read_node(store, &self.runtime, key) {
+            return Some(node);
+        }
+
+        // Asked for once, and read again: a Vault that hands over nothing leaves the key where it
+        // was, which is the answer a tree that cannot be put back is told by.
+        if !self.bring(store, &[key]).is_empty() {
+            return None;
+        }
+
+        read_node(store, &self.runtime, key)
+    }
+
     /// Whether there is a Vault to ask at all.
     ///
     /// A run with no candidate has nowhere to bring anything from, which is not the same as a run
@@ -425,6 +497,13 @@ fn chooser(asked: &[Asked], left: &[Key]) -> Option<(usize, Vec<Key>)> {
     }
 
     best
+}
+
+/// The node stored under `key` in `store`, when it holds one this build reads.
+fn read_node(store: &StorageSet, runtime: &tokio::runtime::Runtime, key: Key) -> Option<TreeNode> {
+    let bytes = runtime.block_on(store.read_tree(&key)).ok()?;
+
+    TreeNode::decode(&bytes).ok()
 }
 
 #[cfg(test)]

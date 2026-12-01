@@ -8,7 +8,9 @@ use std::path::PathBuf;
 use rorolala_utils_constants::STORAGE_CONFIG_PATH;
 
 use super::RorolalaStorage;
-use super::consts::{MANIFEST_DIR, OBJECTS_DIR, PACKED_DIR, PackKind, SLICE_FIRST, SLICE_SECOND};
+use super::consts::{
+    MANIFEST_DIR, OBJECTS_DIR, PACKED_DIR, PackKind, SLICE_FIRST, SLICE_SECOND, TREE_DIR,
+};
 use crate::Key;
 
 impl RorolalaStorage {
@@ -32,6 +34,11 @@ impl RorolalaStorage {
         self.sharded(MANIFEST_DIR, key)
     }
 
+    /// Where the tree node stored under `key` sits.
+    pub(super) fn tree_path(&self, key: &Key) -> PathBuf {
+        self.sharded(TREE_DIR, key)
+    }
+
     /// Where the loose entry of `kind` stored under `key` sits.
     ///
     /// An object and a manifest of one content are two things a store keeps and two files it lays
@@ -40,6 +47,7 @@ impl RorolalaStorage {
         match kind {
             PackKind::Object => self.object_path(key),
             PackKind::Manifest => self.manifest_path(key),
+            PackKind::TreeIndex => self.tree_path(key),
         }
     }
 
@@ -62,6 +70,7 @@ impl RorolalaStorage {
         let directory = match kind {
             PackKind::Object => PACKED_DIR,
             PackKind::Manifest => MANIFEST_DIR,
+            PackKind::TreeIndex => TREE_DIR,
         };
 
         self.root

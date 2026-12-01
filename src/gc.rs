@@ -3,8 +3,9 @@
 //! A collecting run's roots are a Layout's entries, and what they keep is everything the versions
 //! they name reach: the version chain back to the root version, the variants it walks through and
 //! the ones joined into it, the creator and message each variant carries, and the content those
-//! variants store, a manifest and its chunks included. A tree version's content is its structure,
-//! so the roots reach what the structure names too, the description and every file's content.
+//! variants store, a manifest and its chunks included. A tree version's content is the nodes it is
+//! made of, so the roots reach the nodes too, and through them the description and every file's
+//! content.
 //!
 //! Everything the roots do not reach is what a collecting run takes away; this module answers only
 //! what they do reach, and says why it could not answer at all when an object the roots name is
@@ -19,7 +20,7 @@ use rola_define_format::{Lock, MaterialKind};
 use rorolala_errors::Failure as _;
 use rorolala_layout::{EntryKind, Layout};
 use rorolala_storage::{Blake3Hash, Key, StorageSet};
-use rorolala_tree::TreeStructure;
+use rorolala_tree::{NodeEntryKind, TreeNode};
 use rorolala_utils_progress::Progress;
 use rorolala_vcs::{Hash, VCSIndex, VCSIndexObject};
 
@@ -45,6 +46,8 @@ pub struct Live {
     /// The content keys the roots reach that carry a manifest, swept as manifest entries from the
     /// content store.
     manifests: BTreeSet<Key>,
+    /// The tree nodes the roots reach, swept as tree entries from the content store.
+    trees: BTreeSet<Key>,
 }
 
 impl Live {
@@ -59,6 +62,7 @@ impl Live {
         self.index.extend(other.index);
         self.objects.extend(other.objects);
         self.manifests.extend(other.manifests);
+        self.trees.extend(other.trees);
     }
 
     /// The content keys the roots reach, as object entries.
@@ -71,6 +75,12 @@ impl Live {
     #[must_use]
     pub const fn manifests(&self) -> &BTreeSet<Key> {
         &self.manifests
+    }
+
+    /// The tree nodes the roots reach, as tree entries.
+    #[must_use]
+    pub const fn trees(&self) -> &BTreeSet<Key> {
+        &self.trees
     }
 }
 
@@ -86,15 +96,15 @@ pub enum CollectFailure {
         /// Why the index could not answer.
         reason: String,
     },
-    /// A tree structure a live variant names could not be read back, or does not decode.
+    /// A tree node a live variant names could not be read back, or does not decode.
     ///
-    /// A tree entry's storage key is its structure, and what the roots reach inside the tree is
-    /// said by the structure and nothing else, so a structure this build cannot read is a closure
+    /// A tree entry's storage key is the key of its root node, and what the roots reach inside the
+    /// tree is said by the nodes and nothing else, so a node this build cannot read is a closure
     /// that cannot be finished.
     TreeStructure {
-        /// The key of the structure that could not be read.
+        /// The key of the node that could not be read.
         key: Key,
-        /// Why the structure could not be read or decoded.
+        /// Why the node could not be read or decoded.
         reason: String,
     },
     /// A `git-rola` project's lock could not be read.
@@ -254,9 +264,9 @@ pub async fn live_of(
 ///
 /// A file entry's storage key is the content itself: a manifest under the key names the chunks to
 /// keep with it, and the object entry under the key is kept too, the two are separate entries a
-/// store holds side by side. A tree entry's storage key is its structure, written whole, and what
-/// the structure names inside it, the description and every file's content, is kept the way file
-/// content is.
+/// store holds side by side. A tree entry's storage key is the key of its root node, and the nodes
+/// below it are kept as tree entries; what the nodes name, the description and every file's
+/// content, is kept the way file content is.
 ///
 /// A chunk is not expanded further: a chunk is written as an object, and a manifest under a chunk
 /// key would be a manifest for content nobody references here, which stays dead unless one of the
@@ -268,31 +278,50 @@ async fn expand(
     live: &mut Live,
 ) -> Result<(), CollectFailure> {
     let key = Key::new(hash);
-    live.objects.insert(key);
 
     match kind {
         EntryKind::Tree => {
-            let bytes =
-                stores
-                    .read_object(&key)
-                    .await
-                    .map_err(|error| CollectFailure::TreeStructure {
-                        key,
+            // The nodes are a chain rather than one object: the root names the nodes of its
+            // directories, and each of those names the nodes below it, so the walk is a stack rather
+            // than the one level a flat structure named.
+            let mut stack = vec![key];
+
+            while let Some(node_key) = stack.pop() {
+                if !live.trees.insert(node_key) {
+                    continue;
+                }
+
+                let bytes = stores.read_tree(&node_key).await.map_err(|error| {
+                    CollectFailure::TreeStructure {
+                        key: node_key,
+                        reason: error.to_string(),
+                    }
+                })?;
+                let node =
+                    TreeNode::decode(&bytes).map_err(|error| CollectFailure::TreeStructure {
+                        key: node_key,
                         reason: error.to_string(),
                     })?;
-            let structure =
-                TreeStructure::decode(&bytes).map_err(|error| CollectFailure::TreeStructure {
-                    key,
-                    reason: error.to_string(),
-                })?;
 
-            for inside in structure.content_keys() {
-                // A tree structure is flat, its entries name files and nothing deeper, so the walk
-                // here is one level; the pin is what a recursive async function is written with.
-                Box::pin(expand(stores, *inside.digest(), EntryKind::File, live)).await?;
+                if let Some(description) = node.description() {
+                    Box::pin(expand(stores, *description.digest(), EntryKind::File, live)).await?;
+                }
+
+                for entry in node.entries() {
+                    match entry.kind() {
+                        NodeEntryKind::File { storage, .. } => {
+                            Box::pin(expand(stores, *storage.digest(), EntryKind::File, live))
+                                .await?;
+                        }
+                        NodeEntryKind::Directory { node } => stack.push(*node),
+                        NodeEntryKind::Symlink { .. } => {}
+                    }
+                }
             }
         }
         EntryKind::File => {
+            live.objects.insert(key);
+
             let manifest =
                 stores
                     .manifest_of(&key)
@@ -372,7 +401,7 @@ mod tests {
 
     use rorolala_layout::{Layout, MutableData};
     use rorolala_storage::{Chunk, Codec, Manifest, RorolalaStorage, StorageSet};
-    use rorolala_tree::{FileMode, TreeEntry, TreeStructure};
+    use rorolala_tree::{FileMode, TreeEntry, TreeNodes, TreeStructure};
     use rorolala_vcs::{Creator, Message, VCSIndex, VCSWrite as _, Variant, Version};
     use uuid::Uuid;
 
@@ -555,7 +584,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_tree_entry_keeps_its_structure_and_what_the_structure_names() {
+    async fn a_tree_entry_keeps_its_nodes_and_what_they_name() {
         let (parent, layout, index, store) = sides("tree");
         let (who, what) = words(&index).await;
         let description = whole(&store, b"what the tree says").await;
@@ -571,10 +600,13 @@ mod tests {
             ],
         )
         .unwrap();
-        let structure_key = store
-            .write_object(&structure.encode(), Codec::Raw)
-            .await
-            .unwrap();
+        let nodes = TreeNodes::from_structure(&structure).unwrap();
+        let mut node_keys: BTreeSet<Key> = BTreeSet::new();
+        for (key, bytes) in nodes.encoded() {
+            store.write_tree(&bytes).await.unwrap();
+            node_keys.insert(key);
+        }
+        let structure_key = nodes.root();
 
         let root = root_version();
         let variant = variant_storing(&structure_key, &root, &who, &what);
@@ -594,11 +626,12 @@ mod tests {
         .await
         .unwrap();
 
-        // The structure is the entry's content, and what it names inside, the description and
-        // every file's content, is kept with it; a directory names no content.
+        // The nodes are the version's own shape, kept as tree entries; what they name, the
+        // description and every file's content, is kept as content.
+        assert_eq!(*live.trees(), node_keys);
         assert_eq!(
             *live.objects(),
-            BTreeSet::from([structure_key, description, file_a, file_b])
+            BTreeSet::from([description, file_a, file_b])
         );
         assert_eq!(*live.manifests(), BTreeSet::new());
 

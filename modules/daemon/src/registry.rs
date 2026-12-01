@@ -72,6 +72,7 @@ pub fn build_action_registry() -> Vec<std::option::Option<std::boxed::Box<dyn Ac
         std::option::Option::Some(std::boxed::Box::new(ActionBringRemoteIndex)),
         std::option::Option::Some(std::boxed::Box::new(ActionFetchIgnoreRules)),
         std::option::Option::Some(std::boxed::Box::new(ActionRemoveRemotePath)),
+        std::option::Option::Some(std::boxed::Box::new(ActionSyncTree)),
     ]
 }
 
