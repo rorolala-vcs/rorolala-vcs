@@ -1,0 +1,26 @@
+{
+  "version": 1,
+  "command": "track",
+  "time": "2026-12-01T12:44:36Z",
+  "effects": [
+    {
+      "kind": "entry",
+      "id": "19724b85-5be1-4a0d-a130-56d0e10bf81a",
+      "path": "models",
+      "before": null,
+      "after": {
+        "kind": "tree",
+        "owner": "catilgrass",
+        "version": "d1eb948480284c9bd53aad79d3c6fac4bb9bf3f217cbb677359d918a2ae4ba6d",
+        "description": "",
+        "preference": null
+      }
+    },
+    {
+      "kind": "path",
+      "id": "19724b85-5be1-4a0d-a130-56d0e10bf81a",
+      "from": null,
+      "to": "models"
+    }
+  ]
+}

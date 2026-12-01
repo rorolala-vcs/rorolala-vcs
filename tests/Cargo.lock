@@ -1142,6 +1142,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "it-migrate"
+version = "0.1.0"
+dependencies = [
+ "rorolala-utils-sandbox",
+]
+
+[[package]]
 name = "it-ssh-transport"
 version = "0.1.0"
 dependencies = [

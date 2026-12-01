@@ -26,3 +26,72 @@ migrate:
   unknown_help:
     en: Run `rola migrate` to list the tools this build carries
     zh-CN: 运行 `rola migrate` 可以看到本构建携带的工具
+
+  tree_bumper:
+    help:
+      en: |
+        # Migrate a tree written as one flat structure into the nodes this build reads
+        **Usage**: rola migrate tree-bumper [--at <path>] [--dry-run]
+        Every tree entry of the place the run stands in is rebuilt, the entries of a fetched Layout copy included, and the tree's baseline is moved with it.
+        **Flags**:
+          --at <path>   The Workspace or Vault to migrate; the current directory when left out
+          --dry-run     Say what would change, and write nothing
+      zh-CN: |
+        # 把写成一张扁平结构的树迁移为本构建读取的节点
+        **用法**：rola migrate tree-bumper [--at <路径>] [--dry-run]
+        运行所在地的每个树入口都会重建，抓取下来的布局副本也在内，树的基线随之移动。
+        **旗标**：
+          --at <路径>   要迁移的工作区或保险库；省略时为当前目录
+          --dry-run     只说明会改什么，不写入任何东西
+
+    unknown:
+      en: This tool takes no word but its own flags
+      zh-CN: 本工具只接受它自己的旗标
+
+    unknown_help:
+      en: Run `rola migrate tree-bumper --help` for what it takes
+      zh-CN: 运行 `rola migrate tree-bumper --help` 可以看到它接受什么
+
+    no_place:
+      en: This run is inside neither a Workspace nor a Vault
+      zh-CN: 本次运行不在任何工作区或保险库里
+
+    no_place_help:
+      en: Run it inside one, or name one with `--at`
+      zh-CN: 请在其中一个里运行，或用 `--at` 指明一个
+
+    no_index:
+      en: The place keeps no version index
+      zh-CN: 该地没有版本索引
+
+    nothing:
+      en: Nothing to migrate
+      zh-CN: 没有需要迁移的内容
+
+    summary:
+      en: "Tree entries migrated: %{moved}. Baselines moved: %{repaired}. Staged trees converted: %{staged}. Versions rebuilt: %{versions}."
+      zh-CN: "已迁移的树入口：%{moved}。已移动的基线：%{repaired}。已转换的暂存树：%{staged}。已重建的版本：%{versions}。"
+
+    would:
+      en: "Tree entries to migrate: %{moved}. Baselines to move: %{repaired}. Staged trees to convert: %{staged}. Versions to rebuild: %{versions}."
+      zh-CN: "待迁移的树入口：%{moved}。待移动的基线：%{repaired}。待转换的暂存树：%{staged}。待重建的版本：%{versions}。"
+
+    entry_failed:
+      en: "`%{path}`: %{reason}"
+      zh-CN: "`%{path}`：%{reason}"
+
+    left_behind:
+      en: "%{count} tree entries could not be migrated"
+      zh-CN: "有 %{count} 个树入口未能迁移"
+
+    failed:
+      en: "The migration could not be carried out: %{reason}"
+      zh-CN: "无法执行迁移：%{reason}"
+
+    no_tree:
+      en: "The version names a tree the store does not hold, %{key}: %{reason}"
+      zh-CN: "该版本引用的树不在存储中：%{key}：%{reason}"
+
+    looped:
+      en: "The chain of %{hash} names itself"
+      zh-CN: "%{hash} 所在的版本链引用了自身"

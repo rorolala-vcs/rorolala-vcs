@@ -9,7 +9,16 @@ edition.workspace = true
 # parser. The version has to be the one mingling resolves to, so the `Pickable` impls behind a
 # string or a flag are the traits both crates reach for.
 arg-picker.workspace = true
+# The store, the Layout, the index and the tree a migration reads and writes: a tool converts what
+# an earlier version wrote, so it speaks the library's own formats rather than a copy of them.
+librorolala.workspace = true
+rorolala-utils-constants.workspace = true
+rorolala-utils-location.workspace = true
 rust-i18n.workspace = true
+# The store and the index are asynchronous, and a tool is not: the two meet at one runtime.
+tokio.workspace = true
+# A Layout entry is kept under a `Uuid`, which is what an update of one names.
+uuid.workspace = true
 
 [build-dependencies]
 # A tool is named by its file, `tree_bumper` is `tree-bumper`, so the spelling is the build's to

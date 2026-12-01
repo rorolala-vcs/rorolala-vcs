@@ -34,9 +34,9 @@ else.
 
 - Rust, at the toolchain the workspace pins.
 - For a migration to be checked, a fixture written by the version it migrates: an object, a Layout or
-  a store captured from the build that wrote the old shape, carried under the tool's own directory.
-  A fixture this build makes would be checking this build's reading of the old shape rather than the
-  shape an earlier one wrote.
+  a store captured from the build that wrote the old shape, carried under `tests/migrate/fixtures`
+  with a note saying which commit made it and how. A fixture this build makes would be checking this
+  build's reading of the old shape rather than the shape an earlier one wrote.
 
 ## Checks
 

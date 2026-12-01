@@ -3693,8 +3693,13 @@ version = "0.5.0"
 dependencies = [
  "arg-picker",
  "just_fmt 0.2.1",
+ "librorolala",
+ "rorolala-utils-constants",
+ "rorolala-utils-location",
  "rust-i18n",
  "syn 3.0.5",
+ "tokio",
+ "uuid",
 ]
 
 [[package]]

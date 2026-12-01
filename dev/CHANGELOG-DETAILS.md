@@ -69,7 +69,9 @@ by `cargo dev daemon-gui` from the schema, so the page cannot list a key the dae
 
 A tool is one file under `app/cli/rola-migrate/src/tools`: its name is the file's in kebab case, `tree_bumper.rs` is `tree-bumper`, and the first line of its `pub fn migrate_tool_entry` doc is what the listing shows. The table and the module that declares the files are written from the directory by the build script and compared by `cargo ci generated`, so adding a tool is adding a file. The program parses its own flag with `arg-picker` and leaves each tool to parse the rest the same way, without mingling.
 
-No tool ships with this version yet. The program is laid out by `cargo dev export-cli` beside the others, and its README states what a tool is and what a machine needs to check one.
+The first tool is `tree-bumper`. It rebuilds a tree recorded as one flat `RLTR` structure into the nodes this build reads, moving the whole version chain rather than its tip so the history stays readable, and moving each tree's baseline with it. A tree with work staged and never recorded has that staged structure converted as well, so a reading of the tree does not stop at it. Nodes are written first, the Variants and Versions as one index pack after them, and the Layout entry last, so a run that stops partway leaves the entry where it was and a second run finishes what is left. A Workspace's fetched Layout copies are migrated with it, and a Vault's Layout the same way. `--dry-run` says what would move and writes nothing, and `--at` names the Workspace or Vault from outside it. The old objects are kept, and the collecting grace takes them when nothing names them.
+
+The program is laid out by `cargo dev export-cli` beside the others, and its README states what a tool is and what a machine needs to check one.
 
 ### 7. [`modules`] [`chunking`] [`policies`] Add the maya-binary-basic chunking policy
 

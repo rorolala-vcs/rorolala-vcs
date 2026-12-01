@@ -4,4 +4,11 @@
 use crate::Tool;
 
 /// Every tool this build carries, in name order.
-pub static TOOLS: &[Tool] = &[];
+#[rustfmt::skip]
+pub static TOOLS: &[Tool] = &[
+    Tool {
+        name: "tree-bumper",
+        about: "Migrates a tree written as one flat structure into the nodes this build reads.",
+        run: crate::tools::tree_bumper::migrate_tool_entry,
+    },
+];

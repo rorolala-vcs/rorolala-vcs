@@ -1,0 +1,11 @@
+[package]
+name = "it-migrate"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+# The suite drives the built programs and reads the files they leave, so it meets a migration the
+# way a caller does. Nothing here reaches the library: a check that read the old shape through the
+# code it is checking would be checking itself.
+rorolala-utils-sandbox = { path = "../../utils/sandbox" }
