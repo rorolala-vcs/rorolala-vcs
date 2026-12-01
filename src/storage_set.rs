@@ -29,11 +29,15 @@ use crate::write::WriteError;
 /// # Errors
 ///
 /// Returns [`StorageConfigError`] when the Vault or the Workspace is found but its configuration
-/// does not read. It is not answered as "no store", which would let a run write where the
-/// configuration never said.
+/// does not read, and [`StorageConfigError::VersionTooNew`] when a store is written in a model
+/// version this build does not read. Neither is answered as "no store", which would let a run write
+/// where the configuration never said.
 pub fn for_directory(directory: &Path) -> Result<Option<StorageSet>, StorageConfigError> {
     if let Some(store) = RorolalaStorage::locate(directory) {
-        return Ok(Some(StorageSet::sole(store)));
+        let set = StorageSet::sole(store);
+        set.ensure_compatible()?;
+
+        return Ok(Some(set));
     }
 
     let vault = Vault::locate(directory);

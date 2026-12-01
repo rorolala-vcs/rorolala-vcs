@@ -26,7 +26,7 @@ const MAX_REQUEST: usize = 4 * 1024;
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Request {
     /// The id of the action to run.
-    pub(crate) id: u32,
+    pub(crate) id: u16,
     /// The account the Workspace acts as.
     pub(crate) account: String,
     /// The Vault under the daemon's own that is being reached for.
@@ -39,16 +39,13 @@ pub(crate) struct Request {
     pub(crate) sub: String,
 }
 
-/// The two bytes that confirm an action id: its low two, in big-endian order.
+/// The two bytes that confirm an action id: the whole id, in big-endian order.
 ///
-/// An id travels in four bytes; what comes back is the half that fits, which is enough to
-/// tell one action from another for as long as ids stay small, which the registry, laid
-/// out by id, already assumes.
+/// An id is a `u16` on both ends, so the confirmation and the id are the same width and no
+/// part of an id is dropped on the way back.
 #[must_use]
-pub(crate) const fn confirmation(id: u32) -> [u8; 2] {
-    let bytes = id.to_be_bytes();
-
-    [bytes[2], bytes[3]]
+pub(crate) const fn confirmation(id: u16) -> [u8; 2] {
+    id.to_be_bytes()
 }
 
 /// Writes `request` to `channel`.
@@ -65,7 +62,7 @@ pub(crate) async fn read_request(channel: &mut Channel) -> Result<Request, Actio
 }
 
 /// Writes the confirmation of `id` to `channel`.
-pub(crate) async fn write_confirmation(channel: &mut Channel, id: u32) -> Result<(), ActionError> {
+pub(crate) async fn write_confirmation(channel: &mut Channel, id: u16) -> Result<(), ActionError> {
     channel.write_all(&confirmation(id)).await?;
     channel.flush().await?;
 
@@ -148,13 +145,12 @@ mod tests {
     }
 
     #[test]
-    fn a_confirmation_is_the_low_two_bytes_of_an_id() {
+    fn a_confirmation_is_the_id_in_big_endian_order() {
         assert_eq!(confirmation(0), [0, 0]);
         assert_eq!(confirmation(1), [0, 1]);
         assert_eq!(confirmation(256), [1, 0]);
-        assert_eq!(confirmation(0x1234_5678), [0x56, 0x78]);
-        // The high two bytes are not part of what comes back, whatever they say.
-        assert_eq!(confirmation(0xFFFF_0001), [0, 1]);
+        assert_eq!(confirmation(0x1234), [0x12, 0x34]);
+        assert_eq!(confirmation(u16::MAX), [0xFF, 0xFF]);
     }
 
     #[tokio::test]

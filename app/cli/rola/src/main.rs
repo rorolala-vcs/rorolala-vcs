@@ -46,6 +46,7 @@ mod cmd_ownership;
 mod cmd_pack;
 mod cmd_retrack;
 mod cmd_status;
+mod cmd_support;
 mod cmd_sync;
 mod cmd_track;
 mod cmd_tweak;

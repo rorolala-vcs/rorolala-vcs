@@ -73,8 +73,36 @@ pub fn build_action_registry() -> Vec<std::option::Option<std::boxed::Box<dyn Ac
         std::option::Option::Some(std::boxed::Box::new(ActionFetchIgnoreRules)),
         std::option::Option::Some(std::boxed::Box::new(ActionRemoveRemotePath)),
         std::option::Option::Some(std::boxed::Box::new(ActionSyncTree)),
+        std::option::Option::Some(std::boxed::Box::new(ActionCapabilities)),
     ]
 }
+
+/// Every API the daemon can run: the name, the version, and the id that answers for it.
+///
+/// It is what the exchange that agrees on an action is built from: a caller reads the rows for one
+/// API and offers their versions, and the peer answers with the versions it knows. It is generated
+/// in the same pass that lays the registry out, so a row and the action behind it cannot disagree.
+pub const APIS: &[(&str, u16, u16)] = &[
+    ("bring-remote-index", 1, 17),
+    ("capabilities", 1, 21),
+    ("create-remote-entry", 1, 14),
+    ("fetch-ignore-rules", 1, 18),
+    ("fetch-layout", 1, 10),
+    ("giveup-ownership", 1, 12),
+    ("handshake", 1, 0),
+    ("list-remote-index", 1, 8),
+    ("ls-remote", 1, 6),
+    ("move-remote-path", 1, 13),
+    ("read-remote-index", 1, 9),
+    ("remove-remote-path", 1, 19),
+    ("request-ownership", 1, 11),
+    ("set-remote-version", 1, 15),
+    ("sync-all", 1, 1),
+    ("sync-hashes", 1, 7),
+    ("sync-index-all", 1, 2),
+    ("sync-tree", 1, 20),
+    ("write-remote-entries", 1, 16),
+];
 
 /// Runs the action `id` names against `ctx`, within `registry`, and hands back what it
 /// produced as JSON.
@@ -90,11 +118,11 @@ pub fn build_action_registry() -> Vec<std::option::Option<std::boxed::Box<dyn Ac
 /// itself fails with.
 pub async fn do_action_with(
     registry: &[std::option::Option<std::boxed::Box<dyn ActionEntry>>],
-    id: u32,
+    id: u16,
     ctx: rorolala_protocol::ActionContext<'_>,
 ) -> Result<String, rorolala_protocol::ActionError> {
     let entry = registry
-        .get(usize::try_from(id).unwrap_or(usize::MAX))
+        .get(usize::from(id))
         .and_then(std::option::Option::as_ref)
         .ok_or(rorolala_protocol::ActionError::UnknownAction(id))?;
 

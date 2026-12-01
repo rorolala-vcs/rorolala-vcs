@@ -796,3 +796,45 @@ pub fn action_sync_tree(
     let runtime = tokio::runtime::Runtime::new()?;
     runtime.block_on(action_sync_tree_async(workspace, account, target, request.clone(), Progress::silent()))
 }
+
+/// Runs the [`ActionCapabilities`](crate::ActionCapabilities) action on the input it is handed, taken
+/// from `workspace`, as `account`, against the daemon at `target`.
+///
+/// `progress` is where the action says what it is doing while it does it; a run that is not
+/// being watched hands [`Progress::silent`], and the action runs the same way either way.
+///
+/// # Errors
+///
+/// Returns [`ActionError`](rorolala_protocol::ActionError) once the action can be
+/// carried out but the exchange fails.
+pub async fn action_capabilities_async(
+    workspace: &Workspace,
+    account: &Account,
+    target: String,
+    progress: Progress,
+) -> Result<Chosen, ActionError> {
+    proc_action::<ActionCapabilities>(workspace, account, target, (), progress).await
+}
+
+/// Runs the [`ActionCapabilities`](crate::ActionCapabilities) action, blocking until it has.
+///
+/// This is the entry point the C ABI exports; the `async` one above is what a Rust
+/// caller should use instead. `workspace` is the copy the work is taken from, and the
+/// account is the one the caller names, so which identity an action runs as is theirs to
+/// say and not looked up behind their back, and the target is the daemon to reach, as a
+/// host and a port. Nothing is said of the action's progress here: a caller outside Rust
+/// has nowhere to read it, so the action is given no one to tell.
+///
+/// # Errors
+///
+/// Returns [`ActionError`](rorolala_protocol::ActionError) once the action can be
+/// carried out but the exchange fails, or if the runtime cannot be built.
+#[rorolala_utils_lazyffi::lazyffi(export = rola_daemon_action_capabilities)]
+pub fn action_capabilities(
+    workspace: &Workspace,
+    account: &Account,
+    target: String,
+) -> Result<Chosen, ActionError> {
+    let runtime = tokio::runtime::Runtime::new()?;
+    runtime.block_on(action_capabilities_async(workspace, account, target, Progress::silent()))
+}

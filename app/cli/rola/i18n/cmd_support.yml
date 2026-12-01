@@ -1,0 +1,40 @@
+_version: 2
+
+support:
+  help:
+    en: |
+      # Show what this build can read, and what the place it runs in states
+      **Usage**: rola [[GREEN]]__support__[[/]]
+      The protocol section lists every action this build answers to, by id. The two version lines are the newest model versions this build reads, and the place the run stands in is compared with them.
+    zh-CN: |
+      # 显示本构建能读取的内容，以及本次运行所在地所声明的版本
+      **用法**：rola [[GREEN]]__support__[[/]]
+      协议一节按编号列出本构建响应的每一个动作。两行版本是本构建能读取的最高模型版本，运行所在地的版本与它们对比。
+
+  description:
+    en: Show what this build can read, and what the place it runs in states
+    zh-CN: 显示本构建能读取的内容，以及本次运行所在地所声明的版本
+
+  supported:
+    en: supported
+    zh-CN: 受支持
+
+  unsupported:
+    en: "unsupported, this build supports up to %{max}"
+    zh-CN: "不受支持，本构建最高支持 %{max}"
+
+  hint_storage:
+    en: update rola to a build that supports this storage version
+    zh-CN: 请把 rola 更新到支持该存储版本的构建
+
+  hint_layout:
+    en: update rola to a build that supports this layout version
+    zh-CN: 请把 rola 更新到支持该布局版本的构建
+
+  err_unreadable:
+    en: "A place's stated version could not be read: %{reason}"
+    zh-CN: "无法读取所在地声明的版本：%{reason}"
+
+  err_unreadable_help:
+    en: Please check that the store's `rolast.toml` and the Layout's `model-version` can be read
+    zh-CN: 请检查存储的 `rolast.toml` 与布局的 `model-version` 是否可读

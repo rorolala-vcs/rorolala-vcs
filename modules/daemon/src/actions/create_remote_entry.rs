@@ -27,7 +27,10 @@ pub struct ActionCreateRemoteEntry;
 
 impl Action for ActionCreateRemoteEntry {
     /// Creating an entry is id 14, the first of the two writes a sync makes.
-    const ID: u32 = 14;
+    const ID: u16 = 14;
+
+    /// Creating a remote entry is the `create-remote-entry` API's first action.
+    const API: &'static str = "create-remote-entry";
 
     /// The path, the `Uuid`, and the version.
     ///

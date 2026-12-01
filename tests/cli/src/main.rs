@@ -107,6 +107,7 @@ fn main() {
     identity(&rola, &empty, &mut checked);
     docs(&rola, &empty, &mut checked);
     creation(&rola, &empty, &initme, &ws, &vault, &mut checked);
+    support(&rola, &empty, &ws, &vault, &mut checked);
     placement(&rola, &empty, &vault, &ws, &mut checked);
     binding(&rola, &empty, &bindme, &mut checked);
     workspace(&rola, &ws, &mut checked);
@@ -346,7 +347,7 @@ fn docs(rola: &Rola, dir: &Path, checked: &mut Checked) {
     checked.exits("a second article name is refused", &ran, 14);
 
     let ran = rola.run(dir, &["docs", "--search", "install", "--bogus"]);
-    checked.exits("an unknown search option is refused", &ran, 255);
+    checked.exits("an unknown search option is refused", &ran, 14);
 
     let ran = rola.run(dir, &["--json", "docs", "--search", "stall"]);
     checked.exits("a substring of a word finds it", &ran, 0);
@@ -449,11 +450,11 @@ fn docs(rola: &Rola, dir: &Path, checked: &mut Checked) {
     );
 
     let ran = rola.run(dir, &["docs", "--search"]);
-    checked.exits("`--search` with no text is refused", &ran, 255);
+    checked.exits("`--search` with no text is refused", &ran, 14);
     checked.stderr_has("the refusal says a query is needed", &ran, "search");
 
     let ran = rola.run(dir, &["docs", "--limit", "2", "install"]);
-    checked.exits("`--limit` without `--search` is refused", &ran, 255);
+    checked.exits("`--limit` without `--search` is refused", &ran, 14);
 
     let ran = rola.run(dir, &["docs", "nowhere"]);
     checked.exits("a name that matches no article is refused", &ran, 254);
@@ -575,6 +576,162 @@ fn creation(
 
     let ran = rola.run(vault, &["--vault", "create", &text(vault)]);
     checked.exits("a path does not name a Vault inside a Vault", &ran, 22);
+}
+
+/// What `rola support` says, and what a place stating a newer version makes it say.
+///
+/// The two sections are read together: the build's own ceilings are what the place is compared
+/// with, so a check of one without the other would not say which side was newer.
+fn support(rola: &Rola, empty: &Path, ws: &Path, vault: &Path, checked: &mut Checked) {
+    // Outside any place the build answers for itself alone: every action it serves, and the two
+    // model versions it writes.
+    let ran = rola.run(empty, &["support"]);
+    checked.exits("`support` ends successfully", &ran, 0);
+    checked.stdout_has("the protocol section is named", &ran, "ROLA_PROTOCOL:");
+    checked.stdout_has(
+        "an action is listed by its four-digit id",
+        &ran,
+        "  0000  handshake",
+    );
+    checked.stdout_has(
+        "the action that negotiates is listed",
+        &ran,
+        "  0021  capabilities",
+    );
+    checked.stdout_has("the storage ceiling is named", &ran, "STORAGE_MAX_VERSION: 1");
+    checked.stdout_has("the Layout ceiling is named", &ran, "LAYOUT_MAX_VERSION: 1");
+    checked.wants(
+        "a run outside a place names no place",
+        !ran.stdout.contains("WORKSPACE: ") && !ran.stdout.contains("VAULT: "),
+        &said(&ran),
+    );
+
+    // A Workspace states both versions, and both are the ones this build writes.
+    let ran = rola.run(ws, &["support"]);
+    checked.exits("`support` ends successfully in a Workspace", &ran, 0);
+    checked.wants(
+        "the Workspace is named by the path it is at",
+        names(&ran.stdout, ws),
+        &said(&ran),
+    );
+    checked.stdout_has(
+        "the Workspace's store is read as the version this build writes",
+        &ran,
+        "  STORAGE_VERSION: 1, supported",
+    );
+    checked.stdout_has(
+        "the Workspace's Layout is read as the version this build writes",
+        &ran,
+        "  LAYOUT_VERSION: 1, supported",
+    );
+
+    // A Vault states the same two, under its own heading.
+    let ran = rola.run(vault, &["support"]);
+    checked.exits("`support` ends successfully in a Vault", &ran, 0);
+    checked.wants(
+        "the Vault is named by the path it is at",
+        names(&ran.stdout, vault),
+        &said(&ran),
+    );
+    checked.stdout_has(
+        "the Vault's store is read as the version this build writes",
+        &ran,
+        "  STORAGE_VERSION: 1, supported",
+    );
+    checked.stdout_has(
+        "the Vault's Layout is read as the version this build writes",
+        &ran,
+        "  LAYOUT_VERSION: 1, supported",
+    );
+
+    // A store written by a newer build is named with what this build reads, and the run ends with
+    // the version code rather than with success.
+    let store = ws.join(".rola/storage/rolast.toml");
+    let stored = written(&store);
+    fs::create_dir_all(store.parent().expect("the store's directory"))
+        .expect("the store's directory");
+    fs::write(&store, "version = 2\n").expect("stating a newer store version");
+
+    let ran = rola.run(ws, &["support"]);
+    checked.exits("a store above this build ends with the version code", &ran, 255);
+    checked.stdout_has(
+        "the newer store version is named with what this build reads",
+        &ran,
+        "  STORAGE_VERSION: 2, unsupported, this build supports up to 1",
+    );
+    checked.stdout_has(
+        "the way out names the store version",
+        &ran,
+        "HINT: update rola to a build that supports this storage version",
+    );
+    checked.stdout_has(
+        "the Layout is still read",
+        &ran,
+        "  LAYOUT_VERSION: 1, supported",
+    );
+    restore(&store, stored);
+
+    // The same for the Layout, which is judged against its own ceiling rather than the store's.
+    let layout = ws.join(".rola/layout/model-version");
+    let stated = written(&layout);
+    fs::create_dir_all(layout.parent().expect("the Layout's directory"))
+        .expect("the Layout's directory");
+    fs::write(&layout, "2\n").expect("stating a newer Layout version");
+
+    let ran = rola.run(ws, &["support"]);
+    checked.exits("a Layout above this build ends with the version code", &ran, 255);
+    checked.stdout_has(
+        "the newer Layout version is named with what this build reads",
+        &ran,
+        "  LAYOUT_VERSION: 2, unsupported, this build supports up to 1",
+    );
+    checked.stdout_has(
+        "the way out names the Layout version",
+        &ran,
+        "HINT: update rola to a build that supports this layout version",
+    );
+    checked.stdout_has(
+        "the store is still read",
+        &ran,
+        "  STORAGE_VERSION: 1, supported",
+    );
+    restore(&layout, stated);
+
+    // `--json` answers the same reading as data, which is what a program asking reads.
+    let ran = rola.run(ws, &["support", "--json"]);
+    checked.exits("`support --json` ends successfully", &ran, 0);
+    checked.wants(
+        "`support --json` answers with the ceilings and the place's versions",
+        json(&ran).is_some_and(|value| {
+            value.get("storage_max_version").is_some()
+                && value.get("layout_max_version").is_some()
+                && value.get("places").is_some_and(|places| {
+                    places
+                        .as_array()
+                        .is_some_and(|places| places.first().is_some_and(|place| {
+                            place.get("storage_version").is_some()
+                                && place.get("layout_version").is_some()
+                        }))
+                })
+        }),
+        &said(&ran),
+    );
+}
+
+/// What a file holds, when it is there.
+///
+/// A version file this run writes is one the program may not have written yet, so putting it back
+/// means removing it when there was none.
+fn written(path: &Path) -> Option<String> {
+    fs::read_to_string(path).ok()
+}
+
+/// Puts a file back the way it was found.
+fn restore(path: &Path, held: Option<String>) {
+    match held {
+        Some(text) => fs::write(path, text).expect("putting the file back"),
+        None => fs::remove_file(path).expect("removing the file this run wrote"),
+    }
 }
 
 /// Where a run has to be: inside a Workspace for some commands, inside a Vault for others.

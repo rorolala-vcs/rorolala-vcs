@@ -44,6 +44,15 @@ pub use storage_read::*;
 pub use storage_set::*;
 pub use write::*;
 
+/// Every action this build answers to: the API, its version, and the id it is reached by
+pub use rorolala_daemon::APIS;
+
+/// The newest model version of a Layout this build reads
+pub use rorolala_layout::LAYOUT_MODEL_VERSION;
+
+/// The newest model version of a store this build reads
+pub use rorolala_storage::STORAGE_MODEL_VERSION;
+
 /// Authentication
 pub use rorolala_auth as auth;
 

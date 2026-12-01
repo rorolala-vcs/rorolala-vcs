@@ -53,7 +53,10 @@ pub struct SyncTreeRequest {
 
 impl Action for ActionSyncTree {
     /// The tree sync is id 20, the next number after the actions that came before it.
-    const ID: u32 = 20;
+    const ID: u16 = 20;
+
+    /// A tree sync is the `sync-tree` API's first action.
+    const API: &'static str = "sync-tree";
 
     type Input = SyncTreeRequest;
     type Output = String;

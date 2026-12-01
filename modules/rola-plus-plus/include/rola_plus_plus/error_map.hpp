@@ -369,6 +369,14 @@ inline Error from(const RolaActionError *failure) {
     case RolaActionError_UnknownAction:
         return family_error(ErrorKind::action, {},
                             "no action answers to the id asked for", tag);
+    case RolaActionError_NoCommonVersion: {
+        // What each end can run crossed with the error and is not needed to say what went wrong:
+        // both tables are released here rather than left to the caller.
+        Owned<RolaSupported> ours{failure->payload.NoCommonVersion.ours};
+        Owned<RolaSupported> theirs{failure->payload.NoCommonVersion.theirs};
+        return family_error(ErrorKind::action, {},
+                            "the two ends share no version of any action API", tag);
+    }
     case RolaActionError_Json:
         return family_error(ErrorKind::action, {}, take(failure->payload.Json.message), tag);
     case RolaActionError_Addr: {

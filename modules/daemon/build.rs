@@ -82,6 +82,12 @@ const ACTION_TRAIT: &str = "Action";
 /// The associated constant an action declares its id in.
 const ACTION_ID: &str = "ID";
 
+/// The associated constant an action declares the API it belongs to in.
+const ACTION_API: &str = "API";
+
+/// The associated constant an action declares which version of its API it is in.
+const ACTION_VERSION: &str = "VERSION";
+
 /// The method an action carries its behavior out in.
 const ACTION_PROCESS: &str = "process";
 
@@ -145,6 +151,9 @@ fn main() {
     if let Err(error) = ensure_unique_ids(&actions) {
         fail(&error);
     }
+    if let Err(error) = ensure_unique_api_versions(&actions) {
+        fail(&error);
+    }
     actions.sort_by_key(|action| action.id);
 
     for (template, output) in [(TEMPLATE, OUTPUT), (REGISTRY_TEMPLATE, REGISTRY_OUTPUT)] {
@@ -166,7 +175,11 @@ fn main() {
 /// One action, as its `impl Action for ...` block spells it.
 struct Action {
     /// The id it declares: the slot it takes, and the name a caller reaches it by.
-    id: u32,
+    id: u16,
+    /// The API this action is one version of.
+    api: String,
+    /// Which version of that API it is.
+    version: u16,
     /// The implementing type, as written.
     type_name: String,
     /// The parameters the entry points take for the action's input, as a signature spells
@@ -272,12 +285,20 @@ fn action_of(item: &Item, file: &syn::File) -> Result<Option<Action>, String> {
     });
 
     let mut id = None;
+    let mut api = None;
+    let mut version = None;
     let mut input = None;
     let mut output = None;
     for item in &item.items {
         match item {
             ImplItem::Const(associated) if associated.ident == ACTION_ID => {
                 id = Some(action_id(&associated.expr)?);
+            }
+            ImplItem::Const(associated) if associated.ident == ACTION_API => {
+                api = Some(action_api(&associated.expr)?);
+            }
+            ImplItem::Const(associated) if associated.ident == ACTION_VERSION => {
+                version = Some(action_version(&associated.expr)?);
             }
             ImplItem::Type(associated) => match associated.ident.to_string().as_str() {
                 "Input" => input = Some((&associated.ty, &associated.attrs)),
@@ -289,6 +310,8 @@ fn action_of(item: &Item, file: &syn::File) -> Result<Option<Action>, String> {
     }
 
     let id = id.ok_or_else(|| format!("`{type_name}` declares no `{ACTION_ID}`"))?;
+    let api = api.ok_or_else(|| format!("`{type_name}` declares no `{ACTION_API}`"))?;
+    let version = version.unwrap_or(1);
     let (ty, attributes) = input.ok_or_else(|| format!("`{type_name}` declares no `Input`"))?;
     let (params, argument, call_args) = input_parameters(ty, attributes, named.as_deref())?;
     // An action that reads nothing still hands `()` to `proc_action`; the entry points take no
@@ -306,6 +329,8 @@ fn action_of(item: &Item, file: &syn::File) -> Result<Option<Action>, String> {
 
     Ok(Some(Action {
         id,
+        api,
+        version,
         type_name,
         params: parameter_line(&params),
         argument: argument_suffix(&argument),
@@ -564,7 +589,7 @@ fn hint_names(attributes: &[Attribute]) -> Vec<String> {
 ///
 /// Only a number is read: an id computed somewhere else is not something a registry can be
 /// laid out by, and saying so beats laying one out around a guess.
-fn action_id(expression: &Expr) -> Result<u32, String> {
+fn action_id(expression: &Expr) -> Result<u16, String> {
     let Expr::Lit(ExprLit {
         lit: Lit::Int(literal),
         ..
@@ -574,8 +599,36 @@ fn action_id(expression: &Expr) -> Result<u32, String> {
     };
 
     literal
-        .base10_parse::<u32>()
-        .map_err(|error| format!("`{ACTION_ID}` is not a `u32`: {error}"))
+        .base10_parse::<u16>()
+        .map_err(|error| format!("`{ACTION_ID}` is not a `u16`: {error}"))
+}
+
+/// The API name an action declares.
+fn action_api(expression: &Expr) -> Result<String, String> {
+    let Expr::Lit(ExprLit {
+        lit: Lit::Str(literal),
+        ..
+    }) = expression
+    else {
+        return Err(format!("`{ACTION_API}` must be a string"));
+    };
+
+    Ok(literal.value())
+}
+
+/// The API version an action declares.
+fn action_version(expression: &Expr) -> Result<u16, String> {
+    let Expr::Lit(ExprLit {
+        lit: Lit::Int(literal),
+        ..
+    }) = expression
+    else {
+        return Err(format!("`{ACTION_VERSION}` must be a number"));
+    };
+
+    literal
+        .base10_parse::<u16>()
+        .map_err(|error| format!("`{ACTION_VERSION}` is not a `u16`: {error}"))
 }
 
 /// The name of a plain path type: no qualification, no generics.
@@ -684,6 +737,7 @@ fn render(manifest: &Path, template: &str, actions: &[Action]) -> String {
     // Which slot an action takes depends on every other action's id, so the rows are laid
     // out here: one arm per action cannot say where a hole goes.
     template.insert_param("rows".to_owned(), registry_rows(actions));
+    template.insert_param("api_rows".to_owned(), api_rows(actions));
 
     let arms = template.add_impl(ACTIONS_BLOCK.to_owned());
     for action in actions {
@@ -770,6 +824,43 @@ fn ensure_unique_ids(actions: &[Action]) -> Result<(), String> {
     }
 
     Ok(())
+}
+
+/// Refuses two actions that claim one API and version.
+///
+/// An API names the shape a caller asks for, and the version picks which action answers; two actions
+/// under one name and version would leave the choice to whichever was read last.
+fn ensure_unique_api_versions(actions: &[Action]) -> Result<(), String> {
+    for (index, action) in actions.iter().enumerate() {
+        if let Some(other) = actions[index + 1..]
+            .iter()
+            .find(|other| other.api == action.api && other.version == action.version)
+        {
+            return Err(format!(
+                "`{}` and `{}` both claim API `{}` version {}",
+                action.type_name, other.type_name, action.api, action.version
+            ));
+        }
+    }
+
+    Ok(())
+}
+
+/// The API table, one row per action, in name and version order.
+///
+/// It is what the exchange that agrees on an action is built from: a caller reads the rows for one
+/// API and offers their versions, and the peer answers with the versions it knows.
+fn api_rows(actions: &[Action]) -> String {
+    let mut rows: Vec<(&str, u16, u16)> = actions
+        .iter()
+        .map(|action| (action.api.as_str(), action.version, action.id))
+        .collect();
+    rows.sort_unstable();
+
+    rows.into_iter()
+        .map(|(api, version, id)| format!("    (\"{api}\", {version}, {id}),"))
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 /// The registry's rows, laid out by id.

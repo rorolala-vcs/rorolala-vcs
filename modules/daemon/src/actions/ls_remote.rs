@@ -45,7 +45,10 @@ pub struct ListRemoteRequest {
 
 impl Action for ActionListRemote {
     /// The listing is id 6.
-    const ID: u32 = 6;
+    const ID: u16 = 6;
+
+    /// A remote listing is the `ls-remote` API's first action.
+    const API: &'static str = "ls-remote";
 
     type Input = ListRemoteRequest;
     type Output = String;

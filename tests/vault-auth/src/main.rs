@@ -17,9 +17,11 @@ use std::process::Command;
 use std::time::Duration;
 
 use librorolala::auth::{Account, KeyLocateRule, find_account};
-use librorolala::daemon::action_handshake;
+use librorolala::daemon::{action_capabilities, action_handshake};
+use librorolala::protocol::Chosen;
 use librorolala::vault::{KEYS_DIR, VAULTS_DIR, Vault};
 use librorolala::workspace::{Workspace, locate_workspace};
+use librorolala::APIS;
 use rorolala_utils_sandbox::{Guard, Serving, command, run, serve};
 
 /// The port the root Vault serves on.
@@ -110,6 +112,10 @@ fn main() {
             "no Vault is served there",
         );
 
+        // What the two ends settle on is asked of the same Vault, and it has to name every API
+        // this build serves: an action left out of the table is one no caller could ask for.
+        checked.wants_negotiated(&workspace, "rootuser", &address);
+
         serving.stop();
     }
 
@@ -161,6 +167,32 @@ impl Checked {
         }
     }
 
+    /// Asks what `name` and the Vault at `address` settle on, and counts it wrong unless every API
+    /// both of them run is in the answer.
+    fn wants_negotiated(&mut self, workspace: &Path, name: &str, address: &str) {
+        self.asked += 1;
+
+        match negotiate(workspace, name, address) {
+            Ok(chosen) => {
+                let left_out: Vec<&str> = APIS
+                    .iter()
+                    .map(|(api, _, _)| *api)
+                    .filter(|api| !chosen.apis.contains_key(*api))
+                    .collect();
+
+                if !left_out.is_empty() {
+                    self.wrong.push(format!(
+                        "{address} and the client should share every API, but {left_out:?} was left out of {}",
+                        chosen.apis.len()
+                    ));
+                }
+            }
+            Err(said) => self.wrong.push(format!(
+                "{address} should have settled a table with the client, but the run said: {said}"
+            )),
+        }
+    }
+
     /// Says what was asked and what was wrong with the answers, and ends the program on them.
     fn report(self) {
         for said in &self.wrong {
@@ -198,6 +230,17 @@ fn reach(workspace: &Path, name: &str, address: &str) -> Result<String, String> 
 
     action_handshake(&held, &account, address.to_string(), name.to_string())
         .map_err(|error| error.to_string())
+}
+
+/// What `name` and the Vault at `address` settle on, or why they settled on nothing.
+fn negotiate(workspace: &Path, name: &str, address: &str) -> Result<Chosen, String> {
+    let keys = vec![workspace.join(".rola").join("auth")];
+    let account: Account = find_account(name, &keys, &local_only())
+        .unwrap_or_else(|| panic!("the client holds no account named {name}"));
+    let held: Workspace = locate_workspace(workspace)
+        .unwrap_or_else(|| panic!("{} is not a Workspace", workspace.display()));
+
+    action_capabilities(&held, &account, address.to_string()).map_err(|error| error.to_string())
 }
 
 /// A rule that looks only where the client's own keys are, so that what is checked is what the

@@ -4,6 +4,8 @@ use std::io;
 use rorolala_errors::{AddrError, BincodeError, IoError, JsonError};
 use rorolala_utils_lazyffi::lazyffi;
 
+use crate::Supported;
+
 /// Everything that can go wrong while an action runs.
 ///
 /// The two sides of an action exchange values over one channel, so a context
@@ -33,7 +35,14 @@ pub enum ActionError {
     /// A store on one side could not produce or take what the exchange needed.
     Store(String),
     /// No action answers to the id asked for.
-    UnknownAction(u32),
+    UnknownAction(u16),
+    /// The two ends share no version of any API, so there is nothing they can ask each other for.
+    NoCommonVersion {
+        /// What this end can run.
+        ours: Supported,
+        /// What the other end can run.
+        theirs: Supported,
+    },
     /// What an action produced could not be turned into JSON.
     Json {
         /// What the failure said.
@@ -105,6 +114,9 @@ impl fmt::Display for ActionError {
             }
             Self::Store(source) => write!(formatter, "the store failed: {source}"),
             Self::UnknownAction(id) => write!(formatter, "no action answers to id {id}"),
+            Self::NoCommonVersion { .. } => {
+                formatter.write_str("the two ends share no version of any action API")
+            }
             Self::Json { message, .. } => {
                 write!(
                     formatter,
@@ -176,6 +188,7 @@ impl rorolala_errors::Failure for ActionError {
             Self::Codec(_) => "action_error_codec",
             Self::Store(_) => "action_error_store",
             Self::UnknownAction(_) => "action_error_unknown_action",
+            Self::NoCommonVersion { .. } => "action_error_no_common_version",
             Self::Json { .. } => "action_error_json",
             Self::Addr(_) => "action_error_addr",
             Self::Auth(_) => "action_error_auth",

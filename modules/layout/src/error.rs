@@ -38,6 +38,14 @@ pub enum LayoutError {
 
     /// The store a pack is built against failed to be read.
     Storage(rorolala_storage::Error),
+
+    /// The Layout is written in a model version this build does not read.
+    VersionTooNew {
+        /// The version the Layout states.
+        found: u16,
+        /// The newest version this build reads.
+        max: u16,
+    },
 }
 
 impl LayoutError {
@@ -76,6 +84,10 @@ impl fmt::Display for LayoutError {
             }
             Self::Index(said) => formatter.write_str(said),
             Self::Storage(source) => write!(formatter, "{source}"),
+            Self::VersionTooNew { found, max } => write!(
+                formatter,
+                "the Layout is written in model version {found}, and this build reads up to {max}"
+            ),
         }
     }
 }
@@ -91,7 +103,8 @@ impl std::error::Error for LayoutError {
             | Self::NotFound
             | Self::Malformed
             | Self::MissingContent(_)
-            | Self::Index(_) => None,
+            | Self::Index(_)
+            | Self::VersionTooNew { .. } => None,
         }
     }
 }

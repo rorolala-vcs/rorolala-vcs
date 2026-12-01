@@ -454,11 +454,13 @@ pub const EC_ERR_OFFLINE: i32 = 252;
 // Docs, the built-in book, read or searched
 
 // The subject after offline would have had a block of its own, but the byte an exit status is has
-// two numbers left and no more: 254 is the book or the article, and 255 the words a run wrote that
-// cannot be used together.
+// two numbers left and no more: 254 is the book or the article, and 255 is a repository or a peer
+// that is newer than this build. Every subject after that is past the byte, so a version that this
+// build cannot read takes the last number there is, and what a caller does about it is the same
+// whichever of the three versions it was.
 
 /// `exit_codes.docs`
 pub const EC_ERR_DOCS: i32 = 254;
 
-/// `exit_codes.docs_argument`
-pub const EC_ERR_DOCS_ARGUMENT: i32 = 255;
+/// `exit_codes.incompatible_version`
+pub const EC_ERR_INCOMPATIBLE_VERSION: i32 = 255;

@@ -39,6 +39,12 @@ The two are read against each other, not kept in step by watching the filesystem
 
 A Workspace that has been edited but not tracked has a tree that says more than its Layout does. That is a normal state, and it is what `status` is for.
 
+## The versions it states
+
+Two of those directories state which model version they are written in: the store states one in `.rola/storage/rolast.toml` as `version`, and the Layout states one in `.rola/layout/model-version`. The number travels with the content rather than with the program, so a build can say whether it reads a Workspace before it writes anything into one.
+
+A build reads every version up to its own and refuses anything above. A store written by a newer build holds content in a shape this one would misread, and a Layout written by a newer build holds records this one would not see. Both refusals name the version found and the newest one this build reads, and `rola support` prints the two lines for the Workspace it runs in.
+
 ## The configuration
 
 | Section     | What it decides                                                                                     |

@@ -457,9 +457,9 @@ exit_codes:
     en: A document could not be read, or there is no document under the name given
     zh-CN: 无法读取文章，或没有所命名的文章
 
-  docs_argument:
-    en: "`rola docs` was given arguments it cannot use"
-    zh-CN: "`rola docs` 收到了无法使用的参数"
+  incompatible_version:
+    en: A store, a Layout or the peer is newer than this build understands
+    zh-CN: 某个仓库、某个布局或对端比本构建能理解的更新
 
   tree_argument:
     en: "`rola tree` was given arguments it cannot use"

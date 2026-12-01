@@ -132,20 +132,25 @@ impl Workspace {
     ///
     /// # Errors
     ///
-    /// Returns [`StorageConfigError`] when the configuration is there and does not read.
+    /// Returns [`StorageConfigError`] when the configuration is there and does not read, and
+    /// [`StorageConfigError::VersionTooNew`] when a store is written in a model version this build
+    /// does not read.
     pub fn storage_set(&self) -> Result<StorageSet, StorageConfigError> {
         let config = read_workspace_config(&self.config_path())?;
         let own = self.get_current_rola_storage();
         let own_root = self.storage_root();
         let data_dir: PathBuf = self.current_dir.join(DATA_DIR).components().collect();
 
-        Ok(StorageSet::with_bindings(
+        let set = StorageSet::with_bindings(
             own,
             own_root.clone(),
             &own_root,
             config.default_config().storages().iter().cloned(),
             Some(&data_dir),
-        ))
+        );
+        set.ensure_compatible()?;
+
+        Ok(set)
     }
 
     /// The Layout this Workspace works in, made where it is not there yet.

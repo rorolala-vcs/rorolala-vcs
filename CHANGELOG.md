@@ -10,11 +10,13 @@ This document records all Changelog entries for Rorolala VCS starting from 0.1.0
 
 ## Feature
 
-1. [`app`] [`rola`] [`skills`] Add `rola skills` to install and remove the bundled skills. [See details](dev/CHANGELOG-DETAILS.md#1-app-rola-skills-add-rola-skills-to-install-and-remove-the-bundled-skills)
-2. [`app`] [`rola-daemon`] [`cfg`] Add `rola-daemon cfg` to read and change the machine's preferences. [See details](dev/CHANGELOG-DETAILS.md#2-app-rola-daemon-cfg-add-rola-daemon-cfg-to-read-and-change-the-machines-preferences)
-3. [`app`] [`rola-daemon-gui`] [`preferences`] Add a Preferences page to the window over the daemon. [See details](dev/CHANGELOG-DETAILS.md#3-app-rola-daemon-gui-preferences-add-a-preferences-page-to-the-window-over-the-daemon)
-4. [`modules`] [`chunking`] [`policies`] Add the maya-binary-basic chunking policy. [See details](dev/CHANGELOG-DETAILS.md#4-modules-chunking-policies-add-the-maya-binary-basic-chunking-policy)
-5. [`modules`] [`daemon`] [`preference`] Give the daemon a preference schema, a default localhost Vault and automatic creation. [See details](dev/CHANGELOG-DETAILS.md#5-modules-daemon-preference-give-the-daemon-a-preference-schema-a-default-localhost-vault-and-automatic-creation)
+1. **\[BREAKING!\]** [`modules`] [`protocol`] Negotiate action versions and state the model version of a store and a Layout. [See details](dev/CHANGELOG-DETAILS.md#1-breaking-modules-protocol-negotiate-action-versions-and-state-the-model-version-of-a-store-and-a-layout)
+2. [`app`] [`rola`] [`skills`] Add `rola skills` to install and remove the bundled skills. [See details](dev/CHANGELOG-DETAILS.md#2-app-rola-skills-add-rola-skills-to-install-and-remove-the-bundled-skills)
+3. [`app`] [`rola`] [`support`] Add `rola support` to print what this build reads and what the place states. [See details](dev/CHANGELOG-DETAILS.md#3-app-rola-support-add-rola-support-to-print-what-this-build-reads-and-what-the-place-states)
+4. [`app`] [`rola-daemon`] [`cfg`] Add `rola-daemon cfg` to read and change the machine's preferences. [See details](dev/CHANGELOG-DETAILS.md#4-app-rola-daemon-cfg-add-rola-daemon-cfg-to-read-and-change-the-machines-preferences)
+5. [`app`] [`rola-daemon-gui`] [`preferences`] Add a Preferences page to the window over the daemon. [See details](dev/CHANGELOG-DETAILS.md#5-app-rola-daemon-gui-preferences-add-a-preferences-page-to-the-window-over-the-daemon)
+6. [`modules`] [`chunking`] [`policies`] Add the maya-binary-basic chunking policy. [See details](dev/CHANGELOG-DETAILS.md#6-modules-chunking-policies-add-the-maya-binary-basic-chunking-policy)
+7. [`modules`] [`daemon`] [`preference`] Give the daemon a preference schema, a default localhost Vault and automatic creation. [See details](dev/CHANGELOG-DETAILS.md#7-modules-daemon-preference-give-the-daemon-a-preference-schema-a-default-localhost-vault-and-automatic-creation)
 
 ## Refactor
 

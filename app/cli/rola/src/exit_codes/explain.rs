@@ -273,7 +273,7 @@ pub fn explain_ec(code: i32) -> String {
         252 => t!("exit_codes.offline").to_string(),
         253 => t!("exit_codes.retrack_dirty").to_string(),
         254 => t!("exit_codes.docs").to_string(),
-        255 => t!("exit_codes.docs_argument").to_string(),
+        255 => t!("exit_codes.incompatible_version").to_string(),
         _ => String::new(),
     }
 }

@@ -67,7 +67,10 @@ pub struct ActionWriteRemoteEntries;
 
 impl Action for ActionWriteRemoteEntries {
     /// Writing many entries is id 16.
-    const ID: u32 = 16;
+    const ID: u16 = 16;
+
+    /// Writing remote entries is the `write-remote-entries` API's first action.
+    const API: &'static str = "write-remote-entries";
 
     /// The entries to create, and the versions to set.
     ///

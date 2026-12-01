@@ -59,6 +59,9 @@ pub mod protocols;
 
 pub mod transfer;
 
+mod version;
+pub use version::*;
+
 /// Reads the first eight bytes of `bytes` as a big-endian number, and the rest after them.
 ///
 /// Three formats this crate writes (a manifest, a pack index and a transfer's key list) lead with a

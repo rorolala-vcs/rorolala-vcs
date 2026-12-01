@@ -54,7 +54,10 @@ pub struct FetchIgnoreRulesRequest {
 
 impl Action for ActionFetchIgnoreRules {
     /// The fetch of a Vault's rules is id 18: the first free slot after the index fetch's.
-    const ID: u32 = 18;
+    const ID: u16 = 18;
+
+    /// Fetching ignore rules is the `fetch-ignore-rules` API's first action.
+    const API: &'static str = "fetch-ignore-rules";
 
     type Input = FetchIgnoreRulesRequest;
     type Output = ();

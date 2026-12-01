@@ -32,7 +32,10 @@ pub struct ActionHandshake;
 impl Action for ActionHandshake {
     /// The handshake is id 0: it is what a peer speaks first, before it can ask for
     /// anything else.
-    const ID: u32 = 0;
+    const ID: u16 = 0;
+
+    /// The handshake is the `handshake` API's first action.
+    const API: &'static str = "handshake";
 
     type Input = String;
     type Output = String;

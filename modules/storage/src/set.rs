@@ -212,6 +212,15 @@ pub enum StorageConfigError {
         /// The path that is not a directory.
         path: PathBuf,
     },
+    /// The store's content is written in a model version this build does not read.
+    VersionTooNew {
+        /// The configuration that states it.
+        path: PathBuf,
+        /// The version it states.
+        found: u16,
+        /// The newest version this build reads.
+        max: u16,
+    },
 }
 
 impl StorageConfigError {
@@ -223,7 +232,8 @@ impl StorageConfigError {
             | Self::Malformed { path, .. }
             | Self::Forbidden { path, .. }
             | Self::NotAStore { path }
-            | Self::NotADirectory { path } => path,
+            | Self::NotADirectory { path }
+            | Self::VersionTooNew { path, .. } => path,
         }
     }
 }
@@ -253,6 +263,13 @@ impl std::fmt::Display for StorageConfigError {
             }
             Self::NotADirectory { path } => {
                 write!(formatter, "`{}` is not a directory", path.display())
+            }
+            Self::VersionTooNew { path, found, max } => {
+                write!(
+                    formatter,
+                    "`{}` is written in model version {found}, and this build reads up to {max}",
+                    path.display()
+                )
             }
         }
     }
@@ -425,6 +442,26 @@ impl StorageSet {
                 }
             })
             .chain(own)
+    }
+
+    /// Refuses a set with a store written in a model version this build does not read.
+    ///
+    /// Every store the set can reach is checked, not only the one a write would go to: which store a
+    /// read reaches is not known until it is reached, and a store whose content this build would
+    /// misread is one no read may be answered from. A store that is not open yet is not checked
+    /// here, since there is nothing yet to read or write through it.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StorageConfigError::VersionTooNew`] for the first store whose version is above
+    /// [`STORAGE_MODEL_VERSION`](crate::STORAGE_MODEL_VERSION), and [`StorageConfigError::Io`] for a
+    /// store whose configuration is there and cannot be read.
+    pub fn ensure_compatible(&self) -> Result<(), StorageConfigError> {
+        for store in self.stores() {
+            store.ensure_compatible()?;
+        }
+
+        Ok(())
     }
 
     /// Reads the object stored under `key`, from the first store that answers.

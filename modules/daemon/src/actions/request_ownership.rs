@@ -69,7 +69,10 @@ impl From<RequestOwnershipRequest> for OwnershipChange {
 
 impl Action for ActionRequestOwnership {
     /// Taking entries is id 11: the first half of the ownership exchange.
-    const ID: u32 = 11;
+    const ID: u16 = 11;
+
+    /// Requesting an ownership is the `request-ownership` API's first action.
+    const API: &'static str = "request-ownership";
 
     type Input = OwnershipChange;
     type Output = Ownerships;

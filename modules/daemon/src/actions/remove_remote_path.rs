@@ -44,7 +44,10 @@ pub struct RemoveRemotePathRequest {
 
 impl Action for ActionRemoveRemotePath {
     /// Removing a path is id 19: the first of the writes a file's deletion makes.
-    const ID: u32 = 19;
+    const ID: u16 = 19;
+
+    /// Removing a remote path is the `remove-remote-path` API's first action.
+    const API: &'static str = "remove-remote-path";
 
     type Input = RemoveRemotePathRequest;
     type Output = EntryRemoveOutcome;

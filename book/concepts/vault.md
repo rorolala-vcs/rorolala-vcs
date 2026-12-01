@@ -27,6 +27,12 @@ The configuration is what makes the directory a Vault. The directories beside it
 
 A Vault holds one Layout rather than many, so `layout/` is the Layout itself and not a directory of names. What a Layout is, and how it is kept, is `concepts/layout`.
 
+## The versions it states
+
+Two of those directories state which model version they are written in: `storage/rolast.toml` states one as `version`, and `layout/model-version` states one. The number travels with the content rather than with the program, so a daemon can say whether it reads a Vault before it serves a byte of one.
+
+A build reads every version up to its own and refuses anything above. A Vault written by a newer build holds content in a shape this one would misread, and a Layout written by a newer build holds records this one would not see. A Workspace that reaches such a Vault is told which version was found and the newest one its build reads, and `rola support` prints the same two lines for the Vault the run stands in.
+
 ## The configuration
 
 `vault.toml` is a file of sections, each one about a part of the Vault:

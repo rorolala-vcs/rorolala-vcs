@@ -56,6 +56,15 @@ pub fn build_action_registry() -> Vec<std::option::Option<std::boxed::Box<dyn Ac
     ]
 }
 
+/// Every API the daemon can run: the name, the version, and the id that answers for it.
+///
+/// It is what the exchange that agrees on an action is built from: a caller reads the rows for one
+/// API and offers their versions, and the peer answers with the versions it knows. It is generated
+/// in the same pass that lays the registry out, so a row and the action behind it cannot disagree.
+pub const APIS: &[(&str, u16, u16)] = &[
+<<<api_rows>>>
+];
+
 /// Runs the action `id` names against `ctx`, within `registry`, and hands back what it
 /// produced as JSON.
 ///
@@ -70,11 +79,11 @@ pub fn build_action_registry() -> Vec<std::option::Option<std::boxed::Box<dyn Ac
 /// itself fails with.
 pub async fn do_action_with(
     registry: &[std::option::Option<std::boxed::Box<dyn ActionEntry>>],
-    id: u32,
+    id: u16,
     ctx: rorolala_protocol::ActionContext<'_>,
 ) -> Result<String, rorolala_protocol::ActionError> {
     let entry = registry
-        .get(usize::try_from(id).unwrap_or(usize::MAX))
+        .get(usize::from(id))
         .and_then(std::option::Option::as_ref)
         .ok_or(rorolala_protocol::ActionError::UnknownAction(id))?;
 

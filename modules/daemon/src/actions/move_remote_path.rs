@@ -30,7 +30,10 @@ pub struct ActionMoveRemotePath;
 
 impl Action for ActionMoveRemotePath {
     /// Moving a path is id 13: what locates a file and what deprecates one.
-    const ID: u32 = 13;
+    const ID: u16 = 13;
+
+    /// Moving a remote path is the `move-remote-path` API's first action.
+    const API: &'static str = "move-remote-path";
 
     /// The path to move from, and the path to move it to.
     ///

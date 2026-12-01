@@ -51,7 +51,10 @@ pub struct SyncHashesRequest {
 
 impl Action for ActionSyncHashes {
     /// The named sync is id 7.
-    const ID: u32 = 7;
+    const ID: u16 = 7;
+
+    /// A named sync is the `sync-hashes` API's first action.
+    const API: &'static str = "sync-hashes";
 
     type Input = SyncHashesRequest;
     type Output = String;

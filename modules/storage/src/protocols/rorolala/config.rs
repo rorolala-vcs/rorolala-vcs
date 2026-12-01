@@ -16,7 +16,7 @@ use rorolala_utils_location::{Locate as _, normalize};
 use toml_edit::{Array, DocumentMut, Item, Table, Value};
 
 use super::RorolalaStorage;
-use crate::{Lockable as _, LockingGuard, StorageConfig, StorageConfigError};
+use crate::{Lockable as _, LockingGuard, StorageConfig, StorageConfigError, accept};
 
 /// The places a store records as writing to it, with their paths resolved.
 ///
@@ -52,6 +52,33 @@ impl RorolalaStorage {
     #[must_use]
     pub async fn max_pack_size(&self) -> u64 {
         self.config().await.max_pack_size()
+    }
+
+    /// The model version this store's content is written in.
+    ///
+    /// A store that says nothing is the first version, see
+    /// [`StorageConfig::model_version`](crate::StorageConfig::model_version).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StorageConfigError::Io`] when the configuration is there and cannot be read.
+    pub fn model_version(&self) -> Result<u16, StorageConfigError> {
+        Ok(self.read_config()?.model_version())
+    }
+
+    /// Refuses a store written in a model version this build does not read.
+    ///
+    /// The check is answered before anything is written: a store written by a newer build holds
+    /// content in a shape this one would misread, and a write into it would mix two shapes in one
+    /// store.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StorageConfigError::VersionTooNew`] when the version stated is above
+    /// [`STORAGE_MODEL_VERSION`](crate::STORAGE_MODEL_VERSION), and [`StorageConfigError::Io`] when
+    /// the configuration is there and cannot be read.
+    pub fn ensure_compatible(&self) -> Result<(), StorageConfigError> {
+        accept(self.model_version()?).map_err(|too_new| too_new.about(self.config_path()))
     }
 
     /// The places recorded as writing to this store, with their paths resolved.
@@ -368,7 +395,9 @@ mod tests {
     use std::path::PathBuf;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
-    use crate::RorolalaStorage;
+    use crate::{
+        FIRST_STORAGE_MODEL_VERSION, RorolalaStorage, STORAGE_MODEL_VERSION, StorageConfigError,
+    };
 
     use super::Connected;
 
@@ -513,6 +542,57 @@ mod tests {
         let connected = store.connected().unwrap();
         assert_eq!(connected.workspaces, [] as [String; 0]);
         assert_eq!(connected.vaults, [vault.to_string_lossy()]);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_store_is_made_stating_the_model_version_it_is_written_in() {
+        let dir = scratch("version");
+        let store = RorolalaStorage::create(&dir);
+
+        assert_eq!(store.model_version().unwrap(), STORAGE_MODEL_VERSION);
+        assert!(store.ensure_compatible().is_ok());
+
+        let text = fs::read_to_string(dir.join("rolast.toml")).unwrap();
+        assert!(
+            text.contains(&format!("version = {STORAGE_MODEL_VERSION}")),
+            "{text}"
+        );
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_store_that_states_no_version_is_read_as_the_first_one() {
+        let dir = scratch("no-version");
+        let store = RorolalaStorage::create(&dir);
+        fs::write(
+            dir.join("rolast.toml"),
+            "[storage]\nmax_pack_size = \"1MiB\"\n",
+        )
+        .unwrap();
+
+        assert_eq!(store.model_version().unwrap(), FIRST_STORAGE_MODEL_VERSION);
+        assert!(store.ensure_compatible().is_ok());
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_store_written_by_a_newer_build_is_refused() {
+        let dir = scratch("too-new");
+        let store = RorolalaStorage::create(&dir);
+        let found = STORAGE_MODEL_VERSION + 1;
+        fs::write(dir.join("rolast.toml"), format!("version = {found}\n")).unwrap();
+
+        let error = store.ensure_compatible().unwrap_err();
+
+        assert!(matches!(
+            error,
+            StorageConfigError::VersionTooNew { found: stated, max, .. }
+                if stated == found && max == STORAGE_MODEL_VERSION
+        ));
 
         let _ = fs::remove_dir_all(&dir);
     }

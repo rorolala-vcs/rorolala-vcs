@@ -12,25 +12,37 @@ The number beside each action is its id. A caller outside Rust names an action b
 
 ## At a glance
 
-| ID | Action | What it does | Reached by |
-| --- | --- | --- | --- |
-| 0 | `handshake` | Exchanges the name the caller gives with the Vault's name and description. | `rola vault handshake` |
-| 1 | `sync-all` | Makes the two stores hold the same keys, everything either side holds, or one direction of it. | `rola storage sync-all` |
-| 2 | `sync-index-all` | Makes the two version indexes hold the same objects, or one direction of them. | `rola vcs-index sync-all`, and `rola fetch`, which brings the index down after the Layout |
-| 6 | `ls-remote` | Lists what the other end's store holds, whole objects or cut contents. | `rola storage ls-remote-storaged`, `storage ls-remote-manifests` |
-| 7 | `sync-hashes` | Makes the two stores hold the named keys. | `rola storage sync-hashes`, and fetching one object |
-| 8 | `ls-remote-index` | Lists what the other end's index holds, variants, versions or text objects. | `rola vcs-index ls-remote-variants`, `ls-remote-versions`, `ls-remote-str` |
-| 9 | `read-remote-index` | Reads one index object by hash, with a Version's number when there is one. | `rola vcs-index read-remote` |
-| 10 | `fetch-layout` | Brings the Vault's Layout here whole, as a read-only copy. | `rola layout fetch`, and any command that needs the upstream Layout |
-| 11 | `request-ownership` | Names the caller as holder of entries nobody else holds. | `rola hold`, `rola layout req-ownership` |
-| 12 | `giveup-ownership` | Clears the holder from entries the caller holds. | `rola giveup`, `rola layout giveup-ownership` |
-| 13 | `move-remote-path` | Moves where an entry sits in the Vault's Layout. | `rola layout path move` |
-| 14 | `create-remote-entry` | Puts one `Uuid` into the Vault's Layout at a path. | The single-entry form of a sync write |
-| 15 | `set-remote-version` | Moves the version the Vault's Layout holds for one entry. | The single-entry form of a sync write |
-| 16 | `write-remote-entries` | Creates entries and sets versions in one exchange. | `rola sync` |
-| 17 | `bring-remote-index` | Brings the chain under a version this index does not hold. | `rola retrack` |
-| 18 | `fetch-ignore-rules` | Brings the Vault's ignore rules under the Workspace's own. | `rola layout fetch` |
-| 19 | `remove-remote-path` | Takes an entry out of the Vault's Layout. | `rola layout path remove` |
+| ID  | Action                 | What it does                                                                                   | Reached by                                                                                |
+| --- | ---------------------- | ---------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
+| 0   | `handshake`            | Exchanges the name the caller gives with the Vault's name and description.                     | `rola vault handshake`                                                                    |
+| 1   | `sync-all`             | Makes the two stores hold the same keys, everything either side holds, or one direction of it. | `rola storage sync-all`                                                                   |
+| 2   | `sync-index-all`       | Makes the two version indexes hold the same objects, or one direction of them.                 | `rola vcs-index sync-all`, and `rola fetch`, which brings the index down after the Layout |
+| 6   | `ls-remote`            | Lists what the other end's store holds, whole objects or cut contents.                         | `rola storage ls-remote-storaged`, `storage ls-remote-manifests`                          |
+| 7   | `sync-hashes`          | Makes the two stores hold the named keys.                                                      | `rola storage sync-hashes`, and fetching one object                                       |
+| 8   | `ls-remote-index`      | Lists what the other end's index holds, variants, versions or text objects.                    | `rola vcs-index ls-remote-variants`, `ls-remote-versions`, `ls-remote-str`                |
+| 9   | `read-remote-index`    | Reads one index object by hash, with a Version's number when there is one.                     | `rola vcs-index read-remote`                                                              |
+| 10  | `fetch-layout`         | Brings the Vault's Layout here whole, as a read-only copy.                                     | `rola layout fetch`, and any command that needs the upstream Layout                       |
+| 11  | `request-ownership`    | Names the caller as holder of entries nobody else holds.                                       | `rola hold`, `rola layout req-ownership`                                                  |
+| 12  | `giveup-ownership`     | Clears the holder from entries the caller holds.                                               | `rola giveup`, `rola layout giveup-ownership`                                             |
+| 13  | `move-remote-path`     | Moves where an entry sits in the Vault's Layout.                                               | `rola layout path move`                                                                   |
+| 14  | `create-remote-entry`  | Puts one `Uuid` into the Vault's Layout at a path.                                             | The single-entry form of a sync write                                                     |
+| 15  | `set-remote-version`   | Moves the version the Vault's Layout holds for one entry.                                      | The single-entry form of a sync write                                                     |
+| 16  | `write-remote-entries` | Creates entries and sets versions in one exchange.                                             | `rola sync`                                                                               |
+| 17  | `bring-remote-index`   | Brings the chain under a version this index does not hold.                                     | `rola retrack`                                                                            |
+| 18  | `fetch-ignore-rules`   | Brings the Vault's ignore rules under the Workspace's own.                                     | `rola layout fetch`                                                                       |
+| 19  | `remove-remote-path`   | Takes an entry out of the Vault's Layout.                                                      | `rola layout path remove`                                                                 |
+| 20  | `sync-tree`            | Makes the two stores hold the same trees, from their roots down.                               | The action a tree-aware sync asks for; no command reaches it yet                          |
+| 21  | `capabilities`         | Settles the protocol version and, for each API, the version both ends run.                     | A caller that chooses by version asks it first; `rola support` prints the same table      |
+
+## Choosing an action
+
+An id names one action, and it is a name a caller outside Rust holds onto: a gap in the table stays a gap rather than moving the actions after it, so an id reached last release reaches the same action this one.
+
+An id is not the whole name. Each action also declares the **API** it is one version of and which **version** of it it is, and that pair is what two builds agree on. An API that has to change gains a newer action with a version above the one before and an id of its own, and the older action is left exactly as it is. A caller that knows only the older action is therefore still answered, and neither side has to know how the other numbered it.
+
+`capabilities` is how the two ends find that out before an action is asked for. Each side sends the protocol version it speaks and, for every API, the versions it can run. Both take the lower protocol version, and for each API both of them name, both take the highest version at or below that protocol. The selection is pure and symmetric, so the two ends reach the same table from the same pair without a second exchange, and only then does a caller name the id that answers for the chosen version.
+
+`rola support` prints the table this build serves, the model versions it reads, and what the place the run stands in states about itself. It is the command a reader runs when a version refuses a store or a Layout, and it reads no daemon.
 
 ## The greeting
 
@@ -66,15 +78,15 @@ Nothing here is "upload" or "download". A run says what each side holds, and the
 
 These actions change what the Vault holds, and every one of them is a change to the Vault's Layout rather than to the content or the index:
 
-| Action | Who may ask | What changes |
-| --- | --- | --- |
-| `request-ownership` | Any account, for entries nobody holds | The holder becomes the account that asked. |
-| `giveup-ownership` | The holder | The holder becomes nobody. An entry nobody holds is already what was asked for. |
-| `move-remote-path` | Any account the Vault accepts a Layout write from | The path an entry sits at; the holder and the version stay. |
-| `remove-remote-path` | The holder, or an administrator | The entry leaves the Layout. Its content and index objects stay. |
-| `create-remote-entry` | Any account | A `Uuid` enters the Layout at a path, held by the account that asked. |
-| `set-remote-version` | The holder, or an administrator | The version the entry is at; the path and the holder stay. |
-| `write-remote-entries` | Any account, subject to the rules above for each write | Many creates and version changes, made as one batch. |
+| Action                 | Who may ask                                            | What changes                                                                    |
+| ---------------------- | ------------------------------------------------------ | ------------------------------------------------------------------------------- |
+| `request-ownership`    | Any account, for entries nobody holds                  | The holder becomes the account that asked.                                      |
+| `giveup-ownership`     | The holder                                             | The holder becomes nobody. An entry nobody holds is already what was asked for. |
+| `move-remote-path`     | Any account the Vault accepts a Layout write from      | The path an entry sits at; the holder and the version stay.                     |
+| `remove-remote-path`   | The holder, or an administrator                        | The entry leaves the Layout. Its content and index objects stay.                |
+| `create-remote-entry`  | Any account                                            | A `Uuid` enters the Layout at a path, held by the account that asked.           |
+| `set-remote-version`   | The holder, or an administrator                        | The version the entry is at; the path and the holder stay.                      |
+| `write-remote-entries` | Any account, subject to the rules above for each write | Many creates and version changes, made as one batch.                            |
 
 `create-remote-entry` and `set-remote-version` are the single-entry forms. `write-remote-entries` is the batch: it carries the entries to create and the versions to set together, and answers one outcome per write in the order they were asked for. `rola sync` uses the batch so that a run ahead on many files does not open a session per file.
 

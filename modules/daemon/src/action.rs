@@ -20,8 +20,11 @@ use rorolala_auth::{PublicKey, SecureStream, SigningKey};
 
 // A generated entry point names the action's own output type, and one action answers with an index
 // object rather than with a string: it is brought into scope here for the same reason the three
-// above are, since the generated code writes the type out and imports nothing of its own.
+// above are, since the generated code writes the type out and imports nothing of its own. The
+// negotiated table is named the same way, by the entry point of the action that settles it.
 use rorolala_vcs::VCSIndexObject;
+
+use rorolala_protocol::Chosen;
 
 use crate::wire;
 
@@ -59,7 +62,32 @@ pub async fn proc_action<A>(
 where
     A: Action,
 {
-    exchange::<A>(workspace, account, target, input, None, progress).await
+    exchange::<A>(workspace, account, target, input, None, progress, A::ID).await
+}
+
+/// Runs the action `A` under the id both ends settled on, rather than under `A::ID`.
+///
+/// [`proc_action`] names the action by the id of the build it was compiled into, which is what a
+/// caller does when it has no better information. One that has asked the peer what it can run has
+/// better information: the id it holds is the one this action answers to on *that* peer, which a
+/// newer build may have moved while keeping the behavior the same.
+///
+/// # Errors
+///
+/// Returns what [`proc_action`] does, and [`ActionError::UnknownAction`] if the id names no action
+/// on the far side.
+pub async fn proc_action_by<A>(
+    workspace: &Workspace,
+    account: &Account,
+    target: String,
+    input: A::Input,
+    progress: Progress,
+    id: u16,
+) -> Result<A::Output, ActionError>
+where
+    A: Action,
+{
+    exchange::<A>(workspace, account, target, input, None, progress, id).await
 }
 
 /// Runs the action `A`, with the stores this side works on handed in.
@@ -81,7 +109,16 @@ pub async fn proc_action_with_stores<A>(
 where
     A: Action,
 {
-    exchange::<A>(workspace, account, target, input, Some(stores), progress).await
+    exchange::<A>(
+        workspace,
+        account,
+        target,
+        input,
+        Some(stores),
+        progress,
+        A::ID,
+    )
+    .await
 }
 
 /// Runs the action `A` on `input`, taken from `workspace`, as `account`, against what `target`
@@ -98,6 +135,9 @@ where
 /// to the context before the action runs, and a run that passes none has the stores worked out
 /// from the Workspace or the Vault the action runs on.
 ///
+/// `id` is the slot the action is asked for by, which is [`A::ID`] unless the caller has settled
+/// it with the peer first, see [`proc_action_by`].
+///
 /// # Errors
 ///
 /// Returns [`ActionError::Addr`] if `target` does not read as an address,
@@ -110,6 +150,7 @@ async fn exchange<A>(
     input: A::Input,
     stores: Option<&StorageSet>,
     progress: Progress,
+    id: u16,
 ) -> Result<A::Output, ActionError>
 where
     A: Action,
@@ -140,6 +181,7 @@ where
         input,
         stores,
         progress,
+        id,
     };
 
     match session.run().await {
@@ -178,6 +220,8 @@ where
     stores: Option<&'a StorageSet>,
     /// What the action says about itself while it runs.
     progress: Progress,
+    /// The slot the action is asked for by, which is `A::ID` unless the caller settled it first.
+    id: u16,
 }
 
 impl<A> Session<'_, A>
@@ -201,6 +245,7 @@ where
             input,
             stores,
             progress,
+            id,
         } = self;
 
         // Prove who the action runs as, and hold the peer to an identity where the account says
@@ -218,15 +263,15 @@ where
         wire::write_request(
             &mut channel,
             &wire::Request {
-                id: A::ID,
+                id,
                 account: account.name(),
                 sub: address.sub().to_string(),
             },
         )
         .await?;
 
-        if wire::read_confirmation(&mut channel).await? != wire::confirmation(A::ID) {
-            return Err(ActionError::UnknownAction(A::ID));
+        if wire::read_confirmation(&mut channel).await? != wire::confirmation(id) {
+            return Err(ActionError::UnknownAction(id));
         }
 
         let input = OnlyWorkspace::from(Some(input));
@@ -362,17 +407,17 @@ mod tests {
     ///
     /// Ids name actions: they are the one thing a caller outside Rust holds onto, so a
     /// list that skipped some would still reach the ones it has, and an id that names
-    /// nothing is an error. `u32::MAX` is the id no action is ever given.
+    /// nothing is an error. `u16::MAX` is the id no action is ever given.
     #[tokio::test]
     async fn an_id_no_action_names_is_an_error() {
         let registry = build_action_registry();
         let ctx = ActionContext::new_workspace_ctx(Account::default());
 
-        let error = do_action_with(&registry, u32::MAX, ctx)
+        let error = do_action_with(&registry, u16::MAX, ctx)
             .await
             .expect_err("an id no action names is refused");
 
-        assert!(matches!(error, ActionError::UnknownAction(id) if id == u32::MAX));
+        assert!(matches!(error, ActionError::UnknownAction(id) if id == u16::MAX));
     }
 
     /// A target that would not read as an address is refused before a key is read.

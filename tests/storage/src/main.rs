@@ -15,8 +15,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use librorolala::storage::{
-    AlgorithmChoice, Chunking, Codec, Error, FRAME_VERSION, Frame, FsckOptions, Key, Layout,
-    RorolalaStorage, StorageBackend as _, internals::Internals as _, store_file,
+    AlgorithmChoice, Chunking, Codec, Error, FIRST_STORAGE_MODEL_VERSION, FRAME_VERSION, Frame,
+    FsckOptions, Key, Layout, RorolalaStorage, STORAGE_MODEL_VERSION, StorageBackend as _,
+    StorageConfigError, StorageSet, internals::Internals as _, store_file,
 };
 use rorolala_utils_sandbox::{Guard, Sandbox};
 
@@ -38,6 +39,7 @@ async fn main() {
     a_cut_content_whose_chunk_is_gone_is_named_but_not_held(&sandbox, &mut checked).await;
     content_that_does_not_hold_together_is_refused(&sandbox, &mut checked).await;
     a_store_is_checked_for_what_it_still_holds(&sandbox, &mut checked).await;
+    a_store_states_the_model_version_it_is_written_in(&sandbox, &mut checked);
 
     checked.report();
 }
@@ -733,6 +735,65 @@ async fn a_store_is_checked_for_what_it_still_holds(sandbox: &Sandbox, checked: 
             && report.missing_chunks[0].manifest == key
             && report.missing_chunks[0].chunks == vec![chunk],
         &format!("{report:?}"),
+    );
+}
+
+/// A store states the model version its content is written in, and one above this build is refused.
+///
+/// The number travels with the store rather than with the program, so a store written by a newer
+/// build can be told about before a byte is written into it rather than after.
+fn a_store_states_the_model_version_it_is_written_in(sandbox: &Sandbox, checked: &mut Checked) {
+    let root = sandbox.join("versions");
+    let store = RorolalaStorage::create(&root);
+
+    checked.wants(
+        "a store this build makes states the version it writes",
+        store.model_version().ok() == Some(STORAGE_MODEL_VERSION),
+        "the version stated is not the one this build writes",
+    );
+    checked.wants(
+        "a store this build makes is one it reads",
+        store.ensure_compatible().is_ok(),
+        "the store this build made was refused",
+    );
+
+    // A store written before there was a version to state is the first one.
+    fs::write(
+        root.join("rolast.toml"),
+        "[storage]\nmax_pack_size = \"1MiB\"\n",
+    )
+    .expect("a store that states no version");
+    checked.wants(
+        "a store that states no version is the first one",
+        store.model_version().ok() == Some(FIRST_STORAGE_MODEL_VERSION),
+        "a store with no version was not read as the first",
+    );
+
+    // A store written by a newer build is refused with what it states and what this build reads.
+    let found = STORAGE_MODEL_VERSION + 1;
+    fs::write(root.join("rolast.toml"), format!("version = {found}\n"))
+        .expect("a store that states a newer version");
+
+    let named = matches!(
+        store.ensure_compatible(),
+        Err(StorageConfigError::VersionTooNew {
+            found: stated,
+            max,
+            ..
+        }) if stated == found && max == STORAGE_MODEL_VERSION
+    );
+    checked.wants(
+        "a store above this build is refused with both versions",
+        named,
+        "a newer store version was not refused as such",
+    );
+
+    // The gate is on a set as well as on one store: a run that works on several is refused by a
+    // store it cannot read, whichever of them a read would have reached.
+    checked.wants(
+        "a set with a store above this build is refused",
+        StorageSet::sole(store).ensure_compatible().is_err(),
+        "a set handed out a store this build does not read",
     );
 }
 

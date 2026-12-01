@@ -47,7 +47,10 @@ pub struct ListRemoteIndexRequest {
 
 impl Action for ActionListRemoteIndex {
     /// The listing is id 8.
-    const ID: u32 = 8;
+    const ID: u16 = 8;
+
+    /// A remote index listing is the `list-remote-index` API's first action.
+    const API: &'static str = "list-remote-index";
 
     type Input = ListRemoteIndexRequest;
     type Output = String;

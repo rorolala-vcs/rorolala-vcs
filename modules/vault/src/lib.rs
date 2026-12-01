@@ -108,6 +108,15 @@ impl Vault {
         self.current_dir.join(CONFIG_PATH)
     }
 
+    /// The directory the Layout this Vault keeps is written in.
+    ///
+    /// Nothing is made and nothing is read: what lives here is the path, which a run that asks what
+    /// version the Layout states needs without opening it.
+    #[must_use]
+    pub fn layout_dir(&self) -> PathBuf {
+        self.current_dir.join(LAYOUT_DIR).components().collect()
+    }
+
     /// The Layout this Vault keeps.
     ///
     /// A Vault holds one Layout rather than many, so it is kept directly under [`LAYOUT_DIR`]
@@ -117,12 +126,7 @@ impl Vault {
     ///
     /// Returns [`rorolala_layout::LayoutError`] if the Layout cannot be read back.
     pub fn layout(&self) -> Result<Layout, rorolala_layout::LayoutError> {
-        Layout::open(
-            self.current_dir
-                .join(LAYOUT_DIR)
-                .components()
-                .collect::<PathBuf>(),
-        )
+        Layout::open(self.layout_dir())
     }
 
     /// The Layout this Vault keeps, when there is one to read.
@@ -135,12 +139,7 @@ impl Vault {
     ///
     /// Returns [`rorolala_layout::LayoutError`] if a Layout that is there cannot be read.
     pub fn layout_if_there(&self) -> Result<Option<Layout>, rorolala_layout::LayoutError> {
-        match Layout::open_existing(
-            self.current_dir
-                .join(LAYOUT_DIR)
-                .components()
-                .collect::<PathBuf>(),
-        ) {
+        match Layout::open_existing(self.layout_dir()) {
             Ok(layout) => Ok(Some(layout)),
             Err(error) if error.is_not_found() => Ok(None),
             Err(error) => Err(error),
@@ -176,19 +175,24 @@ impl Vault {
     ///
     /// # Errors
     ///
-    /// Returns [`StorageConfigError`] when the configuration is there and does not read.
+    /// Returns [`StorageConfigError`] when the configuration is there and does not read, and
+    /// [`StorageConfigError::VersionTooNew`] when the store is written in a model version this build
+    /// does not read.
     pub fn storage_set(&self) -> Result<StorageSet, StorageConfigError> {
         let config = read_vault_config(&self.config_path())?;
         let own = self.get_current_rola_storage();
         let own_root = self.storage_root();
 
-        Ok(StorageSet::with_bindings(
+        let set = StorageSet::with_bindings(
             own,
             own_root.clone(),
             &own_root,
             config.storage_config().storages().iter().cloned(),
             Some(&self.current_dir),
-        ))
+        );
+        set.ensure_compatible()?;
+
+        Ok(set)
     }
 
     /// Where the Vault's store is rooted, with the layout's spelling walked back out of it.

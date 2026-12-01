@@ -26,7 +26,10 @@ pub struct ActionSetRemoteVersion;
 
 impl Action for ActionSetRemoteVersion {
     /// Setting a version is id 15, the second of the two writes a sync makes.
-    const ID: u32 = 15;
+    const ID: u16 = 15;
+
+    /// Setting a remote version is the `set-remote-version` API's first action.
+    const API: &'static str = "set-remote-version";
 
     /// The `Uuid` and the version.
     ///

@@ -11,6 +11,7 @@ use crate::exit_codes::{
     EC_ERR_ACTION_JSON, EC_ERR_ACTION_LOCAL_FILE, EC_ERR_ACTION_MISSING_OBJECT,
     EC_ERR_ACTION_MISSING_VALUE, EC_ERR_ACTION_NO_CHANNEL, EC_ERR_ACTION_STORE,
     EC_ERR_ACTION_TRANSPORT, EC_ERR_ACTION_UNKNOWN, EC_ERR_ACTION_VALUE_TOO_LARGE,
+    EC_ERR_INCOMPATIBLE_VERSION,
 };
 
 // The error is foreign to this crate, so it is imported: that is what lets `?` route it
@@ -117,6 +118,19 @@ pub fn render_error_action(err: ErrorAction, ec: &mut ResExitCode) {
                 help_line!(t!("error.action.err_unknown_action_help").trim())
             );
             ec.exit_code = EC_ERR_ACTION_UNKNOWN;
+        }
+        // The one failure that is not about this exchange but about the pair making it: the
+        // versions were compared before an action was named, and there was none to name.
+        ActionError::NoCommonVersion { .. } => {
+            r_eprintln!(
+                "{}",
+                err_line!(t!("error.action.err_no_common_version").trim())
+            );
+            r_eprintln!(
+                "{}",
+                help_line!(t!("error.action.err_no_common_version_help").trim())
+            );
+            ec.exit_code = EC_ERR_INCOMPATIBLE_VERSION;
         }
         ActionError::Json { message, .. } => {
             r_eprintln!(

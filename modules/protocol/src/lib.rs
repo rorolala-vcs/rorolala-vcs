@@ -26,6 +26,9 @@ pub use action::*;
 mod both;
 pub use both::*;
 
+mod capability;
+pub use capability::*;
+
 mod context;
 pub use context::*;
 

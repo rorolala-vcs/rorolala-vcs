@@ -60,7 +60,10 @@ pub struct SyncIndexAllRequest {
 
 impl Action for ActionSyncIndexAll {
     /// The index sync is id 2: what a peer asks for after the store's.
-    const ID: u32 = 2;
+    const ID: u16 = 2;
+
+    /// An index sync is the `sync-index-all` API's first action.
+    const API: &'static str = "sync-index-all";
 
     type Input = SyncIndexAllRequest;
     type Output = ();

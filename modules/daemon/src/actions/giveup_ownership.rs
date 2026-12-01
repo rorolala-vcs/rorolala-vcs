@@ -69,7 +69,10 @@ impl From<GiveupOwnershipRequest> for OwnershipChange {
 
 impl Action for ActionGiveupOwnership {
     /// Letting go is id 12: the second half of the ownership exchange.
-    const ID: u32 = 12;
+    const ID: u16 = 12;
+
+    /// Giving an ownership up is the `giveup-ownership` API's first action.
+    const API: &'static str = "giveup-ownership";
 
     type Input = OwnershipChange;
     type Output = Ownerships;

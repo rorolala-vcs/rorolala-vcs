@@ -69,7 +69,10 @@ pub struct FetchLayoutRequest {
 
 impl Action for ActionFetchLayout {
     /// The fetch is id 10: the first thing asked of a Vault that is not a store or an index.
-    const ID: u32 = 10;
+    const ID: u16 = 10;
+
+    /// Fetching a Layout is the `fetch-layout` API's first action.
+    const API: &'static str = "fetch-layout";
 
     type Input = FetchLayoutRequest;
     type Output = ();

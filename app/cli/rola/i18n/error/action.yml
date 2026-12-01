@@ -37,7 +37,7 @@ error:
       zh-CN: 请检查保险库的存储与其所在的磁盘
 
     err_store:
-      en: "The store failed: \"%{reason}\""
+      en: 'The store failed: "%{reason}"'
       zh-CN: "仓库失败：“%{reason}”"
 
     err_store_help:
@@ -47,7 +47,7 @@ error:
         请确认仓库可读可写，然后重试
 
     err_local_file:
-      en: "A file could not be read or written: \"%{reason}\""
+      en: 'A file could not be read or written: "%{reason}"'
       zh-CN: "文件读写失败：“%{reason}”"
 
     err_local_file_help:
@@ -67,7 +67,7 @@ error:
         请减少一次发送的内容，或提高两侧约定的帧大小
 
     err_io:
-      en: "The channel failed: \"%{reason}\""
+      en: 'The channel failed: "%{reason}"'
       zh-CN: "通道失败：“%{reason}”"
 
     err_io_help:
@@ -77,7 +77,7 @@ error:
         请确认守护进程仍在运行且可达，然后重试
 
     err_codec:
-      en: "A value could not cross the channel: \"%{reason}\""
+      en: 'A value could not cross the channel: "%{reason}"'
       zh-CN: "有值无法通过通道：“%{reason}”"
 
     err_codec_help:
@@ -94,8 +94,18 @@ error:
       zh-CN: |
         请确认守护进程提供所请求的动作
 
+    err_no_common_version:
+      en: The two sides share no version of any action
+      zh-CN: 两侧没有任何动作的共同版本
+
+    err_no_common_version_help:
+      en: |
+        Please update `rola` here or `rola-daemon` there so that both sides share a version
+      zh-CN: |
+        请更新本机的 `rola` 或对端的 `rola-daemon`，使两侧共享同一版本
+
     err_json:
-      en: "The action's output could not be encoded: \"%{reason}\""
+      en: 'The action''s output could not be encoded: "%{reason}"'
       zh-CN: "动作的输出无法编码：“%{reason}”"
 
     err_json_help:
@@ -113,7 +123,7 @@ error:
         请写成 IP，例如 `127.0.0.1` 或 `127.0.0.1:7717`
 
     err_auth:
-      en: "The session could not be established: \"%{reason}\""
+      en: 'The session could not be established: "%{reason}"'
       zh-CN: "无法建立会话：“%{reason}”"
 
     err_auth_help:
@@ -123,7 +133,7 @@ error:
         请确认密钥可读，且守护进程已把该账户的公钥认作成员
 
     err_transport:
-      en: "The Vault could not be reached: \"%{reason}\""
+      en: 'The Vault could not be reached: "%{reason}"'
       zh-CN: 无法抵达该保险库：%{reason}
 
     err_transport_help:

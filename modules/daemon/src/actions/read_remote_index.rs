@@ -48,7 +48,10 @@ pub struct ReadRemoteIndexRequest {
 
 impl Action for ActionReadRemoteIndex {
     /// The read is id 9.
-    const ID: u32 = 9;
+    const ID: u16 = 9;
+
+    /// Reading a remote index object is the `read-remote-index` API's first action.
+    const API: &'static str = "read-remote-index";
 
     type Input = ReadRemoteIndexRequest;
     type Output = VCSIndexObject;

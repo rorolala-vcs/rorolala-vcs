@@ -165,6 +165,10 @@ impl Layout {
             std::fs::create_dir_all(&dir)?;
         }
 
+        // What the Layout is written in is stated before anything is replayed: records this build
+        // would misread are refused here, while the directory is still untouched.
+        crate::version::check(&dir, create)?;
+
         let mut shards = Vec::with_capacity(SHARD_COUNT);
         for shard in 0..SHARD_COUNT {
             let path = log_path(&dir, shard);
@@ -226,6 +230,12 @@ impl Layout {
             files.push((log_name(shard), Vec::new()));
         }
 
+        // A copy of a Layout is a Layout, so it states the version it is written in beside the files
+        // that hold it, and a copy written by a newer build is refused where it is opened.
+        files.push((
+            crate::version::MODEL_VERSION_FILE.to_owned(),
+            crate::version::text().into_bytes(),
+        ));
         files.sort();
 
         Ok(files)

@@ -41,7 +41,7 @@ use serde::Serialize;
 
 use crate::Next;
 use crate::complete::{filling_flag, strip_written, typing_flag};
-use crate::exit_codes::{EC_ERR_DOCS, EC_ERR_DOCS_ARGUMENT, EC_HELP};
+use crate::exit_codes::{EC_ERR_DOCS, EC_ERR_UNMATCHED, EC_HELP};
 use crate::failure::failure;
 
 /// Search the book rather than naming one article.
@@ -610,7 +610,7 @@ failure!(ErrorDocsMissingText);
 pub fn render_error_docs_missing_text(error: ErrorDocsMissingText, ec: &mut ResExitCode) {
     r_eprintln!("{}", err_line!(error.reason()));
     r_eprintln!("{}", help_line!(t!("docs.err_missing_text_help").trim()));
-    ec.exit_code = EC_ERR_DOCS_ARGUMENT;
+    ec.exit_code = EC_ERR_UNMATCHED;
 }
 
 /// Error: a search was given an option `rola docs` does not know.
@@ -644,7 +644,7 @@ pub fn render_error_docs_unexpected_argument(
         "{}",
         help_line!(t!("docs.err_unexpected_argument_help").trim())
     );
-    ec.exit_code = EC_ERR_DOCS_ARGUMENT;
+    ec.exit_code = EC_ERR_UNMATCHED;
 }
 
 /// Error: `--limit` was written without `--search`.
@@ -673,7 +673,7 @@ pub fn render_error_docs_limit_without_search(
         "{}",
         help_line!(t!("docs.err_limit_without_search_help").trim())
     );
-    ec.exit_code = EC_ERR_DOCS_ARGUMENT;
+    ec.exit_code = EC_ERR_UNMATCHED;
 }
 
 #[cfg(test)]

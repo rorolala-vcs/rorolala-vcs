@@ -8,6 +8,8 @@
 use serde::Deserialize;
 use size::Size;
 
+use crate::FIRST_STORAGE_MODEL_VERSION;
+
 /// The largest a pack may grow before another is started, when the configuration says nothing.
 ///
 /// Packing is the store's own business, and packs are largely a matter of how many files a directory
@@ -21,6 +23,9 @@ pub const DEFAULT_MAX_PACK_SIZE: u64 = 2 * 1024 * 1024 * 1024;
 /// configuration says what it cares about and nothing else.
 #[derive(Debug, Clone, Default, Deserialize)]
 pub struct StorageConfig {
+    /// The model version the store's content is written in.
+    #[serde(default)]
+    version: Option<u16>,
     /// What the store says about keeping packs.
     #[serde(default)]
     storage: StorageSection,
@@ -60,6 +65,15 @@ impl ConnectedSection {
 }
 
 impl StorageConfig {
+    /// The model version the store's content is written in.
+    ///
+    /// A configuration that states none is the first version: it was written before a store stated
+    /// one, and every store written then was written in it.
+    #[must_use]
+    pub fn model_version(&self) -> u16 {
+        self.version.unwrap_or(FIRST_STORAGE_MODEL_VERSION)
+    }
+
     /// Reads a configuration from the text of a `rolast.toml`.
     ///
     /// A file that does not read as one is a configuration that says nothing, which is a store that
@@ -101,6 +115,20 @@ impl StorageConfig {
 #[cfg(test)]
 mod tests {
     use super::{DEFAULT_MAX_PACK_SIZE, StorageConfig};
+    use crate::FIRST_STORAGE_MODEL_VERSION;
+
+    #[test]
+    fn a_store_that_states_no_version_is_the_first_one() {
+        assert_eq!(
+            StorageConfig::parse("").model_version(),
+            FIRST_STORAGE_MODEL_VERSION
+        );
+        assert_eq!(
+            StorageConfig::parse("[other]\nkey = 1").model_version(),
+            FIRST_STORAGE_MODEL_VERSION
+        );
+        assert_eq!(StorageConfig::parse("version = 3").model_version(), 3);
+    }
 
     #[test]
     fn a_size_the_configuration_writes_is_the_one_it_means() {

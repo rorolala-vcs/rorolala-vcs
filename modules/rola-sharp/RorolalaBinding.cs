@@ -2688,29 +2688,46 @@ internal enum RolaActionErrorTag : int
     /// </summary>
     RolaActionError_UnknownAction = 7,
     /// <summary>
+    /// The two ends share no version of any API, so there is nothing they can ask each other for.
+    /// </summary>
+    RolaActionError_NoCommonVersion = 8,
+    /// <summary>
     /// What an action produced could not be turned into JSON.
     /// </summary>
-    RolaActionError_Json = 8,
+    RolaActionError_Json = 9,
     /// <summary>
     /// The target a caller named would not read as an address.
     /// </summary>
-    RolaActionError_Addr = 9,
+    RolaActionError_Addr = 10,
     /// <summary>
     /// The session could not be established: a key could not be read, the peer could not
     /// </summary>
-    RolaActionError_Auth = 10,
+    RolaActionError_Auth = 11,
     /// <summary>
     /// A file the action had to read or write could not be.
     /// </summary>
-    RolaActionError_LocalFile = 11,
+    RolaActionError_LocalFile = 12,
     /// <summary>
     /// The side that took what an exchange carried could not produce it again.
     /// </summary>
-    RolaActionError_NotConfirmed = 12,
+    RolaActionError_NotConfirmed = 13,
     /// <summary>
     /// The connection the action was to be spoken over could not be made, or it ended before the
     /// </summary>
-    RolaActionError_Transport = 13,
+    RolaActionError_Transport = 14,
+}
+
+[StructLayout(LayoutKind.Sequential)]
+internal struct RolaActionErrorNoCommonVersion
+{
+    /// <summary>
+    /// What this end can run.
+    /// </summary>
+    public nint ours;
+    /// <summary>
+    /// What the other end can run.
+    /// </summary>
+    public nint theirs;
 }
 
 [StructLayout(LayoutKind.Sequential)]
@@ -2752,7 +2769,12 @@ internal struct RolaActionErrorPayload
     /// No action answers to the id asked for.
     /// </summary>
     [FieldOffset(0)]
-    public uint UnknownAction;
+    public ushort UnknownAction;
+    /// <summary>
+    /// The two ends share no version of any API, so there is nothing they can ask each other for.
+    /// </summary>
+    [FieldOffset(0)]
+    public RolaActionErrorNoCommonVersion NoCommonVersion;
     /// <summary>
     /// What an action produced could not be turned into JSON.
     /// </summary>
@@ -4404,6 +4426,12 @@ internal static partial class RorolalaBinding
 
     [DllImport("rorolala", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
     internal static extern void free_rola_vault_address(nint value);
+
+    [DllImport("rorolala", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+    internal static extern void free_rola_supported(nint value);
+
+    [DllImport("rorolala", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+    internal static extern void free_rola_chosen(nint value);
 
     [DllImport("rorolala", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
     internal static extern void free_rola_action_error(nint value);
@@ -6062,6 +6090,16 @@ internal static partial class RorolalaBinding
     /// </summary>
     [DllImport("rorolala", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
     internal static extern RorolalaResult rola_daemon_action_sync_tree(nint workspace, nint account, nint target, nint request);
+
+    /// <summary>
+    /// Runs the [`ActionCapabilities`](crate::ActionCapabilities) action, blocking until it has.
+    ///
+    /// Returns a result:
+    /// - `Ok`: `RolaChosen *`, owned; release it with `free_rola_chosen`
+    /// - `Err`: `RolaActionError *`, owned; release it with `free_rola_action_error`
+    /// </summary>
+    [DllImport("rorolala", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+    internal static extern RorolalaResult rola_daemon_action_capabilities(nint workspace, nint account, nint target);
 
     /// <summary>
     /// Entry logic for the Rorolala Daemon, driven by a Tokio multi-threaded

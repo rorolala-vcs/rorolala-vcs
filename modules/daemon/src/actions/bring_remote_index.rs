@@ -53,7 +53,10 @@ pub struct BringRemoteIndexRequest {
 
 impl Action for ActionBringRemoteIndex {
     /// Bringing a chain is id 17: what a retrack reads when the version it goes to is not here.
-    const ID: u32 = 17;
+    const ID: u16 = 17;
+
+    /// Bringing remote index objects is the `bring-remote-index` API's first action.
+    const API: &'static str = "bring-remote-index";
 
     type Input = BringRemoteIndexRequest;
     type Output = ChainOutcome;

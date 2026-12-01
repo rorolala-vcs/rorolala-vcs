@@ -56,7 +56,10 @@ pub struct SyncAllRequest {
 
 impl Action for ActionSyncAll {
     /// The sync is id 1: what a peer asks for once it has spoken.
-    const ID: u32 = 1;
+    const ID: u16 = 1;
+
+    /// A full sync is the `sync-all` API's first action.
+    const API: &'static str = "sync-all";
 
     /// The ask for how much is read at once, and nothing else.
     type Input = SyncAllRequest;

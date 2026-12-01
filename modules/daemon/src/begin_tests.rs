@@ -150,7 +150,7 @@ mod tests {
     }
 
     /// Asks for the action `id` to run as `account`, against `sub`.
-    async fn request_sub(channel: &mut Channel, id: u32, account: &str, sub: &str) {
+    async fn request_sub(channel: &mut Channel, id: u16, account: &str, sub: &str) {
         wire::write_request(
             channel,
             &Request {

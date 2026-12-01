@@ -56,7 +56,7 @@ use std::path::{Path, PathBuf};
 use rorolala_utils_constants::{LOCK_FILE, STORAGE_CONFIG_PATH};
 use rorolala_utils_location::{Locate, LocateHelper};
 
-use crate::{Chunking, Codec, Error, LockError, Lockable, LockingGuard};
+use crate::{Chunking, Codec, Error, LockError, Lockable, LockingGuard, STORAGE_MODEL_VERSION};
 use consts::{DEFAULT_CODEC, MANIFEST_DIR, OBJECTS_DIR, PACKED_DIR};
 
 /// Rorolala's store of objects, kept under the content addresses they are named by.
@@ -171,10 +171,11 @@ impl RorolalaStorage {
     /// directories under `obj/` and `manifest/` appear as objects are written into them, and the
     /// pack pairs under `packed/` when something is packed.
     ///
-    /// What the configuration holds is not decided yet, so what is written is an empty one: what
-    /// makes the directory a store is that the file is there at all. Making a store is best
-    /// effort, one that could not be made is still handed back, and what failed shows up on the
-    /// first read or write that needs it, where there is somewhere to report it.
+    /// What the configuration holds is not decided yet beyond the model version, so what is written
+    /// is the version and nothing else: what makes the directory a store is that the file is there at
+    /// all. Making a store is best effort, one that could not be made is still handed back, and what
+    /// failed shows up on the first read or write that needs it, where there is somewhere to report
+    /// it.
     #[must_use]
     pub fn create(root: impl Into<PathBuf>) -> Self {
         let root = root.into();
@@ -205,7 +206,9 @@ impl RorolalaStorage {
 
         let config = root.join(STORAGE_CONFIG_PATH);
         if !config.is_file() {
-            fs::write(config, "")?;
+            let mut document = toml_edit::DocumentMut::new();
+            document["version"] = toml_edit::value(i64::from(STORAGE_MODEL_VERSION));
+            fs::write(config, document.to_string())?;
         }
 
         Ok(Self::rooted(root))

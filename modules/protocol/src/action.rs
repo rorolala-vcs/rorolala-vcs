@@ -30,7 +30,22 @@ pub trait Action {
     /// daemon's build script lays its registry out by id, so which slot an action answers
     /// to is settled when the crate is built, and two actions claiming one id stop the
     /// build. [`get_id`](Self::get_id) is the same number, read at runtime.
-    const ID: u32;
+    const ID: u16;
+
+    /// The API this action is one version of.
+    ///
+    /// One API can have several actions: a newer one adds what an older one could not do, and the
+    /// older one stays so a peer that knows only it can still be spoken to. The name is what the two
+    /// ends agree on, so it does not change when an implementation does; [`VERSION`](Self::VERSION)
+    /// says which of the API's actions this one is.
+    const API: &'static str;
+
+    /// Which version of [`API`](Self::API) this action is.
+    ///
+    /// A later action of one API declares a higher version and leaves the older action as it is. The
+    /// name and the version together name one action, so two actions of one API cannot claim the
+    /// same version.
+    const VERSION: u16 = 1;
 
     /// What the action runs on, carried as a [`OnlyWorkspace`].
     ///
@@ -51,7 +66,7 @@ pub trait Action {
     /// An id is what names an action from outside Rust, so an action the C ABI can reach
     /// has one, and no two actions share it.
     #[must_use]
-    fn get_id(&self) -> u32 {
+    fn get_id(&self) -> u16 {
         Self::ID
     }
 
@@ -87,7 +102,8 @@ mod tests {
     struct Question;
 
     impl Action for Question {
-        const ID: u32 = 42;
+        const ID: u16 = 42;
+        const API: &'static str = "question";
         type Input = u64;
         type Output = u64;
 

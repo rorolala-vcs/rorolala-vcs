@@ -4,6 +4,9 @@
 mod bring_remote_index;
 pub use bring_remote_index::*;
 
+mod capabilities;
+pub use capabilities::*;
+
 mod create_remote_entry;
 pub use create_remote_entry::*;
 
