@@ -1,4 +1,7 @@
 //! `fonts`: the face the Desktop program is drawn in, fetched at the pinned Noto Sans commit.
+//!
+//! The set is fetched into the framework's clone, because the framework's own font project looks for
+//! it there; a hand-off still carries it under the framework's directory name.
 
 use std::path::Path;
 
@@ -15,7 +18,15 @@ use crate::run_step;
 use crate::toolchain::Tool;
 
 /// Where the Noto Sans set is kept, from the root of the tree.
-pub const FOLDER: &str = "THIRD_PARTY/Fonts/NotoSans";
+///
+/// It is inside the framework's clone, since the project that embeds the files is evaluated there.
+pub const FOLDER: &str = "THIRD_PARTY/PlinthHost/THIRD_PARTY/Fonts/NotoSans";
+
+/// Where the set is laid beside the programs, from the Desktop directory.
+///
+/// The framework's project looks for the files under its own `THIRD_PARTY/Fonts/NotoSans`, so an
+/// export keeps that shape rather than the clone's.
+pub const HELD: &str = "THIRD_PARTY/Fonts/NotoSans";
 
 /// The commit every font file is fetched from.
 ///
@@ -82,7 +93,7 @@ pub fn fetch_fonts(workspace: &Workspace) -> Result<(), crate::Error> {
 ///
 /// Reports a directory or a copy that failed.
 pub fn lay_out_fonts(workspace: &Workspace, desktop: &Path) -> Result<(), crate::Error> {
-    fs::copy_directory(&workspace.root().join(FOLDER), &desktop.join(FOLDER))
+    fs::copy_directory(&workspace.root().join(FOLDER), &desktop.join(HELD))
 }
 
 /// Whether a directory holds the pinned commit and every file it names.

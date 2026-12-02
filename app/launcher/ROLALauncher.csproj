@@ -29,15 +29,15 @@
 
   <ItemGroup>
     <ProjectReference
-            Include="../../modules/plinth-host/Plinth.Contract/Plinth.Contract.csproj"
+            Include="$(PlinthRoot)/Plinth.Contract/Plinth.Contract.csproj"
         />
     <ProjectReference
-            Include="../../utils/desktop-i18n/PlinthI18n.csproj"
+            Include="$(PlinthRoot)/Utilities/DesktopI18n/PlinthI18n.csproj"
         />
     <!-- The face every word is set in, embedded in the assembly the Desktop program also carries: the
          two programs are drawn with one font, and this one asks nobody's machine for it. -->
     <ProjectReference
-            Include="../../utils/desktop-fonts/PlinthFonts.csproj"
+            Include="$(PlinthRoot)/Utilities/DesktopFonts/PlinthFonts.csproj"
         />
   </ItemGroup>
 
@@ -47,11 +47,11 @@
          there is one reading of `theme.json` and one set of names in the product. A copy would be a
          second statement of the same file that could drift from the first. -->
     <Compile
-            Include="../../modules/plinth-host/Plinth/Configuration/Configuration.cs"
+            Include="$(PlinthRoot)/Plinth/Configuration/Configuration.cs"
             Link="Shared/Configuration.cs"
         />
     <Compile
-            Include="../../modules/plinth-host/Plinth/Configuration/ConfigPaths.cs"
+            Include="$(PlinthRoot)/Plinth/Configuration/ConfigPaths.cs"
             Link="Shared/ConfigPaths.cs"
         />
   <Compile
@@ -59,26 +59,26 @@
             Link="Shared/UserDataPaths.cs"
         />
     <Compile
-            Include="../../modules/plinth-host/Plinth/Configuration/ConfigurationLoader.cs"
+            Include="$(PlinthRoot)/Plinth/Configuration/ConfigurationLoader.cs"
             Link="Shared/ConfigurationLoader.cs"
         />
     <Compile
-            Include="../../modules/plinth-host/Plinth/Configuration/ThemeFileWatch.cs"
+            Include="$(PlinthRoot)/Plinth/Configuration/ThemeFileWatch.cs"
             Link="Shared/ThemeFileWatch.cs"
         />
     <Compile
-            Include="../../modules/plinth-host/Plinth/Configuration/Failure.cs"
+            Include="$(PlinthRoot)/Plinth/Configuration/Failure.cs"
             Link="Shared/Failure.cs"
         />
     <Compile
-            Include="../../modules/plinth-host/Plinth/Theming/WindowStyle.cs"
+            Include="$(PlinthRoot)/Plinth/Theming/WindowStyle.cs"
             Link="Shared/WindowStyle.cs"
         />
     <!-- The mark that turns while something is waited for is the same mark in both programs: this window shows
          one over a Workspace whose window is being opened, and the Desktop program shows one over itself while
          it assembles. One drawing, then, rather than two that could turn differently. -->
     <Compile
-            Include="../../modules/plinth-host/Plinth/Hosting/TurningMark.cs"
+            Include="$(PlinthRoot)/Plinth/Hosting/TurningMark.cs"
             Link="Shared/TurningMark.cs"
         />
   </ItemGroup>
@@ -119,17 +119,17 @@
             LogicalName="RorolalaLauncher.icons.git.png"
         />
     <EmbeddedResource
-            Include="../../modules/plinth-host/Plinth/icons/x.png"
+            Include="$(PlinthRoot)/Plinth/icons/x.png"
             Link="icons/x.png"
             LogicalName="RorolalaLauncher.icons.x.png"
         />
     <EmbeddedResource
-            Include="../../modules/plinth-host/Plinth/icons/minus.png"
+            Include="$(PlinthRoot)/Plinth/icons/minus.png"
             Link="icons/minus.png"
             LogicalName="RorolalaLauncher.icons.minus.png"
         />
     <EmbeddedResource
-            Include="../../modules/plinth-host/Plinth/icons/gear.png"
+            Include="$(PlinthRoot)/Plinth/icons/gear.png"
             Link="icons/gear.png"
             LogicalName="RorolalaLauncher.icons.gear.png"
         />

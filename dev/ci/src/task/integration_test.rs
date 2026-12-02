@@ -124,8 +124,14 @@ fn run_integration_test() -> Result<(), Error> {
     }
 
     // The .NET suites are run after them, all together, for the same reason: one run reports every
-    // suite that failed. The face the programs are drawn in is fetched before them, since the projects
-    // that embed it are evaluated by that run.
+    // suite that failed. The framework the projects reference and the face the programs are drawn in
+    // are fetched before them, since the projects are evaluated by that run and the fonts are fetched
+    // into the framework's clone.
+    if let Err(error) = rola_build::fetch_plinth(&workspace) {
+        eprintln!("{error}");
+        failed.push("plinth".to_owned());
+    }
+
     if let Err(error) = rola_build::fetch_fonts(&workspace) {
         eprintln!("{error}");
         failed.push("fonts".to_owned());

@@ -6,4 +6,4 @@
 
 ## Boundary
 
-`Core` is the implementation assembly, not a program: the shell, the `PlinthHost` program and the plugin contract live in `modules/plinth-host`, and a host built without this assembly runs the same shell with no plugins. `Plugins` holds the plugins that ship with the product. The command line reaches the product through `rola desktop`, which runs `PlinthHost`, and the product's own launcher is `app/launcher`.
+`Core` is the implementation assembly, not a program: the shell, the `PlinthHost` program and the plugin contract live in `plinth-host`, which the build clones into `THIRD_PARTY/PlinthHost` at the commit it pins, and a host built without this assembly runs the same shell with no plugins. `Plugins` holds the plugins that ship with the product. The command line reaches the product through `rola desktop`, which runs `PlinthHost`, and the product's own launcher is `app/launcher`.

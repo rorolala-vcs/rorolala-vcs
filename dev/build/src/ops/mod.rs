@@ -18,6 +18,7 @@ pub mod export;
 pub mod fonts;
 pub mod icons;
 pub mod library;
+pub mod plinth;
 pub mod programs;
 pub mod publish;
 
@@ -28,5 +29,5 @@ pub mod publish;
 pub(crate) use {
     adwaita::*, book::*, build::*, cargo_clean::*, clean::*, cli_help_editor::*, cpp_bindgen::*,
     daemon_gui::*, desktop::*, desktop_plugin::*, export::*, fonts::*, icons::*, library::*,
-    programs::*, publish::*,
+    plinth::*, programs::*, publish::*,
 };

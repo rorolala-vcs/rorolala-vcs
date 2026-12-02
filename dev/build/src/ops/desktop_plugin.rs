@@ -12,6 +12,7 @@ use mingling::{
 
 use crate::Next;
 use crate::dotnet;
+use crate::ops::plinth::fetch_plinth;
 use crate::paths::Workspace;
 use crate::run_step;
 
@@ -27,11 +28,15 @@ pub struct StateDesktopPlugin;
 
 /// Builds every plugin, for `userdata_name`.
 ///
+/// The framework every plugin compiles against is fetched first.
+///
 /// # Errors
 ///
 /// Reports a project the workspace cannot name, the restore, or the build's own failure.
 pub fn build_desktop_plugins(userdata_name: &str) -> Result<(), crate::Error> {
     let workspace = Workspace::discover()?;
+
+    fetch_plinth(&workspace)?;
 
     dotnet::build_plugins(&workspace, userdata_name)
 }
@@ -68,6 +73,8 @@ pub struct StateExportDesktopPlugin {
 /// Reports a project the workspace cannot name, the restore, the build, or a copy's own failure.
 pub fn export_desktop_plugins(userdata_name: &str) -> Result<(), crate::Error> {
     let workspace = Workspace::discover()?;
+
+    fetch_plinth(&workspace)?;
 
     dotnet::build_plugins(&workspace, userdata_name)?;
     dotnet::publish_plugins(&workspace, &workspace.desktop_dir()?)

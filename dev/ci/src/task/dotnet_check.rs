@@ -33,6 +33,7 @@ pub fn handle_dotnet_check(_state: StateDotnetCheck, ec: &mut ResExitCode) -> Ne
         ec,
         || {
             let workspace = Workspace::discover()?;
+            rola_build::fetch_plinth(&workspace)?;
             rola_build::fetch_fonts(&workspace)?;
             dotnet::check_solution(&workspace, DEVELOPMENT_USERDATA_NAME)
         },

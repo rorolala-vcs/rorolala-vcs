@@ -29,9 +29,7 @@
     <!-- The framework whose answers this assembly supplies. The dependency points one way: Plinth
          never names the product, and a host built without this assembly runs the same shell with no
          plugins. -->
-    <ProjectReference
-            Include="../../../modules/plinth-host/Plinth/Plinth.csproj"
-        />
+    <ProjectReference Include="$(PlinthRoot)/Plinth/Plinth.csproj" />
   </ItemGroup>
 
   <ItemGroup>

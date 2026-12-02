@@ -22,10 +22,10 @@
          and the translations, as every plugin; and the C ABI's bindings, since the pseudo-terminal is
          the Rust side's and this is the half that draws it. -->
     <ProjectReference
-            Include="../../../../modules/plinth-host/Plinth.Contract/Plinth.Contract.csproj"
+            Include="$(PlinthRoot)/Plinth.Contract/Plinth.Contract.csproj"
         />
     <ProjectReference
-            Include="../../../../utils/desktop-i18n/PlinthI18n.csproj"
+            Include="$(PlinthRoot)/Utilities/DesktopI18n/PlinthI18n.csproj"
         />
     <ProjectReference
             Include="../../../../modules/rola-sharp/RolaSharp.csproj"

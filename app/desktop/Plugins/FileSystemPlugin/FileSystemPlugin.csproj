@@ -41,10 +41,18 @@
          the same reader the host uses, so what this plugin says is said the way the host says it; and
          the icons are the system's own, which is what a desktop expects a folder to be drawn with
          until the user chooses a packaged set to replace it. -->
-    <ProjectReference Include="../../../../modules/plinth-host/Plinth.Contract/Plinth.Contract.csproj" />
-    <ProjectReference Include="../../../../utils/desktop-i18n/PlinthI18n.csproj" />
-    <ProjectReference Include="../../../../utils/desktop-menu/PlinthMenu.csproj" />
-    <ProjectReference Include="../../../../utils/desktop-sys-icons/PlinthSysIcons.csproj" />
+    <ProjectReference
+            Include="$(PlinthRoot)/Plinth.Contract/Plinth.Contract.csproj"
+        />
+    <ProjectReference
+            Include="$(PlinthRoot)/Utilities/DesktopI18n/PlinthI18n.csproj"
+        />
+    <ProjectReference
+            Include="$(PlinthRoot)/Utilities/DesktopMenu/PlinthMenu.csproj"
+        />
+    <ProjectReference
+            Include="$(PlinthRoot)/Utilities/DesktopSysIcons/PlinthSysIcons.csproj"
+        />
   </ItemGroup>
 
   <ItemGroup>

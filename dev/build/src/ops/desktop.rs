@@ -22,6 +22,7 @@ use crate::dotnet;
 use crate::ops::adwaita::fetch_adwaita;
 use crate::ops::fonts::{fetch_fonts, lay_out_fonts};
 use crate::ops::icons::lay_out_icon_license;
+use crate::ops::plinth::fetch_plinth;
 use crate::paths::Workspace;
 use crate::run_step;
 
@@ -42,8 +43,9 @@ pub struct StateDesktop {
 
 /// Builds the Desktop implementation, its host and its launcher.
 ///
-/// It builds against whatever is already there: the C ABI and its header, the fonts, the drawn
-/// pictures. None of them is fetched or rebuilt here, and nothing else is built either.
+/// The framework the programs are built on is fetched first, since the solution cannot be evaluated
+/// without it. Everything else is used as it is already there: the C ABI and its header, the fonts,
+/// the drawn pictures. None of them is fetched or rebuilt here, and nothing else is built either.
 ///
 /// # Errors
 ///
@@ -53,6 +55,8 @@ pub fn build_desktop(userdata_name: &str) -> Result<(), crate::Error> {
     let userdata_name = crate::checked_userdata_name(userdata_name)?;
     let workspace = Workspace::discover()?;
 
+    fetch_plinth(&workspace)?;
+
     dotnet::build_desktop_programs(&workspace, userdata_name)
 }
 
@@ -61,8 +65,8 @@ pub fn build_desktop(userdata_name: &str) -> Result<(), crate::Error> {
 /// `self_contained` is what the programs are published as: a developer's layout leaves the .NET
 /// runtime to the machine, a package carries it.
 ///
-/// The fonts and the Adwaita set are fetched first, since the shared project embeds the fonts and the
-/// Adwaita set is packaged beside the program; a set already there is only read.
+/// The framework, the fonts and the Adwaita set are fetched first, since the shared project embeds
+/// the fonts and the Adwaita set is packaged beside the program; a set already there is only read.
 ///
 /// # Errors
 ///
@@ -72,8 +76,10 @@ pub fn export_desktop(userdata_name: &str, self_contained: bool) -> Result<(), c
     let userdata_name = crate::checked_userdata_name(userdata_name)?;
     let workspace = Workspace::discover()?;
 
-    // Before the solution is evaluated: the shared font project embeds the files, and a layout
-    // without the Adwaita set offers only the system's own icons.
+    // Before the solution is evaluated: the projects reference the framework, the shared font
+    // project embeds the files, and a layout without the Adwaita set offers only the system's own
+    // icons. The framework comes first because the fonts are fetched into it.
+    fetch_plinth(&workspace)?;
     fetch_fonts(&workspace)?;
     fetch_adwaita(&workspace)?;
 

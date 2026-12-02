@@ -104,9 +104,10 @@ A daemon that cannot start now stops rather than waiting for a cancellation it w
 
 ### 1. **\[BREAKING!\]** [`modules`] [`plinth-host`] Extract the desktop host into the Plinth framework
 
-The desktop host is now the Plinth framework under `modules/plinth-host`. `Plinth.Contract` 0.19.0 is
-the plugin boundary, whose one plugin type is `IPlinthPlugin`; `Plinth` is the shell, and
-`PlinthHost` is the program. The product is the
+The desktop host is the Plinth framework, which lives in its own repository,
+`github.com/rorolala-vcs/plinth-host`, and the build clones it into `THIRD_PARTY/PlinthHost` at the
+commit `cargo dev plinth` pins. `Plinth.Contract` 0.20.0 is the plugin boundary, whose one plugin
+type is `IPlinthPlugin`; `Plinth` is the shell, and `PlinthHost` is the program. The product is the
 implementation under `app/desktop`: `RorolalaDesktop.dll` supplies the configuration root, the
 window's picture and the dock a called run opens, and the plugins are unchanged in what they do. A
 Plinth built without an implementation runs the same shell with no plugins.
@@ -116,9 +117,11 @@ start `PlinthHost.exe`, which runs the shell and reports a run that ends badly i
 export keeps `plugins/`, `i18n/`, the icon sets and the configuration paths where they were, and
 adds `application/RorolalaDesktop.dll` beside the host.
 
-A plugin must implement `IPlinthPlugin` and be built against `Plinth.Contract` 0.19.0 rather than
+A plugin must implement `IPlinthPlugin` and be built against `Plinth.Contract` 0.20.0 rather than
 `RorolalaDesktop.Contract`, and a caller that named either old program must name `PlinthHost.exe`.
-The readiness line and the exit code a call ends with are unchanged.
+The readiness line and the exit code a call ends with are unchanged. A plugin built against 0.19.0
+is rebuilt against 0.20.0. The framework is not carried in this tree: the build clones it before a
+.NET project that references it is evaluated.
 
 ### 2. **\[BREAKING!\]** [`modules`] [`tree`] Record a tree as nodes and refuse the flat structure
 
@@ -150,9 +153,10 @@ it is in and the key of its root node.
 and `PlinthFonts`. The translation reader keeps its behaviour, and the menu renderer, the system
 icon sets and the face are otherwise unchanged.
 
-A plugin that uses any of these updates its `using` directives and project references. The projects
-under `utils/desktop-i18n`, `utils/desktop-menu`, `utils/desktop-sys-icons` and `utils/desktop-fonts`
-keep their directories; only the names change.
+A plugin that uses any of these updates its `using` directives and project references. The four
+projects are `Utilities/DesktopI18n`, `Utilities/DesktopMenu`, `Utilities/DesktopSysIcons` and
+`Utilities/DesktopFonts` in the framework's clone, and only the check suites under
+`utils/desktop-i18n/test` and `utils/desktop-menu/test` stay in this tree.
 
 # 0.4.0 (2026-11-30)
 

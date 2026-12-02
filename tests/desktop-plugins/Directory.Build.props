@@ -24,7 +24,7 @@
     <!-- A plugin compiles against the contract and nothing else, which is exactly what the host
          hands it at run time. -->
     <ProjectReference
-            Include="$(MSBuildThisFileDirectory)../../modules/plinth-host/Plinth.Contract/Plinth.Contract.csproj"
+            Include="$(PlinthRoot)/Plinth.Contract/Plinth.Contract.csproj"
         />
   </ItemGroup>
 

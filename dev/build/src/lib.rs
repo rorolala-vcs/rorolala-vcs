@@ -104,6 +104,12 @@ pub use ops::icons::lay_out_icon_license;
 /// Reached by name because `export` and `desktop` fetch them before the Desktop is published.
 pub use ops::adwaita::fetch_adwaita;
 
+/// The desktop framework the programs are built on, cloned at the commit a build pins.
+///
+/// Reached by name because every step of the gate that builds or runs a .NET project reads it,
+/// and the clone has to be there before a project that references it is evaluated.
+pub use ops::plinth::fetch_plinth;
+
 /// The status of a run that named no command: it asked for nothing, so it is told what there is.
 const EC_NOTHING_NAMED: i32 = 1;
 

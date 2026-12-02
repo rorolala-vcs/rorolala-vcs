@@ -36,7 +36,11 @@ const SHARED_MENU: &str = csharp_calls::SHARED_MENU;
 /// The directory names no scan walks into.
 ///
 /// These are build trees and caches: what they hold is made from what is already scanned, or is
-/// not source at all.
+/// not source at all. `THIRD_PARTY` is a clone the build reads rather than this tree's source, and
+/// the host's own `i18n/` travels in it: no plugin of this build takes the host's keys today, so the
+/// clone is not a site. A plugin that does take one is reported as missing a key, which is the
+/// signal to register the host's directory as a site rather than to let the count depend on whether
+/// the clone is there.
 const IGNORED: &[&str] = &[
     ".git",
     ".cache",
@@ -45,6 +49,7 @@ const IGNORED: &[&str] = &[
     "bin",
     "obj",
     "node_modules",
+    "THIRD_PARTY",
 ];
 
 /// How a project's call sites are read.

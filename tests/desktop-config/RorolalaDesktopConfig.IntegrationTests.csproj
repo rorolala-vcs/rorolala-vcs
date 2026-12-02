@@ -14,7 +14,7 @@
          whichever directory the test host happens to start in, and read back through the assembly
          metadata below. -->
     <DesktopAssembly
-        >$(CsTargetRoot)/PlinthHost/bin/$(Configuration)/$(TargetFramework)/PlinthHost.dll</DesktopAssembly>
+        >$(PlinthRoot)/PlinthHost/bin/$(Configuration)/$(TargetFramework)/PlinthHost.dll</DesktopAssembly>
   </PropertyGroup>
 
   <ItemGroup>
@@ -49,7 +49,7 @@
          same reason: the host is tested with the product's answers beside it, not with the
          framework's defaults. -->
     <ProjectReference
-            Include="../../modules/plinth-host/PlinthHost/PlinthHost.csproj"
+            Include="$(PlinthRoot)/PlinthHost/PlinthHost.csproj"
             ReferenceOutputAssembly="false"
         />
     <ProjectReference
@@ -69,7 +69,7 @@
     </ItemGroup>
     <Copy
             SourceFiles="@(ImplementationAssembly)"
-            DestinationFolder="$(CsTargetRoot)/PlinthHost/bin/$(Configuration)/$(TargetFramework)/application"
+            DestinationFolder="$(PlinthRoot)/PlinthHost/bin/$(Configuration)/$(TargetFramework)/application"
             SkipUnchangedFiles="true"
         />
   </Target>

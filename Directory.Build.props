@@ -20,6 +20,15 @@
   </PropertyGroup>
 
   <!--
+    The desktop framework every program and plugin is built on, cloned by `cargo dev plinth`.
+    Said once here so that a project spells one property rather than counting `..` segments, and so
+    that no project names a path that only holds once the clone has been fetched.
+  -->
+  <PropertyGroup>
+    <PlinthRoot>$(MSBuildThisFileDirectory)THIRD_PARTY/PlinthHost</PlinthRoot>
+  </PropertyGroup>
+
+  <!--
     The C# side is held to the same standard as the Rust side, where every crate denies `warnings`: a
     warning is a mistake that has not been fixed yet, so it fails the build wherever it is raised
     rather than being read past. This is said once here rather than in each project, because it is a
@@ -48,7 +57,9 @@
     <RolaUserDataName
             Condition="'$(RolaUserDataName)' == '' and '$(ROLA_USERDATA_NAME)' != ''"
         >$(ROLA_USERDATA_NAME)</RolaUserDataName>
-    <RolaUserDataName Condition="'$(RolaUserDataName)' == ''">release</RolaUserDataName>
+    <RolaUserDataName
+            Condition="'$(RolaUserDataName)' == ''"
+        >release</RolaUserDataName>
   </PropertyGroup>
 
   <ItemGroup>

@@ -28,8 +28,12 @@
          the same reader the host uses; the File System plugin is what this one follows, and its
          manifest names the same plugin in its dependencies. Only this plugin's own assembly is laid
          beside the program, so the File System plugin's is the copy the load context hands over. -->
-    <ProjectReference Include="../../../../modules/plinth-host/Plinth.Contract/Plinth.Contract.csproj" />
-    <ProjectReference Include="../../../../utils/desktop-i18n/PlinthI18n.csproj" />
+    <ProjectReference
+            Include="$(PlinthRoot)/Plinth.Contract/Plinth.Contract.csproj"
+        />
+    <ProjectReference
+            Include="$(PlinthRoot)/Utilities/DesktopI18n/PlinthI18n.csproj"
+        />
     <ProjectReference Include="../FileSystemPlugin/FileSystemPlugin.csproj" />
   </ItemGroup>
 

@@ -12,9 +12,9 @@
 .cache/
 
 # Third-party sources: clones and files the build draws from rather than carries.
-# - Cloned at the revision a step pins; what is drawn from them is what is committed.
+# - Cloned at the revision a step pins; what is drawn from one is committed, and what is built from one is built again.
 # - Removing one costs a clone or a download.
-# generated-by: dev/icons/src/main.rs, dev/icons/src/preview.rs, dev/build/src/ops/fonts.rs, dev/build/src/ops/icons.rs
+# generated-by: dev/icons/src/main.rs, dev/icons/src/preview.rs, dev/build/src/ops/fonts.rs, dev/build/src/ops/icons.rs, dev/build/src/ops/plinth.rs
 /THIRD_PARTY/
 
 # Adwaita icon set: the pictures, license and release stamp of the pinned release.

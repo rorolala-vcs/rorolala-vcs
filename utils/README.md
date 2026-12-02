@@ -12,8 +12,9 @@ are one implementation and its proc macro.
 - The icon build script under `utils/icons`, which reads `res/icons/*.toml` and writes the `.ico`
   beside each picture.
 - The test sandbox under `utils/sandbox`, which the integration suites build their directories in.
-- The C# facilities under `utils/desktop-i18n`, `utils/desktop-menu`, `utils/desktop-sys-icons` and
-  `utils/desktop-fonts`.
+- The check suites of the C# facilities the window is dressed by, under `utils/desktop-i18n/test` and
+  `utils/desktop-menu/test`. The facilities themselves come from `plinth-host`, cloned into
+  `THIRD_PARTY/PlinthHost`.
 
 ## What it needs
 

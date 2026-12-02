@@ -71,7 +71,7 @@ const LIB_IN_BUILD: &str = "lib";
 const APPLICATION_PROJECT: &str = "app/desktop/Core/RorolalaDesktop.csproj";
 
 /// The host that starts the shell and reports a run that ends badly, from the workspace root.
-const PLINTH_HOST_PROJECT: &str = "modules/plinth-host/PlinthHost/PlinthHost.csproj";
+const PLINTH_HOST_PROJECT: &str = "THIRD_PARTY/PlinthHost/PlinthHost/PlinthHost.csproj";
 
 /// The plugins that ship with the Desktop program.
 const DESKTOP_PLUGINS: &str = "app/desktop/Plugins";

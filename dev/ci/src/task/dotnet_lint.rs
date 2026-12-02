@@ -35,6 +35,7 @@ pub fn handle_dotnet_lint(_state: StateDotnetLint, ec: &mut ResExitCode) -> Next
         ec,
         || {
             let workspace = Workspace::discover()?;
+            rola_build::fetch_plinth(&workspace)?;
             rola_build::fetch_fonts(&workspace)?;
             dotnet::lint_solution(&workspace, DEVELOPMENT_USERDATA_NAME)
         },
