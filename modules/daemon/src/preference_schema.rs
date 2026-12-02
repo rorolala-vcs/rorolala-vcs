@@ -6,6 +6,23 @@
 pub enum PreferenceKind {
     /// A `true` or `false`.
     Bool,
+    /// A whole number.
+    Integer,
+    /// A decimal number.
+    Decimal,
+    /// A string.
+    String,
+}
+
+/// What a string preference is edited with.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PreferenceEditor {
+    /// A single line of text.
+    Text,
+    /// A file path.
+    File,
+    /// A directory path.
+    Directory,
 }
 
 impl PreferenceKind {
@@ -14,6 +31,9 @@ impl PreferenceKind {
     pub const fn name(self) -> &'static str {
         match self {
             Self::Bool => "a boolean, `true` or `false`",
+            Self::Integer => "a whole number",
+            Self::Decimal => "a decimal number",
+            Self::String => "a string",
         }
     }
 
@@ -22,6 +42,9 @@ impl PreferenceKind {
     pub const fn of(value: &toml::Value) -> Option<Self> {
         match value {
             toml::Value::Boolean(_) => Some(Self::Bool),
+            toml::Value::Integer(_) => Some(Self::Integer),
+            toml::Value::Float(_) => Some(Self::Decimal),
+            toml::Value::String(_) => Some(Self::String),
             _ => None,
         }
     }
@@ -50,6 +73,10 @@ pub const PREFERENCE_SECTIONS: &[PreferenceSection] = &[
         key: "security",
         description: "What a session may be served and what it may register.",
     },
+    PreferenceSection {
+        key: "web",
+        description: "What this machine allows the daemon to serve as a web view.",
+    },
 ];
 
 /// One key of the preference file, as the file and the schema know it.
@@ -63,6 +90,14 @@ pub struct PreferenceKey {
     pub name: &'static str,
     /// What it holds.
     pub kind: PreferenceKind,
+    /// The lowest value a number may hold.
+    pub minimum: f64,
+    /// The highest value a number may hold.
+    pub maximum: f64,
+    /// Whether the value is written without a fractional part.
+    pub integer: bool,
+    /// What a text is edited with.
+    pub editor: PreferenceEditor,
     /// What the field's own documentation says about it.
     pub description: &'static str,
 }
@@ -74,6 +109,10 @@ pub const PREFERENCE_SCHEMA: &[PreferenceKey] = &[
         section: "auto-create",
         name: "directories",
         kind: PreferenceKind::Bool,
+        minimum: 0.0,
+        maximum: 0.0,
+        integer: false,
+        editor: PreferenceEditor::Text,
         description: "Whether the daemon may make the default Vault's directory when it is not there. Turning this off leaves a missing directory missing, and the default Vault is then not created either: a Vault is made in a directory, and there is none to make it in.",
     },
     PreferenceKey {
@@ -81,6 +120,10 @@ pub const PREFERENCE_SCHEMA: &[PreferenceKey] = &[
         section: "auto-create",
         name: "vaults",
         kind: PreferenceKind::Bool,
+        minimum: 0.0,
+        maximum: 0.0,
+        integer: false,
+        editor: PreferenceEditor::Text,
         description: "Whether the daemon may make a Vault in the default Vault's directory when it is empty. Only an empty directory is filled. A directory holding anything else is somebody's, whether it holds a Vault this program can read or not.",
     },
     PreferenceKey {
@@ -88,6 +131,10 @@ pub const PREFERENCE_SCHEMA: &[PreferenceKey] = &[
         section: "registry",
         name: "register-default-vault",
         kind: PreferenceKind::Bool,
+        minimum: 0.0,
+        maximum: 0.0,
+        integer: false,
+        editor: PreferenceEditor::Text,
         description: "Whether the table always names the Vault under `localhost`. The row is added when the table is read and the namespace is not already there, so a table a person wrote keeps the `localhost` it wrote. Turning this off leaves the table as it is, and a machine then serves only what somebody registered.",
     },
     PreferenceKey {
@@ -95,6 +142,10 @@ pub const PREFERENCE_SCHEMA: &[PreferenceKey] = &[
         section: "security",
         name: "ssh-connection",
         kind: PreferenceKind::Bool,
+        minimum: 0.0,
+        maximum: 0.0,
+        integer: false,
+        editor: PreferenceEditor::Text,
         description: "Whether the daemon may be reached over SSH at all. A machine that turns this off refuses a session before any Vault is looked at, so \"may I serve one\" is answered once rather than once per Vault.",
     },
     PreferenceKey {
@@ -102,7 +153,55 @@ pub const PREFERENCE_SCHEMA: &[PreferenceKey] = &[
         section: "security",
         name: "auto-register-by-ssh",
         kind: PreferenceKind::Bool,
+        minimum: 0.0,
+        maximum: 0.0,
+        integer: false,
+        editor: PreferenceEditor::Text,
         description: "Whether a session may write the key it proved into the Vault's keys, for a name the Vault has never seen. It is off by default. A name registered this way is registered because the far side proved it holds the key, not because anyone decided to admit it, which is a thing to turn on deliberately, and which makes deleting the key file the wrong way to revoke it.",
+    },
+    PreferenceKey {
+        key: "web.web",
+        section: "web",
+        name: "web",
+        kind: PreferenceKind::Bool,
+        minimum: 0.0,
+        maximum: 0.0,
+        integer: false,
+        editor: PreferenceEditor::Text,
+        description: "Whether the daemon starts the web view. A run may override this for its own lifetime with `--web` or `--no-web`.",
+    },
+    PreferenceKey {
+        key: "web.web-http-port",
+        section: "web",
+        name: "web-http-port",
+        kind: PreferenceKind::Integer,
+        minimum: 1.0,
+        maximum: 65535.0,
+        integer: true,
+        editor: PreferenceEditor::Text,
+        description: "The port the web view listens on, bound to loopback. It is separate from the port the protocol listens on. A value outside `1` to `65535` is refused when the daemon starts.",
+    },
+    PreferenceKey {
+        key: "web.web-style",
+        section: "web",
+        name: "web-style",
+        kind: PreferenceKind::String,
+        minimum: 0.0,
+        maximum: 0.0,
+        integer: false,
+        editor: PreferenceEditor::Text,
+        description: "The embedded style the web view serves. The accepted names are `default`, `drafting` and `retro`. A name nothing answers to is refused when the daemon starts.",
+    },
+    PreferenceKey {
+        key: "web.web-style-override",
+        section: "web",
+        name: "web-style-override",
+        kind: PreferenceKind::String,
+        minimum: 0.0,
+        maximum: 0.0,
+        integer: false,
+        editor: PreferenceEditor::File,
+        description: "An extra CSS file served after the embedded style. It is empty when no extra file is wanted. A file named here is read once when the daemon starts and served as `override.css`; a file that cannot be read stops the web view.",
     },
 ];
 
@@ -113,6 +212,28 @@ fn parse_bool(value: &str) -> Option<bool> {
         "false" => Some(false),
         _ => None,
     }
+}
+
+/// The whole number `value` writes, within `minimum` and `maximum`.
+fn parse_u16(value: &str, minimum: f64, maximum: f64) -> Option<u16> {
+    let value = value.parse::<u16>().ok()?;
+    let number = f64::from(value);
+    (number >= minimum && number <= maximum).then_some(value)
+}
+
+/// The decimal number `value` writes, within `minimum` and `maximum`.
+#[allow(dead_code)]
+// No preference is a decimal yet; the kind is ready for one.
+fn parse_f64(value: &str, minimum: f64, maximum: f64) -> Option<f64> {
+    let value = value.parse::<f64>().ok()?;
+    (value.is_finite() && value >= minimum && value <= maximum).then_some(value)
+}
+
+/// The string `value` writes.
+#[allow(clippy::unnecessary_wraps)]
+// Every kind's parser has the same shape; a string cannot fail to parse.
+fn parse_string(value: &str) -> Option<String> {
+    Some(value.to_owned())
 }
 
 impl Preference {
@@ -127,6 +248,10 @@ impl Preference {
             }
             "security.ssh-connection" => Some(self.security.ssh_connection.to_string()),
             "security.auto-register-by-ssh" => Some(self.security.auto_register_by_ssh.to_string()),
+            "web.web" => Some(self.web.web.to_string()),
+            "web.web-http-port" => Some(self.web.web_http_port.to_string()),
+            "web.web-style" => Some(self.web.web_style.clone()),
+            "web.web-style-override" => Some(self.web.web_style_override.clone()),
             _ => None,
         }
     }
@@ -181,6 +306,42 @@ impl Preference {
                         key: key.to_owned(),
                         value: value.to_owned(),
                         kind: PreferenceKind::Bool,
+                    }
+                })?;
+            }
+            "web.web" => {
+                self.web.web = parse_bool(value).ok_or_else(|| {
+                    PreferenceValueError::InvalidValue {
+                        key: key.to_owned(),
+                        value: value.to_owned(),
+                        kind: PreferenceKind::Bool,
+                    }
+                })?;
+            }
+            "web.web-http-port" => {
+                self.web.web_http_port = parse_u16(value, 1.0, 65535.0).ok_or_else(|| {
+                    PreferenceValueError::InvalidValue {
+                        key: key.to_owned(),
+                        value: value.to_owned(),
+                        kind: PreferenceKind::Integer,
+                    }
+                })?;
+            }
+            "web.web-style" => {
+                self.web.web_style = parse_string(value).ok_or_else(|| {
+                    PreferenceValueError::InvalidValue {
+                        key: key.to_owned(),
+                        value: value.to_owned(),
+                        kind: PreferenceKind::String,
+                    }
+                })?;
+            }
+            "web.web-style-override" => {
+                self.web.web_style_override = parse_string(value).ok_or_else(|| {
+                    PreferenceValueError::InvalidValue {
+                        key: key.to_owned(),
+                        value: value.to_owned(),
+                        kind: PreferenceKind::String,
                     }
                 })?;
             }

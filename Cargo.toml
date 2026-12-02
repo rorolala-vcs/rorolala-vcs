@@ -260,6 +260,9 @@ tokio = { version = "1.53.1", features = [
     "sync",
 ] }
 
+# HTTP for the daemon's read-only web view. `axum` owns the routing and the request parse.
+axum = "0.8"
+
 [package]
 name = "librorolala"
 version.workspace = true

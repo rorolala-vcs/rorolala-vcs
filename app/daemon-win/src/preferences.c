@@ -194,13 +194,24 @@ BOOL preferences_load(const WCHAR *daemon_exe, PreferenceValues *values,
 
 BOOL preferences_set(const WCHAR *daemon_exe, const char *key, BOOL value,
                      WCHAR *message, size_t message_cap) {
+  return preferences_set_text(daemon_exe, key, value ? "true" : "false",
+                              message, message_cap);
+}
+
+BOOL preferences_set_text(const WCHAR *daemon_exe, const char *key,
+                          const char *value, WCHAR *message,
+                          size_t message_cap) {
   CmdLine args;
   ProcessResult result;
   WCHAR *wide_key;
+  WCHAR *wide_value;
   BOOL ok;
 
   wide_key = utf8_to_wide(key);
-  if (!wide_key) {
+  wide_value = utf8_to_wide(value ? value : "");
+  if (!wide_key || !wide_value) {
+    free(wide_key);
+    free(wide_value);
     if (message && message_cap) {
       str_copy(message, message_cap, L"Out of memory.");
     }
@@ -209,15 +220,17 @@ BOOL preferences_set(const WCHAR *daemon_exe, const char *key, BOOL value,
 
   cmd_init(&args);
   if (!cmd_add(&args, L"cfg") || !cmd_add(&args, wide_key) ||
-      !cmd_add(&args, value ? L"true" : L"false")) {
+      !cmd_add(&args, wide_value)) {
     cmd_free(&args);
     free(wide_key);
+    free(wide_value);
     if (message && message_cap) {
       str_copy(message, message_cap, L"Out of memory.");
     }
     return FALSE;
   }
   free(wide_key);
+  free(wide_value);
 
   process_result_init(&result);
   if (!run_process(daemon_exe, args.text.data, NULL, &result, message,

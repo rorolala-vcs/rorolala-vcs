@@ -21,6 +21,7 @@ use crate::{
         EC_ERR_PREFERENCE, EC_NOT_EXIST,
     },
     failure::failure,
+    web_options::WebOptionsError,
 };
 
 /// Error: this machine names no place for the user's own files.
@@ -466,6 +467,9 @@ impl Failure for ErrorPreferenceValue {
     fn reason(&self) -> String {
         let kind = match self.kind {
             PreferenceKind::Bool => t!("cfg.kind_bool").to_string(),
+            PreferenceKind::Integer => t!("cfg.kind_integer").to_string(),
+            PreferenceKind::Decimal => t!("cfg.kind_decimal").to_string(),
+            PreferenceKind::String => t!("cfg.kind_string").to_string(),
         };
 
         t!(
@@ -538,4 +542,50 @@ pub fn render_error_preference_usage(error: ErrorPreferenceUsage, ec: &mut ResEx
     r_eprintln!("{}", err_line!(error.reason()).trim());
     r_eprintln!("{}", help_line!(error.help().trim()));
     ec.exit_code = EC_ERR_ARGUMENT;
+}
+
+/// Error: the web flags and the machine's web preferences do not describe one view.
+#[derive(Grouped)]
+pub struct ErrorWebOptions {
+    /// What is wrong with them.
+    error: WebOptionsError,
+}
+
+impl ErrorWebOptions {
+    /// The failure for `error`.
+    #[must_use]
+    pub const fn new(error: WebOptionsError) -> Self {
+        Self { error }
+    }
+}
+
+impl Failure for ErrorWebOptions {
+    fn name(&self) -> &'static str {
+        "error_web_options"
+    }
+
+    fn reason(&self) -> String {
+        match &self.error {
+            WebOptionsError::BothFlags => t!("web.err.both_flags").to_string(),
+            WebOptionsError::CssWithoutWeb => t!("web.err.css_needs_web").to_string(),
+            WebOptionsError::Port(port) => t!("web.err.port", port = port).to_string(),
+            WebOptionsError::Style(style) => t!("web.err.style", style = style).to_string(),
+        }
+    }
+}
+
+failure!(ErrorWebOptions);
+
+#[renderer(buffer)]
+pub fn render_error_web_options(error: ErrorWebOptions, ec: &mut ResExitCode) {
+    let (help, exit_code) = match &error.error {
+        WebOptionsError::BothFlags => (t!("web.err.both_flags_help"), EC_ERR_ARGUMENT),
+        WebOptionsError::CssWithoutWeb => (t!("web.err.css_needs_web_help"), EC_ERR_ARGUMENT),
+        WebOptionsError::Port(_) => (t!("web.err.port_help"), EC_ERR_DAEMON_CONFIG),
+        WebOptionsError::Style(_) => (t!("web.err.style_help"), EC_ERR_DAEMON_CONFIG),
+    };
+
+    r_eprintln!("{}", err_line!(error.reason()).trim());
+    r_eprintln!("{}", help_line!(help.trim()));
+    ec.exit_code = exit_code;
 }

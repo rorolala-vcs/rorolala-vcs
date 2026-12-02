@@ -30,3 +30,9 @@ const char *preferences_find(const PreferenceValues *values, const char *key);
    command's own words, put in `message`. */
 gboolean preferences_set(const char *daemon_exe, const char *key,
                          gboolean value, char *message, size_t message_cap);
+
+/* Writes `value` into `key` through `rola-daemon cfg`. A refusal is the
+   command's own words, put in `message`. */
+gboolean preferences_set_text(const char *daemon_exe, const char *key,
+                              const char *value, char *message,
+                              size_t message_cap);

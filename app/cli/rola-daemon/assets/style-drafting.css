@@ -1,0 +1,157 @@
+/* Draft style: serif and engineering drawing. Loaded after style.css. */
+
+:root,
+body:has(#theme-light:checked) {
+    --bg: #f7f4ea;
+    --fg: #22303c;
+    --muted: #6b7c88;
+    --link: #1f4e79;
+    --link-visited: #5a3e7a;
+    --border: #8fa3b0;
+    --border-strong: #4f6675;
+    --panel: #eee9dc;
+    --header: #e4ddcc;
+    --hover: #e8eef2;
+    --chip: #f7f4ea;
+    --chip-on: #dce6ec;
+    --code: #ece6d8;
+}
+
+@media (prefers-color-scheme: dark) {
+    :root {
+        --bg: #0f1c2a;
+        --fg: #c9d7e3;
+        --muted: #7f97ad;
+        --link: #8ab4f8;
+        --link-visited: #c0a8ff;
+        --border: #3f5a73;
+        --border-strong: #6f8ba3;
+        --panel: #142436;
+        --header: #17293c;
+        --hover: #1b3147;
+        --chip: #142436;
+        --chip-on: #1f3a52;
+        --code: #1b3147;
+    }
+}
+
+body:has(#theme-dark:checked) {
+    --bg: #0f1c2a;
+    --fg: #c9d7e3;
+    --muted: #7f97ad;
+    --link: #8ab4f8;
+    --link-visited: #c0a8ff;
+    --border: #3f5a73;
+    --border-strong: #6f8ba3;
+    --panel: #142436;
+    --header: #17293c;
+    --hover: #1b3147;
+    --chip: #142436;
+    --chip-on: #1f3a52;
+    --code: #1b3147;
+}
+
+body {
+    font-family:
+        Georgia, "Times New Roman", "Songti SC", "Noto Serif CJK SC", serif;
+    background-color: var(--bg);
+    background-image:
+        linear-gradient(to right, rgba(31, 78, 121, 0.08) 1px, transparent 1px),
+        linear-gradient(to bottom, rgba(31, 78, 121, 0.08) 1px, transparent 1px);
+    background-size: 24px 24px;
+}
+
+@media (prefers-color-scheme: dark) {
+    body {
+        background-image:
+            linear-gradient(
+                to right,
+                rgba(138, 180, 248, 0.08) 1px,
+                transparent 1px
+            ),
+            linear-gradient(
+                to bottom,
+                rgba(138, 180, 248, 0.08) 1px,
+                transparent 1px
+            );
+    }
+}
+
+body:has(#theme-light:checked) {
+    background-image:
+        linear-gradient(to right, rgba(31, 78, 121, 0.08) 1px, transparent 1px),
+        linear-gradient(to bottom, rgba(31, 78, 121, 0.08) 1px, transparent 1px);
+}
+
+body:has(#theme-dark:checked) {
+    background-image:
+        linear-gradient(
+            to right,
+            rgba(138, 180, 248, 0.08) 1px,
+            transparent 1px
+        ),
+        linear-gradient(
+            to bottom,
+            rgba(138, 180, 248, 0.08) 1px,
+            transparent 1px
+        );
+}
+
+code,
+.hash {
+    font-family:
+        ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono",
+        monospace;
+}
+
+a {
+    text-decoration: underline;
+    text-underline-offset: 2px;
+}
+
+.brand a,
+.vaultbar h1,
+.panel-head h2,
+.tabs .tab,
+.subtabs .tab,
+.listing th,
+.label,
+.fields dt,
+.badge {
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+}
+
+.vaultbar h1 {
+    letter-spacing: 0.14em;
+}
+
+.top,
+.vaultbar {
+    border-bottom: 3px double var(--border-strong);
+}
+
+.panel {
+    border-top: 3px double var(--border-strong);
+}
+
+.panel-head {
+    border-bottom: 2px solid var(--border-strong);
+}
+
+.listing th {
+    border-bottom: 3px double var(--border-strong);
+}
+
+.fields dt {
+    color: var(--muted);
+}
+
+.draft-switch button {
+    font-family:
+        ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono",
+        monospace;
+    border-style: solid;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+}

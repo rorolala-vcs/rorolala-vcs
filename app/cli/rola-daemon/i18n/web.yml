@@ -1,0 +1,79 @@
+_version: 2
+
+web:
+  err:
+    both_flags:
+      en: "`--web` and `--no-web` cannot be used together"
+      zh-CN: "`--web` 与 `--no-web` 不能同时使用"
+
+    both_flags_help:
+      en: Please name one of them
+      zh-CN: 请只给出其中一个
+
+    css_needs_web:
+      en: "`--css` needs `--web`"
+      zh-CN: "`--css` 需要 `--web`"
+
+    css_needs_web_help:
+      en: Please add `--web` or remove `--css`
+      zh-CN: 请加上 `--web`，或去掉 `--css`
+
+    port:
+      en: The web port %{port} is not one this daemon can listen on
+      zh-CN: web 端口 %{port} 不是本守护进程可以监听的端口
+
+    port_help:
+      en: Please choose another `web-http-port` or stop the program using it
+      zh-CN: 请选择另一个 `web-http-port`，或停止占用该端口的程序
+
+    port_taken:
+      en: The web port %{port} is already taken
+      zh-CN: web 端口 %{port} 已被占用
+
+    style:
+      en: "`%{style}` is not a web style"
+      zh-CN: "`%{style}` 不是 web 样式"
+
+    style_help:
+      en: "Please use `default`, `drafting` or `retro`"
+      zh-CN: "请使用 `default`、`drafting` 或 `retro`"
+
+    start:
+      en: "The web view could not start: %{reason}"
+      zh-CN: "web 视图无法启动：%{reason}"
+
+    start_help:
+      en: Please check the web port and the CSS file settings
+      zh-CN: 请检查 web 端口与 CSS 文件设置
+
+    css:
+      en: The CSS file at %{path} could not be read
+      zh-CN: 无法读取位于 %{path} 的 CSS 文件
+
+    css_help:
+      en: Please check `--css` or `web-style-override`
+      zh-CN: 请检查 `--css` 或 `web-style-override`
+
+    namespace:
+      en: "`%{namespace}` is not a namespace this daemon serves"
+      zh-CN: "`%{namespace}` 不是本守护进程服务的命名空间"
+
+    vault:
+      en: The Vault at %{path} could not be read
+      zh-CN: 无法读取位于 %{path} 的保险库
+
+    layout:
+      en: The Layout could not be read
+      zh-CN: 无法读取布局
+
+    entry:
+      en: The entry %{uuid} is not in the Layout
+      zh-CN: 条目 %{uuid} 不在布局中
+
+    not_found:
+      en: Not found
+      zh-CN: 未找到
+
+    not_found_help:
+      en: The request named no page this daemon serves
+      zh-CN: 该请求没有指向本守护进程提供的页面

@@ -32,6 +32,7 @@ use crate::{
     exit_codes::{EC_HELP, EC_UNKNOWN_COMMAND},
     failure::failure,
     port::PortSetup,
+    web_options::WebSetup,
 };
 
 mod auto_creation;
@@ -46,6 +47,8 @@ mod errors;
 mod exit_codes;
 mod failure;
 mod port;
+mod web;
+mod web_options;
 
 fn main() {
     // A console that will not take VT output would show the escape sequences rather than colour, so
@@ -61,6 +64,7 @@ fn main() {
     program.with_setup(ColorizeSetup);
     program.with_setup(ConcurrencySetup);
     program.with_setup(PortSetup);
+    program.with_setup(WebSetup);
     program.with_setup(AutoCreationSetup);
     program.with_setup(FormatSetup::new(t!("format.conflict_json").to_string()));
     program.exec_and_exit();

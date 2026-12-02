@@ -171,6 +171,13 @@ gboolean preferences_load(const char *daemon_exe, PreferenceValues *values,
 
 gboolean preferences_set(const char *daemon_exe, const char *key,
                          gboolean value, char *message, size_t message_cap) {
+  return preferences_set_text(daemon_exe, key, value ? "true" : "false",
+                              message, message_cap);
+}
+
+gboolean preferences_set_text(const char *daemon_exe, const char *key,
+                              const char *value, char *message,
+                              size_t message_cap) {
   CmdLine args;
   ProcessResult result;
   gboolean ok;
@@ -178,7 +185,7 @@ gboolean preferences_set(const char *daemon_exe, const char *key,
   cmd_init(&args);
   (void)cmd_add(&args, "cfg");
   (void)cmd_add(&args, key);
-  (void)cmd_add(&args, value ? "true" : "false");
+  (void)cmd_add(&args, value ? value : "");
 
   process_result_init(&result);
   if (!run_process(daemon_exe, &args, NULL, &result, message, message_cap)) {

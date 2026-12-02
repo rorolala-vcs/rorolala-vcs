@@ -17,7 +17,7 @@ use mingling::{
     res::ResExitCode,
 };
 use rorolala_cli_setups::ResConcurrency;
-use rorolala_daemon::{daemon_begin_with, exit, registry_path};
+use rorolala_daemon::{Preference, daemon_begin_with, exit, registry_path};
 use rorolala_errors::Failure;
 use rorolala_utils_cli_theme::{err_line, help_line};
 use rust_i18n::t;
@@ -25,10 +25,14 @@ use rust_i18n::t;
 use crate::{
     Next,
     auto_creation::ResAutoCreation,
-    errors::ErrorNoDataDir,
-    exit_codes::{EC_ERR_DAEMON_CONFIG, EC_ERR_IDENTITY, EC_ERR_PORT, EC_ERR_PREFERENCE},
+    errors::{ErrorNoDataDir, ErrorWebOptions},
+    exit_codes::{
+        EC_ERR_ARGUMENT, EC_ERR_DAEMON_CONFIG, EC_ERR_IDENTITY, EC_ERR_PORT, EC_ERR_PREFERENCE,
+    },
     failure::failure,
     port::{PortError, ResPort},
+    web::server::{WebServer, WebStartError},
+    web_options::ResWeb,
 };
 
 /// The state a run that asked for the daemon starts in.
@@ -41,14 +45,37 @@ pub fn handle_start(
     port: &ResPort,
     concurrency: &ResConcurrency,
     auto_creation: &ResAutoCreation,
+    web: &ResWeb,
 ) -> Next {
     let port = match port.get() {
         Ok(port) => port,
         Err(error) => return ErrorPort { error }.into(),
     };
 
+    let Ok(preference) = Preference::read_or_default() else {
+        return ErrorPreferenceUnreadable.into();
+    };
+
     let Some(registry) = registry_path() else {
         return ErrorNoDataDir.into();
+    };
+
+    let web = match web.resolve(&preference) {
+        Ok(web) => web,
+        Err(error) => return ErrorWebOptions::new(error).into(),
+    };
+    let css_from_flag = web.style_from_flag;
+    let web_server = match WebServer::start(web, registry.clone(), preference) {
+        Ok(server) => server,
+        Err(WebStartError::Port { port, .. }) => return ErrorWebPort { port }.into(),
+        Err(WebStartError::Css { path, .. }) => {
+            return ErrorWebCss {
+                path,
+                from_flag: css_from_flag,
+            }
+            .into();
+        }
+        Err(error) => return ErrorWebStart { error }.into(),
     };
 
     // How much is carried at once is the run's to name; what it leaves out is the number a
@@ -58,6 +85,8 @@ pub fn handle_start(
         .then(|| u16::try_from(**concurrency).unwrap_or(u16::MAX));
 
     let stopped = daemon_begin_with(&registry, port, max_concurrency, auto_creation.enabled());
+
+    drop(web_server);
 
     match stopped.code() {
         exit::NO_IDENTITY => ErrorNoIdentity.into(),
@@ -95,6 +124,90 @@ pub fn render_error_port(error: ErrorPort, ec: &mut ResExitCode) {
     r_eprintln!("{}", err_line!(error.reason()).trim());
     r_eprintln!("{}", help_line!(t!("start.err_port_help").trim()));
     ec.exit_code = EC_ERR_PORT;
+}
+
+/// Error: the web view's port is already held.
+#[derive(Grouped)]
+pub struct ErrorWebPort {
+    /// The port the run asked for.
+    port: u16,
+}
+
+impl Failure for ErrorWebPort {
+    fn name(&self) -> &'static str {
+        "error_web_port"
+    }
+
+    fn reason(&self) -> String {
+        t!("web.err.port_taken", port = self.port).to_string()
+    }
+}
+
+failure!(ErrorWebPort);
+
+#[renderer(buffer)]
+pub fn render_error_web_port(error: ErrorWebPort, ec: &mut ResExitCode) {
+    r_eprintln!("{}", err_line!(error.reason()).trim());
+    r_eprintln!("{}", help_line!(t!("web.err.port_help").trim()));
+    ec.exit_code = EC_ERR_PORT;
+}
+
+/// Error: the CSS file the web view was told to serve could not be read.
+#[derive(Grouped)]
+pub struct ErrorWebCss {
+    /// The file that could not be read.
+    path: PathBuf,
+    /// Whether `--css` named it rather than the machine's preference.
+    from_flag: bool,
+}
+
+impl Failure for ErrorWebCss {
+    fn name(&self) -> &'static str {
+        "error_web_css"
+    }
+
+    fn reason(&self) -> String {
+        t!("web.err.css", path = self.path.display()).to_string()
+    }
+}
+
+failure!(ErrorWebCss);
+
+#[renderer(buffer)]
+pub fn render_error_web_css(error: ErrorWebCss, ec: &mut ResExitCode) {
+    r_eprintln!("{}", err_line!(error.reason()).trim());
+    r_eprintln!("{}", help_line!(t!("web.err.css_help").trim()));
+    ec.exit_code = if error.from_flag {
+        EC_ERR_ARGUMENT
+    } else {
+        EC_ERR_DAEMON_CONFIG
+    };
+}
+
+/// Error: the web view could not start for a reason other than its port.
+#[derive(Grouped)]
+pub struct ErrorWebStart {
+    /// What stopped it.
+    error: WebStartError,
+}
+
+impl Failure for ErrorWebStart {
+    fn name(&self) -> &'static str {
+        "error_web_start"
+    }
+
+    fn reason(&self) -> String {
+        t!("web.err.start", reason = self.error.to_string()).to_string()
+    }
+}
+
+failure!(ErrorWebStart);
+
+#[renderer(buffer)]
+pub fn render_error_web_start(error: ErrorWebStart, ec: &mut ResExitCode) {
+    r_eprintln!("{}", err_line!(error.reason()).trim());
+    r_eprintln!("{}", help_line!(t!("web.err.start_help").trim()));
+    ec.exit_code = EC_ERR_DAEMON_CONFIG;
 }
 
 /// Error: the daemon could not find an account to prove itself with.

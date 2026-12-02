@@ -48,6 +48,14 @@ struct Entry {
     description: String,
     /// What it holds, as the C enum names it.
     kind: &'static str,
+    /// The lowest value a number may hold.
+    minimum: f64,
+    /// The highest value a number may hold.
+    maximum: f64,
+    /// Whether the value is written without a fractional part.
+    integer: bool,
+    /// What a text is edited with, as the C enum names it.
+    editor: &'static str,
 }
 
 /// Writes both windows' headers from the schema `root` holds.
@@ -123,6 +131,10 @@ fn key_of(element: &Expr, index: usize) -> Result<Entry, String> {
         name: text(element, "name", index)?,
         description: text(element, "description", index)?,
         kind: c_kind(&kind(element, index)?)?,
+        minimum: number(element, "minimum", index)?,
+        maximum: number(element, "maximum", index)?,
+        integer: boolean(element, "integer", index)?,
+        editor: c_editor(&editor(element, index)?)?,
     })
 }
 
@@ -153,6 +165,76 @@ fn kind(element: &Expr, index: usize) -> Result<String, String> {
     };
 
     Ok(segment.ident.to_string())
+}
+
+/// The number a record writes for `field`.
+fn number(element: &Expr, field: &str, index: usize) -> Result<f64, String> {
+    let expression = value_of(element, field, index)?;
+
+    number_expression(expression)
+        .ok_or_else(|| format!("record {index}: `{field}` is not a number"))
+}
+
+/// The number a literal, a negated literal or a `f64` constant writes.
+fn number_expression(expression: &Expr) -> Option<f64> {
+    match expression {
+        Expr::Lit(ExprLit {
+            lit: Lit::Int(value),
+            ..
+        }) => value.base10_parse().ok(),
+        Expr::Lit(ExprLit {
+            lit: Lit::Float(value),
+            ..
+        }) => value.base10_parse().ok(),
+        Expr::Unary(unary) if matches!(unary.op, syn::UnOp::Neg(_)) => {
+            number_expression(&unary.expr).map(|value| -value)
+        }
+        Expr::Path(path) => match path.path.segments.last()?.ident.to_string().as_str() {
+            "MIN" => Some(f64::MIN),
+            "MAX" => Some(f64::MAX),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// The boolean a record writes for `field`.
+fn boolean(element: &Expr, field: &str, index: usize) -> Result<bool, String> {
+    let expression = value_of(element, field, index)?;
+
+    let Expr::Lit(ExprLit {
+        lit: Lit::Bool(value),
+        ..
+    }) = expression
+    else {
+        return Err(format!("record {index}: `{field}` is not a boolean"));
+    };
+
+    Ok(value.value)
+}
+
+/// The editor a record writes.
+fn editor(element: &Expr, index: usize) -> Result<String, String> {
+    let expression = value_of(element, "editor", index)?;
+
+    let Expr::Path(path) = expression else {
+        return Err(format!("record {index}: `editor` is not an editor"));
+    };
+    let Some(segment) = path.path.segments.last() else {
+        return Err(format!("record {index}: `editor` names no editor"));
+    };
+
+    Ok(segment.ident.to_string())
+}
+
+/// The C name of an editor the schema names.
+fn c_editor(editor: &str) -> Result<&'static str, String> {
+    match editor {
+        "Text" => Ok("PREFERENCE_EDITOR_TEXT"),
+        "File" => Ok("PREFERENCE_EDITOR_FILE"),
+        "Directory" => Ok("PREFERENCE_EDITOR_DIRECTORY"),
+        other => Err(format!("`PreferenceEditor::{other}` has no C value")),
+    }
 }
 
 /// The expression a record writes for `field`.
@@ -191,8 +273,18 @@ fn render(sections: &[Section], keys: &[Entry]) -> String {
 
     header.push_str("/* The kind of value a key of the preference file holds. */\n");
     header.push_str("typedef enum PreferenceKind {\n");
-    header.push_str("  PREFERENCE_KIND_BOOL = 0\n");
+    header.push_str("  PREFERENCE_KIND_BOOL = 0,\n");
+    header.push_str("  PREFERENCE_KIND_INTEGER = 1,\n");
+    header.push_str("  PREFERENCE_KIND_DECIMAL = 2,\n");
+    header.push_str("  PREFERENCE_KIND_STRING = 3\n");
     header.push_str("} PreferenceKind;\n\n");
+
+    header.push_str("/* What a string preference is edited with. */\n");
+    header.push_str("typedef enum PreferenceEditor {\n");
+    header.push_str("  PREFERENCE_EDITOR_TEXT = 0,\n");
+    header.push_str("  PREFERENCE_EDITOR_FILE = 1,\n");
+    header.push_str("  PREFERENCE_EDITOR_DIRECTORY = 2\n");
+    header.push_str("} PreferenceEditor;\n\n");
 
     header.push_str("/* One section of the preference file. */\n");
     header.push_str("typedef struct PreferenceSection {\n");
@@ -207,6 +299,10 @@ fn render(sections: &[Section], keys: &[Entry]) -> String {
     header.push_str("  const char *name;\n");
     header.push_str("  const char *description;\n");
     header.push_str("  PreferenceKind kind;\n");
+    header.push_str("  double minimum;\n");
+    header.push_str("  double maximum;\n");
+    header.push_str("  int integer;\n");
+    header.push_str("  PreferenceEditor editor;\n");
     header.push_str("} PreferenceEntry;\n\n");
 
     header.push_str("static const PreferenceSection kPreferenceSections[] = {\n");
@@ -226,12 +322,16 @@ fn render(sections: &[Section], keys: &[Entry]) -> String {
         // Writing into a `String` cannot fail.
         let _ = writeln!(
             header,
-            "    {{{}, {}, {}, {}, {}}},",
+            "    {{{}, {}, {}, {}, {}, {:?}, {:?}, {}, {}}},",
             c_string(&key.section),
             c_string(&key.key),
             c_string(&key.name),
             c_string(&key.description),
-            key.kind
+            key.kind,
+            key.minimum,
+            key.maximum,
+            i32::from(key.integer),
+            key.editor
         );
     }
     header.push_str("};\n\n");
@@ -250,6 +350,9 @@ fn render(sections: &[Section], keys: &[Entry]) -> String {
 fn c_kind(kind: &str) -> Result<&'static str, String> {
     match kind {
         "Bool" => Ok("PREFERENCE_KIND_BOOL"),
+        "Integer" => Ok("PREFERENCE_KIND_INTEGER"),
+        "Decimal" => Ok("PREFERENCE_KIND_DECIMAL"),
+        "String" => Ok("PREFERENCE_KIND_STRING"),
         other => Err(format!("`PreferenceKind::{other}` has no C value")),
     }
 }

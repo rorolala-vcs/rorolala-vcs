@@ -6,8 +6,18 @@
 
 /* The kind of value a key of the preference file holds. */
 typedef enum PreferenceKind {
-  PREFERENCE_KIND_BOOL = 0
+  PREFERENCE_KIND_BOOL = 0,
+  PREFERENCE_KIND_INTEGER = 1,
+  PREFERENCE_KIND_DECIMAL = 2,
+  PREFERENCE_KIND_STRING = 3
 } PreferenceKind;
+
+/* What a string preference is edited with. */
+typedef enum PreferenceEditor {
+  PREFERENCE_EDITOR_TEXT = 0,
+  PREFERENCE_EDITOR_FILE = 1,
+  PREFERENCE_EDITOR_DIRECTORY = 2
+} PreferenceEditor;
 
 /* One section of the preference file. */
 typedef struct PreferenceSection {
@@ -22,20 +32,29 @@ typedef struct PreferenceEntry {
   const char *name;
   const char *description;
   PreferenceKind kind;
+  double minimum;
+  double maximum;
+  int integer;
+  PreferenceEditor editor;
 } PreferenceEntry;
 
 static const PreferenceSection kPreferenceSections[] = {
     {"auto-create", "What the daemon may create on its own when it starts."},
     {"registry", "What the namespace table always names."},
     {"security", "What a session may be served and what it may register."},
+    {"web", "What this machine allows the daemon to serve as a web view."},
 };
 
 static const PreferenceEntry kPreferenceEntries[] = {
-    {"auto-create", "auto-create.directories", "directories", "Whether the daemon may make the default Vault's directory when it is not there. Turning this off leaves a missing directory missing, and the default Vault is then not created either: a Vault is made in a directory, and there is none to make it in.", PREFERENCE_KIND_BOOL},
-    {"auto-create", "auto-create.vaults", "vaults", "Whether the daemon may make a Vault in the default Vault's directory when it is empty. Only an empty directory is filled. A directory holding anything else is somebody's, whether it holds a Vault this program can read or not.", PREFERENCE_KIND_BOOL},
-    {"registry", "registry.register-default-vault", "register-default-vault", "Whether the table always names the Vault under `localhost`. The row is added when the table is read and the namespace is not already there, so a table a person wrote keeps the `localhost` it wrote. Turning this off leaves the table as it is, and a machine then serves only what somebody registered.", PREFERENCE_KIND_BOOL},
-    {"security", "security.ssh-connection", "ssh-connection", "Whether the daemon may be reached over SSH at all. A machine that turns this off refuses a session before any Vault is looked at, so \"may I serve one\" is answered once rather than once per Vault.", PREFERENCE_KIND_BOOL},
-    {"security", "security.auto-register-by-ssh", "auto-register-by-ssh", "Whether a session may write the key it proved into the Vault's keys, for a name the Vault has never seen. It is off by default. A name registered this way is registered because the far side proved it holds the key, not because anyone decided to admit it, which is a thing to turn on deliberately, and which makes deleting the key file the wrong way to revoke it.", PREFERENCE_KIND_BOOL},
+    {"auto-create", "auto-create.directories", "directories", "Whether the daemon may make the default Vault's directory when it is not there. Turning this off leaves a missing directory missing, and the default Vault is then not created either: a Vault is made in a directory, and there is none to make it in.", PREFERENCE_KIND_BOOL, 0.0, 0.0, 0, PREFERENCE_EDITOR_TEXT},
+    {"auto-create", "auto-create.vaults", "vaults", "Whether the daemon may make a Vault in the default Vault's directory when it is empty. Only an empty directory is filled. A directory holding anything else is somebody's, whether it holds a Vault this program can read or not.", PREFERENCE_KIND_BOOL, 0.0, 0.0, 0, PREFERENCE_EDITOR_TEXT},
+    {"registry", "registry.register-default-vault", "register-default-vault", "Whether the table always names the Vault under `localhost`. The row is added when the table is read and the namespace is not already there, so a table a person wrote keeps the `localhost` it wrote. Turning this off leaves the table as it is, and a machine then serves only what somebody registered.", PREFERENCE_KIND_BOOL, 0.0, 0.0, 0, PREFERENCE_EDITOR_TEXT},
+    {"security", "security.ssh-connection", "ssh-connection", "Whether the daemon may be reached over SSH at all. A machine that turns this off refuses a session before any Vault is looked at, so \"may I serve one\" is answered once rather than once per Vault.", PREFERENCE_KIND_BOOL, 0.0, 0.0, 0, PREFERENCE_EDITOR_TEXT},
+    {"security", "security.auto-register-by-ssh", "auto-register-by-ssh", "Whether a session may write the key it proved into the Vault's keys, for a name the Vault has never seen. It is off by default. A name registered this way is registered because the far side proved it holds the key, not because anyone decided to admit it, which is a thing to turn on deliberately, and which makes deleting the key file the wrong way to revoke it.", PREFERENCE_KIND_BOOL, 0.0, 0.0, 0, PREFERENCE_EDITOR_TEXT},
+    {"web", "web.web", "web", "Whether the daemon starts the web view. A run may override this for its own lifetime with `--web` or `--no-web`.", PREFERENCE_KIND_BOOL, 0.0, 0.0, 0, PREFERENCE_EDITOR_TEXT},
+    {"web", "web.web-http-port", "web-http-port", "The port the web view listens on, bound to loopback. It is separate from the port the protocol listens on. A value outside `1` to `65535` is refused when the daemon starts.", PREFERENCE_KIND_INTEGER, 1.0, 65535.0, 1, PREFERENCE_EDITOR_TEXT},
+    {"web", "web.web-style", "web-style", "The embedded style the web view serves. The accepted names are `default`, `drafting` and `retro`. A name nothing answers to is refused when the daemon starts.", PREFERENCE_KIND_STRING, 0.0, 0.0, 0, PREFERENCE_EDITOR_TEXT},
+    {"web", "web.web-style-override", "web-style-override", "An extra CSS file served after the embedded style. It is empty when no extra file is wanted. A file named here is read once when the daemon starts and served as `override.css`; a file that cannot be read stops the web view.", PREFERENCE_KIND_STRING, 0.0, 0.0, 0, PREFERENCE_EDITOR_FILE},
 };
 
 #define PREFERENCE_SECTION_COUNT \

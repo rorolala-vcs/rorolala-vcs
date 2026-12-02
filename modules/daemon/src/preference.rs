@@ -49,6 +49,8 @@ pub struct Preference {
     registry: RegistryPreference,
     /// What a session may be served and what it may register.
     security: Security,
+    /// What this machine allows the daemon to serve as a web view.
+    web: WebPreference,
 }
 
 impl Preference {
@@ -83,6 +85,17 @@ impl Preference {
     /// What a session may be served and what it may register, to be changed.
     pub const fn security_mut(&mut self) -> &mut Security {
         &mut self.security
+    }
+
+    /// What this machine allows the daemon to serve as a web view.
+    #[must_use]
+    pub const fn web(&self) -> &WebPreference {
+        &self.web
+    }
+
+    /// What this machine allows the daemon to serve as a web view, to be changed.
+    pub const fn web_mut(&mut self) -> &mut WebPreference {
+        &mut self.web
     }
 
     /// Reads this machine's preferences, writing the defaults down when there are none.
@@ -429,6 +442,91 @@ impl Security {
     }
 }
 
+/// What this machine allows the daemon to serve as a web view.
+///
+/// The view is read-only and bound to loopback. It is off until a machine says otherwise, so a
+/// machine that has said nothing serves nothing over HTTP.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default, rename_all = "kebab-case")]
+pub struct WebPreference {
+    /// Whether the daemon starts the web view.
+    ///
+    /// A run may override this for its own lifetime with `--web` or `--no-web`.
+    web: bool,
+    /// The port the web view listens on, bound to loopback.
+    ///
+    /// It is separate from the port the protocol listens on. A value outside `1` to `65535` is
+    /// refused when the daemon starts.
+    web_http_port: u16,
+    /// The embedded style the web view serves.
+    ///
+    /// The accepted names are `default`, `drafting` and `retro`. A name nothing answers to is
+    /// refused when the daemon starts.
+    web_style: String,
+    /// An extra CSS file served after the embedded style.
+    ///
+    /// It is empty when no extra file is wanted. A file named here is read once when the daemon
+    /// starts and served as `override.css`; a file that cannot be read stops the web view.
+    web_style_override: String,
+}
+
+impl Default for WebPreference {
+    fn default() -> Self {
+        Self {
+            web: false,
+            web_http_port: 7718,
+            web_style: String::from("default"),
+            web_style_override: String::new(),
+        }
+    }
+}
+
+impl WebPreference {
+    /// Whether the daemon starts the web view.
+    #[must_use]
+    pub const fn enabled(&self) -> bool {
+        self.web
+    }
+
+    /// The port the web view listens on.
+    #[must_use]
+    pub const fn http_port(&self) -> u16 {
+        self.web_http_port
+    }
+
+    /// The embedded style the web view serves.
+    #[must_use]
+    pub fn style(&self) -> &str {
+        &self.web_style
+    }
+
+    /// The extra CSS file served after the embedded style, if one is named.
+    #[must_use]
+    pub fn style_override(&self) -> &str {
+        &self.web_style_override
+    }
+
+    /// Allows or refuses the web view for this machine.
+    pub const fn set_enabled(&mut self, enabled: bool) {
+        self.web = enabled;
+    }
+
+    /// Sets the port the web view listens on.
+    pub const fn set_http_port(&mut self, port: u16) {
+        self.web_http_port = port;
+    }
+
+    /// Sets the embedded style the web view serves.
+    pub fn set_style(&mut self, style: impl Into<String>) {
+        self.web_style = style.into();
+    }
+
+    /// Sets the extra CSS file served after the embedded style.
+    pub fn set_style_override(&mut self, path: impl Into<String>) {
+        self.web_style_override = path.into();
+    }
+}
+
 /// Why this machine's preferences could not be read or written.
 #[derive(Debug)]
 pub enum PreferenceError {
@@ -639,7 +737,9 @@ mod tests {
     use std::path::PathBuf;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
-    use super::{PREFERENCE_SCHEMA, Preference, PreferenceEditError, PreferenceProblem};
+    use super::{
+        PREFERENCE_SCHEMA, Preference, PreferenceEditError, PreferenceKind, PreferenceProblem,
+    };
 
     /// A directory of its own, emptied first so a rerun starts clean.
     fn scratch(label: &str) -> PathBuf {
@@ -675,6 +775,10 @@ mod tests {
         assert!(read.registry().register_default_vault());
         assert!(read.security().ssh_connection());
         assert!(!read.security().auto_register_by_ssh());
+        assert!(!read.web().enabled());
+        assert_eq!(read.web().http_port(), 7718);
+        assert_eq!(read.web().style(), "default");
+        assert_eq!(read.web().style_override(), "");
 
         // What a machine that says nothing means is now in the file, under the names it is read by.
         let written = fs::read_to_string(&path).unwrap();
@@ -682,6 +786,7 @@ mod tests {
         assert!(written.contains("[auto-create]"), "{written}");
         assert!(written.contains("[registry]"), "{written}");
         assert!(written.contains("[security]"), "{written}");
+        assert!(written.contains("[web]"), "{written}");
         assert!(written.contains("directories = true"), "{written}");
         assert!(written.contains("vaults = true"), "{written}");
         assert!(
@@ -693,6 +798,10 @@ mod tests {
             written.contains("auto-register-by-ssh = false"),
             "{written}"
         );
+        assert!(written.contains("web = false"), "{written}");
+        assert!(written.contains("web-http-port = 7718"), "{written}");
+        assert!(written.contains("web-style = \"default\""), "{written}");
+        assert!(written.contains("web-style-override = \"\""), "{written}");
 
         // What was staged is published onto the name rather than left beside it, which a leftover
         // would block every later reading with.
@@ -748,7 +857,7 @@ mod tests {
     #[test]
     fn the_switches_are_written_with_hyphens() {
         let read: Preference = toml::from_str(
-            "[auto-create]\ndirectories = false\nvaults = true\n\n[registry]\nregister-default-vault = false\n\n[security]\nssh-connection = false\nauto-register-by-ssh = true\n",
+            "[auto-create]\ndirectories = false\nvaults = true\n\n[registry]\nregister-default-vault = false\n\n[security]\nssh-connection = false\nauto-register-by-ssh = true\n\n[web]\nweb = true\nweb-http-port = 9000\nweb-style = \"retro\"\nweb-style-override = \"custom.css\"\n",
         )
         .unwrap();
 
@@ -757,6 +866,10 @@ mod tests {
         assert!(!read.registry().register_default_vault());
         assert!(!read.security().ssh_connection());
         assert!(read.security().auto_register_by_ssh());
+        assert!(read.web().enabled());
+        assert_eq!(read.web().http_port(), 9000);
+        assert_eq!(read.web().style(), "retro");
+        assert_eq!(read.web().style_override(), "custom.css");
 
         // What is read is what is written back, under the same names.
         let written = toml::to_string(&read).unwrap();
@@ -769,11 +882,22 @@ mod tests {
         );
         assert!(written.contains("ssh-connection = false"), "{written}");
         assert!(written.contains("auto-register-by-ssh = true"), "{written}");
+        assert!(written.contains("web = true"), "{written}");
+        assert!(written.contains("web-http-port = 9000"), "{written}");
+        assert!(written.contains("web-style = \"retro\""), "{written}");
+        assert!(
+            written.contains("web-style-override = \"custom.css\""),
+            "{written}"
+        );
 
         let read_back: Preference = toml::from_str(&written).unwrap();
         assert!(!read_back.auto_create().directories());
         assert!(!read_back.registry().register_default_vault());
         assert!(read_back.security().auto_register_by_ssh());
+        assert!(read_back.web().enabled());
+        assert_eq!(read_back.web().http_port(), 9000);
+        assert_eq!(read_back.web().style(), "retro");
+        assert_eq!(read_back.web().style_override(), "custom.css");
     }
 
     #[test]
@@ -816,11 +940,22 @@ mod tests {
         for entry in PREFERENCE_SCHEMA {
             let mut preference = Preference::default();
             let before = preference.value(entry.key).unwrap();
-            let after = if before == "true" { "false" } else { "true" };
+            let after = match entry.kind {
+                PreferenceKind::Bool => {
+                    if before == "true" {
+                        "false".to_owned()
+                    } else {
+                        "true".to_owned()
+                    }
+                }
+                PreferenceKind::Integer => "7719".to_owned(),
+                PreferenceKind::Decimal => "1.5".to_owned(),
+                PreferenceKind::String => "sample".to_owned(),
+            };
 
-            preference.set_value(entry.key, after).unwrap();
+            preference.set_value(entry.key, &after).unwrap();
 
-            assert_eq!(preference.value(entry.key).as_deref(), Some(after));
+            assert_eq!(preference.value(entry.key).as_deref(), Some(after.as_str()));
             assert!(
                 !entry.description.is_empty(),
                 "`{}` has a comment",
@@ -840,6 +975,8 @@ mod tests {
                 .set_value("security.ssh-connection", "yes")
                 .is_err()
         );
+        assert!(preference.set_value("web.web-http-port", "0").is_err());
+        assert!(preference.set_value("web.web-http-port", "65536").is_err());
     }
 
     #[test]
@@ -885,6 +1022,20 @@ mod tests {
             vec![PreferenceProblem::WrongType {
                 key: "security.ssh-connection".to_owned(),
                 expected: super::PreferenceKind::Bool,
+            }]
+        );
+        assert_eq!(
+            Preference::check_text("[web]\nweb-http-port = \"7718\"\n"),
+            vec![PreferenceProblem::WrongType {
+                key: "web.web-http-port".to_owned(),
+                expected: super::PreferenceKind::Integer,
+            }]
+        );
+        assert_eq!(
+            Preference::check_text("[web]\nweb-style = 3\n"),
+            vec![PreferenceProblem::WrongType {
+                key: "web.web-style".to_owned(),
+                expected: super::PreferenceKind::String,
             }]
         );
     }

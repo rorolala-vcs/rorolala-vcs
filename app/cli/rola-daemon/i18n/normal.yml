@@ -4,7 +4,7 @@ daemon:
   help:
     en: |
       # Serve every Vault registered for this user
-      **Usage**: rola-daemon [--port <PORT>] [--concurrency <N>] [--disable-auto-creation] [COMMAND]
+      **Usage**: rola-daemon [--port <PORT>] [--concurrency <N>] [--disable-auto-creation] [--web|--no-web] [--css <FILE>] [COMMAND]
       **Commands**:
           list                           List the namespaces this machine serves
           register <NAMESPACE> [PATH]    Serve the Vault at PATH, or the one here, under NAMESPACE
@@ -17,11 +17,14 @@ daemon:
            __--port__ <PORT>                 Listen on PORT
            __--concurrency__ <N>             Carry at most N transfers at once
            __--disable-auto-creation__       Start without creating the default Vault
+           __--web__                         Start the read-only web view
+           __--no-web__                      Do not start the web view for this run
+           __--css__ <FILE>                  Serve FILE as the web style override
            __--json__                        Write the result as data
            __--format__="..."                Draw the result through a template
     zh-CN: |
       # 为本用户注册的每一个保险库服务
-      **用法**：rola-daemon [--port <端口>] [--concurrency <N>] [--disable-auto-creation] [命令]
+      **用法**：rola-daemon [--port <端口>] [--concurrency <N>] [--disable-auto-creation] [--web|--no-web] [--css <文件>] [命令]
       **命令**：
           list                          列出本机服务的所有命名空间
           register <命名空间> [路径]    将位于路径的保险库以该命名空间注册
@@ -34,6 +37,9 @@ daemon:
            __--port__ <端口>                监听该端口
            __--concurrency__ <N>            同时最多承载 N 个传输
            __--disable-auto-creation__      启动时不创建默认保险库
+           __--web__                        启动只读 web 视图
+           __--no-web__                     本次运行不启动 web 视图
+           __--css__ <文件>                 将文件作为 web 样式覆盖表
            __--json__                       以数据形式输出结果
            __--format__="..."               通过模板绘制结果
 
@@ -238,6 +244,18 @@ cfg:
   kind_bool:
     en: a boolean, `true` or `false`
     zh-CN: 布尔值（`true` 或 `false`）
+
+  kind_integer:
+    en: a whole number
+    zh-CN: 整数
+
+  kind_decimal:
+    en: a decimal number
+    zh-CN: 小数
+
+  kind_string:
+    en: a string
+    zh-CN: 字符串
 
   err_file:
     en: "The preferences at %{path} could not be reached: %{reason}"

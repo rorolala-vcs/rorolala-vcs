@@ -923,15 +923,27 @@ struct PreferenceField {
     field: String,
     /// What it holds.
     kind: PreferenceValueKind,
+    /// The lowest value a number may hold.
+    minimum: f64,
+    /// The highest value a number may hold.
+    maximum: f64,
+    /// What a text is edited with.
+    editor: PreferenceEditorKind,
     /// The documentation written beside it.
     description: String,
 }
 
 /// The kinds a preference value may hold.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 enum PreferenceValueKind {
     /// A `true` or `false`.
     Bool,
+    /// An integer within a range.
+    Integer,
+    /// A decimal number within a range.
+    Decimal,
+    /// A string.
+    String,
 }
 
 impl PreferenceValueKind {
@@ -939,13 +951,47 @@ impl PreferenceValueKind {
     const fn variant(self) -> &'static str {
         match self {
             Self::Bool => "Bool",
+            Self::Integer => "Integer",
+            Self::Decimal => "Decimal",
+            Self::String => "String",
         }
     }
 
-    /// The function that reads a value of this kind from the text a run wrote.
-    const fn parser(self) -> &'static str {
+    /// Whether the value is written without a fractional part.
+    const fn integer(self) -> bool {
+        matches!(self, Self::Integer)
+    }
+
+    /// The range a value of this kind holds when its field names none.
+    const fn default_range(self) -> (f64, f64) {
         match self {
-            Self::Bool => "parse_bool",
+            Self::Bool | Self::String => (0.0, 0.0),
+            Self::Integer => (0.0, 65535.0),
+            Self::Decimal => (f64::MIN, f64::MAX),
+        }
+    }
+}
+
+/// What a string preference is edited with.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PreferenceEditorKind {
+    /// A single line of text.
+    Text,
+    /// A file path.
+    File,
+    /// A directory path.
+    #[allow(dead_code)]
+    // No preference names a directory yet; the editor exists so a future key can.
+    Directory,
+}
+
+impl PreferenceEditorKind {
+    /// The variant it is written as in the generated schema.
+    const fn variant(self) -> &'static str {
+        match self {
+            Self::Text => "Text",
+            Self::File => "File",
+            Self::Directory => "Directory",
         }
     }
 }
@@ -1018,6 +1064,8 @@ fn preference_sections(
                 continue;
             };
             let kind = value_kind(&key_field.ty)?;
+            let field_name = key_name.to_string();
+            let (minimum, maximum, editor) = preference_metadata(&field_name, kind);
             let key_description = doc_text(&key_field.attrs);
             if key_description.is_empty() {
                 return Err(format!("`{type_name}.{key_name}` has no documentation"));
@@ -1029,8 +1077,11 @@ fn preference_sections(
                 section: key.clone(),
                 section_field: name.to_string(),
                 name: leaf,
-                field: key_name.to_string(),
+                field: field_name,
                 kind,
+                minimum,
+                maximum,
+                editor,
                 description: key_description,
             });
         }
@@ -1057,11 +1108,37 @@ fn preference_sections(
 fn value_kind(ty: &Type) -> Result<PreferenceValueKind, String> {
     match plain_name(ty).as_deref() {
         Some("bool") => Ok(PreferenceValueKind::Bool),
+        Some("u16") => Ok(PreferenceValueKind::Integer),
+        Some("f32" | "f64") => Ok(PreferenceValueKind::Decimal),
+        Some("String") => Ok(PreferenceValueKind::String),
         Some(other) => Err(format!(
             "`{other}` is not a kind the preference schema knows"
         )),
         None => Err("a preference value must be a plain type".to_owned()),
     }
+}
+
+/// The ranges and editors a field's own type does not state.
+///
+/// Rust has no inert field attribute this build script could read, so a field whose kind needs a
+/// narrower range or a picker is named here. A field not named takes its kind's default range and
+/// the text editor.
+const PREFERENCE_METADATA: &[(&str, f64, f64, PreferenceEditorKind)] = &[
+    ("web_http_port", 1.0, 65535.0, PreferenceEditorKind::Text),
+    ("web_style_override", 0.0, 0.0, PreferenceEditorKind::File),
+];
+
+/// The range and editor a field holds.
+fn preference_metadata(field: &str, kind: PreferenceValueKind) -> (f64, f64, PreferenceEditorKind) {
+    if let Some((_, minimum, maximum, editor)) =
+        PREFERENCE_METADATA.iter().find(|(name, ..)| *name == field)
+    {
+        return (*minimum, *maximum, *editor);
+    }
+
+    let (minimum, maximum) = kind.default_range();
+
+    (minimum, maximum, PreferenceEditorKind::Text)
 }
 
 /// The renaming rule a `#[serde(...)]` attribute names, if it names one.
@@ -1147,6 +1224,20 @@ fn doc_text(attributes: &[Attribute]) -> String {
     lines.join(" ")
 }
 
+/// The call that reads a field's value, with its kind and range.
+fn parser_call(field: &PreferenceField) -> String {
+    match field.kind {
+        PreferenceValueKind::Bool => "parse_bool(value)".to_owned(),
+        PreferenceValueKind::Integer => {
+            format!("parse_u16(value, {:?}, {:?})", field.minimum, field.maximum)
+        }
+        PreferenceValueKind::Decimal => {
+            format!("parse_f64(value, {:?}, {:?})", field.minimum, field.maximum)
+        }
+        PreferenceValueKind::String => "parse_string(value)".to_owned(),
+    }
+}
+
 /// The text of the generated schema.
 fn render_preference_schema(sections: &[PreferenceSection]) -> String {
     let mut rendered = String::new();
@@ -1161,6 +1252,23 @@ fn render_preference_schema(sections: &[PreferenceSection]) -> String {
     rendered.push_str("pub enum PreferenceKind {\n");
     rendered.push_str("    /// A `true` or `false`.\n");
     rendered.push_str("    Bool,\n");
+    rendered.push_str("    /// A whole number.\n");
+    rendered.push_str("    Integer,\n");
+    rendered.push_str("    /// A decimal number.\n");
+    rendered.push_str("    Decimal,\n");
+    rendered.push_str("    /// A string.\n");
+    rendered.push_str("    String,\n");
+    rendered.push_str("}\n\n");
+
+    rendered.push_str("/// What a string preference is edited with.\n");
+    rendered.push_str("#[derive(Debug, Clone, Copy, PartialEq, Eq)]\n");
+    rendered.push_str("pub enum PreferenceEditor {\n");
+    rendered.push_str("    /// A single line of text.\n");
+    rendered.push_str("    Text,\n");
+    rendered.push_str("    /// A file path.\n");
+    rendered.push_str("    File,\n");
+    rendered.push_str("    /// A directory path.\n");
+    rendered.push_str("    Directory,\n");
     rendered.push_str("}\n\n");
 
     rendered.push_str("impl PreferenceKind {\n");
@@ -1169,6 +1277,9 @@ fn render_preference_schema(sections: &[PreferenceSection]) -> String {
     rendered.push_str("    pub const fn name(self) -> &'static str {\n");
     rendered.push_str("        match self {\n");
     rendered.push_str("            Self::Bool => \"a boolean, `true` or `false`\",\n");
+    rendered.push_str("            Self::Integer => \"a whole number\",\n");
+    rendered.push_str("            Self::Decimal => \"a decimal number\",\n");
+    rendered.push_str("            Self::String => \"a string\",\n");
     rendered.push_str("        }\n");
     rendered.push_str("    }\n\n");
 
@@ -1177,6 +1288,9 @@ fn render_preference_schema(sections: &[PreferenceSection]) -> String {
     rendered.push_str("    pub const fn of(value: &toml::Value) -> Option<Self> {\n");
     rendered.push_str("        match value {\n");
     rendered.push_str("            toml::Value::Boolean(_) => Some(Self::Bool),\n");
+    rendered.push_str("            toml::Value::Integer(_) => Some(Self::Integer),\n");
+    rendered.push_str("            toml::Value::Float(_) => Some(Self::Decimal),\n");
+    rendered.push_str("            toml::Value::String(_) => Some(Self::String),\n");
     rendered.push_str("            _ => None,\n");
     rendered.push_str("        }\n");
     rendered.push_str("    }\n");
@@ -1216,6 +1330,14 @@ fn render_preference_schema(sections: &[PreferenceSection]) -> String {
     rendered.push_str("    pub name: &'static str,\n");
     rendered.push_str("    /// What it holds.\n");
     rendered.push_str("    pub kind: PreferenceKind,\n");
+    rendered.push_str("    /// The lowest value a number may hold.\n");
+    rendered.push_str("    pub minimum: f64,\n");
+    rendered.push_str("    /// The highest value a number may hold.\n");
+    rendered.push_str("    pub maximum: f64,\n");
+    rendered.push_str("    /// Whether the value is written without a fractional part.\n");
+    rendered.push_str("    pub integer: bool,\n");
+    rendered.push_str("    /// What a text is edited with.\n");
+    rendered.push_str("    pub editor: PreferenceEditor,\n");
     rendered.push_str("    /// What the field's own documentation says about it.\n");
     rendered.push_str("    pub description: &'static str,\n");
     rendered.push_str("}\n\n");
@@ -1231,6 +1353,13 @@ fn render_preference_schema(sections: &[PreferenceSection]) -> String {
             rendered.push_str(&format!(
                 "        kind: PreferenceKind::{},\n",
                 field.kind.variant()
+            ));
+            rendered.push_str(&format!("        minimum: {:?},\n", field.minimum));
+            rendered.push_str(&format!("        maximum: {:?},\n", field.maximum));
+            rendered.push_str(&format!("        integer: {},\n", field.kind.integer()));
+            rendered.push_str(&format!(
+                "        editor: PreferenceEditor::{},\n",
+                field.editor.variant()
             ));
             rendered.push_str(&format!(
                 "        description: {},\n",
@@ -1250,26 +1379,48 @@ fn render_preference_schema(sections: &[PreferenceSection]) -> String {
     rendered.push_str("    }\n");
     rendered.push_str("}\n\n");
 
+    rendered.push_str("/// The whole number `value` writes, within `minimum` and `maximum`.\n");
+    rendered.push_str("fn parse_u16(value: &str, minimum: f64, maximum: f64) -> Option<u16> {\n");
+    rendered.push_str("    let value = value.parse::<u16>().ok()?;\n");
+    rendered.push_str("    let number = f64::from(value);\n");
+    rendered.push_str("    (number >= minimum && number <= maximum).then_some(value)\n");
+    rendered.push_str("}\n\n");
+
+    rendered.push_str("/// The decimal number `value` writes, within `minimum` and `maximum`.\n");
+    rendered.push_str("#[allow(dead_code)]\n");
+    rendered.push_str("// No preference is a decimal yet; the kind is ready for one.\n");
+    rendered.push_str("fn parse_f64(value: &str, minimum: f64, maximum: f64) -> Option<f64> {\n");
+    rendered.push_str("    let value = value.parse::<f64>().ok()?;\n");
+    rendered.push_str(
+        "    (value.is_finite() && value >= minimum && value <= maximum).then_some(value)\n",
+    );
+    rendered.push_str("}\n\n");
+
+    rendered.push_str("/// The string `value` writes.\n");
+    rendered.push_str("#[allow(clippy::unnecessary_wraps)]\n");
+    rendered
+        .push_str("// Every kind's parser has the same shape; a string cannot fail to parse.\n");
+    rendered.push_str("fn parse_string(value: &str) -> Option<String> {\n");
+    rendered.push_str("    Some(value.to_owned())\n");
+    rendered.push_str("}\n\n");
+
     rendered.push_str("impl Preference {\n");
     rendered.push_str("    /// The value `key` holds, as it is written, or `None` when the schema does not name it.\n");
     rendered.push_str("    #[must_use]\n");
     rendered.push_str("    pub fn value(&self, key: &str) -> Option<String> {\n");
     rendered.push_str("        match key {\n");
     for field in sections.iter().flat_map(|section| &section.fields) {
-        let arm = format!(
-            "            {} => Some(self.{}.{}.to_string()),\n",
-            quoted(&field.key),
-            field.section_field,
-            field.field
-        );
+        let value = if field.kind == PreferenceValueKind::String {
+            format!("self.{}.{}.clone()", field.section_field, field.field)
+        } else {
+            format!("self.{}.{}.to_string()", field.section_field, field.field)
+        };
+        let arm = format!("            {} => Some({value}),\n", quoted(&field.key));
         // The generated file is committed, and `cargo fmt --check` reads it: an arm that would be
         // over the width a line may take is written the way the formatter would leave it.
         if arm.trim_end().len() > 100 {
             rendered.push_str(&format!("            {} => {{\n", quoted(&field.key)));
-            rendered.push_str(&format!(
-                "                Some(self.{}.{}.to_string())\n",
-                field.section_field, field.field
-            ));
+            rendered.push_str(&format!("                Some({value})\n"));
             rendered.push_str("            }\n");
         } else {
             rendered.push_str(&arm);
@@ -1294,10 +1445,10 @@ fn render_preference_schema(sections: &[PreferenceSection]) -> String {
     for field in sections.iter().flat_map(|section| &section.fields) {
         rendered.push_str(&format!("            {} => {{\n", quoted(&field.key)));
         rendered.push_str(&format!(
-            "                self.{}.{} = {}(value).ok_or_else(|| {{\n",
+            "                self.{}.{} = {}.ok_or_else(|| {{\n",
             field.section_field,
             field.field,
-            field.kind.parser()
+            parser_call(field)
         ));
         rendered.push_str("                    PreferenceValueError::InvalidValue {\n");
         rendered.push_str("                        key: key.to_owned(),\n");

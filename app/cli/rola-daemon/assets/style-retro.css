@@ -1,0 +1,162 @@
+/* Draft style: retro print and terminal. Loaded after style.css. */
+
+:root,
+body:has(#theme-light:checked) {
+    --bg: #f4e7cb;
+    --fg: #33210f;
+    --muted: #7b5d3b;
+    --link: #b13a1a;
+    --link-visited: #7b3f7a;
+    --border: #8a6a44;
+    --border-strong: #4a2f18;
+    --panel: #e9d4a7;
+    --header: #d9b97e;
+    --hover: #eeddb9;
+    --chip: #f4e7cb;
+    --chip-on: #d9b97e;
+    --code: #e9d4a7;
+}
+
+@media (prefers-color-scheme: dark) {
+    :root {
+        --bg: #1b1410;
+        --fg: #f2d49b;
+        --muted: #b08a56;
+        --link: #ffb000;
+        --link-visited: #ff8c42;
+        --border: #6b4a2a;
+        --border-strong: #a67c52;
+        --panel: #251b13;
+        --header: #2f2116;
+        --hover: #3a2a1b;
+        --chip: #251b13;
+        --chip-on: #4a3520;
+        --code: #33251a;
+    }
+}
+
+body:has(#theme-dark:checked) {
+    --bg: #1b1410;
+    --fg: #f2d49b;
+    --muted: #b08a56;
+    --link: #ffb000;
+    --link-visited: #ff8c42;
+    --border: #6b4a2a;
+    --border-strong: #a67c52;
+    --panel: #251b13;
+    --header: #2f2116;
+    --hover: #3a2a1b;
+    --chip: #251b13;
+    --chip-on: #4a3520;
+    --code: #33251a;
+}
+
+body {
+    font-family: "Courier New", Courier, monospace;
+    background-color: var(--bg);
+    background-image: repeating-linear-gradient(
+        0deg,
+        transparent 0 3px,
+        rgba(74, 47, 24, 0.04) 3px 4px
+    );
+}
+
+@media (prefers-color-scheme: dark) {
+    body {
+        background-image: repeating-linear-gradient(
+            0deg,
+            transparent 0 3px,
+            rgba(255, 176, 0, 0.05) 3px 4px
+        );
+    }
+}
+
+body:has(#theme-light:checked) {
+    background-image: repeating-linear-gradient(
+        0deg,
+        transparent 0 3px,
+        rgba(74, 47, 24, 0.04) 3px 4px
+    );
+}
+
+body:has(#theme-dark:checked) {
+    background-image: repeating-linear-gradient(
+        0deg,
+        transparent 0 3px,
+        rgba(255, 176, 0, 0.05) 3px 4px
+    );
+}
+
+a {
+    text-decoration: underline;
+    text-underline-offset: 2px;
+}
+
+.brand a,
+.vaultbar h1,
+.panel-head h2,
+.tabs .tab,
+.subtabs .tab,
+.listing th,
+.label,
+.fields dt,
+.badge,
+.chip {
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+}
+
+.brand a {
+    font-size: 1.05rem;
+}
+
+.vaultbar h1 {
+    font-size: 1.45rem;
+}
+
+.top,
+.vaultbar {
+    border-bottom: 3px solid var(--border-strong);
+}
+
+.panel {
+    border: 2px solid var(--border-strong);
+    box-shadow: 4px 4px 0 var(--border-strong);
+}
+
+.panel-head {
+    border-bottom: 2px solid var(--border-strong);
+}
+
+.tabs,
+.subtabs {
+    border-bottom: 3px solid var(--border-strong);
+}
+
+.listing th {
+    border-bottom: 3px solid var(--border-strong);
+}
+
+.listing td {
+    border-bottom: 1px dotted var(--border);
+}
+
+.chip,
+.badge {
+    border-width: 2px;
+}
+
+button {
+    border-width: 2px;
+    box-shadow: 3px 3px 0 var(--border-strong);
+}
+
+button:active {
+    transform: translate(2px, 2px);
+    box-shadow: 1px 1px 0 var(--border-strong);
+}
+
+.draft-switch button {
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+}

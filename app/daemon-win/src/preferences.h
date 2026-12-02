@@ -31,3 +31,9 @@ const char *preferences_find(const PreferenceValues *values, const char *key);
    command's own words, put in `message`. */
 BOOL preferences_set(const WCHAR *daemon_exe, const char *key, BOOL value,
                      WCHAR *message, size_t message_cap);
+
+/* Writes `value` into `key` through `rola-daemon cfg`. A refusal is the
+   command's own words, put in `message`. */
+BOOL preferences_set_text(const WCHAR *daemon_exe, const char *key,
+                          const char *value, WCHAR *message,
+                          size_t message_cap);
