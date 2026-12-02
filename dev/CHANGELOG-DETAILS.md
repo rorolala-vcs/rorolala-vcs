@@ -12,6 +12,17 @@ This document records all Changelog entries for Rorolala VCS starting from 0.1.0
 is removed and the file is rewritten, and the plugin manager reports which name was dropped. Removing
 a plugin's assembly is enough; the file no longer has to be edited by hand.
 
+## Optimized
+
+### 1. [`app`] [`RorolalaDesktop`] [`plugins`] [`rorolala-vcs`] Write the Tree dock's description when the keyboard leaves it
+
+The Tree dock writes the description of a tree's next version when the keyboard leaves the editor,
+before the panel gives the tree up, and on Ctrl+S. Writing it on every keystroke made a file of the
+tree's mark change while the words were still being typed, which kept a listing that watches the
+tree refreshing; the draft now costs one write per visit to the field, with the words as they stand
+when the keyboard goes. A star beside the Track button says the editor holds words the draft does
+not, and Ctrl+S saves them without leaving the field.
+
 ## Feature
 
 ### 1. **\[BREAKING!\]** [`modules`] [`protocol`] Negotiate action versions and state the model version of a store and a Layout

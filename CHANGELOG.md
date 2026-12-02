@@ -8,6 +8,10 @@ This document records all Changelog entries for Rorolala VCS starting from 0.1.0
 
 1. [`modules`] [`plinth-host`] [`plugins`] Skip a plugin the file names that discovery does not find. [See details](dev/CHANGELOG-DETAILS.md#1-modules-plinth-host-plugins-skip-a-plugin-the-file-names-that-discovery-does-not-find)
 
+## Optimized
+
+1. [`app`] [`RorolalaDesktop`] [`plugins`] [`rorolala-vcs`] Write the Tree dock's description when the keyboard leaves it. [See details](dev/CHANGELOG-DETAILS.md#1-app-rorolaladesktop-plugins-rorolala-vcs-write-the-tree-docks-description-when-the-keyboard-leaves-it)
+
 ## Feature
 
 1. **\[BREAKING!\]** [`modules`] [`protocol`] Negotiate action versions and state the model version of a store and a Layout. [See details](dev/CHANGELOG-DETAILS.md#1-breaking-modules-protocol-negotiate-action-versions-and-state-the-model-version-of-a-store-and-a-layout)

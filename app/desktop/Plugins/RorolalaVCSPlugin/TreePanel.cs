@@ -86,9 +86,10 @@ internal sealed class TreePanelDock : IDockView, IDockTitle
 /// <para>
 /// What is written is the next version's message and its description at once: the first line is
 /// the message, which the track button under the description records, and what follows it is the
-/// description. It is written as it is typed rather than on a button, because it is a file of the
-/// tree's mark and a save button would be a second state to remember for a write the command line
-/// makes immediately.
+/// description. The draft is written when the keyboard leaves the editor and on Ctrl+S, rather than
+/// on every keystroke: each write is a file of the tree's mark that a listing watching the tree sees
+/// change, and a field that writes as it is typed keeps that listing refreshing while nothing is
+/// being recorded. A star beside the track button says the editor holds words the draft does not.
 /// </para>
 /// <para>
 /// The staged area is a tree because a tree is what a version records, and the changes beside it are
@@ -284,12 +285,11 @@ internal sealed class TreePanelView : UserControl
         ScrollViewer.SetHorizontalScrollBarVisibility(_body, ScrollBarVisibility.Disabled);
 
         _titleBox.TextChanged += (_, _) => TitleTyped();
-        _body.TextChanged += (_, _) =>
-        {
-            QueueDescription();
-            PaintTrack();
-        };
+        _body.TextChanged += (_, _) => PaintTrack();
 
+        // The editor is one text: the keyboard leaving either field is the keyboard leaving the whole
+        // of it, and a move between the two does not change what a write would see. Ctrl+S saves
+        // without waiting for the keyboard to leave.
         _titleBox.LostFocus += (_, _) => WriteDescription();
         _body.LostFocus += (_, _) => WriteDescription();
 
@@ -1679,8 +1679,6 @@ internal sealed class TreePanelView : UserControl
     /// <param name="text">What the editor is to say.</param>
     private void SetDescription(string text)
     {
-        _described = text;
-
         var (title, body) = Split(text);
 
         _loading = true;
@@ -1688,30 +1686,34 @@ internal sealed class TreePanelView : UserControl
         _body.Text = body;
         _loading = false;
 
+        // What the fields hold is what counts as saved, rather than the file's bytes: a draft that
+        // ends in a newline or uses CRLF is the same words, and comparing against its bytes would
+        // mark the editor as holding a change it does not hold.
+        _described = FullText();
+
         PaintTrack();
     }
 
-    /// <summary>Writes the description as it is typed, with no save button and no waiting.</summary>
+    /// <summary>Whether the editor holds words the tree's draft does not.</summary>
     /// <remarks>
-    /// A write is a few bytes to a file of the tree's mark, and a keystroke that has not reached it
-    /// is a description the tree does not hold: the text is written on every change, and the write
-    /// is skipped only while the editor is being filled from the file.
+    /// The draft is read into the same two fields the reader types in, and the words are compared as
+    /// fields rather than as a file, so a description that was read and not touched is not a change.
     /// </remarks>
-    private void QueueDescription()
-    {
-        if (_loading || _tree is null)
-        {
-            return;
-        }
-
-        WriteDescription();
-    }
+    private bool Unsaved =>
+        !_loading
+        && _tree is { Length: > 0 }
+        && !string.Equals(FullText(), _described, StringComparison.Ordinal);
 
     /// <summary>Writes what the editor holds, when it says something else than the tree.</summary>
     /// <remarks>
     /// The whole of the editor is written, the title line with it, because the title is part of the
     /// draft this panel restores when it comes back to a tree. The title is taken off only when the
     /// draft becomes a version, where it is the version's message rather than its description.
+    /// <para>
+    /// The caller is a keyboard that has left the editor or the key that saves without leaving it,
+    /// so this is the one write a batch of typing makes: the words reach the draft as they stand
+    /// when the keyboard went, rather than once per keystroke.
+    /// </para>
     /// </remarks>
     private void WriteDescription()
     {
@@ -1747,6 +1749,7 @@ internal sealed class TreePanelView : UserControl
 
         _warned = false;
         _described = text;
+        PaintTrack();
 
         // The graph draws a draft for a staged description, and it reads whether the file is there
         // rather than what it says: a write that left the answer the same is nothing to read again.
@@ -1833,7 +1836,6 @@ internal sealed class TreePanelView : UserControl
             }
         }
 
-        QueueDescription();
         PaintTrack();
     }
 
@@ -1848,6 +1850,7 @@ internal sealed class TreePanelView : UserControl
         );
 
         var staged = _reading is { } reading && reading.Staged.Count > 0;
+        var unsaved = Unsaved;
         var ready =
             !_busy
             && _tree is { Length: > 0 }
@@ -1860,16 +1863,26 @@ internal sealed class TreePanelView : UserControl
             ready ? PaletteKeys.Front : PaletteKeys.Faint
         );
 
+        // The star is the draft's own state rather than the recording's: a description typed and not
+        // saved is what the reader has to know before leaving the panel, whether or not there is
+        // staged work to record.
+        var track = PlinthI18N.Get("rorolala_vcs.tree_panel.track");
+        _trackButton.Content = unsaved ? track + "*" : track;
+
         // A tree with nothing staged has nothing a version would record, and recording the description
         // alone would take the editor's words into that version and clear them from the draft. The
         // button is held until there is staged work, so the description stays as it was written.
+        var tip = tooLong
+            ? PlinthI18N.Get("rorolala_vcs.tree_panel.message_too_long", MessageLimit)
+            : staged
+                ? PlinthI18N.Get("rorolala_vcs.tree_panel.track_tip")
+                : PlinthI18N.Get("rorolala_vcs.tree_panel.track_needs_staged");
+
         ToolTip.SetTip(
             _trackButton,
-            tooLong
-                ? PlinthI18N.Get("rorolala_vcs.tree_panel.message_too_long", MessageLimit)
-                : staged
-                    ? PlinthI18N.Get("rorolala_vcs.tree_panel.track_tip")
-                    : PlinthI18N.Get("rorolala_vcs.tree_panel.track_needs_staged")
+            unsaved
+                ? PlinthI18N.Get("rorolala_vcs.tree_panel.description.unsaved") + "\n" + tip
+                : tip
         );
     }
 
@@ -1878,15 +1891,32 @@ internal sealed class TreePanelView : UserControl
     /// <returns>Whether no modifier is down.</returns>
     private static bool Plain(KeyEventArgs pressed) => pressed.KeyModifiers == KeyModifiers.None;
 
+    /// <summary>Whether the key event carries the modifier that shapes a shortcut on this system.</summary>
+    /// <param name="pressed">The key event.</param>
+    /// <returns>Whether Ctrl or Cmd is held.</returns>
+    private static bool ControlHeld(KeyEventArgs pressed) =>
+        pressed.KeyModifiers.HasFlag(KeyModifiers.Control)
+        || pressed.KeyModifiers.HasFlag(KeyModifiers.Meta);
+
     /// <summary>Whether the field's caret is a point rather than a selection.</summary>
     /// <param name="field">The field.</param>
     /// <returns>Whether nothing is selected.</returns>
     private static bool Unselected(TextBox field) => field.SelectionStart == field.SelectionEnd;
 
-    /// <summary>Moves the keyboard into the description when the title's own keys reach its end.</summary>
+    /// <summary>
+    /// Handles the title's keys: the save, and moving the keyboard into the description at its end.
+    /// </summary>
     /// <param name="pressed">The key event.</param>
     private void TitleKey(KeyEventArgs pressed)
     {
+        // The save is the editor's, so it is taken here before the field makes the key its text.
+        if (pressed.Key == Key.S && ControlHeld(pressed))
+        {
+            WriteDescription();
+            pressed.Handled = true;
+            return;
+        }
+
         switch (pressed.Key)
         {
             case Key.Enter:
@@ -1930,10 +1960,19 @@ internal sealed class TreePanelView : UserControl
         }
     }
 
-    /// <summary>Moves the keyboard back into the title when the description's own keys reach its start.</summary>
+    /// <summary>
+    /// Handles the description's keys: the save, and moving the keyboard back into the title at its start.
+    /// </summary>
     /// <param name="pressed">The key event.</param>
     private void BodyKey(KeyEventArgs pressed)
     {
+        if (pressed.Key == Key.S && ControlHeld(pressed))
+        {
+            WriteDescription();
+            pressed.Handled = true;
+            return;
+        }
+
         switch (pressed.Key)
         {
             case Key.Left:
@@ -2145,7 +2184,6 @@ internal sealed class TreePanelView : UserControl
             return;
         }
 
-        var text = FullText();
         var message = TitleText.Trim();
         var body = BodyText;
 
@@ -2194,8 +2232,15 @@ internal sealed class TreePanelView : UserControl
                 }
                 else
                 {
-                    // Put the whole editor back, so the draft says what the panel shows again.
-                    TreePanelCommands.Description.Write(tree, text, out _);
+                    // Put what the editor holds back, so the draft says what the panel shows again.
+                    // The words are read now rather than taken from the run's start: the editor is not
+                    // held while the run goes, and what it holds at the end is what the panel draws.
+                    var shown = FullText();
+
+                    if (TreePanelCommands.Description.Write(tree, shown, out _))
+                    {
+                        _described = shown;
+                    }
                 }
 
                 if (_reading is { } held)

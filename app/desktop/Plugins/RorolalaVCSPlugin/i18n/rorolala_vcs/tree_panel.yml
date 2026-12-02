@@ -28,6 +28,9 @@ rorolala_vcs:
       failed:
         en: The description could not be written
         zh-CN: 无法写入描述
+      unsaved:
+        en: The description is not saved yet. Press Ctrl+S to save it.
+        zh-CN: 描述尚未保存，按 Ctrl+S 保存。
 
     title:
       placeholder:
