@@ -84,8 +84,8 @@ internal sealed class CreateWorkspaceDialog : DialogWindow
 
         Height = double.NaN;
         SizeToContent = SizeToContent.Height;
-        Body.Margin = new Thickness(18, 8, 18, 16);
-        Body.Spacing = 13;
+        Body.Margin = new Thickness(16, 8, 16, 16);
+        Body.Spacing = 12;
 
         foreach (var entry in vaults)
         {
@@ -101,8 +101,9 @@ internal sealed class CreateWorkspaceDialog : DialogWindow
 
         var picker = new StackPanel();
 
-        foreach (var entry in vaults)
+        for (var index = 0; index < vaults.Count; index++)
         {
+            var entry = vaults[index];
             var row = new VaultPick(
                 entry,
                 ReferenceEquals(entry, _selected),
@@ -110,6 +111,7 @@ internal sealed class CreateWorkspaceDialog : DialogWindow
                 () => Choose(entry)
             );
 
+            row.SetLast(index == vaults.Count - 1);
             _rows.Add(row);
             picker.Children.Add(row);
 
@@ -124,7 +126,7 @@ internal sealed class CreateWorkspaceDialog : DialogWindow
                     Text = PlinthI18N.Get("launcher.create.vaults_empty"),
                     FontSize = 12,
                     Foreground = skin.Faint,
-                    Margin = new Thickness(14, 16, 14, 16),
+                    Margin = new Thickness(16, 14, 16, 14),
                 }
             );
         }
@@ -134,8 +136,8 @@ internal sealed class CreateWorkspaceDialog : DialogWindow
             Background = skin.Dark,
             BorderBrush = skin.Splitter,
             BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(7),
-            MaxHeight = 212,
+            CornerRadius = new CornerRadius(0),
+            MaxHeight = 160,
             ClipToBounds = true,
             Child = new ScrollViewer
             {
@@ -148,7 +150,7 @@ internal sealed class CreateWorkspaceDialog : DialogWindow
         _directory = Field(skin, string.Empty);
 
         _directory.Height = 34;
-        _directory.CornerRadius = new CornerRadius(5);
+        _directory.CornerRadius = new CornerRadius(0);
         _directory.TextChanged += (_, _) =>
         {
             // A directory that changed is a directory a creation has not been run in: what was made
@@ -158,16 +160,16 @@ internal sealed class CreateWorkspaceDialog : DialogWindow
             Update();
         };
 
-        _directorySays = Line(skin, string.Empty, 11.5, muted: true);
+        _directorySays = Line(skin, string.Empty, 11, muted: true);
 
         _directorySays.IsVisible = false;
         _directorySays.TextWrapping = TextWrapping.NoWrap;
         _directorySays.TextTrimming = TextTrimming.CharacterEllipsis;
 
-        _browse = new FlatButton(Line(skin, PlinthI18N.Get("launcher.create.browse")), skin, ButtonKind.Surface)
+        _browse = new FlatButton(Line(skin, PlinthI18N.Get("launcher.create.browse"), 11), skin, ButtonKind.Surface)
         {
             Height = 34,
-            CornerRadius = new CornerRadius(5),
+            CornerRadius = new CornerRadius(0),
             Padding = new Thickness(12, 0, 12, 0),
             VerticalAlignment = VerticalAlignment.Center,
             Focusable = true,
@@ -186,20 +188,20 @@ internal sealed class CreateWorkspaceDialog : DialogWindow
         Grid.SetColumn(_browse, 1);
         place.Children.Add(_browse);
 
-        Body.Children.Add(Line(skin, PlinthI18N.Get("launcher.create.vault_address"), 11.5, muted: true));
+        Body.Children.Add(Label(skin, PlinthI18N.Get("launcher.create.vault_address")));
         Body.Children.Add(pickHost);
         Body.Children.Add(Block(skin, PlinthI18N.Get("launcher.create.directory"), place, _directorySays));
 
-        var cancel = new FlatButton(Line(skin, PlinthI18N.Get("launcher.common.cancel")), skin)
+        var cancel = new FlatButton(Line(skin, PlinthI18N.Get("launcher.common.cancel"), 11), skin)
         {
-            Height = 32,
-            CornerRadius = new CornerRadius(5),
+            Height = 24,
+            CornerRadius = new CornerRadius(0),
         };
 
-        _create = new FlatButton(Line(skin, PlinthI18N.Get("launcher.create.create")), skin, ButtonKind.Primary)
+        _create = new FlatButton(Line(skin, PlinthI18N.Get("launcher.create.create"), 11), skin, ButtonKind.Primary)
         {
-            Height = 32,
-            CornerRadius = new CornerRadius(5),
+            Height = 24,
+            CornerRadius = new CornerRadius(0),
         };
 
         cancel.Clicked += (_, _) => Close();
@@ -483,7 +485,8 @@ internal sealed class CreateWorkspaceDialog : DialogWindow
             _skin,
             busy
                 ? PlinthI18N.Get("launcher.create.creating")
-                : PlinthI18N.Get("launcher.create.create")
+                : PlinthI18N.Get("launcher.create.create"),
+            11
         );
 
         _create.Repaint(_skin);
@@ -499,9 +502,9 @@ internal sealed class CreateWorkspaceDialog : DialogWindow
     /// <returns>The block.</returns>
     private static Control Block(Skin skin, string label, Control field, TextBlock says)
     {
-        var block = new StackPanel { Spacing = 5 };
+        var block = new StackPanel { Spacing = 4 };
 
-        block.Children.Add(Line(skin, label, 11.5, muted: true));
+        block.Children.Add(Label(skin, label));
         block.Children.Add(field);
         block.Children.Add(says);
 

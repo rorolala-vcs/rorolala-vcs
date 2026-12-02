@@ -51,17 +51,17 @@ internal sealed class Skin
     /// <summary>The surface a pointer is over.</summary>
     public IBrush Hover { get; }
 
-    /// <summary>The line between two slots of one rack, which is lighter than the rack's own edge.</summary>
+    /// <summary>The line between two rows of one group, which is lighter than the edge of the dock.</summary>
     public IBrush BorderSoft { get; }
-
-    /// <summary>The wash the ear of a rack slot is cut into.</summary>
-    public IBrush Ear { get; }
 
     /// <summary>The wash a chosen row is filled with.</summary>
     public IBrush Selection { get; }
 
     /// <summary>What a warning or a failure is written in.</summary>
     public IBrush Alarm { get; }
+
+    /// <summary>The error colour laid thin, for what taking something away is washed with.</summary>
+    public IBrush AlarmWash { get; }
 
     /// <summary>The colour <see cref="Alarm"/> is made of, for a wash that is the same colour thinned.</summary>
     public Color AlarmColour { get; }
@@ -108,10 +108,6 @@ internal sealed class Skin
         );
         BorderSoft = new SolidColorBrush(palette.Splitter, 0.58);
 
-        Ear = new SolidColorBrush(
-            Colors.Black,
-            IsLight(palette.Mid) ? 0.03 : 0.22
-        );
         Selection = new SolidColorBrush(palette.Primary, IsLight(palette.Mid) ? 0.14 : 0.19);
 
         // The semantic states are the look's own, rather than a colour worked out from the accent: a
@@ -124,6 +120,8 @@ internal sealed class Skin
         Alarm = new SolidColorBrush(AlarmColour);
         Warning = new SolidColorBrush(WarningColour);
         Success = new SolidColorBrush(SuccessColour);
+
+        AlarmWash = new SolidColorBrush(AlarmColour, 0.18);
 
         OnWarning = new SolidColorBrush(Color.FromRgb(0x16, 0x17, 0x1B));
     }

@@ -35,7 +35,7 @@ internal sealed class NoticeDialog : DialogWindow
 
         Body.Children.Add(Line(skin, message));
 
-        var on = new FlatButton(Line(skin, yes ?? heading, 13), skin, ButtonKind.Primary);
+        var on = new FlatButton(Line(skin, yes ?? heading, 11), skin, ButtonKind.Primary);
 
         on.Clicked += (_, _) =>
         {
@@ -49,7 +49,7 @@ internal sealed class NoticeDialog : DialogWindow
             return;
         }
 
-        var back = new FlatButton(Line(skin, no, 13), skin);
+        var back = new FlatButton(Line(skin, no, 11), skin);
 
         back.Clicked += (_, _) => Close();
 

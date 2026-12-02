@@ -7,7 +7,6 @@ using Avalonia.Controls.Primitives;
 using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
-using Avalonia.Media.Imaging;
 using Avalonia.Platform.Storage;
 using Avalonia.Threading;
 using Plinth.Configuration;
@@ -18,7 +17,6 @@ using RorolalaLauncher.Controls;
 using RorolalaLauncher.Dialogs;
 using RorolalaLauncher.Rola;
 using RorolalaLauncher.Theming;
-using ShapeRectangle = Avalonia.Controls.Shapes.Rectangle;
 
 namespace RorolalaLauncher;
 
@@ -36,22 +34,22 @@ namespace RorolalaLauncher;
 internal sealed class LauncherWindow : Window
 {
     /// <summary>The window's width when it is not a tiling window manager's.</summary>
-    private const double WidthOfWindow = 1100;
+    private const double WidthOfWindow = 960;
 
     /// <summary>The window's height when it is not a tiling window manager's.</summary>
-    private const double HeightOfWindow = 720;
+    private const double HeightOfWindow = 600;
 
     /// <summary>The columns of the body: the Vaults dock, the splitter, and what is left.</summary>
-    private const string ColumnsOfBody = "340,1,*";
+    private const string ColumnsOfBody = "300,1,*";
 
     /// <summary>The rows of the window: the title, and the body.</summary>
-    private const string RowsOfWindow = "34,*";
+    private const string RowsOfWindow = "32,*";
 
     /// <summary>The rows of a dock: its head, its body, and its foot.</summary>
-    private const string RowsOfDock = "36,*,40";
+    private const string RowsOfDock = "36,*,35";
 
     /// <summary>How wide the mark the window waits under is.</summary>
-    private const double LoadingMarkDiameter = 26;
+    private const double LoadingMarkDiameter = 22;
 
     /// <summary>How long a window is waited for before this window takes the wait back.</summary>
     private static readonly TimeSpan WaitForWindow = TimeSpan.FromSeconds(30);
@@ -122,6 +120,9 @@ internal sealed class LauncherWindow : Window
     /// <summary>The language button and the menu it opens, out of reach for the same reason.</summary>
     private Control? _language;
 
+    /// <summary>The square the language menu opens from, so that a wait can reach it as a button.</summary>
+    private FlatButton? _languageButton;
+
     /// <summary>The window's own title row.</summary>
     private TitleChrome _chrome = null!;
 
@@ -136,6 +137,9 @@ internal sealed class LauncherWindow : Window
 
     /// <summary>The list of Workspaces.</summary>
     private StackPanel _workspaceList = null!;
+
+    /// <summary>The scroll that holds the list, so that an empty list can stand in the middle of it.</summary>
+    private ScrollViewer _workspaceScroll = null!;
 
     /// <summary>How many addresses the dock holds.</summary>
     private TextBlock _vaultCount = null!;
@@ -202,21 +206,21 @@ internal sealed class LauncherWindow : Window
         Title = "ROLA Launcher";
         Width = WidthOfWindow;
         Height = HeightOfWindow;
-        MinWidth = 900;
-        MinHeight = 560;
+        MinWidth = 720;
+        MinHeight = 460;
         CanResize = Program.Tiling;
 
         // The Desktop program's frame mode: the system draws the border, the client area extends into what
         // would have been the title bar, and the window draws its own top row. There is no system title bar
         // above it, and no menu. A tiling window manager is the frame instead, so it gets neither.
         ExtendClientAreaToDecorationsHint = !Program.Tiling;
-        ExtendClientAreaTitleBarHeightHint = 34;
+        ExtendClientAreaTitleBarHeightHint = 32;
         WindowDecorations = Program.Tiling
             ? Avalonia.Controls.WindowDecorations.None
             : Avalonia.Controls.WindowDecorations.BorderOnly;
 
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
-        Background = _skin.Mid;
+        Background = _skin.Bright;
 
         KeyDown += (_, e) =>
         {
@@ -352,7 +356,7 @@ internal sealed class LauncherWindow : Window
     {
         Content = new Grid
         {
-            Background = _skin.Mid,
+            Background = _skin.Bright,
             Children = { new TurningMark(new SolidColorBrush(_skin.Palette.Primary), LoadingMarkDiameter) },
         };
     }
@@ -393,20 +397,20 @@ internal sealed class LauncherWindow : Window
             Spacing = 8,
             HorizontalAlignment = HorizontalAlignment.Right,
             VerticalAlignment = VerticalAlignment.Bottom,
-            Margin = new Thickness(0, 0, 14, 54),
+            Margin = new Thickness(0, 0, 12, 47),
             IsHitTestVisible = false,
         };
 
         _vaultMenu = new Popup
         {
-            Placement = PlacementMode.Pointer,
+            Placement = PlacementMode.BottomEdgeAlignedRight,
             IsLightDismissEnabled = true,
         };
 
         var root = new Grid
         {
             RowDefinitions = new RowDefinitions(RowsOfWindow),
-            Background = _skin.Mid,
+            Background = _skin.Bright,
         };
 
         root.Children.Add(_chrome);
@@ -423,28 +427,26 @@ internal sealed class LauncherWindow : Window
         Fill();
     }
 
-    /// <summary>The left dock: the Vaults head, the racks, and the handshake summary.</summary>
+    /// <summary>The left dock: the Vaults head, the two groups of rows, and the handshake summary.</summary>
     /// <returns>The dock.</returns>
     private Control LeftDock()
     {
         _vaultCount = new TextBlock
         {
             FontSize = 11,
-            FontWeight = FontWeight.Bold,
             Foreground = _skin.Muted,
-            HorizontalAlignment = HorizontalAlignment.Center,
+            HorizontalAlignment = HorizontalAlignment.Left,
             VerticalAlignment = VerticalAlignment.Center,
         };
 
-        var add = IconButton(
-            Marks.Plus(_skin.Muted, 14),
+        var add = SquareButton(
+            Icons.Plus,
             PlinthI18N.Get("launcher.vaults.add"),
             () => _ = OpenVaultDialog(null)
         );
 
         _leftBody = new StackPanel
         {
-            Margin = new Thickness(12),
             Spacing = 0,
         };
 
@@ -452,20 +454,15 @@ internal sealed class LauncherWindow : Window
         _hostedRack = new StackPanel();
 
         _leftBody.Children.Add(GroupHead(PlinthI18N.Get("launcher.vaults.registry"), first: true));
-        _leftBody.Children.Add(Rack(_registryRack));
+        _leftBody.Children.Add(_registryRack);
         _leftBody.Children.Add(GroupHead(PlinthI18N.Get("launcher.vaults.hosted"), first: false));
-        _leftBody.Children.Add(Rack(_hostedRack));
+        _leftBody.Children.Add(_hostedRack);
 
-        var tile = new AddTile(PlinthI18N.Get("launcher.vaults.add"), _skin);
-
-        tile.Clicked += (_, _) => _ = OpenVaultDialog(null);
-        _leftBody.Children.Add(tile);
-
-        _summaryLed = new VaultLed(6);
+        _summaryLed = new VaultLed();
 
         _summary = new TextBlock
         {
-            FontSize = 11.5,
+            FontSize = 11,
             Foreground = _skin.Muted,
             VerticalAlignment = VerticalAlignment.Center,
             TextTrimming = TextTrimming.CharacterEllipsis,
@@ -478,7 +475,7 @@ internal sealed class LauncherWindow : Window
 
         dock.Children.Add(
             DockHead(
-                Marks.Vault(_skin.Muted, 15),
+                LauncherIcons.Glyph(LauncherIcons.Of(Icons.Plug), 16, _skin.Muted),
                 "Vaults",
                 _vaultCount,
                 add
@@ -490,7 +487,7 @@ internal sealed class LauncherWindow : Window
             Content = _leftBody,
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
             HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
-            Background = _skin.Mid,
+            Background = _skin.Bright,
         };
 
         Grid.SetRow(scroll, 1);
@@ -504,23 +501,21 @@ internal sealed class LauncherWindow : Window
         return dock;
     }
 
-    /// <summary>The right dock: the Workspaces head, the cards, and the toolbar.</summary>
+    /// <summary>The right dock: the Workspaces head, the rows, and the toolbar.</summary>
     /// <returns>The dock.</returns>
     private Control RightDock()
     {
         _workspaceCount = new TextBlock
         {
             FontSize = 11,
-            FontWeight = FontWeight.Bold,
             Foreground = _skin.Muted,
-            HorizontalAlignment = HorizontalAlignment.Center,
+            HorizontalAlignment = HorizontalAlignment.Left,
             VerticalAlignment = VerticalAlignment.Center,
         };
 
         _workspaceList = new StackPanel
         {
-            Spacing = 10,
-            Margin = new Thickness(12),
+            Spacing = 0,
         };
 
         var dock = new Grid
@@ -530,23 +525,24 @@ internal sealed class LauncherWindow : Window
 
         dock.Children.Add(
             DockHead(
-                Marks.Workspace(_skin.Muted, 15),
+                LauncherIcons.Glyph(LauncherIcons.Of(Icons.Briefcase), 16, _skin.Muted),
                 PlinthI18N.Get("launcher.workspaces.title"),
                 _workspaceCount,
                 null
             )
         );
 
-        var scroll = new ScrollViewer
+        _workspaceScroll = new ScrollViewer
         {
             Content = _workspaceList,
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
             HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
-            Background = _skin.Mid,
+            Background = _skin.Bright,
+            VerticalContentAlignment = VerticalAlignment.Top,
         };
 
-        Grid.SetRow(scroll, 1);
-        dock.Children.Add(scroll);
+        Grid.SetRow(_workspaceScroll, 1);
+        dock.Children.Add(_workspaceScroll);
 
         var toolbar = Toolbar();
 
@@ -567,7 +563,7 @@ internal sealed class LauncherWindow : Window
         var grid = new Grid
         {
             ColumnDefinitions = new ColumnDefinitions("Auto,Auto,Auto,*,Auto"),
-            Margin = new Thickness(12, 0, 8, 0),
+            Margin = new Thickness(16, 0, 12, 0),
         };
 
         icon.VerticalAlignment = VerticalAlignment.Center;
@@ -575,9 +571,10 @@ internal sealed class LauncherWindow : Window
 
         var name = new TextBlock
         {
-            Text = title,
-            FontSize = 13,
+            Text = title.ToUpperInvariant(),
+            FontSize = 11,
             FontWeight = FontWeight.SemiBold,
+            LetterSpacing = 0.9,
             Foreground = _skin.Front,
             VerticalAlignment = VerticalAlignment.Center,
             Margin = new Thickness(8, 0, 0, 0),
@@ -586,22 +583,10 @@ internal sealed class LauncherWindow : Window
         Grid.SetColumn(name, 1);
         grid.Children.Add(name);
 
-        var badge = new Border
-        {
-            Height = 18,
-            MinWidth = 20,
-            Padding = new Thickness(6, 0, 6, 0),
-            CornerRadius = new CornerRadius(9),
-            Background = _skin.Dark,
-            BorderBrush = _skin.Splitter,
-            BorderThickness = new Thickness(1),
-            VerticalAlignment = VerticalAlignment.Center,
-            Margin = new Thickness(8, 0, 0, 0),
-            Child = count,
-        };
+        count.Margin = new Thickness(8, 0, 0, 0);
 
-        Grid.SetColumn(badge, 2);
-        grid.Children.Add(badge);
+        Grid.SetColumn(count, 2);
+        grid.Children.Add(count);
 
         if (tool is not null)
         {
@@ -611,21 +596,15 @@ internal sealed class LauncherWindow : Window
             grid.Children.Add(tool);
         }
 
-        return new Border
-        {
-            Background = _skin.Bright,
-            BorderBrush = _skin.Splitter,
-            BorderThickness = new Thickness(0, 0, 0, 1),
-            Child = grid,
-        };
+        return grid;
     }
 
     /// <summary>The left dock's foot: what the handshakes came to, and the button that asks again.</summary>
     /// <returns>The foot.</returns>
     private Control DockFoot()
     {
-        var recheck = IconButton(
-            Marks.Refresh(_skin.Muted, 14),
+        var recheck = SquareButton(
+            Icons.ArrowClockwise,
             PlinthI18N.Get("launcher.vaults.recheck_all"),
             () =>
             {
@@ -651,54 +630,46 @@ internal sealed class LauncherWindow : Window
 
         return new Border
         {
-            Background = _skin.Mid,
+            Background = _skin.Dark,
             BorderBrush = _skin.Splitter,
             BorderThickness = new Thickness(0, 1, 0, 0),
             Child = grid,
         };
     }
 
-    /// <summary>A group's name above a rack.</summary>
+    /// <summary>A group's name above its rows.</summary>
     /// <param name="label">What the group is called.</param>
-    /// <param name="first">Whether it is the first group, which carries no room above it.</param>
+    /// <param name="first">Whether it is the first group, which carries no line above it.</param>
     /// <returns>The label.</returns>
     private Control GroupHead(string label, bool first)
     {
-        return new TextBlock
+        var text = new TextBlock
         {
-            Text = label,
+            Text = label.ToUpperInvariant(),
             FontSize = 11,
-            FontWeight = FontWeight.Bold,
-            LetterSpacing = 1,
+            FontWeight = FontWeight.SemiBold,
+            LetterSpacing = 0.9,
             Foreground = _skin.Muted,
-            Margin = new Thickness(2, first ? 1 : 16, 2, 7),
+            Margin = new Thickness(16, 10, 12, 5),
         };
-    }
 
-    /// <summary>A rack: a rounded surface that holds slots, or says it is empty.</summary>
-    /// <param name="host">Where the slots are put.</param>
-    /// <returns>The rack.</returns>
-    private Control Rack(StackPanel host)
-    {
-        return new Border
+        if (first)
         {
-            Background = _skin.Bright,
-            BorderBrush = _skin.Splitter,
-            BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(8),
-            ClipToBounds = true,
-            Child = host,
-        };
-    }
-
-    /// <summary>Draws both racks from the addresses in force.</summary>
-    private void FillVaults()
-    {
-        foreach (var slot in _slots.Values)
-        {
-            slot.Stop();
+            return text;
         }
 
+        return new Border
+        {
+            BorderBrush = _skin.Splitter,
+            BorderThickness = new Thickness(0, 1, 0, 0),
+            Margin = new Thickness(0, 8, 0, 0),
+            Child = text,
+        };
+    }
+
+    /// <summary>Draws both groups from the addresses in force.</summary>
+    private void FillVaults()
+    {
         _slots.Clear();
         _registryRack.Children.Clear();
         _hostedRack.Children.Clear();
@@ -711,10 +682,10 @@ internal sealed class LauncherWindow : Window
         UpdateSummary();
     }
 
-    /// <summary>Puts one group's slots into its rack.</summary>
-    /// <param name="host">The rack's stack.</param>
+    /// <summary>Puts one group's slots into its stack.</summary>
+    /// <param name="host">The group's stack.</param>
     /// <param name="entries">The addresses.</param>
-    /// <param name="empty">What the rack says when it holds none.</param>
+    /// <param name="empty">What the group says when it holds none.</param>
     private void AddSlots(StackPanel host, List<VaultEntry> entries, string empty)
     {
         if (entries.Count == 0)
@@ -725,7 +696,7 @@ internal sealed class LauncherWindow : Window
                     Text = empty,
                     FontSize = 12,
                     Foreground = _skin.Faint,
-                    Margin = new Thickness(14, 16, 14, 16),
+                    Margin = new Thickness(16, 4, 12, 10),
                 }
             );
 
@@ -754,6 +725,7 @@ internal sealed class LauncherWindow : Window
 
         if (_opened.Paths.Count == 0)
         {
+            _workspaceScroll.VerticalContentAlignment = VerticalAlignment.Center;
             _workspaceList.Children.Add(EmptyWorkspaces());
 
             _workspaceCount.Text = "0";
@@ -762,10 +734,14 @@ internal sealed class LauncherWindow : Window
             return;
         }
 
-        foreach (var path in _opened.Paths)
+        _workspaceScroll.VerticalContentAlignment = VerticalAlignment.Top;
+
+        for (var index = 0; index < _opened.Paths.Count; index++)
         {
+            var path = _opened.Paths[index];
             var card = new WorkspaceCard(path, _skin, chosen => _ = Open(chosen), Remove);
 
+            card.SetLast(index == _opened.Paths.Count - 1);
             _cards.Add(card);
             _workspaceList.Children.Add(card);
         }
@@ -779,12 +755,12 @@ internal sealed class LauncherWindow : Window
     /// <returns>The empty state.</returns>
     private Control EmptyWorkspaces()
     {
-        var icon = Marks.Workspace(_skin.Faint, 26);
+        var icon = LauncherIcons.Glyph(LauncherIcons.Of(Icons.Briefcase), 30, _skin.Muted);
 
         var title = new TextBlock
         {
             Text = PlinthI18N.Get("launcher.workspace.empty"),
-            FontSize = 15,
+            FontSize = 14,
             FontWeight = FontWeight.SemiBold,
             Foreground = _skin.Front,
             HorizontalAlignment = HorizontalAlignment.Center,
@@ -793,24 +769,19 @@ internal sealed class LauncherWindow : Window
         var sub = new TextBlock
         {
             Text = PlinthI18N.Get("launcher.workspace.empty_hint"),
-            FontSize = 12.5,
+            FontSize = 12,
             Foreground = _skin.Muted,
             TextAlignment = TextAlignment.Center,
             TextWrapping = TextWrapping.Wrap,
-            MaxWidth = 300,
+            MaxWidth = 380,
             HorizontalAlignment = HorizontalAlignment.Center,
         };
 
-        var create = new FlatButton(
-            new TextBlock { Text = PlinthI18N.Get("launcher.workspace.create"), FontSize = 13, FontWeight = FontWeight.SemiBold },
-            _skin,
-            ButtonKind.Primary
-        )
+        var create = new FlatButton(CreateFace(), _skin, ButtonKind.Primary)
         {
-            Height = 32,
-            CornerRadius = new CornerRadius(5),
+            Height = 24,
             HorizontalAlignment = HorizontalAlignment.Center,
-            Margin = new Thickness(0, 10, 0, 0),
+            Margin = new Thickness(0, 4, 0, 0),
         };
 
         create.Enabled = _account is not null;
@@ -820,10 +791,10 @@ internal sealed class LauncherWindow : Window
 
         var stack = new StackPanel
         {
-            Spacing = 6,
+            Spacing = 8,
             HorizontalAlignment = HorizontalAlignment.Center,
             VerticalAlignment = VerticalAlignment.Center,
-            Margin = new Thickness(20, 32, 20, 32),
+            Margin = new Thickness(20, 28, 20, 28),
         };
 
         stack.Children.Add(icon);
@@ -831,25 +802,7 @@ internal sealed class LauncherWindow : Window
         stack.Children.Add(sub);
         stack.Children.Add(create);
 
-        var outline = new ShapeRectangle
-        {
-            StrokeThickness = 1,
-            Stroke = _skin.Splitter,
-            StrokeDashArray = new Avalonia.Collections.AvaloniaList<double> { 4, 3 },
-            RadiusX = 10,
-            RadiusY = 10,
-            HorizontalAlignment = HorizontalAlignment.Stretch,
-            VerticalAlignment = VerticalAlignment.Stretch,
-            IsHitTestVisible = false,
-            Margin = new Thickness(0.5),
-        };
-
-        var root = new Panel { Margin = new Thickness(0, 12, 0, 0) };
-
-        root.Children.Add(outline);
-        root.Children.Add(stack);
-
-        return root;
+        return stack;
     }
 
     /// <summary>The right dock's foot: the language, the account, importing and creating.</summary>
@@ -860,29 +813,32 @@ internal sealed class LauncherWindow : Window
 
         _language = LanguageMenu();
 
-        var account = ToolbarButton(
-            LauncherIcons.Of(Icons.UserCircle),
-            17,
+        var account = SquareButton(
+            Icons.UserCircle,
             PlinthI18N.Get("launcher.toolbar.account"),
             () => _ = OpenAccount()
         );
 
-        var import = ToolbarButton(
-            LauncherIcons.Of(Icons.FolderOpen),
-            17,
+        var import = SquareButton(
+            Icons.FolderOpen,
             PlinthI18N.Get("launcher.toolbar.import"),
             () => _ = Import()
         );
 
         _create = new FlatButton(CreateFace(), _skin, ButtonKind.Primary)
         {
-            Height = 32,
-            CornerRadius = new CornerRadius(5),
-            Padding = new Thickness(14, 0, 14, 0),
+            Height = 24,
+            Padding = new Thickness(10, 0, 10, 0),
+            Margin = new Thickness(6, 0, 0, 0),
             VerticalAlignment = VerticalAlignment.Center,
         };
 
         _create.Clicked += (_, _) => _ = OpenCreate();
+
+        if (_languageButton is not null)
+        {
+            _buttons.Add(_languageButton);
+        }
 
         _buttons.Add(account);
         _buttons.Add(_create);
@@ -891,7 +847,7 @@ internal sealed class LauncherWindow : Window
         var buttons = new StackPanel
         {
             Orientation = Orientation.Horizontal,
-            Spacing = 6,
+            Spacing = 2,
             VerticalAlignment = VerticalAlignment.Center,
         };
 
@@ -903,7 +859,7 @@ internal sealed class LauncherWindow : Window
         var row = new Grid
         {
             ColumnDefinitions = new ColumnDefinitions("*,Auto"),
-            Margin = new Thickness(10, 0, 10, 0),
+            Margin = new Thickness(8, 0, 8, 0),
         };
 
         Grid.SetColumn(buttons, 1);
@@ -911,7 +867,7 @@ internal sealed class LauncherWindow : Window
 
         return new Border
         {
-            Background = _skin.Mid,
+            Background = _skin.Dark,
             BorderBrush = _skin.Splitter,
             BorderThickness = new Thickness(0, 1, 0, 0),
             Child = row,
@@ -929,13 +885,13 @@ internal sealed class LauncherWindow : Window
             VerticalAlignment = VerticalAlignment.Center,
         };
 
-        face.Children.Add(LauncherIcons.Glyph(LauncherIcons.Of(Icons.PlusCircle), 14, _skin.OnPrimary));
+        face.Children.Add(LauncherIcons.Glyph(LauncherIcons.Of(Icons.Plus), 14, _skin.OnPrimary));
         face.Children.Add(
             new TextBlock
             {
                 Text = PlinthI18N.Get("launcher.workspace.create"),
-                FontSize = 13,
-                FontWeight = FontWeight.SemiBold,
+                FontSize = 11,
+                FontWeight = FontWeight.Medium,
                 Foreground = _skin.OnPrimary,
                 VerticalAlignment = VerticalAlignment.Center,
             }
@@ -944,48 +900,34 @@ internal sealed class LauncherWindow : Window
         return face;
     }
 
-    /// <summary>One of the foot's icon buttons: a picture, what it is for, and what pressing it does.</summary>
-    /// <param name="picture">The picture.</param>
-    /// <param name="extent">How wide it is drawn.</param>
+    /// <summary>One of a strip of square buttons: a picture, what it is for, and what pressing it does.</summary>
+    /// <param name="iconKey">The picture's key.</param>
     /// <param name="tip">What it is for.</param>
     /// <param name="pressed">What pressing it does.</param>
+    /// <param name="kind">How it stands out, which is a surface unless it is the window's own primary.</param>
     /// <returns>The button.</returns>
-    private FlatButton ToolbarButton(Bitmap picture, double extent, string tip, Action pressed)
+    private FlatButton SquareButton(
+        string iconKey,
+        string tip,
+        Action pressed,
+        ButtonKind kind = ButtonKind.Surface
+    )
     {
-        var button = new FlatButton(LauncherIcons.Glyph(picture, extent, _skin.Front), _skin, ButtonKind.Surface)
+        var ink = kind == ButtonKind.Primary ? _skin.OnPrimary : _skin.Front;
+
+        var button = new FlatButton(
+            LauncherIcons.Glyph(LauncherIcons.Of(iconKey), 14, ink),
+            _skin,
+            kind
+        )
         {
-            Width = 42,
-            Height = 32,
+            Width = 24,
+            Height = 24,
             Padding = default,
-            CornerRadius = new CornerRadius(5),
+            CornerRadius = new CornerRadius(0),
         };
 
         button.Clicked += (_, _) => pressed();
-
-        ToolTip.SetTip(button, tip);
-        AutomationProperties.SetName(button, tip);
-
-        return button;
-    }
-
-    /// <summary>A small button that carries a drawn mark.</summary>
-    /// <param name="mark">The mark.</param>
-    /// <param name="tip">What it is for.</param>
-    /// <param name="pressed">What pressing it does.</param>
-    /// <returns>The button.</returns>
-    private FlatButton IconButton(Avalonia.Controls.Shapes.Path mark, string tip, Action pressed)
-    {
-        var button = new FlatButton(mark, _skin, ButtonKind.Quiet)
-        {
-            Width = 26,
-            Height = 26,
-            Padding = default,
-            CornerRadius = new CornerRadius(5),
-        };
-
-        button.Clicked += (_, _) => pressed();
-
-        mark.Stroke = _skin.Muted;
 
         ToolTip.SetTip(button, tip);
         AutomationProperties.SetName(button, tip);
@@ -994,38 +936,33 @@ internal sealed class LauncherWindow : Window
     }
 
     /// <summary>
-    /// The language the program speaks, as a button that opens the two it may speak.
+    /// The language the program speaks, as a square button that opens the two it may speak.
     /// </summary>
     /// <returns>The button, and the menu it opens.</returns>
     private Control LanguageMenu()
     {
         var current = LauncherLanguage.Of(LauncherLanguage.Current);
 
-        var face = new StackPanel
+        var button = new FlatButton(
+            LauncherIcons.Glyph(LauncherIcons.Of(Icons.Translate), 14, _skin.Front),
+            _skin,
+            ButtonKind.Surface
+        )
         {
-            Orientation = Orientation.Horizontal,
-            Spacing = 3,
-            HorizontalAlignment = HorizontalAlignment.Center,
-            VerticalAlignment = VerticalAlignment.Center,
-        };
-
-        face.Children.Add(LauncherIcons.Glyph(LauncherIcons.Of(Icons.Translate), 16, _skin.Front));
-        face.Children.Add(Marks.Caret(_skin.Muted, 7));
-
-        var button = new FlatButton(face, _skin, ButtonKind.Surface)
-        {
-            Width = 42,
-            Height = 32,
+            Width = 24,
+            Height = 24,
             Padding = default,
-            CornerRadius = new CornerRadius(5),
+            CornerRadius = new CornerRadius(0),
         };
+
+        _languageButton = button;
 
         var named = PlinthI18N.Get("launcher.language");
 
         ToolTip.SetTip(button, named);
         AutomationProperties.SetName(button, named);
 
-        var options = new StackPanel { Spacing = 2 };
+        var options = new StackPanel { Spacing = 0 };
 
         var menu = new Popup
         {
@@ -1041,15 +978,20 @@ internal sealed class LauncherWindow : Window
             var chosen = string.Equals(option.Locale, current.Locale, StringComparison.Ordinal);
 
             var item = new FlatButton(
-                new TextBlock { Text = option.Name, FontSize = 13 },
+                new TextBlock
+                {
+                    Text = option.Name,
+                    FontSize = 12.5,
+                    VerticalAlignment = VerticalAlignment.Center,
+                },
                 _skin,
-                chosen ? ButtonKind.Primary : ButtonKind.Quiet
+                ButtonKind.Quiet
             )
             {
                 Height = 30,
                 HorizontalAlignment = HorizontalAlignment.Stretch,
                 Padding = new Thickness(9, 0, 9, 0),
-                CornerRadius = new CornerRadius(5),
+                CornerRadius = new CornerRadius(0),
             };
 
             item.Clicked += (_, _) =>
@@ -1059,7 +1001,24 @@ internal sealed class LauncherWindow : Window
                 Choose(option.Locale);
             };
 
-            options.Children.Add(item);
+            if (!chosen)
+            {
+                options.Children.Add(item);
+
+                continue;
+            }
+
+            // The tick is laid over the item rather than inside it: a button draws what it carries in
+            // its kind's ink, and this one has to keep the colour of what is settled.
+            var tick = LauncherIcons.Glyph(LauncherIcons.Of(Icons.Check), 14, _skin.Success);
+            var row = new Panel { Children = { item, tick } };
+
+            tick.HorizontalAlignment = HorizontalAlignment.Right;
+            tick.Margin = new Thickness(0, 0, 9, 0);
+            tick.VerticalAlignment = VerticalAlignment.Center;
+            tick.IsHitTestVisible = false;
+
+            options.Children.Add(row);
         }
 
         menu.Child = new Border
@@ -1068,8 +1027,8 @@ internal sealed class LauncherWindow : Window
             BorderBrush = _skin.Splitter,
             BorderThickness = new Thickness(1),
             Padding = new Thickness(4),
-            Width = 168,
-            CornerRadius = new CornerRadius(8),
+            Width = 184,
+            CornerRadius = new CornerRadius(0),
             Child = options,
         };
 
@@ -1260,7 +1219,7 @@ internal sealed class LauncherWindow : Window
         items.Children.Add(
             MenuItem(
                 PlinthI18N.Get("launcher.vaults.open_daemon"),
-                Marks.Vault(_skin.Muted, 13),
+                Icons.AppWindow,
                 () =>
                 {
                     _vaultMenu.IsOpen = false;
@@ -1282,7 +1241,7 @@ internal sealed class LauncherWindow : Window
         items.Children.Add(
             MenuItem(
                 PlinthI18N.Get("launcher.vaults.check"),
-                Marks.Refresh(_skin.Muted, 13),
+                Icons.ArrowClockwise,
                 () =>
                 {
                     _vaultMenu.IsOpen = false;
@@ -1297,7 +1256,7 @@ internal sealed class LauncherWindow : Window
             items.Children.Add(
                 MenuItem(
                     PlinthI18N.Get("launcher.vaults.edit"),
-                    Marks.Pencil(_skin.Muted, 13),
+                    Icons.Pencil,
                     () =>
                     {
                         _vaultMenu.IsOpen = false;
@@ -1319,7 +1278,7 @@ internal sealed class LauncherWindow : Window
             items.Children.Add(
                 MenuItem(
                     PlinthI18N.Get("launcher.vaults.remove"),
-                    Marks.Trash(_skin.Alarm, 13),
+                    Icons.Trash,
                     () =>
                     {
                         _vaultMenu.IsOpen = false;
@@ -1336,7 +1295,7 @@ internal sealed class LauncherWindow : Window
             Background = _skin.Bright,
             BorderBrush = _skin.Splitter,
             BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(8),
+            CornerRadius = new CornerRadius(0),
             Padding = new Thickness(4),
             Child = items,
         };
@@ -1347,11 +1306,11 @@ internal sealed class LauncherWindow : Window
 
     /// <summary>One item of the address menu.</summary>
     /// <param name="label">What it says.</param>
-    /// <param name="mark">The mark before it.</param>
+    /// <param name="iconKey">The picture before it.</param>
     /// <param name="pressed">What pressing it does.</param>
     /// <param name="danger">Whether it takes something away.</param>
     /// <returns>The item.</returns>
-    private FlatButton MenuItem(string label, Avalonia.Controls.Shapes.Path mark, Action pressed, bool danger)
+    private FlatButton MenuItem(string label, string iconKey, Action pressed, bool danger)
     {
         var face = new StackPanel
         {
@@ -1360,7 +1319,13 @@ internal sealed class LauncherWindow : Window
             VerticalAlignment = VerticalAlignment.Center,
         };
 
-        face.Children.Add(mark);
+        face.Children.Add(
+            LauncherIcons.Glyph(
+                LauncherIcons.Of(iconKey),
+                14,
+                danger ? _skin.Alarm : _skin.Muted
+            )
+        );
         face.Children.Add(
             new TextBlock
             {
@@ -1380,10 +1345,8 @@ internal sealed class LauncherWindow : Window
             Height = 30,
             HorizontalAlignment = HorizontalAlignment.Stretch,
             Padding = new Thickness(9, 0, 9, 0),
-            CornerRadius = new CornerRadius(5),
+            CornerRadius = new CornerRadius(0),
         };
-
-        mark.Stroke = danger ? _skin.Alarm : _skin.Muted;
 
         item.Clicked += (_, _) => pressed();
 
@@ -1655,11 +1618,7 @@ internal sealed class LauncherWindow : Window
             var chosen = string.Equals(card.Path, path, StringComparison.Ordinal);
 
             card.SetBusy(chosen);
-
-            if (!chosen)
-            {
-                card.IsEnabled = false;
-            }
+            card.SetDimmed(!chosen);
         }
 
         foreach (var button in _buttons)
@@ -1678,6 +1637,7 @@ internal sealed class LauncherWindow : Window
         }
 
         _chrome.IsEnabled = false;
+        _chrome.Opacity = 0.4;
     }
 
     /// <summary>Puts the window back the way it was, once there is nothing left to wait for.</summary>
@@ -1688,6 +1648,7 @@ internal sealed class LauncherWindow : Window
         foreach (var card in _cards)
         {
             card.SetBusy(false);
+            card.SetDimmed(false);
             card.IsEnabled = true;
         }
 
@@ -1712,6 +1673,7 @@ internal sealed class LauncherWindow : Window
         }
 
         _chrome.IsEnabled = true;
+        _chrome.Opacity = 1;
     }
 
     /// <summary>Takes a Workspace off the list, and says so if the list could not be written.</summary>
@@ -1757,12 +1719,14 @@ internal sealed class LauncherWindow : Window
             VerticalAlignment = VerticalAlignment.Center,
         };
 
-        face.Children.Add(Marks.Check(_skin.Success, 13));
+        face.Children.Add(
+            LauncherIcons.Glyph(LauncherIcons.Of(Icons.CheckCircle), 14, _skin.Success)
+        );
         face.Children.Add(
             new TextBlock
             {
                 Text = text,
-                FontSize = 12.5,
+                FontSize = 12,
                 Foreground = _skin.Front,
                 TextWrapping = TextWrapping.Wrap,
                 MaxWidth = 340,
@@ -1775,8 +1739,8 @@ internal sealed class LauncherWindow : Window
             Background = _skin.Bright,
             BorderBrush = _skin.Splitter,
             BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(8),
-            Padding = new Thickness(12, 9, 12, 9),
+            CornerRadius = new CornerRadius(0),
+            Padding = new Thickness(10, 8, 10, 8),
             HorizontalAlignment = HorizontalAlignment.Right,
             Child = face,
         };

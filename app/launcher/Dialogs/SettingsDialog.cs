@@ -54,7 +54,7 @@ internal sealed class SettingsDialog : DialogWindow
         LauncherFiles files,
         WindowStyle machine
     )
-        : base(skin, PlinthI18N.Get("launcher.settings.title"), 440, 320)
+        : base(skin, PlinthI18N.Get("launcher.settings.title"), 520, 320)
     {
         ArgumentNullException.ThrowIfNull(theme);
         ArgumentNullException.ThrowIfNull(settings);
@@ -68,7 +68,7 @@ internal sealed class SettingsDialog : DialogWindow
 
         Height = double.NaN;
         SizeToContent = SizeToContent.Height;
-        Body.Margin = new Thickness(18, 0, 18, 8);
+        Body.Margin = new Thickness(16, 0, 16, 8);
         Body.Spacing = 0;
 
         Build();
@@ -118,18 +118,18 @@ internal sealed class SettingsDialog : DialogWindow
             Setting(_skin, PlinthI18N.Get("launcher.settings.frame"), frame, first: false)
         );
 
-        var done = new FlatButton(Line(_skin, PlinthI18N.Get("launcher.common.done")), _skin, ButtonKind.Primary)
+        var done = new FlatButton(Line(_skin, PlinthI18N.Get("launcher.common.done"), 11), _skin, ButtonKind.Primary)
         {
-            Height = 32,
-            CornerRadius = new CornerRadius(5),
-            Margin = new Thickness(0, 12, 0, 0),
+            Height = 24,
+            CornerRadius = new CornerRadius(0),
+            Margin = new Thickness(0, 10, 0, 0),
         };
 
         done.Clicked += (_, _) => Close();
 
         var footer = Row(done);
 
-        footer.Margin = new Thickness(0, 12, 0, 8);
+        footer.Margin = new Thickness(0, 10, 0, 8);
         Body.Children.Add(footer);
     }
 
@@ -148,7 +148,7 @@ internal sealed class SettingsDialog : DialogWindow
         var label = new TextBlock
         {
             Text = title,
-            FontSize = 13,
+            FontSize = 12.5,
             FontWeight = FontWeight.SemiBold,
             Foreground = skin.Front,
             VerticalAlignment = VerticalAlignment.Center,
@@ -157,8 +157,8 @@ internal sealed class SettingsDialog : DialogWindow
         var row = new Grid
         {
             ColumnDefinitions = new ColumnDefinitions("*,Auto"),
-            ColumnSpacing = 18,
-            Margin = new Thickness(0, 12, 0, 12),
+            ColumnSpacing = 16,
+            Margin = new Thickness(0, 10, 0, 10),
         };
 
         row.Children.Add(label);

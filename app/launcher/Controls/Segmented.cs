@@ -39,15 +39,15 @@ internal sealed class SegmentButton : Border
         _chosen = chosen;
         _skin = skin;
 
-        Height = 26;
+        Height = 24;
         Padding = new Thickness(9, 0, 9, 0);
-        CornerRadius = new CornerRadius(4);
+        CornerRadius = new CornerRadius(0);
         Cursor = new Cursor(StandardCursorType.Hand);
 
         _label = new TextBlock
         {
             Text = label,
-            FontSize = 12,
+            FontSize = 11,
             VerticalAlignment = VerticalAlignment.Center,
             HorizontalAlignment = HorizontalAlignment.Center,
         };
@@ -146,13 +146,13 @@ internal sealed class Segmented : Border
         Background = skin.Dark;
         BorderBrush = skin.Splitter;
         BorderThickness = new Thickness(1);
-        CornerRadius = new CornerRadius(6);
-        Padding = new Thickness(2);
+        CornerRadius = new CornerRadius(0);
+        Padding = new Thickness(1);
 
         var row = new StackPanel
         {
             Orientation = Orientation.Horizontal,
-            Spacing = 2,
+            Spacing = 1,
         };
 
         foreach (var (value, label) in options)

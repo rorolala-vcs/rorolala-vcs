@@ -1,6 +1,6 @@
 # The RorolalaLauncher pictures
 
-The pictures the `RorolalaLauncher` project draws: `user-circle`, `plus-circle`, `folder-open`, `translate`.
+The pictures the `RorolalaLauncher` project draws: `user-circle`, `folder-open`, `translate`, `plug`, `briefcase`, `plus`, `arrow-clockwise`, `pencil`, `trash`, `check`, `check-circle`, `git-branch`, `circle`, `radio-button`, `dots-three-vertical`, `app-window`, `export`.
 
 They are Phosphor Icons, taken from the set's own repository,
 [phosphor-icons/core](https://github.com/phosphor-icons/core), under the [MIT License](https://github.com/phosphor-icons/core/blob/main/LICENSE).

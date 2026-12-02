@@ -31,14 +31,8 @@ internal sealed class VaultPick : Border
     /// <summary>The address.</summary>
     private readonly TextBlock _address;
 
-    /// <summary>The ring the chosen mark is drawn in.</summary>
+    /// <summary>The picture of the radio, which is the ring or the bead.</summary>
     private readonly Border _radio;
-
-    /// <summary>The fill of a chosen mark.</summary>
-    private readonly Border _dot;
-
-    /// <summary>The bar at the left of a chosen row.</summary>
-    private readonly Border _accent;
 
     /// <summary>The colours in force.</summary>
     private Skin _skin;
@@ -65,8 +59,9 @@ internal sealed class VaultPick : Border
         _chosen = chosen;
 
         BorderThickness = new Thickness(0, 0, 0, 1);
-        BorderBrush = skin.BorderSoft;
-        Padding = new Thickness(11, 9, 11, 9);
+        BorderBrush = skin.Splitter;
+        Padding = new Thickness(11, 0, 11, 0);
+        MinHeight = 36;
         Cursor = new Cursor(StandardCursorType.Hand);
         Focusable = true;
 
@@ -75,7 +70,7 @@ internal sealed class VaultPick : Border
         _name = new TextBlock
         {
             Text = entry.Name,
-            FontSize = 13,
+            FontSize = 12.5,
             FontWeight = FontWeight.SemiBold,
             TextTrimming = TextTrimming.CharacterEllipsis,
         };
@@ -94,28 +89,16 @@ internal sealed class VaultPick : Border
         words.Children.Add(_name);
         words.Children.Add(_address);
 
-        _dot = new Border
-        {
-            Width = 6,
-            Height = 6,
-            CornerRadius = new CornerRadius(3),
-            Background = skin.Primary,
-            IsVisible = chosen,
-        };
-
         _radio = new Border
         {
-            Width = 14,
-            Height = 14,
-            CornerRadius = new CornerRadius(7),
-            BorderThickness = new Thickness(1),
-            BorderBrush = chosen ? skin.Primary : skin.Splitter,
-            Child = _dot,
+            Width = 16,
+            Height = 16,
+            VerticalAlignment = VerticalAlignment.Center,
         };
 
         var row = new Grid
         {
-            ColumnDefinitions = new ColumnDefinitions("16,*,18"),
+            ColumnDefinitions = new ColumnDefinitions("16,*,16"),
             ColumnSpacing = 9,
         };
 
@@ -127,22 +110,7 @@ internal sealed class VaultPick : Border
         Grid.SetColumn(_radio, 2);
         row.Children.Add(_radio);
 
-        _accent = new Border
-        {
-            Width = 2,
-            Background = skin.Primary,
-            HorizontalAlignment = HorizontalAlignment.Left,
-            VerticalAlignment = VerticalAlignment.Stretch,
-            IsVisible = chosen,
-            IsHitTestVisible = false,
-        };
-
-        var root = new Panel();
-
-        root.Children.Add(row);
-        root.Children.Add(_accent);
-
-        Child = root;
+        Child = row;
 
         PointerEntered += (_, _) =>
         {
@@ -196,12 +164,14 @@ internal sealed class VaultPick : Border
         _chosen = chosen;
         _skin = skin;
 
-        _dot.IsVisible = chosen;
-        _radio.BorderBrush = chosen ? skin.Primary : skin.Splitter;
-        _accent.IsVisible = chosen;
-
+        PaintRadio(skin);
         Paint();
     }
+
+    /// <summary>Draws the row as the last of the picker, which carries no line under it.</summary>
+    /// <param name="last">Whether it is the last row.</param>
+    public void SetLast(bool last) =>
+        BorderThickness = new Thickness(0, 0, 0, last ? 0 : 1);
 
     /// <summary>Draws the row in the colours of the variant in force.</summary>
     /// <param name="skin">The colours.</param>
@@ -213,14 +183,27 @@ internal sealed class VaultPick : Border
 
         _name.Foreground = skin.Front;
         _address.Foreground = skin.Muted;
+        BorderBrush = skin.Splitter;
         _led.Show(_entry.Status, skin);
+
+        PaintRadio(skin);
+        Paint();
 
         var says = VaultSpeech.Tip(_entry);
 
         ToolTip.SetTip(this, says);
         AutomationProperties.SetName(this, $"{_entry.Name}, {VaultSpeech.Label(_entry.Status)}");
+    }
 
-        Paint();
+    /// <summary>Draws the ring or the bead in the colour the row is in.</summary>
+    /// <param name="skin">The colours in force.</param>
+    private void PaintRadio(Skin skin)
+    {
+        _radio.Child = LauncherIcons.Glyph(
+            LauncherIcons.Of(_chosen ? Icons.RadioButton : Icons.Circle),
+            16,
+            _chosen ? skin.Primary : skin.Muted
+        );
     }
 
     /// <summary>Draws the row as it stands.</summary>
@@ -231,7 +214,5 @@ internal sealed class VaultPick : Border
             : _over
                 ? _skin.Hover
                 : Brushes.Transparent;
-
-        _radio.BorderBrush = _chosen ? _skin.Primary : _skin.Splitter;
     }
 }

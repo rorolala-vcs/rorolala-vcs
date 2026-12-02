@@ -1,7 +1,6 @@
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Media;
-using Avalonia.Threading;
 using RorolalaLauncher.Theming;
 
 namespace RorolalaLauncher.Controls;
@@ -10,36 +9,23 @@ namespace RorolalaLauncher.Controls;
 /// The lamp beside an address: what the last handshake with that Vault came to.
 /// </summary>
 /// <remarks>
-/// The lamp is the state and nothing else: a filled green when the daemon answered, a red when it did not,
-/// a hollow ring before a handshake has been spoken, and an amber that pulses while one is being spoken.
-/// The pulse is the only motion in the dock, and it is there because a check that takes a moment should not
-/// look like one that never started.
+/// The lamp is the state and nothing else: a filled green when the daemon answered, a red when it did
+/// not, a hollow ring before a handshake has been spoken, and an amber while one is being spoken. It is
+/// the Desktop's own eight pixel lamp, not a picture: a state is a colour here, and a picture would say
+/// the same thing with more marks.
 /// </remarks>
 internal sealed class VaultLed : Border
 {
-    /// <summary>How often the amber opens and closes while a handshake is being spoken.</summary>
-    private static readonly TimeSpan Beat = TimeSpan.FromMilliseconds(550);
-
-    /// <summary>The beat the amber follows.</summary>
-    private readonly DispatcherTimer _pulse;
-
     /// <summary>Makes a lamp of one size.</summary>
     /// <param name="extent">How wide and tall it is drawn.</param>
-    public VaultLed(double extent = 9)
+    public VaultLed(double extent = 8)
     {
         Width = extent;
         Height = extent;
         CornerRadius = new CornerRadius(extent / 2);
         HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Center;
         VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center;
-
-        _pulse = new DispatcherTimer { Interval = Beat };
-
-        _pulse.Tick += (_, _) => Opacity = Opacity >= 1 ? 0.42 : 1;
     }
-
-    /// <summary>Stops the pulse, which is what a lamp taken out of the tree has to do.</summary>
-    public void Stop() => _pulse.Stop();
 
     /// <summary>Draws the lamp for a state.</summary>
     /// <param name="status">What the last handshake came to.</param>
@@ -48,9 +34,6 @@ internal sealed class VaultLed : Border
     {
         ArgumentNullException.ThrowIfNull(skin);
 
-        _pulse.Stop();
-
-        Opacity = 1;
         BorderThickness = default;
         BorderBrush = null;
         Background = Brushes.Transparent;
@@ -69,8 +52,6 @@ internal sealed class VaultLed : Border
 
             case VaultStatus.Checking:
                 Background = skin.Warning;
-
-                _pulse.Start();
 
                 break;
 

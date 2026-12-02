@@ -1,6 +1,5 @@
 using Avalonia;
 using Avalonia.Automation;
-using Avalonia.Collections;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Layout;
@@ -8,7 +7,6 @@ using Avalonia.Media;
 using Plinth.Hosting;
 using Plinth.I18n;
 using RorolalaLauncher.Theming;
-using ShapeRectangle = Avalonia.Controls.Shapes.Rectangle;
 
 namespace RorolalaLauncher.Controls;
 
@@ -18,14 +16,12 @@ namespace RorolalaLauncher.Controls;
 /// <remarks>
 /// What a card shows is read from the file system each time it is drawn rather than kept beside the path:
 /// the list outlives the directories it names, and a Workspace that was moved or taken away says so the
-/// next time the list is seen. A card is a place rather than a button, the whole of it is pressed, and the
-/// window is opened where the card says; the one thing on it that is not the place is the mark at its end,
-/// which takes the card off the list and is the only part of it that must not open anything.
+/// next time the list is seen. A row is a place rather than a button, the whole of it is pressed, and the
+/// window is opened where the row says; the one thing on it that is not the place is the square at its end,
+/// which takes the row off the list and is the only part of it that must not open anything.
 /// <para>
 /// A Workspace that is missing, or that is a directory holding no Workspace, is drawn in the error state:
-/// a dashed edge, a wash of the error colour, and every piece of it in that colour. The edge is dashed
-/// because a card that is present but under the pointer is a card with a solid edge, and the two should
-/// not be told apart by the wash alone.
+/// its mark, its name, its path and the word at its end take the error colour.
 /// </para>
 /// </remarks>
 internal sealed class WorkspaceCard : Border
@@ -63,10 +59,7 @@ internal sealed class WorkspaceCard : Border
     /// <summary>Where the card is.</summary>
     private readonly TextBlock _place;
 
-    /// <summary>The mark the Workspace wears.</summary>
-    private readonly WorkspaceBadge _badge;
-
-    /// <summary>The Git logomark beside the name of a git-rola Workspace.</summary>
+    /// <summary>The Git branch beside the name of a git-rola Workspace.</summary>
     private readonly Border _git;
 
     /// <summary>Whether the directory is a git-rola project, which is shown even where it is also a Workspace.</summary>
@@ -74,9 +67,6 @@ internal sealed class WorkspaceCard : Border
 
     /// <summary>The row the name and the Git mark share, which is what keeps the mark against the name.</summary>
     private readonly Grid _nameLine;
-
-    /// <summary>The dashed edge an invalid Workspace is drawn with.</summary>
-    private readonly ShapeRectangle _outline;
 
     /// <summary>Whether a press is being made.</summary>
     private bool _pressed;
@@ -94,7 +84,7 @@ internal sealed class WorkspaceCard : Border
     /// <param name="path">The directory.</param>
     /// <param name="skin">The colours in force.</param>
     /// <param name="opened">What to do when it is pressed.</param>
-    /// <param name="removed">What to do when the mark at its end is pressed.</param>
+    /// <param name="removed">What to do when the square at its end is pressed.</param>
     public WorkspaceCard(string path, Skin skin, Action<string> opened, Action<string> removed)
     {
         ArgumentNullException.ThrowIfNull(path);
@@ -111,7 +101,7 @@ internal sealed class WorkspaceCard : Border
         _name = new TextBlock
         {
             Text = Workspaces.Named(path),
-            FontSize = 15,
+            FontSize = 13,
             FontWeight = FontWeight.SemiBold,
             TextTrimming = TextTrimming.CharacterEllipsis,
             VerticalAlignment = VerticalAlignment.Center,
@@ -121,14 +111,14 @@ internal sealed class WorkspaceCard : Border
         {
             Text = path,
             FontFamily = skin.Mono,
-            FontSize = 11.5,
-            Margin = new Thickness(0, 3, 0, 0),
+            FontSize = 11,
+            Margin = new Thickness(0, 2, 0, 0),
             TextTrimming = TextTrimming.CharacterEllipsis,
         };
 
         _state = new TextBlock
         {
-            FontSize = 12,
+            FontSize = 11,
             VerticalAlignment = VerticalAlignment.Center,
         };
 
@@ -140,7 +130,7 @@ internal sealed class WorkspaceCard : Border
         _busyText = new TextBlock
         {
             Text = PlinthI18N.Get("launcher.workspace.opening"),
-            FontSize = 12,
+            FontSize = 11,
             VerticalAlignment = VerticalAlignment.Center,
         };
 
@@ -163,7 +153,7 @@ internal sealed class WorkspaceCard : Border
         state.Children.Add(_state);
         state.Children.Add(_busyRow);
 
-        _git = LauncherIcons.Glyph(LauncherIcons.Git, 14, skin.Muted);
+        _git = LauncherIcons.Glyph(LauncherIcons.Of(Icons.GitBranch), 14, skin.Muted);
         _git.VerticalAlignment = VerticalAlignment.Center;
         _git.IsHitTestVisible = true;
         ToolTip.SetTip(_git, PlinthI18N.Get("launcher.workspace.git_workspace"));
@@ -171,7 +161,7 @@ internal sealed class WorkspaceCard : Border
 
         _nameLine = new Grid
         {
-            // The name takes only the room it needs, the Git mark follows it, and the rest of the row is
+            // The name takes only the room it needs and the Git mark follows it; the rest of the row is
             // empty. A star on the name would push the mark to the far end of the card, which reads as an
             // action on the card rather than as part of what the Workspace is.
             ColumnDefinitions = new ColumnDefinitions("Auto,Auto,*"),
@@ -190,14 +180,14 @@ internal sealed class WorkspaceCard : Border
         text.Children.Add(_nameLine);
         text.Children.Add(_place);
 
-        _closeGlyph = LauncherIcons.Glyph(LauncherIcons.Close, 12, skin.Muted);
+        _closeGlyph = LauncherIcons.Glyph(LauncherIcons.Close, 14, skin.Muted);
 
-        _close = new FlatButton(_closeGlyph, skin, ButtonKind.QuietDanger)
+        _close = new FlatButton(_closeGlyph, skin, ButtonKind.Danger)
         {
-            Width = 28,
-            Height = 28,
+            Width = 24,
+            Height = 24,
             Padding = default,
-            CornerRadius = new CornerRadius(5),
+            CornerRadius = new CornerRadius(0),
             VerticalAlignment = VerticalAlignment.Center,
         };
 
@@ -205,49 +195,32 @@ internal sealed class WorkspaceCard : Border
 
         _close.Clicked += (_, _) => _removed(_path);
 
-        _badge = new WorkspaceBadge(path);
+        var end = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 10,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+
+        end.Children.Add(state);
+        end.Children.Add(_close);
 
         var row = new Grid
         {
-            ColumnDefinitions = new ColumnDefinitions("40,*,Auto,28"),
-            ColumnSpacing = 12,
-            Margin = new Thickness(10, 12, 10, 12),
+            ColumnDefinitions = new ColumnDefinitions("*,Auto"),
+            ColumnSpacing = 10,
+            Margin = new Thickness(16, 5, 12, 5),
         };
 
-        row.Children.Add(_badge);
-
-        Grid.SetColumn(text, 1);
         row.Children.Add(text);
 
-        Grid.SetColumn(state, 2);
-        row.Children.Add(state);
+        Grid.SetColumn(end, 1);
+        row.Children.Add(end);
 
-        Grid.SetColumn(_close, 3);
-        row.Children.Add(_close);
-
-        _outline = new ShapeRectangle
-        {
-            StrokeThickness = 1,
-            StrokeDashArray = new AvaloniaList<double> { 4, 3 },
-            RadiusX = 10,
-            RadiusY = 10,
-            HorizontalAlignment = HorizontalAlignment.Stretch,
-            VerticalAlignment = VerticalAlignment.Stretch,
-            IsHitTestVisible = false,
-            IsVisible = false,
-            Margin = new Thickness(0.5),
-        };
-
-        var root = new Panel();
-
-        root.Children.Add(row);
-        root.Children.Add(_outline);
-
-        Child = root;
+        Child = row;
         Padding = default;
-        CornerRadius = new CornerRadius(10);
-        BorderThickness = new Thickness(1);
-        ClipToBounds = true;
+        MinHeight = 44;
+        BorderThickness = new Thickness(0, 0, 0, 1);
         Cursor = new Cursor(StandardCursorType.Hand);
 
         Repaint(skin);
@@ -274,7 +247,7 @@ internal sealed class WorkspaceCard : Border
 
         _name.Foreground = invalid ? skin.Alarm : skin.Front;
         _place.Foreground = invalid ? skin.Alarm : skin.Muted;
-        _closeGlyph.Background = invalid ? skin.Alarm : skin.Muted;
+        _closeGlyph.Background = skin.Muted;
         _git.Background = _over ? skin.Front : skin.Muted;
         _git.IsVisible = !invalid && _isGit;
         _close.IsVisible = !_busy;
@@ -292,16 +265,8 @@ internal sealed class WorkspaceCard : Border
         _state.IsVisible = !_busy && !string.IsNullOrEmpty(_state.Text);
         _busyText.Foreground = skin.Muted;
 
-        _badge.Apply(invalid, skin);
-
-        _outline.IsVisible = invalid;
-        _outline.Stroke = skin.Alarm;
-
-        BorderThickness = invalid ? default : new Thickness(1);
         BorderBrush = skin.Splitter;
-        Background = invalid
-            ? new SolidColorBrush(Skin.Mix(skin.Palette.Bright, skin.AlarmColour, _over ? 0.11 : 0.07))
-            : new SolidColorBrush(_over ? skin.Palette.Dark : skin.Palette.Bright);
+        Background = _over ? skin.Hover : Brushes.Transparent;
     }
 
     /// <summary>
@@ -309,8 +274,8 @@ internal sealed class WorkspaceCard : Border
     /// </summary>
     /// <remarks>
     /// Only the card whose window is being opened turns the mark; the rest are put out of reach by the window
-    /// rather than by themselves, which is why they are disabled there and this is not asked of them. What this
-    /// card does with it is stop being a place to press: the one thing it is for is already happening.
+    /// rather than by themselves, which is why they are made faint there and this is not asked of them. What
+    /// this card does with it is stop being a place to press: the one thing it is for is already happening.
     /// </remarks>
     /// <param name="busy">Whether this is the card whose window is being opened.</param>
     public void SetBusy(bool busy)
@@ -326,8 +291,23 @@ internal sealed class WorkspaceCard : Border
     }
 
     /// <summary>
-    /// Gives the name the room left beside the Git mark, so a long name ends in an ellipsis before it
-    /// reaches the mark rather than under it.
+    /// Makes the card faint while another card's window is being opened, or puts it back.
+    /// </summary>
+    /// <param name="dimmed">Whether another card is the one being opened.</param>
+    public void SetDimmed(bool dimmed)
+    {
+        Opacity = dimmed ? 0.45 : 1;
+        IsHitTestVisible = !dimmed;
+    }
+
+    /// <summary>Draws the card as the last of its list, which carries no line under it.</summary>
+    /// <param name="last">Whether it is the last card.</param>
+    public void SetLast(bool last) =>
+        BorderThickness = new Thickness(0, 0, 0, last ? 0 : 1);
+
+    /// <summary>
+    /// Gives the name the room left beside the mark and the Git mark, so a long name ends in an ellipsis
+    /// before it reaches them rather than under them.
     /// </summary>
     private void FitName()
     {

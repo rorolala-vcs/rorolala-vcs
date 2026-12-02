@@ -13,19 +13,17 @@ namespace RorolalaLauncher;
 /// The row at the top of the window: what the program is called, and the buttons its frame carries.
 /// </summary>
 /// <remarks>
-/// The row is a real title bar rather than a strip drawn over a picture. The Desktop program's three frames
-/// are the same three here: Windows puts the settings, the minimize and the close at the right in the order
-/// they are read, macOS puts its three lights at the left and hides the marks until the pointer reaches them,
-/// and a tiling window manager is the frame already, so only the settings is drawn.
-/// <para>
-/// The background is the elevated ground and the line beneath it is the border, which is what makes the row
-/// read as part of the frame rather than as something laid over the content.
-/// </para>
+/// The row is the Desktop's dock strip: thirty-two pixels of sunken ground, a 1px line beneath it, the
+/// product's own window mark, and the frame's buttons drawn as the Desktop's square furniture. The three
+/// frames the Desktop has are the same three here: Windows puts the settings, the minimize and the close
+/// at the right in the order they are read, macOS puts its three lights at the left and hides the marks
+/// until the pointer reaches them, and a tiling window manager is the frame already, so only the settings
+/// is drawn.
 /// </remarks>
 internal sealed class TitleChrome : Border
 {
     /// <summary>How tall the row is, which is the window's title bar.</summary>
-    private const double HeightOfRow = 34;
+    private const double HeightOfRow = 32;
 
     /// <summary>The window the buttons act on.</summary>
     private readonly Window _window;
@@ -39,12 +37,13 @@ internal sealed class TitleChrome : Border
     public TitleChrome(Window window, Skin skin)
     {
         ArgumentNullException.ThrowIfNull(window);
+        ArgumentNullException.ThrowIfNull(skin);
 
         _window = window;
         _skin = skin;
 
         Height = HeightOfRow;
-        Background = skin.Bright;
+        Background = skin.Dark;
         BorderBrush = skin.Splitter;
         BorderThickness = new Thickness(0, 0, 0, 1);
 
@@ -67,7 +66,7 @@ internal sealed class TitleChrome : Border
 
         _skin = skin;
 
-        Background = skin.Bright;
+        Background = skin.Dark;
         BorderBrush = skin.Splitter;
 
         var row = new Grid
@@ -75,15 +74,27 @@ internal sealed class TitleChrome : Border
             ColumnDefinitions = new ColumnDefinitions("Auto,Auto,*,Auto"),
         };
 
-        var brand = new TextBlock
+        var brand = new StackPanel
         {
-            Text = "ROLA Launcher",
-            FontSize = 13,
-            FontWeight = FontWeight.Bold,
-            Foreground = skin.Front,
+            Orientation = Orientation.Horizontal,
+            Spacing = 8,
             VerticalAlignment = VerticalAlignment.Center,
             Margin = new Thickness(12, 0, 0, 0),
         };
+
+        brand.Children.Add(
+            LauncherIcons.Glyph(LauncherIcons.Of(Icons.AppWindow), 16, skin.Muted)
+        );
+        brand.Children.Add(
+            new TextBlock
+            {
+                Text = "ROLA Launcher",
+                FontSize = 13,
+                FontWeight = FontWeight.SemiBold,
+                Foreground = skin.Front,
+                VerticalAlignment = VerticalAlignment.Center,
+            }
+        );
 
         if (style == WindowStyle.Mac)
         {
@@ -100,6 +111,9 @@ internal sealed class TitleChrome : Border
             lights.Children.Add(Button(CaptionKind.Settings, style));
 
             row.Children.Add(lights);
+
+            brand.Margin = new Thickness(10, 0, 0, 0);
+
             Grid.SetColumn(brand, 1);
             row.Children.Add(brand);
 

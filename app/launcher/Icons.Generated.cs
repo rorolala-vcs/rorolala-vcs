@@ -11,21 +11,73 @@ internal static partial class Icons
     /// <summary>The key the `user-circle` picture is held under.</summary>
     public const string UserCircle = "rola_launcher.user-circle";
 
-    /// <summary>The key the `plus-circle` picture is held under.</summary>
-    public const string PlusCircle = "rola_launcher.plus-circle";
-
     /// <summary>The key the `folder-open` picture is held under.</summary>
     public const string FolderOpen = "rola_launcher.folder-open";
 
     /// <summary>The key the `translate` picture is held under.</summary>
     public const string Translate = "rola_launcher.translate";
 
+    /// <summary>The key the `plug` picture is held under.</summary>
+    public const string Plug = "rola_launcher.plug";
+
+    /// <summary>The key the `briefcase` picture is held under.</summary>
+    public const string Briefcase = "rola_launcher.briefcase";
+
+    /// <summary>The key the `plus` picture is held under.</summary>
+    public const string Plus = "rola_launcher.plus";
+
+    /// <summary>The key the `arrow-clockwise` picture is held under.</summary>
+    public const string ArrowClockwise = "rola_launcher.arrow-clockwise";
+
+    /// <summary>The key the `pencil` picture is held under.</summary>
+    public const string Pencil = "rola_launcher.pencil";
+
+    /// <summary>The key the `trash` picture is held under.</summary>
+    public const string Trash = "rola_launcher.trash";
+
+    /// <summary>The key the `check` picture is held under.</summary>
+    public const string Check = "rola_launcher.check";
+
+    /// <summary>The key the `check-circle` picture is held under.</summary>
+    public const string CheckCircle = "rola_launcher.check-circle";
+
+    /// <summary>The key the `git-branch` picture is held under.</summary>
+    public const string GitBranch = "rola_launcher.git-branch";
+
+    /// <summary>The key the `circle` picture is held under.</summary>
+    public const string Circle = "rola_launcher.circle";
+
+    /// <summary>The key the `radio-button` picture is held under.</summary>
+    public const string RadioButton = "rola_launcher.radio-button";
+
+    /// <summary>The key the `dots-three-vertical` picture is held under.</summary>
+    public const string DotsThreeVertical = "rola_launcher.dots-three-vertical";
+
+    /// <summary>The key the `app-window` picture is held under.</summary>
+    public const string AppWindow = "rola_launcher.app-window";
+
+    /// <summary>The key the `export` picture is held under.</summary>
+    public const string Export = "rola_launcher.export";
+
     /// <summary>Every picture, by the key it is held under and its name in the set.</summary>
     public static readonly (string Key, string Name)[] Pictures =
     [
         (UserCircle, "user-circle"),
-        (PlusCircle, "plus-circle"),
         (FolderOpen, "folder-open"),
         (Translate, "translate"),
+        (Plug, "plug"),
+        (Briefcase, "briefcase"),
+        (Plus, "plus"),
+        (ArrowClockwise, "arrow-clockwise"),
+        (Pencil, "pencil"),
+        (Trash, "trash"),
+        (Check, "check"),
+        (CheckCircle, "check-circle"),
+        (GitBranch, "git-branch"),
+        (Circle, "circle"),
+        (RadioButton, "radio-button"),
+        (DotsThreeVertical, "dots-three-vertical"),
+        (AppWindow, "app-window"),
+        (Export, "export"),
     ];
 }

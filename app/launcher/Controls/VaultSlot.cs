@@ -4,18 +4,18 @@ using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
+using Plinth.I18n;
 using RorolalaLauncher.Theming;
 
 namespace RorolalaLauncher.Controls;
 
 /// <summary>
-/// One unit of the Vaults rack: the ear with its screws, the name and address, and the lamp.
+/// One address in the Vaults list: what the last handshake came to, what the address is called, and the address.
 /// </summary>
 /// <remarks>
-/// A slot is a place in a list rather than a button. Pressing it does nothing, and what can be done with it
-/// is the context menu: the left button is not given a meaning the address does not have. The slot is
-/// focusable so that the menu can be reached from the keyboard with Shift+F10, which is the same menu the
-/// right button opens.
+/// A row is a place in a list rather than a button. Pressing it does nothing, and what can be done with it
+/// is the menu the three beads at its end open, which is also the menu the right button opens. The row is
+/// focusable so that the menu can be reached from the keyboard with Shift+F10.
 /// </remarks>
 internal sealed class VaultSlot : Border
 {
@@ -34,13 +34,10 @@ internal sealed class VaultSlot : Border
     /// <summary>The lamp that says what the last handshake came to.</summary>
     private readonly VaultLed _led;
 
-    /// <summary>Whether the pointer is over the slot.</summary>
-    private bool _over;
-
     /// <summary>Makes one slot.</summary>
     /// <param name="entry">The address.</param>
     /// <param name="skin">The colours in force.</param>
-    /// <param name="first">Whether it is the first slot of its rack, which carries no separator above it.</param>
+    /// <param name="first">Whether it is the first slot of its group, which carries no separator above it.</param>
     /// <param name="menu">What opens the menu over the slot.</param>
     public VaultSlot(VaultEntry entry, Skin skin, bool first, Action<VaultEntry, Control> menu)
     {
@@ -54,7 +51,7 @@ internal sealed class VaultSlot : Border
         _name = new TextBlock
         {
             Text = entry.Name,
-            FontSize = 14,
+            FontSize = 13,
             FontWeight = FontWeight.SemiBold,
             VerticalAlignment = VerticalAlignment.Center,
             TextTrimming = TextTrimming.CharacterEllipsis,
@@ -64,70 +61,77 @@ internal sealed class VaultSlot : Border
         {
             Text = entry.Address,
             FontFamily = skin.Mono,
-            FontSize = 11.5,
-            Margin = new Thickness(0, 3, 0, 0),
+            FontSize = 11,
+            Margin = new Thickness(0, 2, 0, 0),
             TextTrimming = TextTrimming.CharacterEllipsis,
         };
 
         var words = new StackPanel
         {
             VerticalAlignment = VerticalAlignment.Center,
-            Spacing = 0,
-            Margin = new Thickness(12, 0, 0, 0),
         };
 
         words.Children.Add(_name);
         words.Children.Add(_address);
 
-        var ear = new Border
-        {
-            Width = 22,
-            Background = skin.Ear,
-            BorderBrush = skin.BorderSoft,
-            BorderThickness = new Thickness(0, 0, 1, 0),
-            Child = Ear(skin),
-        };
-
         _led = new VaultLed();
 
         var lamp = new Border
         {
-            Padding = new Thickness(0, 0, 10, 0),
+            VerticalAlignment = VerticalAlignment.Center,
             Child = _led,
         };
 
-        var row = new Grid
+        var actions = new FlatButton(
+            LauncherIcons.Glyph(
+                LauncherIcons.Of(Icons.DotsThreeVertical),
+                14,
+                skin.Muted
+            ),
+            skin,
+            ButtonKind.Surface
+        )
         {
-            ColumnDefinitions = new ColumnDefinitions("22,*,30"),
-            Height = 58,
+            Width = 24,
+            Height = 24,
+            Padding = default,
+            CornerRadius = new CornerRadius(0),
+            VerticalAlignment = VerticalAlignment.Center,
         };
 
-        row.Children.Add(ear);
+        actions.Clicked += (_, _) => _menu(_entry, actions);
+
+        var named = PlinthI18N.Get("launcher.vaults.actions");
+
+        ToolTip.SetTip(actions, named);
+        AutomationProperties.SetName(actions, named);
+
+        var row = new Grid
+        {
+            ColumnDefinitions = new ColumnDefinitions("16,*,24"),
+            ColumnSpacing = 10,
+            Height = 44,
+        };
+
+        row.Children.Add(lamp);
 
         Grid.SetColumn(words, 1);
         row.Children.Add(words);
 
-        Grid.SetColumn(lamp, 2);
-        row.Children.Add(lamp);
+        Grid.SetColumn(actions, 2);
+        row.Children.Add(actions);
 
         Child = row;
         Background = Brushes.Transparent;
-        BorderBrush = skin.BorderSoft;
+        Padding = new Thickness(16, 0, 12, 0);
+        BorderBrush = skin.Splitter;
         BorderThickness = new Thickness(0, first ? 0 : 1, 0, 0);
         Focusable = true;
         Cursor = new Cursor(StandardCursorType.Arrow);
 
-        PointerEntered += (_, _) =>
-        {
-            _over = true;
-            Background = skin.Hover;
-        };
+        PointerEntered += (_, _) => Background = skin.Hover;
 
-        PointerExited += (_, _) =>
-        {
-            _over = false;
-            Background = Brushes.Transparent;
-        };
+        PointerExited += (_, _) => Background = Brushes.Transparent;
 
         PointerPressed += (_, e) =>
         {
@@ -157,12 +161,6 @@ internal sealed class VaultSlot : Border
     /// <summary>What the slot is about.</summary>
     public VaultEntry Entry => _entry;
 
-    /// <summary>Whether the pointer is over the slot.</summary>
-    public bool Over => _over;
-
-    /// <summary>Stops the lamp's pulse, which is what a slot taken out of the tree has to do.</summary>
-    public void Stop() => _led.Stop();
-
     /// <summary>Draws the slot in the colours of the variant in force.</summary>
     /// <param name="skin">The colours.</param>
     public void Repaint(Skin skin)
@@ -171,7 +169,7 @@ internal sealed class VaultSlot : Border
 
         _name.Foreground = skin.Front;
         _address.Foreground = skin.Muted;
-        BorderBrush = skin.BorderSoft;
+        BorderBrush = skin.Splitter;
         _led.Show(_entry.Status, skin);
 
         var says = VaultSpeech.Tip(_entry);
@@ -179,48 +177,5 @@ internal sealed class VaultSlot : Border
 
         ToolTip.SetTip(this, says);
         AutomationProperties.SetName(this, $"{_entry.Name}, {label}");
-    }
-
-    /// <summary>
-    /// The ear at the left of a slot: two screws and the strip they hold.
-    /// </summary>
-    /// <param name="skin">The colours in force.</param>
-    /// <returns>The ear's inside.</returns>
-    private static Control Ear(Skin skin)
-    {
-        var screws = new Grid
-        {
-            RowDefinitions = new RowDefinitions("*,*"),
-            Margin = new Thickness(0, 5, 0, 5),
-        };
-
-        var top = Screw(skin);
-        var bottom = Screw(skin);
-
-        screws.Children.Add(top);
-        Grid.SetRow(bottom, 1);
-        screws.Children.Add(bottom);
-
-        return screws;
-    }
-
-    /// <summary>One screw of the ear.</summary>
-    /// <param name="skin">The colours in force.</param>
-    /// <returns>The screw.</returns>
-    private static Control Screw(Skin skin)
-    {
-        var head = new Border
-        {
-            Width = 5,
-            Height = 5,
-            CornerRadius = new CornerRadius(2.5),
-            Background = skin.Mid,
-            BorderBrush = skin.Splitter,
-            BorderThickness = new Thickness(1),
-            HorizontalAlignment = HorizontalAlignment.Center,
-            VerticalAlignment = VerticalAlignment.Center,
-        };
-
-        return head;
     }
 }

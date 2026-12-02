@@ -53,6 +53,9 @@ launcher:
     add:
       en: Add a Vault
       zh-CN: 添加保险库
+    actions:
+      en: Vault actions
+      zh-CN: 保险库操作
     open_daemon:
       en: Open daemon
       zh-CN: 打开守护进程

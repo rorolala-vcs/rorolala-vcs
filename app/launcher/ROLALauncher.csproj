@@ -90,33 +90,14 @@
   </ItemGroup>
 
   <ItemGroup>
-    <!-- The pictures this program is drawn with, embedded so that they travel in it: the four its own
-         toolbar wears, which are drawn into `icons/` from the pinned Phosphor set by `cargo dev icons`, and
-         the two marks a window's frame carries, which are the Desktop program's own files, the frames the
-         two programs draw are one frame, so the marks on them are one set. The Desktop's are linked rather
-         than copied, so the tree keeps one place a picture lives. -->
+    <!-- The pictures this program's own set holds: the dock and row marks, the menu marks and the marks
+         its buttons wear, drawn into `icons/` by `cargo dev icons` from the pinned Phosphor commit. Every
+         picture in that directory belongs to the launcher's set, so the whole directory is embedded under
+         the logical name `LauncherIcons` reads it by. The window frame's own marks are the Desktop
+         program's files and are linked below, because the two programs draw one frame. -->
     <EmbeddedResource
-            Include="icons/user-circle.png"
-            LogicalName="RorolalaLauncher.icons.user-circle.png"
-        />
-    <EmbeddedResource
-            Include="icons/plus-circle.png"
-            LogicalName="RorolalaLauncher.icons.plus-circle.png"
-        />
-    <EmbeddedResource
-            Include="icons/folder-open.png"
-            LogicalName="RorolalaLauncher.icons.folder-open.png"
-        />
-    <EmbeddedResource
-            Include="icons/translate.png"
-            LogicalName="RorolalaLauncher.icons.translate.png"
-        />
-    <!-- The Git logomark a git-rola Workspace wears. It is a copy in this project's own icon area rather
-         than a file of the Git plugin, because a plugin may not be installed and the launcher still has
-         to open on a machine without it. -->
-    <EmbeddedResource
-            Include="icons/git.png"
-            LogicalName="RorolalaLauncher.icons.git.png"
+            Include="icons/*.png"
+            LogicalName="RorolalaLauncher.icons.%(Filename)%(Extension)"
         />
     <EmbeddedResource
             Include="$(PlinthRoot)/Plinth/icons/x.png"
@@ -139,8 +120,6 @@
     <!-- What the launcher says is read from beside the program rather than built into it, following the
          Desktop program: the two are laid down in one directory, and what each states travels with it. -->
     <None Update="i18n/**/*.yml" CopyToOutputDirectory="PreserveNewest" />
-    <!-- The Git logomark's attribution, which the license under it asks a distribution to carry. -->
-    <None Update="icons/GIT-LICENSE" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
   <!-- What a published layout is handed over without: debug symbols. The Desktop program states the same

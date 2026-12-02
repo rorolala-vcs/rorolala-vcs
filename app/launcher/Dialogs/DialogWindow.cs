@@ -58,13 +58,13 @@ internal abstract class DialogWindow : Window
             Margin = new Thickness(14, 0, 0, 0),
         };
 
-        _close = new FlatButton(LauncherIcons.Glyph(LauncherIcons.Close, 10, skin.Front), skin)
+        _close = new FlatButton(LauncherIcons.Glyph(LauncherIcons.Close, 14, skin.Front), skin)
         {
-            Width = 30,
-            Height = 30,
+            Width = 24,
+            Height = 24,
             Padding = default,
-            Margin = new Thickness(0, 0, 6, 0),
-            CornerRadius = new CornerRadius(5),
+            Margin = new Thickness(0, 0, 8, 0),
+            CornerRadius = new CornerRadius(0),
             VerticalAlignment = VerticalAlignment.Center,
         };
 
@@ -72,7 +72,7 @@ internal abstract class DialogWindow : Window
 
         _bar = new Grid
         {
-            Height = 42,
+            Height = 36,
             ColumnDefinitions = new ColumnDefinitions("*,Auto"),
         };
 
@@ -90,7 +90,7 @@ internal abstract class DialogWindow : Window
             Child = _bar,
         };
 
-        Body = new StackPanel { Spacing = 14, Margin = new Thickness(18, 6, 18, 16) };
+        Body = new StackPanel { Spacing = 12, Margin = new Thickness(16, 8, 16, 16) };
 
         var root = new Grid { RowDefinitions = new RowDefinitions("Auto,*") };
 
@@ -145,7 +145,7 @@ internal abstract class DialogWindow : Window
 
         // The mark is stamped in the ink it stands on, so a variant that changed is a mark made again
         // rather than one left in the colour of the variant it was made in.
-        _close.Child = LauncherIcons.Glyph(LauncherIcons.Close, 10, skin.Front);
+        _close.Child = LauncherIcons.Glyph(LauncherIcons.Close, 14, skin.Front);
         _close.Repaint(skin);
     }
 
@@ -164,6 +164,20 @@ internal abstract class DialogWindow : Window
             TextWrapping = TextWrapping.Wrap,
         };
 
+    /// <summary>A field's name, in the loud small letters the Desktop heads a pane with.</summary>
+    /// <param name="skin">The colours in force.</param>
+    /// <param name="text">What the field is called.</param>
+    /// <returns>The label.</returns>
+    protected static TextBlock Label(Skin skin, string text) =>
+        new()
+        {
+            Text = text.ToUpperInvariant(),
+            FontSize = 11,
+            FontWeight = FontWeight.SemiBold,
+            LetterSpacing = 0.9,
+            Foreground = skin.Muted,
+        };
+
     /// <summary>A text field as a dialog draws one.</summary>
     /// <param name="skin">The colours in force.</param>
     /// <param name="watermark">What it says before anything is typed.</param>
@@ -173,14 +187,14 @@ internal abstract class DialogWindow : Window
         {
             PlaceholderText = watermark,
             FontSize = 13,
-            Height = 36,
+            Height = 34,
             Padding = new Thickness(10, 0, 10, 0),
             VerticalContentAlignment = VerticalAlignment.Center,
             Background = skin.Dark,
             Foreground = skin.Front,
             BorderBrush = skin.Splitter,
             BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(6),
+            CornerRadius = new CornerRadius(0),
         };
 
     /// <summary>A row of buttons, laid out at the end of what it is in.</summary>
@@ -191,7 +205,7 @@ internal abstract class DialogWindow : Window
         var row = new StackPanel
         {
             Orientation = Orientation.Horizontal,
-            Spacing = 8,
+            Spacing = 6,
             HorizontalAlignment = HorizontalAlignment.Right,
         };
 

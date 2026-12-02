@@ -1,4 +1,5 @@
 using Avalonia.Controls;
+using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Platform.Storage;
 using Plinth.I18n;
@@ -110,7 +111,7 @@ internal sealed class AccountDialog : DialogWindow
     /// <param name="name">The account.</param>
     private void Greet(string name)
     {
-        var hello = Line(_skin, PlinthI18N.Get("launcher.account.hello", name), 22);
+        var hello = Line(_skin, PlinthI18N.Get("launcher.account.hello", name), 20);
 
         hello.FontWeight = FontWeight.Bold;
 
@@ -124,7 +125,19 @@ internal sealed class AccountDialog : DialogWindow
             )
         );
 
-        var export = new FlatButton(Line(_skin, PlinthI18N.Get("launcher.account.export")), _skin, ButtonKind.Primary);
+        var exportFace = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 6,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+
+        exportFace.Children.Add(
+            LauncherIcons.Glyph(LauncherIcons.Of(Icons.Export), 14, _skin.OnPrimary)
+        );
+        exportFace.Children.Add(Line(_skin, PlinthI18N.Get("launcher.account.export"), 11));
+
+        var export = new FlatButton(exportFace, _skin, ButtonKind.Primary);
 
         export.Clicked += (_, _) => _ = Export(name);
 
@@ -140,13 +153,22 @@ internal sealed class AccountDialog : DialogWindow
     /// </remarks>
     private void Ask()
     {
-        Body.Children.Add(Line(_skin, PlinthI18N.Get("launcher.account.intro"), 18));
+        Body.Children.Add(
+            Line(
+                _skin,
+                PlinthI18N.Get("launcher.account.intro"),
+                13,
+                muted: true
+            )
+        );
 
-        _name = Field(_skin, PlinthI18N.Get("launcher.account.name"));
+        Body.Children.Add(Label(_skin, PlinthI18N.Get("launcher.account.name")));
+
+        _name = Field(_skin, string.Empty);
 
         Body.Children.Add(_name);
 
-        _action = new FlatButton(Line(_skin, PlinthI18N.Get("launcher.account.create")), _skin, ButtonKind.Primary);
+        _action = new FlatButton(Line(_skin, PlinthI18N.Get("launcher.account.create"), 11), _skin, ButtonKind.Primary);
 
         _action.Clicked += (_, _) => _ = Make();
 
@@ -158,7 +180,7 @@ internal sealed class AccountDialog : DialogWindow
     /// <returns>The button.</returns>
     private FlatButton CloseButton()
     {
-        var close = new FlatButton(Line(_skin, PlinthI18N.Get("launcher.common.close")), _skin);
+        var close = new FlatButton(Line(_skin, PlinthI18N.Get("launcher.common.close"), 11), _skin);
 
         close.Clicked += (_, _) => Close();
 
@@ -335,7 +357,8 @@ internal sealed class AccountDialog : DialogWindow
         _action.Enabled = !_busy;
         _action.Child = Line(
             _skin,
-            says ?? PlinthI18N.Get("launcher.account.create")
+            says ?? PlinthI18N.Get("launcher.account.create"),
+            11
         );
 
         // The label is a new control, and a button draws what it carries in the ink its kind is read in.

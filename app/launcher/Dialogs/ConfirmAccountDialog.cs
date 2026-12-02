@@ -38,11 +38,11 @@ internal sealed class ConfirmAccountDialog : DialogWindow
         Body.Children.Add(said);
         Body.Children.Add(Line(skin, PlinthI18N.Get("launcher.account.warning"), 13, muted: true));
 
-        var create = new FlatButton(Line(skin, PlinthI18N.Get("launcher.account.create")), skin, ButtonKind.Primary);
+        var create = new FlatButton(Line(skin, PlinthI18N.Get("launcher.account.create"), 11), skin, ButtonKind.Primary);
 
         create.Clicked += (_, _) => Close(true);
 
-        var cancel = new FlatButton(Line(skin, PlinthI18N.Get("launcher.common.cancel")), skin);
+        var cancel = new FlatButton(Line(skin, PlinthI18N.Get("launcher.common.cancel"), 11), skin);
 
         cancel.Clicked += (_, _) => Close(false);
 

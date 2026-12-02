@@ -253,10 +253,32 @@ plugin = "RorolalaLauncher"
 source = "app/launcher"
 key = "rola_launcher"
 
-# The launcher's own pictures, which are the buttons its window offers: the account it greets a person by,
-# the Workspace it makes, the one it imports, a folder being opened, which is what choosing a directory that
-# already holds a Workspace is, and the language its text is read in.
+# The launcher's own pictures, which are the marks its two docks, its rows and its buttons wear: the plug
+# the Vaults dock is headed by, the case the Workspaces dock is headed by, the plus that adds a Vault
+# and makes a Workspace, the account, the folder being opened and the language, the arrow that checks
+# again, the pencil and the bin an address's menu offers, the tick a chosen language wears, the tick in a
+# toast, the branch a git-rola Workspace wears, the ring and the bead a chosen Vault's radio wears, the
+# three beads that open a row's menu, the window the daemon opens, and the box an account's public half
+# is exported through.
 #
 # The window's frame is the Desktop program's own, so the marks on it are that set's and are not stated
 # again here: what is drawn for this project is only what its own window offers.
-icons = ["user-circle", "plus-circle", "folder-open", "translate"]
+icons = [
+    "user-circle",
+    "folder-open",
+    "translate",
+    "plug",
+    "briefcase",
+    "plus",
+    "arrow-clockwise",
+    "pencil",
+    "trash",
+    "check",
+    "check-circle",
+    "git-branch",
+    "circle",
+    "radio-button",
+    "dots-three-vertical",
+    "app-window",
+    "export",
+]

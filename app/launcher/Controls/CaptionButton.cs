@@ -104,7 +104,7 @@ internal sealed class CaptionButton : Border
         _light = mac;
 
         Width = mac ? 20 : 44;
-        Height = 34;
+        Height = 32;
         CornerRadius = new CornerRadius(0);
         BorderThickness = default;
         Padding = default;

@@ -16,7 +16,7 @@ internal enum ButtonKind
     /// <summary>No surface of its own, written in the error colour, for taking something away.</summary>
     QuietDanger,
 
-    /// <summary>A surface of its own with a line around it, for an ordinary choice.</summary>
+    /// <summary>A sunken square with a line around it, for the ordinary choice.</summary>
     Surface,
 
     /// <summary>Filled with the primary, for the choice the window is asking for.</summary>
@@ -25,18 +25,20 @@ internal enum ButtonKind
     /// <summary>Filled with the warning colour, for a choice that may not reach its server.</summary>
     Warning,
 
-    /// <summary>In the colour a thing that went wrong is written in, for taking something away.</summary>
+    /// <summary>A sunken square whose mark turns to the error colour under the pointer, for taking something away.</summary>
     Danger,
 }
 
 /// <summary>
-/// A button drawn as this program draws one: a rectangle, an ink and a hover, and nothing else.
+/// A button drawn as the Desktop draws one: a square, a 1px line, an ink and a wash, and nothing else.
 /// </summary>
 /// <remarks>
-/// The toolkit's own button carries the base theme's look, its own corner, its own colours, its own idea of
-/// what a pressed button is, and a program whose every surface is drawn from one palette cannot leave one
-/// control drawn from another. So a button is a border that knows when it is pressed, which is small enough
-/// to be worth saying here rather than fought with a style per control.
+/// The sizes are the Desktop's dock furniture: a twenty-four pixel button, a fourteen pixel mark, a
+/// square corner and a ten pixel word. The toolkit's own button carries the base theme's look, its own
+/// corner, its own colours, its own idea of what a pressed button is, and a program whose every surface
+/// is drawn from one palette cannot leave one control drawn from another. So a button is a border that
+/// knows when it is pressed, which is small enough to be worth saying here rather than fought with a
+/// style per control.
 /// </remarks>
 internal sealed class FlatButton : Border
 {
@@ -48,6 +50,15 @@ internal sealed class FlatButton : Border
 
     /// <summary>What it looks like under a pointer.</summary>
     private IBrush _hover = Brushes.Transparent;
+
+    /// <summary>The line it wears when nothing is over it.</summary>
+    private IBrush _idleBorder = Brushes.Transparent;
+
+    /// <summary>The line it wears under the pointer.</summary>
+    private IBrush _hoverBorder = Brushes.Transparent;
+
+    /// <summary>The colours in force, which a mark is drawn in again when the pointer moves.</summary>
+    private Skin _skin = null!;
 
     /// <summary>Whether a press is being made.</summary>
     private bool _pressed;
@@ -70,9 +81,9 @@ internal sealed class FlatButton : Border
         _content = content;
         Kind = kind;
 
-        CornerRadius = new CornerRadius(5);
-        Height = 32;
-        Padding = new Thickness(14, 0, 14, 0);
+        CornerRadius = new CornerRadius(0);
+        Height = 24;
+        Padding = new Thickness(10, 0, 10, 0);
         VerticalAlignment = VerticalAlignment.Center;
         Child = content;
         Cursor = new Cursor(StandardCursorType.Hand);
@@ -137,24 +148,22 @@ internal sealed class FlatButton : Border
     {
         ArgumentNullException.ThrowIfNull(skin);
 
+        _skin = skin;
+
         var (idle, hover) = Look(skin, Kind);
 
         _idle = idle;
         _hover = hover;
+        (_idleBorder, _hoverBorder) = Borders(skin, Kind);
 
-        Background = _over ? _hover : _idle;
         BorderThickness = Kind is ButtonKind.Surface or ButtonKind.Primary or ButtonKind.Warning or ButtonKind.Danger
             ? new Thickness(1)
             : default;
-        BorderBrush = Kind switch
-        {
-            ButtonKind.Primary => new SolidColorBrush(skin.Palette.Primary),
-            ButtonKind.Warning => new SolidColorBrush(skin.WarningColour),
-            ButtonKind.Danger => skin.Alarm,
-            _ => skin.Splitter,
-        };
 
-        Ink(skin);
+        Background = _over ? _hover : _idle;
+        BorderBrush = _over ? _hoverBorder : _idleBorder;
+
+        Ink(skin, _over);
     }
 
     /// <summary>The two surfaces a kind is drawn on: when nothing is over it, and when something is.</summary>
@@ -166,32 +175,49 @@ internal sealed class FlatButton : Border
         {
             ButtonKind.Primary => (
                 new SolidColorBrush(skin.Palette.Primary),
-                new SolidColorBrush(skin.Palette.Primary, 0.86)
+                new SolidColorBrush(
+                    Skin.Mix(
+                        skin.Palette.Primary,
+                        Skin.IsLight(skin.Palette.Primary) ? Colors.Black : Colors.White,
+                        0.1
+                    )
+                )
             ),
             ButtonKind.Warning => (
                 new SolidColorBrush(skin.WarningColour),
                 new SolidColorBrush(Skin.Mix(skin.WarningColour, Colors.White, 0.14))
             ),
-            ButtonKind.Surface => (
-                new SolidColorBrush(skin.Palette.Bright),
-                new SolidColorBrush(skin.Palette.Dark)
-            ),
-            ButtonKind.Danger => (
-                new SolidColorBrush(skin.Palette.Bright),
-                new SolidColorBrush(skin.Palette.Front, 0.1)
-            ),
-            ButtonKind.QuietDanger => (
-                Brushes.Transparent,
-                new SolidColorBrush(skin.AlarmColour, 0.14)
-            ),
-            _ => (Brushes.Transparent, new SolidColorBrush(skin.Palette.Front, 0.09)),
+            ButtonKind.Surface => (new SolidColorBrush(skin.Palette.Dark), skin.Hover),
+            ButtonKind.Danger => (new SolidColorBrush(skin.Palette.Dark), skin.AlarmWash),
+            ButtonKind.QuietDanger => (Brushes.Transparent, skin.AlarmWash),
+            _ => (Brushes.Transparent, skin.Hover),
+        };
+
+    /// <summary>The lines a kind wears: when nothing is over it, and when something is.</summary>
+    /// <param name="skin">The colours in force.</param>
+    /// <param name="kind">How the button stands out.</param>
+    /// <returns>What its edge is drawn in, and what it is drawn in under a pointer.</returns>
+    private static (IBrush Idle, IBrush Hover) Borders(Skin skin, ButtonKind kind) =>
+        kind switch
+        {
+            ButtonKind.Primary => (new SolidColorBrush(skin.Palette.Primary), new SolidColorBrush(skin.Palette.Primary)),
+            ButtonKind.Warning => (new SolidColorBrush(skin.WarningColour), new SolidColorBrush(skin.WarningColour)),
+            ButtonKind.Surface => (skin.Splitter, skin.Muted),
+            ButtonKind.Danger => (skin.Splitter, skin.Alarm),
+            _ => (Brushes.Transparent, Brushes.Transparent),
         };
 
     /// <inheritdoc />
     protected override void OnPointerEntered(PointerEventArgs e)
     {
         _over = true;
-        Background = _hover;
+
+        if (_enabled && _skin is not null)
+        {
+            Background = _hover;
+            BorderBrush = _hoverBorder;
+            Ink(_skin, true);
+        }
 
         base.OnPointerEntered(e);
     }
@@ -201,7 +227,13 @@ internal sealed class FlatButton : Border
     {
         _over = false;
         _pressed = false;
-        Background = _idle;
+
+        if (_skin is not null)
+        {
+            Background = _idle;
+            BorderBrush = _idleBorder;
+            Ink(_skin, false);
+        }
 
         base.OnPointerExited(e);
     }
@@ -244,44 +276,28 @@ internal sealed class FlatButton : Border
 
     /// <summary>Draws what the button carries in the ink its kind is read in.</summary>
     /// <param name="skin">The colours in force.</param>
-    private void Ink(Skin skin)
+    /// <param name="over">Whether the pointer is over it.</param>
+    private void Ink(Skin skin, bool over)
     {
         var ink = Kind switch
         {
             ButtonKind.Primary => skin.OnPrimary,
             ButtonKind.Warning => skin.OnWarning,
-            ButtonKind.Danger => skin.Alarm,
+            ButtonKind.Danger => over ? skin.Alarm : skin.Muted,
             ButtonKind.QuietDanger => skin.Alarm,
             _ => skin.Front,
         };
 
-        switch (_content)
-        {
-            case TextBlock text:
-                text.Foreground = ink;
-                break;
-
-            case Avalonia.Controls.Shapes.Path path:
-                path.Stroke = ink;
-                break;
-
-            case Panel panel:
-                foreach (var child in panel.Children)
-                {
-                    Ink(child, ink);
-                }
-
-                break;
-
-            default:
-                break;
-        }
+        // A mark that is a picture is drawn in the ink it was made with, except where the button's
+        // meaning turns it: a square that takes something away is the one that changes its mark.
+        Ink(_content, ink, Kind is ButtonKind.Danger or ButtonKind.QuietDanger);
     }
 
     /// <summary>Draws a control inside the button, which may hold drawings of its own.</summary>
     /// <param name="control">What is drawn.</param>
     /// <param name="ink">What it is drawn in.</param>
-    private static void Ink(Control control, IBrush ink)
+    /// <param name="marks">Whether a picture is drawn again in the ink.</param>
+    private static void Ink(Control control, IBrush ink, bool marks)
     {
         switch (control)
         {
@@ -291,6 +307,18 @@ internal sealed class FlatButton : Border
 
             case Avalonia.Controls.Shapes.Path path:
                 path.Stroke = ink;
+                break;
+
+            case Border border when marks && border.OpacityMask is not null:
+                border.Background = ink;
+                break;
+
+            case Panel panel:
+                foreach (var child in panel.Children)
+                {
+                    Ink(child, ink, marks);
+                }
+
                 break;
         }
     }

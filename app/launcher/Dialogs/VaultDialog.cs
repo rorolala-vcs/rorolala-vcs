@@ -61,20 +61,20 @@ internal sealed class VaultDialog : DialogWindow
 
         Height = double.NaN;
         SizeToContent = SizeToContent.Height;
-        Body.Margin = new Thickness(18, 10, 18, 16);
-        Body.Spacing = 13;
+        Body.Margin = new Thickness(16, 10, 16, 16);
+        Body.Spacing = 12;
 
         _name = Field(skin, PlinthI18N.Get("launcher.vault.name_placeholder"));
 
         _name.Text = editing?.Name ?? string.Empty;
         _name.Height = 34;
-        _name.CornerRadius = new CornerRadius(5);
+        _name.CornerRadius = new CornerRadius(0);
 
         _address = Field(skin, PlinthI18N.Get("launcher.vault.address_placeholder"));
 
         _address.Text = editing?.Address ?? string.Empty;
         _address.Height = 34;
-        _address.CornerRadius = new CornerRadius(5);
+        _address.CornerRadius = new CornerRadius(0);
 
         _nameSays = Says(skin);
         _addressSays = Says(skin);
@@ -82,20 +82,20 @@ internal sealed class VaultDialog : DialogWindow
         Body.Children.Add(Block(skin, PlinthI18N.Get("launcher.vault.name"), _name, _nameSays));
         Body.Children.Add(Block(skin, PlinthI18N.Get("launcher.vault.address"), _address, _addressSays));
 
-        var cancel = new FlatButton(Line(skin, PlinthI18N.Get("launcher.common.cancel")), skin)
+        var cancel = new FlatButton(Line(skin, PlinthI18N.Get("launcher.common.cancel"), 11), skin)
         {
-            Height = 32,
-            CornerRadius = new CornerRadius(5),
+            Height = 24,
+            CornerRadius = new CornerRadius(0),
         };
 
         var submit = new FlatButton(
-            Line(skin, PlinthI18N.Get(editing is null ? "launcher.vault.add" : "launcher.vault.save")),
+            Line(skin, PlinthI18N.Get(editing is null ? "launcher.vault.add" : "launcher.vault.save"), 11),
             skin,
             ButtonKind.Primary
         )
         {
-            Height = 32,
-            CornerRadius = new CornerRadius(5),
+            Height = 24,
+            CornerRadius = new CornerRadius(0),
         };
 
         cancel.Clicked += (_, _) => Close();
@@ -134,9 +134,9 @@ internal sealed class VaultDialog : DialogWindow
     /// <returns>The block.</returns>
     private static Control Block(Skin skin, string label, TextBox field, TextBlock says)
     {
-        var block = new StackPanel { Spacing = 5 };
+        var block = new StackPanel { Spacing = 4 };
 
-        block.Children.Add(Line(skin, label, 11.5, muted: true));
+        block.Children.Add(Label(skin, label));
         block.Children.Add(field);
         block.Children.Add(says);
 
@@ -148,7 +148,7 @@ internal sealed class VaultDialog : DialogWindow
     /// <returns>The line.</returns>
     private static TextBlock Says(Skin skin)
     {
-        var line = Line(skin, string.Empty, 11.5, muted: true);
+        var line = Line(skin, string.Empty, 11, muted: true);
 
         line.IsVisible = false;
         line.TextWrapping = TextWrapping.NoWrap;
