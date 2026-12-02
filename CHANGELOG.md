@@ -18,10 +18,11 @@ This document records all Changelog entries for Rorolala VCS starting from 0.1.0
 2. [`app`] [`rola`] [`skills`] Add `rola skills` to install and remove the bundled skills. [See details](dev/CHANGELOG-DETAILS.md#2-app-rola-skills-add-rola-skills-to-install-and-remove-the-bundled-skills)
 3. [`app`] [`rola`] [`support`] Add `rola support` to print what this build reads and what the place states. [See details](dev/CHANGELOG-DETAILS.md#3-app-rola-support-add-rola-support-to-print-what-this-build-reads-and-what-the-place-states)
 4. [`app`] [`rola-daemon`] [`cfg`] Add `rola-daemon cfg` to read and change the machine's preferences. [See details](dev/CHANGELOG-DETAILS.md#4-app-rola-daemon-cfg-add-rola-daemon-cfg-to-read-and-change-the-machines-preferences)
-5. [`app`] [`rola-daemon-gui`] [`preferences`] Add a Preferences page to the window over the daemon. [See details](dev/CHANGELOG-DETAILS.md#5-app-rola-daemon-gui-preferences-add-a-preferences-page-to-the-window-over-the-daemon)
-6. [`app`] [`rola-migrate`] Add `rola-migrate`, the program a migration tool ships as. [See details](dev/CHANGELOG-DETAILS.md#6-app-rola-migrate-add-rola-migrate-the-program-a-migration-tool-ships-as)
-7. [`modules`] [`chunking`] [`policies`] Add the maya-binary-basic chunking policy. [See details](dev/CHANGELOG-DETAILS.md#7-modules-chunking-policies-add-the-maya-binary-basic-chunking-policy)
-8. [`modules`] [`daemon`] [`preference`] Give the daemon a preference schema, a default localhost Vault and automatic creation. [See details](dev/CHANGELOG-DETAILS.md#8-modules-daemon-preference-give-the-daemon-a-preference-schema-a-default-localhost-vault-and-automatic-creation)
+5. [`app`] [`rola-daemon`] [`web`] Serve a read-only web view of the registered Vaults. [See details](dev/CHANGELOG-DETAILS.md#5-app-rola-daemon-web-serve-a-read-only-web-view-of-the-registered-vaults)
+6. [`app`] [`rola-daemon-gui`] [`preferences`] Add a Preferences page to the window over the daemon. [See details](dev/CHANGELOG-DETAILS.md#6-app-rola-daemon-gui-preferences-add-a-preferences-page-to-the-window-over-the-daemon)
+7. [`app`] [`rola-migrate`] Add `rola-migrate`, the program a migration tool ships as. [See details](dev/CHANGELOG-DETAILS.md#7-app-rola-migrate-add-rola-migrate-the-program-a-migration-tool-ships-as)
+8. [`modules`] [`chunking`] [`policies`] Add the maya-binary-basic chunking policy. [See details](dev/CHANGELOG-DETAILS.md#8-modules-chunking-policies-add-the-maya-binary-basic-chunking-policy)
+9. [`modules`] [`daemon`] [`preference`] Give the daemon a preference schema, a default localhost Vault and automatic creation. [See details](dev/CHANGELOG-DETAILS.md#9-modules-daemon-preference-give-the-daemon-a-preference-schema-a-default-localhost-vault-and-automatic-creation)
 
 ## Refactor
 

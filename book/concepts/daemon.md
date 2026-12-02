@@ -21,13 +21,13 @@ rola-daemon check
 rola-daemon remove studio
 ```
 
-| Command | What it does |
-| --- | --- |
-| `register <NAMESPACE> [PATH]` | Serve the Vault at `PATH`, or the one the run is in, under the namespace. |
-| `list` | List the namespaces this machine serves. |
-| `remove <NAMESPACE>` | Stop serving a namespace. |
-| `check` | Check that every namespace still reaches a Vault. |
-| `serve <PATH>` | Serve one Vault over this process's standard input and output, for an SSH caller. |
+| Command                       | What it does                                                                      |
+| ----------------------------- | --------------------------------------------------------------------------------- |
+| `register <NAMESPACE> [PATH]` | Serve the Vault at `PATH`, or the one the run is in, under the namespace.         |
+| `list`                        | List the namespaces this machine serves.                                          |
+| `remove <NAMESPACE>`          | Stop serving a namespace.                                                         |
+| `check`                       | Check that every namespace still reaches a Vault.                                 |
+| `serve <PATH>`                | Serve one Vault over this process's standard input and output, for an SSH caller. |
 
 The registry is a file under the user's data directory, one namespace to one Vault path. The launcher's address book is read from the same registry with `rola-daemon list`.
 
@@ -51,6 +51,12 @@ It also does not answer for content. A request for a key is passed to the Vault'
 `rola-daemon-gui` is a small window over the same program. It shows the daemon and its output, the registry, the keys and the administrators of the registered Vaults, and every action behind it is still a `rola-daemon` or `rola` command.
 
 A window started with `--run` presses Start as it opens. That is what the launcher's Open daemon action asks for, so a Vault can be made reachable from the address book without a second step.
+
+## The web view
+
+`--web` adds a read-only HTTP view of the same namespaces, bound to `127.0.0.1`. `--no-web` keeps it off for one run, and `--css <FILE>` loads a stylesheet after the embedded one. The `[web]` preferences hold the port and the style for runs that name no flag.
+
+The view lists the Layout as one tree, the same entries grouped by holder, and the version index by object kind. It reads a Vault's Layout and index through the paths a command reads them through. It writes nothing and sends no content bytes. `book/app/daemon/web` has the pages, the routes and the styles.
 
 ## When nothing is reachable
 

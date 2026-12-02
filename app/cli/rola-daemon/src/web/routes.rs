@@ -1,18 +1,26 @@
 //! The routes the web view answers.
 
+use std::fmt::Write as _;
+
 use axum::{
     Router,
-    extract::{Path, State},
+    extract::{Path, Query, State},
     http::StatusCode,
     response::{Html, IntoResponse, Response},
     routing::get,
 };
 use rorolala_daemon::Namespaces;
-use rorolala_vault::Vault;
-use std::fmt::Write as _;
+use rust_i18n::t;
+use uuid::Uuid;
 
 use crate::{
-    web::{assets, state::WebState},
+    web::{
+        assets,
+        page::{Shell, Theme, escape, query_escape},
+        pages::{self, LayoutQuery, ViewQuery, entry::EntryTab, index::IndexError},
+        state::WebState,
+        view::{OpenError, VaultView},
+    },
     web_options::WebStyle,
 };
 
@@ -20,7 +28,12 @@ use crate::{
 pub fn router(state: WebState) -> Router {
     Router::new()
         .route("/", get(machine))
-        .route("/{namespace}/", get(namespace))
+        .route("/{namespace}/", get(layout))
+        .route("/{namespace}/members/", get(members))
+        .route("/{namespace}/index/", get(index))
+        .route("/{namespace}/entries/{uuid}/", get(entry))
+        .route("/{namespace}/entries/{uuid}/versions/", get(versions))
+        .route("/{namespace}/entries/{uuid}/tree/", get(tree))
         .route("/assets/style.css", get(css_default))
         .route("/assets/style-drafting.css", get(css_drafting))
         .route("/assets/style-retro.css", get(css_retro))
@@ -30,130 +43,218 @@ pub fn router(state: WebState) -> Router {
 }
 
 /// The machine's namespaces, with the Vault each one names.
-async fn machine(
-    State(state): State<WebState>,
-) -> Result<Html<String>, (StatusCode, Html<String>)> {
-    let namespaces =
-        Namespaces::read_serving(&state.registry, &state.preference).map_err(|error| {
-            fail(
-                &state,
-                &format!("The namespace table could not be read: {error}"),
-            )
-        })?;
+async fn machine(State(state): State<WebState>, Query(query): Query<ViewQuery>) -> Response {
+    let shell = Shell {
+        state: &state,
+        theme: Theme::from_query(query.theme.as_deref()),
+    };
+    let text = shell.text();
+
+    let Ok(namespaces) = Namespaces::read_serving(&state.registry, &state.preference) else {
+        return internal(&shell, &text.err_namespaces);
+    };
 
     let mut rows = String::new();
     for (namespace, path) in namespaces.iter() {
         let vault = rorolala_vault::read(path);
-        let (name, description, admins) = vault.map_or_else(
-            || ("unreachable".to_owned(), String::new(), 0),
-            |config| (config.name(), config.description(), config.admin_count()),
-        );
-
         let _ = write!(
             rows,
-            "<tr><td><a href=\"/{}/\">{}</a></td><td>{}</td><td>{}</td><td>{}</td></tr>",
-            escape(namespace),
-            escape(namespace),
-            escape(&name),
-            escape(&description),
-            admins
+            "<tr><td><a href=\"/{}/\">{}</a></td>",
+            escape(&query_escape(namespace)),
+            escape(namespace)
         );
+        if let Some(config) = vault {
+            let mut admins = String::new();
+            for at in 0..config.admin_count() {
+                if !admins.is_empty() {
+                    admins.push_str(", ");
+                }
+                admins.push_str(&config.admin_at(at));
+            }
+            let _ = write!(
+                rows,
+                "<td>{}</td><td>{}</td><td>{}</td></tr>",
+                escape(&config.name()),
+                escape(&config.description()),
+                escape(&admins)
+            );
+        } else {
+            let _ = write!(
+                rows,
+                "<td>{}</td><td></td><td></td></tr>",
+                escape(&text.vault_unreachable)
+            );
+        }
     }
 
     let body = format!(
-        "<h1>Namespaces</h1>
-         <table><thead><tr><th>Namespace</th><th>Vault</th><th>Description</th><th>Admins</th></tr></thead>
-         <tbody>{rows}</tbody></table>"
+        "<section class=\"panel\"><div class=\"panel-head\"><h2>{}</h2></div>
+         <div class=\"scroll\"><table class=\"listing\"><thead><tr><th>{}</th><th>{}</th><th>{}</th><th>{}</th></tr></thead>
+         <tbody>{rows}</tbody></table></div></section>",
+        escape(&text.namespaces),
+        escape(&text.col_namespace),
+        escape(&text.col_vault),
+        escape(&text.col_description),
+        escape(&text.col_admins)
     );
 
-    Ok(Html(page(
-        state.options.style,
-        state.override_css.is_some(),
-        "rola daemon --web",
-        &body,
-    )))
+    Html(shell.page(&text.namespaces, "", &body)).into_response()
 }
 
-/// One Vault, with what the Layout records about it.
-async fn namespace(
+/// The Layout tab of one namespace.
+async fn layout(
     Path(namespace): Path<String>,
     State(state): State<WebState>,
-) -> Result<Html<String>, (StatusCode, Html<String>)> {
-    let namespaces =
-        Namespaces::read_serving(&state.registry, &state.preference).map_err(|error| {
-            fail(
-                &state,
-                &format!("The namespace table could not be read: {error}"),
-            )
-        })?;
-    let Some(path) = namespaces.get(&namespace) else {
-        return Err(not_found().await);
+    Query(query): Query<LayoutQuery>,
+) -> Response {
+    let shell = Shell {
+        state: &state,
+        theme: Theme::from_query(query.theme.as_deref()),
+    };
+    let view = match open(&shell, &namespace) {
+        Ok(view) => view,
+        Err(response) => return response,
     };
 
-    if !path.join("vault.toml").is_file() {
-        return Err(not_found().await);
+    Html(pages::layout::render(&view, &shell, &query)).into_response()
+}
+
+/// The Members tab of one namespace.
+async fn members(
+    Path(namespace): Path<String>,
+    State(state): State<WebState>,
+    Query(query): Query<ViewQuery>,
+) -> Response {
+    let shell = Shell {
+        state: &state,
+        theme: Theme::from_query(query.theme.as_deref()),
+    };
+    let view = match open(&shell, &namespace) {
+        Ok(view) => view,
+        Err(response) => return response,
+    };
+
+    Html(pages::members::render(&view, &shell, &query)).into_response()
+}
+
+/// The Index tab of one namespace.
+async fn index(
+    Path(namespace): Path<String>,
+    State(state): State<WebState>,
+    Query(query): Query<ViewQuery>,
+) -> Response {
+    let shell = Shell {
+        state: &state,
+        theme: Theme::from_query(query.theme.as_deref()),
+    };
+    let view = match open(&shell, &namespace) {
+        Ok(view) => view,
+        Err(response) => return response,
+    };
+
+    match pages::index::render(&view, &shell, &query).await {
+        Ok(page) => Html(page).into_response(),
+        Err(IndexError::Unreadable) => internal(&shell, &shell.text().err_index),
     }
+}
 
-    let Some(config) = rorolala_vault::read(path) else {
-        return Err(fail(&state, "The Vault's configuration could not be read."));
+/// The Entry tab of one entry.
+async fn entry(
+    Path((namespace, uuid)): Path<(String, String)>,
+    State(state): State<WebState>,
+    Query(query): Query<ViewQuery>,
+) -> Response {
+    entry_tab(namespace, uuid, state, query, EntryTab::Entry).await
+}
+
+/// The Versions tab of one entry.
+async fn versions(
+    Path((namespace, uuid)): Path<(String, String)>,
+    State(state): State<WebState>,
+    Query(query): Query<ViewQuery>,
+) -> Response {
+    entry_tab(namespace, uuid, state, query, EntryTab::Versions).await
+}
+
+/// The Tree tab of one entry.
+async fn tree(
+    Path((namespace, uuid)): Path<(String, String)>,
+    State(state): State<WebState>,
+    Query(query): Query<ViewQuery>,
+) -> Response {
+    entry_tab(namespace, uuid, state, query, EntryTab::Tree).await
+}
+
+/// One entry page, with `tab` open.
+async fn entry_tab(
+    namespace: String,
+    uuid: String,
+    state: WebState,
+    query: ViewQuery,
+    tab: EntryTab,
+) -> Response {
+    let shell = Shell {
+        state: &state,
+        theme: Theme::from_query(query.theme.as_deref()),
+    };
+    let view = match open(&shell, &namespace) {
+        Ok(view) => view,
+        Err(response) => return response,
+    };
+    let Ok(uuid) = uuid.parse::<Uuid>() else {
+        return not_found_page(&shell);
     };
 
-    let vault = Vault::at(path.to_path_buf());
-    let layout = vault
-        .layout_if_there()
-        .map_err(|error| fail(&state, &format!("The Layout could not be read: {error}")))?;
-    let (paths, entries, orphans) = layout.as_ref().map_or((0, 0, 0), |layout| {
-        (
-            layout.paths().len(),
-            layout.entries().len(),
-            layout.orphans().without_path.len() + layout.orphans().without_entry.len(),
+    match pages::entry::render(&view, &shell, uuid, tab, &query).await {
+        Ok(page) => Html(page).into_response(),
+        Err(pages::entry::EntryError::NotFound) => (
+            StatusCode::NOT_FOUND,
+            Html(shell.error(
+                &shell.text().err_not_found,
+                &t!("web.err.entry", uuid = uuid),
+            )),
         )
-    });
-
-    let mut admins = String::new();
-    for at in 0..config.admin_count() {
-        if !admins.is_empty() {
-            admins.push_str(", ");
-        }
-        admins.push_str(&escape(&config.admin_at(at)));
+            .into_response(),
+        Err(pages::entry::EntryError::NoTree) => not_found_page(&shell),
     }
+}
 
-    let body = format!(
-        "<h1>{}</h1>
-         <p>{}</p>
-         <dl>
-           <dt>Vault</dt><dd>{}</dd>
-           <dt>Admins</dt><dd>{}</dd>
-           <dt>Paths</dt><dd>{paths}</dd>
-           <dt>Entries</dt><dd>{entries}</dd>
-           <dt>Orphans</dt><dd>{orphans}</dd>
-         </dl>
-         <p><a href=\"/\">All namespaces</a></p>",
-        escape(&namespace),
-        escape(&config.description()),
-        escape(&config.name()),
-        admins
-    );
+/// Opens the Vault a namespace names, or answers with the page that says why it could not.
+fn open(shell: &Shell<'_>, namespace: &str) -> Result<VaultView, Response> {
+    match VaultView::open(shell.state, namespace) {
+        Ok(view) => Ok(view),
+        Err(OpenError::NotFound) => Err(not_found_page(shell)),
+        Err(OpenError::Namespaces) => Err(internal(shell, &shell.text().err_namespaces)),
+        Err(OpenError::Vault { path }) => Err(internal(
+            shell,
+            &t!("web.err.vault", path = path.display().to_string()),
+        )),
+        Err(OpenError::Layout) => Err(internal(shell, &shell.text().err_layout)),
+    }
+}
 
-    Ok(Html(page(
-        state.options.style,
-        state.override_css.is_some(),
-        &format!("{namespace} / rola daemon --web"),
-        &body,
-    )))
+/// A page about a request that named nothing this listener serves.
+fn not_found_page(shell: &Shell<'_>) -> Response {
+    (StatusCode::NOT_FOUND, Html(shell.not_found())).into_response()
+}
+
+/// A page about a Vault that is there and could not be read.
+fn internal(shell: &Shell<'_>, message: &str) -> Response {
+    (
+        StatusCode::INTERNAL_SERVER_ERROR,
+        Html(shell.error(&shell.text().err_title, message)),
+    )
+        .into_response()
 }
 
 /// The page a request names nothing on.
-async fn not_found() -> (StatusCode, Html<String>) {
-    (
-        StatusCode::NOT_FOUND,
-        Html(page(
-            WebStyle::Default,
-            false,
-            "Not found",
-            "<h1>Not found</h1><p>The request named no page this daemon serves.</p>",
-        )),
-    )
+async fn not_found(State(state): State<WebState>) -> Response {
+    let shell = Shell {
+        state: &state,
+        theme: Theme::Auto,
+    };
+
+    not_found_page(&shell)
 }
 
 /// The neutral stylesheet.
@@ -177,71 +278,4 @@ async fn css_override(State(state): State<WebState>) -> Response {
         || StatusCode::NOT_FOUND.into_response(),
         |css| assets::response(css),
     )
-}
-
-/// A failure that is about the place rather than the request.
-fn fail(state: &WebState, reason: &str) -> (StatusCode, Html<String>) {
-    (
-        StatusCode::INTERNAL_SERVER_ERROR,
-        Html(page(
-            state.options.style,
-            state.override_css.is_some(),
-            "rola daemon --web",
-            &format!("<h1>Not readable</h1><p>{}</p>", escape(reason)),
-        )),
-    )
-}
-
-/// One page around `body`.
-fn page(style: WebStyle, override_css: bool, title: &str, body: &str) -> String {
-    let mut links = String::from("<link rel=\"stylesheet\" href=\"/assets/style.css\">");
-
-    match style {
-        WebStyle::Default => {}
-        WebStyle::Drafting => {
-            links.push_str("<link rel=\"stylesheet\" href=\"/assets/style-drafting.css\">");
-        }
-        WebStyle::Retro => {
-            links.push_str("<link rel=\"stylesheet\" href=\"/assets/style-retro.css\">");
-        }
-    }
-
-    if override_css {
-        links.push_str("<link rel=\"stylesheet\" href=\"/assets/override.css\">");
-    }
-
-    format!(
-        "<!doctype html>
-<html lang=\"en\">
-<head>
-<meta charset=\"utf-8\">
-<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">
-<title>{title}</title>
-{links}
-</head>
-<body data-style=\"{}\">
-<p><strong>rola daemon --web</strong></p>
-{body}
-</body>
-</html>",
-        style.name()
-    )
-}
-
-/// `text` with the characters HTML gives a meaning to written as entities.
-fn escape(text: &str) -> String {
-    let mut escaped = String::with_capacity(text.len());
-
-    for character in text.chars() {
-        match character {
-            '&' => escaped.push_str("&amp;"),
-            '<' => escaped.push_str("&lt;"),
-            '>' => escaped.push_str("&gt;"),
-            '"' => escaped.push_str("&quot;"),
-            '\'' => escaped.push_str("&#39;"),
-            other => escaped.push(other),
-        }
-    }
-
-    escaped
 }

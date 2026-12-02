@@ -1,6 +1,300 @@
 _version: 2
 
 web:
+  brand:
+    en: rola daemon --web
+    zh-CN: rola daemon --web
+
+  skip:
+    en: Skip to content
+    zh-CN: 跳到正文
+
+  read_only:
+    en: read-only
+    zh-CN: 只读
+
+  theme:
+    light:
+      en: light
+      zh-CN: 浅色
+    dark:
+      en: dark
+      zh-CN: 深色
+
+  tab:
+    layout:
+      en: Layout
+      zh-CN: 布局
+    members:
+      en: Members
+      zh-CN: 成员
+    index:
+      en: Index
+      zh-CN: 索引
+
+  entry:
+    entry:
+      en: Entry
+      zh-CN: 条目
+    versions:
+      en: Versions
+      zh-CN: 版本
+    tree:
+      en: Tree
+      zh-CN: 树
+
+  namespaces:
+    en: Namespaces
+    zh-CN: 命名空间
+
+  vault:
+    name:
+      en: vault name
+      zh-CN: 保险库名称
+    admins:
+      en: admins
+      zh-CN: 管理员
+    unreachable:
+      en: unreachable
+      zh-CN: 不可达
+
+  col:
+    namespace:
+      en: Namespace
+      zh-CN: 命名空间
+    vault:
+      en: Vault
+      zh-CN: 保险库
+    description:
+      en: Description
+      zh-CN: 说明
+    admins:
+      en: Admins
+      zh-CN: 管理员
+    path:
+      en: Path
+      zh-CN: 路径
+    kind:
+      en: Kind
+      zh-CN: 类型
+    owner:
+      en: Owner
+      zh-CN: 持有者
+    version:
+      en: Version
+      zh-CN: 版本
+    uuid:
+      en: Uuid
+      zh-CN: UUID
+    preference:
+      en: Preference
+      zh-CN: 偏好
+    number:
+      en: Number
+      zh-CN: 编号
+    variant:
+      en: Variant
+      zh-CN: 变体
+    creator:
+      en: Creator
+      zh-CN: 作者
+    message:
+      en: Message
+      zh-CN: 消息
+    base:
+      en: Base
+      zh-CN: 基线
+    join:
+      en: Join
+      zh-CN: 合入
+    storage:
+      en: Storage
+      zh-CN: 存储
+    node:
+      en: Node
+      zh-CN: 节点
+    entry:
+      en: Entry
+      zh-CN: 条目
+    points_to:
+      en: Points to
+      zh-CN: 指向
+    referenced_by:
+      en: Referenced by
+      zh-CN: 被引用
+    entries:
+      en: Entries
+      zh-CN: 条目数
+    root_of:
+      en: Root of
+      zh-CN: 所属根
+    text:
+      en: Text
+      zh-CN: 文本
+
+  field:
+    path:
+      en: Path
+      zh-CN: 路径
+    uuid:
+      en: Uuid
+      zh-CN: UUID
+    kind:
+      en: Kind
+      zh-CN: 类型
+    owner:
+      en: Owner
+      zh-CN: 持有者
+    version:
+      en: Version
+      zh-CN: 版本
+    description:
+      en: Description
+      zh-CN: 说明
+    preference:
+      en: Preference
+      zh-CN: 偏好
+    content:
+      en: Content
+      zh-CN: 内容
+
+  kind:
+    file:
+      en: file
+      zh-CN: 文件
+    tree:
+      en: tree
+      zh-CN: 树
+    directory:
+      en: directory
+      zh-CN: 目录
+    symlink:
+      en: symlink
+      zh-CN: 符号链接
+
+  owner:
+    all:
+      en: all
+      zh-CN: 全部
+    free:
+      en: free
+      zh-CN: 无人持有
+
+  orphans:
+    en: "Orphans:"
+    zh-CN: "孤儿："
+    line:
+      en: "%{entries}, %{paths}."
+      zh-CN: "%{entries}，%{paths}。"
+    entries_without_path:
+      en: "%{count} entries without a path"
+      zh-CN: "%{count} 个没有路径的条目"
+    entry_without_path:
+      en: 1 entry without a path
+      zh-CN: 1 个没有路径的条目
+    paths_without_entry:
+      en: "%{count} paths without an entry"
+      zh-CN: "%{count} 个没有条目的路径"
+    path_without_entry:
+      en: 1 path without an entry
+      zh-CN: 1 个没有条目的路径
+
+  members:
+    title:
+      en: Members
+      zh-CN: 成员
+    member:
+      en: member
+      zh-CN: 成员
+    free:
+      en: free
+      zh-CN: 无人持有
+    no_holder:
+      en: no holder
+      zh-CN: 无人持有
+    admin:
+      en: admin
+      zh-CN: 管理员
+    empty:
+      en: No member holds an entry.
+      zh-CN: 没有成员持有条目。
+
+  layout:
+    empty:
+      en: This Vault has no Layout.
+      zh-CN: 该保险库没有布局。
+
+  index:
+    title:
+      en: Index
+      zh-CN: 索引
+    versions:
+      en: Versions
+      zh-CN: 版本
+    variants:
+      en: Variants
+      zh-CN: 变体
+    creators:
+      en: String (Creator)
+      zh-CN: 字符串（作者）
+    messages:
+      en: String (Message)
+      zh-CN: 字符串（消息）
+    storage:
+      en: Storage
+      zh-CN: 存储
+    manifests:
+      en: Manifests
+      zh-CN: 清单
+    trees:
+      en: Tree nodes
+      zh-CN: 树节点
+    summary:
+      en: "%{count} objects"
+      zh-CN: "%{count} 个对象"
+    object:
+      en: 1 object
+      zh-CN: 1 个对象
+    empty:
+      en: This Vault has no version index.
+      zh-CN: 该保险库没有版本索引。
+
+  versions:
+    unjoined:
+      en: Unjoined variants
+      zh-CN: 未合入变体
+    based_on:
+      en: Based on
+      zh-CN: 基于
+    empty:
+      en: This entry has no version yet.
+      zh-CN: 该条目还没有版本。
+
+  tree:
+    empty:
+      en: This tree holds no entry.
+      zh-CN: 该树没有条目。
+
+  count:
+    entries:
+      en: "%{count} entries"
+      zh-CN: "%{count} 个条目"
+    entry:
+      en: 1 entry
+      zh-CN: 1 个条目
+
+  root:
+    en: root
+    zh-CN: 根
+
+  none:
+    en: none
+    zh-CN: 无
+
+  unknown:
+    en: "?"
+    zh-CN: "？"
+
   err:
     both_flags:
       en: "`--web` and `--no-web` cannot be used together"
@@ -58,6 +352,10 @@ web:
       en: "`%{namespace}` is not a namespace this daemon serves"
       zh-CN: "`%{namespace}` 不是本守护进程服务的命名空间"
 
+    namespaces:
+      en: The namespace table could not be read
+      zh-CN: 无法读取命名空间表
+
     vault:
       en: The Vault at %{path} could not be read
       zh-CN: 无法读取位于 %{path} 的保险库
@@ -66,6 +364,18 @@ web:
       en: The Layout could not be read
       zh-CN: 无法读取布局
 
+    index:
+      en: The version index could not be read
+      zh-CN: 无法读取版本索引
+
+    storage:
+      en: The store could not be read
+      zh-CN: 无法读取存储
+
+    tree:
+      en: The tree could not be read
+      zh-CN: 无法读取树
+
     entry:
       en: The entry %{uuid} is not in the Layout
       zh-CN: 条目 %{uuid} 不在布局中
@@ -73,6 +383,10 @@ web:
     not_found:
       en: Not found
       zh-CN: 未找到
+
+    title:
+      en: Not readable
+      zh-CN: 无法读取
 
     not_found_help:
       en: The request named no page this daemon serves

@@ -1,7 +1,7 @@
-/* Draft style: retro print and terminal. Loaded after style.css. */
+/* Retro print and terminal. Loaded after style.css. */
 
 :root,
-body:has(#theme-light:checked) {
+body[data-theme="light"] {
     --bg: #f4e7cb;
     --fg: #33210f;
     --muted: #7b5d3b;
@@ -35,7 +35,7 @@ body:has(#theme-light:checked) {
     }
 }
 
-body:has(#theme-dark:checked) {
+body[data-theme="dark"] {
     --bg: #1b1410;
     --fg: #f2d49b;
     --muted: #b08a56;
@@ -71,7 +71,7 @@ body {
     }
 }
 
-body:has(#theme-light:checked) {
+body[data-theme="light"] {
     background-image: repeating-linear-gradient(
         0deg,
         transparent 0 3px,
@@ -79,7 +79,7 @@ body:has(#theme-light:checked) {
     );
 }
 
-body:has(#theme-dark:checked) {
+body[data-theme="dark"] {
     background-image: repeating-linear-gradient(
         0deg,
         transparent 0 3px,
@@ -154,9 +154,4 @@ button {
 button:active {
     transform: translate(2px, 2px);
     box-shadow: 1px 1px 0 var(--border-strong);
-}
-
-.draft-switch button {
-    text-transform: uppercase;
-    letter-spacing: 0.08em;
 }

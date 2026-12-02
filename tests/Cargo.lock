@@ -1063,6 +1063,8 @@ version = "0.1.0"
 dependencies = [
  "librorolala",
  "rorolala-utils-sandbox",
+ "tokio",
+ "uuid",
 ]
 
 [[package]]

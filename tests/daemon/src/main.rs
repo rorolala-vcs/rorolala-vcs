@@ -7,10 +7,16 @@
 //! which is what makes that true on Windows, where `XDG_DATA_HOME` names nothing.
 
 use std::fs;
+use std::io::{Read as _, Write as _};
+use std::net::{Ipv4Addr, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::time::Duration;
 
-use rorolala_utils_sandbox::{Guard, command, run};
+use librorolala::layout::{Layout, LayoutPath, MutableData};
+use librorolala::vcs::{Creator, Message, VCSIndex, Version};
+use rorolala_utils_sandbox::{Guard, command, run, serve};
+use uuid::Uuid;
 
 /// The namespace the served Vault is registered under.
 const NAMESPACE: &str = "alpha";
@@ -271,6 +277,235 @@ fn main() {
         Some(38),
         "a set should refuse a file it would reduce"
     );
+
+    web(&sandbox.join("web-data"), &sandbox);
+}
+
+/// The read-only web view: a Vault with a chain and a filter, served over loopback.
+fn web(data: &Path, sandbox: &rorolala_utils_sandbox::Sandbox) {
+    let vault = sandbox.join("web/vaults/example");
+    make_vault(&vault);
+
+    let index = VCSIndex::create(vault.join("index"));
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .expect("a runtime");
+    let version = runtime.block_on(async {
+        let root = Version::root();
+        let _root_key = index.write(root.clone()).await.expect("the root version");
+        let creator = Creator::try_from("alice").expect("a creator");
+        let creator_key = index.write(creator).await.expect("the creator");
+        let message = Message::try_from("initial import").expect("a message");
+        let message_key = index.write(message).await.expect("the message");
+        let variant = root.new_variant([7; 32], *creator_key.digest(), *message_key.digest());
+        let _variant_key = index.write(variant.clone()).await.expect("the variant");
+        let version = variant.new_version();
+        let version_key = index.write(version).await.expect("the version");
+
+        *version_key.digest()
+    });
+
+    let layout = Layout::open(vault.join("layout")).expect("the Layout");
+    let held = Uuid::from_u128(1);
+    let free = Uuid::from_u128(2);
+    let orphan = Uuid::from_u128(3);
+
+    layout
+        .create_entry(
+            held,
+            MutableData::new(Some("alice".to_owned()), version, "Hero art".to_owned()),
+        )
+        .expect("the held entry");
+    layout
+        .create_path(
+            &LayoutPath::new("Props/hero.psd").expect("a path"),
+            held,
+        )
+        .expect("the held path");
+
+    layout
+        .create_entry(
+            free,
+            MutableData::new(None, version, "Shared notes".to_owned()),
+        )
+        .expect("the free entry");
+    layout
+        .create_path(&LayoutPath::new("Notes.txt").expect("a path"), free)
+        .expect("the free path");
+
+    // An entry no path names is what the orphan line reports.
+    layout
+        .create_entry(
+            orphan,
+            MutableData::new(None, version, "Half made".to_owned()),
+        )
+        .expect("the orphan entry");
+
+    let said = run(&mut rola(data, &["key", "generate", "web-test", "--install"]));
+    said.expect_success();
+    let said = run(&mut daemon(data, &["register", "web", &text(&vault)]));
+    said.expect_success();
+
+    let (web_port, protocol) = free_ports();
+    let said = run(&mut daemon(
+        data,
+        &["cfg", "web.web-http-port", &web_port.to_string()],
+    ));
+    said.expect_success();
+
+    let css = sandbox.join("web/override.css");
+    fs::write(&css, "body { outline: 0; }\n").expect("the CSS file");
+
+    let mut command = daemon(
+        data,
+        &[
+            "--web",
+            "--port",
+            &protocol.to_string(),
+            "--css",
+            &text(&css),
+        ],
+    );
+    let serving = serve(
+        &mut command,
+        (Ipv4Addr::LOCALHOST, web_port),
+        Duration::from_secs(20),
+    );
+
+    let (status, page) = get(web_port, "/web/");
+    assert_eq!(status, 200, "the Layout tab answers");
+    assert!(
+        page.contains("Props/"),
+        "the directory is in the tree: {page}"
+    );
+    assert!(
+        page.contains("hero.psd"),
+        "the path is in the tree: {page}"
+    );
+    assert!(
+        page.contains("Notes.txt"),
+        "the free path is in the tree: {page}"
+    );
+    assert!(
+        page.contains("Orphans:"),
+        "the orphan line is drawn: {page}"
+    );
+    assert!(
+        page.contains("1 entry without a path"),
+        "the orphan entry is counted: {page}"
+    );
+    assert!(
+        page.contains("0 paths without an entry"),
+        "the orphan paths are counted: {page}"
+    );
+
+    let (status, page) = get(web_port, "/web/?owner=free");
+    assert_eq!(status, 200, "the free filter answers");
+    assert!(page.contains("Notes.txt"), "the free path is kept");
+    assert!(!page.contains("hero.psd"), "the held path is left out");
+
+    let (status, page) = get(web_port, "/web/?theme=dark");
+    assert_eq!(status, 200, "the theme link answers");
+    assert!(page.contains("data-theme=\"dark\""), "the theme is written down");
+
+    let (status, page) = get(web_port, "/web/members/");
+    assert_eq!(status, 200, "the Members tab answers");
+    assert!(page.contains("alice/"), "the holder is a member");
+    assert!(page.contains("?/"), "the unheld entries are a member");
+
+    let (status, page) = get(web_port, "/web/index/");
+    assert_eq!(status, 200, "the Index tab answers");
+    assert!(page.contains("V0"), "the first version is numbered");
+    assert!(page.contains("initial import"), "the message is drawn");
+    assert!(
+        !page.contains("V18446744073709551615"),
+        "the root version is named rather than numbered"
+    );
+
+    let (status, page) = get(web_port, &format!("/web/entries/{held}/"));
+    assert_eq!(status, 200, "the Entry tab answers");
+    assert!(page.contains("Hero art"), "the description is drawn");
+    assert!(page.contains("alice"), "the owner is drawn");
+
+    let (status, page) = get(web_port, &format!("/web/entries/{held}/versions/"));
+    assert_eq!(status, 200, "the Versions tab answers");
+    assert!(page.contains("V0"), "the chain is numbered");
+    assert!(page.contains("initial import"), "the message is in the chain");
+
+    let (status, _) = get(web_port, &format!("/web/entries/{held}/tree/"));
+    assert_eq!(status, 404, "a file entry has no Tree tab");
+
+    let (status, page) = get(web_port, "/assets/style.css");
+    assert_eq!(status, 200, "the neutral stylesheet answers");
+    assert!(page.contains("--bg"), "the stylesheet is the embedded one");
+
+    let (status, page) = get(web_port, "/assets/override.css");
+    assert_eq!(status, 200, "the override stylesheet answers");
+    assert!(page.contains("outline"), "the override is the file the run named");
+
+    let (status, _) = get(web_port, "/web/raw");
+    assert_eq!(status, 404, "no route serves content bytes");
+    let (status, _) = get(web_port, "/nope/");
+    assert_eq!(status, 404, "an unknown namespace is not served");
+
+    drop(serving);
+
+    // A run that did not ask for the view does not listen on its port.
+    let protocol = free_port();
+    let mut command = daemon(data, &["--no-web", "--port", &protocol.to_string()]);
+    let serving = serve(
+        &mut command,
+        (Ipv4Addr::LOCALHOST, protocol),
+        Duration::from_secs(20),
+    );
+    assert!(
+        TcpStream::connect((Ipv4Addr::LOCALHOST, web_port)).is_err(),
+        "the web port is not listening without --web"
+    );
+    drop(serving);
+}
+
+/// A port nothing holds, asked for and given back.
+fn free_port() -> u16 {
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).expect("a port");
+
+    listener.local_addr().expect("the port's address").port()
+}
+
+/// Two ports nothing holds, asked for together so that they cannot be the same one.
+fn free_ports() -> (u16, u16) {
+    let first = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).expect("a port");
+    let second = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).expect("a second port");
+
+    let first = first.local_addr().expect("the first port").port();
+    let second = second.local_addr().expect("the second port").port();
+
+    (first, second)
+}
+
+/// One HTTP/1.1 GET, answered with its status and its body.
+fn get(port: u16, path: &str) -> (u16, String) {
+    let mut stream = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).expect("the listener");
+    write!(
+        stream,
+        "GET {path} HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n"
+    )
+    .expect("the request");
+
+    let mut response = String::new();
+    stream.read_to_string(&mut response).expect("the response");
+
+    let split = response.find("\r\n\r\n").expect("the head's end");
+    let head = &response[..split];
+    let body = &response[split + 4..];
+    let status = head
+        .lines()
+        .next()
+        .and_then(|line| line.split_whitespace().nth(1))
+        .and_then(|code| code.parse().ok())
+        .expect("the status line");
+
+    (status, body.to_owned())
 }
 
 /// The preference file this machine's daemon reads.
@@ -296,6 +531,18 @@ fn daemon(data: &Path, args: &[&str]) -> Command {
     command
         .env("XDG_DATA_HOME", data)
         .env("ROLA_DATA_HOME", data)
+        .env("ROLA_LANG", "en")
+        .args(args);
+    command
+}
+
+/// A command running `rola` against the sandbox's own data directory.
+fn rola(data: &Path, args: &[&str]) -> Command {
+    let mut command = command("rola");
+    command
+        .env("XDG_DATA_HOME", data)
+        .env("ROLA_DATA_HOME", data)
+        .env("ROLA_LANG", "en")
         .args(args);
     command
 }

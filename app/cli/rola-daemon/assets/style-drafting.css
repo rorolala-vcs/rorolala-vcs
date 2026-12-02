@@ -1,7 +1,7 @@
-/* Draft style: serif and engineering drawing. Loaded after style.css. */
+/* Serif and engineering drawing. Loaded after style.css. */
 
 :root,
-body:has(#theme-light:checked) {
+body[data-theme="light"] {
     --bg: #f7f4ea;
     --fg: #22303c;
     --muted: #6b7c88;
@@ -35,7 +35,7 @@ body:has(#theme-light:checked) {
     }
 }
 
-body:has(#theme-dark:checked) {
+body[data-theme="dark"] {
     --bg: #0f1c2a;
     --fg: #c9d7e3;
     --muted: #7f97ad;
@@ -77,13 +77,13 @@ body {
     }
 }
 
-body:has(#theme-light:checked) {
+body[data-theme="light"] {
     background-image:
         linear-gradient(to right, rgba(31, 78, 121, 0.08) 1px, transparent 1px),
         linear-gradient(to bottom, rgba(31, 78, 121, 0.08) 1px, transparent 1px);
 }
 
-body:has(#theme-dark:checked) {
+body[data-theme="dark"] {
     background-image:
         linear-gradient(
             to right,
@@ -145,13 +145,4 @@ a {
 
 .fields dt {
     color: var(--muted);
-}
-
-.draft-switch button {
-    font-family:
-        ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono",
-        monospace;
-    border-style: solid;
-    text-transform: uppercase;
-    letter-spacing: 0.06em;
 }

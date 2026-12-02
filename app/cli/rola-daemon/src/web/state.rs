@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use rorolala_daemon::Preference;
 
-use crate::web_options::WebOptions;
+use crate::{web::text::WebText, web_options::WebOptions};
 
 /// The state a request is answered from.
 #[derive(Debug, Clone)]
@@ -18,4 +18,6 @@ pub struct WebState {
     pub(crate) options: WebOptions,
     /// The extra CSS file, read once when the listener starts.
     pub(crate) override_css: Option<Arc<str>>,
+    /// The words the pages are drawn with, read once when the listener starts.
+    pub(crate) text: WebText,
 }

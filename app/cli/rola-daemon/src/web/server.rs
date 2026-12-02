@@ -12,7 +12,7 @@ use rorolala_daemon::Preference;
 use tokio::sync::oneshot;
 
 use crate::{
-    web::{routes, state::WebState},
+    web::{routes, state::WebState, text::WebText},
     web_options::WebOptions,
 };
 
@@ -66,6 +66,7 @@ impl WebServer {
             preference,
             options,
             override_css,
+            text: WebText::load(),
         };
 
         eprintln!(
