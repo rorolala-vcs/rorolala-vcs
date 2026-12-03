@@ -3,14 +3,13 @@ _version: 2
 opslog:
   help:
     en: |
-      # List the operations recorded in this Workspace, newest first
-      **Usage**: rola [[GREEN]]__opslog__[[/]]
-      The list is the stack `rola undo` reads.
+      "# List the operations recorded in this Workspace, newest first"
+      {opslog}
+      "The list is the stack `rola undo` reads."
     zh-CN: |
-      # 列出本工作区记录的操作，最新的在前
-      **用法**：rola [[GREEN]]__opslog__[[/]]
-      这份列表就是 `rola undo` 读取的栈。
-
+      "# 列出本工作区记录的操作，最新的在前"
+      {opslog}
+      "这份列表就是 `rola undo` 读取的栈。"
   description:
     en: List the operations recorded in this Workspace, newest first
     zh-CN: 列出本工作区记录的操作，最新的在前

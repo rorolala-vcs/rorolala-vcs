@@ -37,7 +37,10 @@ use crate::keys::account_names;
 
 #[help(buffer)]
 pub fn help_vault_admin(_: EntryVaultAdmin, ec: &mut ResExitCode) {
-    r_eprintln!("{}", trd!(t!("vault_admin.help")).trim());
+    r_eprintln!(
+        "{}",
+        trd!(crate::help::render(&t!("vault_admin.help"), "rola vault")).trim()
+    );
     ec.exit_code = EC_HELP;
 }
 
@@ -81,7 +84,14 @@ pub fn handle_vault_admin(_: StateVaultAdmin, config: &mut LazyRes<ResVaultConfi
 
 #[help(buffer)]
 pub fn help_vault_admin_add(_: EntryVaultAdminAdd, ec: &mut ResExitCode) {
-    r_eprintln!("{}", trd!(t!("vault_admin.add_help")).trim());
+    r_eprintln!(
+        "{}",
+        trd!(crate::help::render(
+            &t!("vault_admin.add_help"),
+            "rola vault admin"
+        ))
+        .trim()
+    );
     ec.exit_code = EC_HELP;
 }
 
@@ -166,7 +176,14 @@ pub fn handle_vault_admin_add(
 
 #[help(buffer)]
 pub fn help_vault_admin_rm(_: EntryVaultAdminRm, ec: &mut ResExitCode) {
-    r_eprintln!("{}", trd!(t!("vault_admin.rm_help")).trim());
+    r_eprintln!(
+        "{}",
+        trd!(crate::help::render(
+            &t!("vault_admin.rm_help"),
+            "rola vault admin"
+        ))
+        .trim()
+    );
     ec.exit_code = EC_HELP;
 }
 

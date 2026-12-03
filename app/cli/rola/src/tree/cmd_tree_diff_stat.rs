@@ -43,7 +43,10 @@ const DEFAULT_FORMAT: &str = "{{ changes.status }} {{ changes.path }}";
 
 #[help(buffer)]
 pub fn help_tree_diff_stat(_: EntryTreeDiffStat, ec: &mut ResExitCode) {
-    r_eprintln!("{}", trd!(t!("tree.diff_stat.help")).trim());
+    r_eprintln!(
+        "{}",
+        trd!(crate::help::render(&t!("tree.diff_stat.help"), "rola tree")).trim()
+    );
     ec.exit_code = EC_HELP;
 }
 

@@ -3,32 +3,31 @@ _version: 2
 cmd_layout:
   help:
     en: |
-        # Work with the Layout a run keeps
-        **Usage**: rola [[GREEN]]__layout__[[/]] <COMMAND>
-        **Flags**:
-             __--vault__ __-v__    Work on the Vault's Layout, rather than the Workspace's
-        **Commands**:
-            ls              List the Layout a run works in
-            set-track       Name the Vault upstream the Layout tracks
-            un-track        Make the Layout track no Vault
-            tree-diff       Show what the working tree holds beside a Layout
-            entry           Work with the entries in a Layout
-            path            Work with the paths in a Layout
-            entries         List what a Layout's entries hold
+      "# Work with the Layout a run keeps"
+      {layout} <COMMAND>
+      :FLAGS
+      (--vault | -v) "Work on the Vault's Layout, rather than the Workspace's"
+      :COMMANDS
+      {ls} "List the Layout a run works in"
+      {set-track} "Name the Vault upstream the Layout tracks"
+      {un-track} "Make the Layout track no Vault"
+      {tree-diff} "Show what the working tree holds beside a Layout"
+      {entry} "Work with the entries in a Layout"
+      {path} "Work with the paths in a Layout"
+      {entries} "List what a Layout's entries hold"
     zh-CN: |
-        # 操作本运行所持有的布局
-        **用法**：rola [[GREEN]]__layout__[[/]] <子命令>
-        **标识**：
-             __--vault__ __-v__    在保险库的布局上操作，而非工作区的布局
-        **命令**：
-            ls              列出本运行所使用的布局
-            set-track       指定布局追踪的上游保险库
-            un-track        让布局不再追踪任何保险库
-            tree-diff       展示工作树相对于布局的内容
-            entry           操作布局中的条目
-            path            操作布局中的路径
-            entries         列出布局中各条目所持有的内容
-
+      "# 操作本运行所持有的布局"
+      {layout} <子命令>
+      :FLAGS
+      (--vault | -v) "在保险库的布局上操作，而非工作区的布局"
+      :COMMANDS
+      {ls} "列出本运行所使用的布局"
+      {set-track} "指定布局追踪的上游保险库"
+      {un-track} "让布局不再追踪任何保险库"
+      {tree-diff} "展示工作树相对于布局的内容"
+      {entry} "操作布局中的条目"
+      {path} "操作布局中的路径"
+      {entries} "列出布局中各条目所持有的内容"
   description:
     en: Work with the Layout a run keeps
     zh-CN: 操作本运行所持有的布局
@@ -39,9 +38,9 @@ cmd_layout:
 
   err_no_layouts_help:
     en: |
-        Run this inside a Workspace or a Vault, then try again
+      Run this inside a Workspace or a Vault, then try again
     zh-CN: |
-        请在工作区或保险库内运行本命令，然后重试
+      请在工作区或保险库内运行本命令，然后重试
 
   err_layout_failed:
     en: "The Layout could not be worked on: %{reason}"
@@ -49,9 +48,9 @@ cmd_layout:
 
   err_layout_failed_help:
     en: |
-        Please check the Layout's directory and its permissions, then try again
+      Please check the Layout's directory and its permissions, then try again
     zh-CN: |
-        请检查该布局的目录及其权限，然后重试
+      请检查该布局的目录及其权限，然后重试
 
   err_layout_argument:
     en: "`rola layout` was given arguments it cannot use"
@@ -59,9 +58,9 @@ cmd_layout:
 
   err_layout_argument_help:
     en: |
-        Run `rola layout --help` to see what it takes
+      Run `rola layout --help` to see what it takes
     zh-CN: |
-        请运行 `rola layout --help` 查看它接受哪些参数
+      请运行 `rola layout --help` 查看它接受哪些参数
 
   err_layout_hash:
     en: "`%{hash}` is not a valid hash"
@@ -69,9 +68,9 @@ cmd_layout:
 
   err_layout_hash_help:
     en: |
-        Please give a hash as hex, or as `blake3:<hex>`
+      Please give a hash as hex, or as `blake3:<hex>`
     zh-CN: |
-        请给出十六进制的哈希，或 `blake3:<hex>` 形式的哈希
+      请给出十六进制的哈希，或 `blake3:<hex>` 形式的哈希
 
   err_layout_no_current:
     en: This Workspace has no Layout to work in
@@ -79,9 +78,9 @@ cmd_layout:
 
   err_layout_no_current_help:
     en: |
-        A Workspace has one Layout and it is made with the Workspace: a Workspace made by an older version has the Layout it worked in adopted the next time it is opened
+      A Workspace has one Layout and it is made with the Workspace: a Workspace made by an older version has the Layout it worked in adopted the next time it is opened
     zh-CN: |
-        每个工作区只有一个布局，且随工作区一同创建：旧版本创建的工作区会在下次打开时接续它当时使用的布局
+      每个工作区只有一个布局，且随工作区一同创建：旧版本创建的工作区会在下次打开时接续它当时使用的布局
 
   err_layout_exists:
     en: There is already something by that name
@@ -89,9 +88,9 @@ cmd_layout:
 
   err_layout_exists_help:
     en: |
-        Please choose another name, or take what is there away first
+      Please choose another name, or take what is there away first
     zh-CN: |
-        请改用其他名字，或先移除已有的内容
+      请改用其他名字，或先移除已有的内容
 
   err_layout_missing:
     en: There is nothing by that name
@@ -99,9 +98,9 @@ cmd_layout:
 
   err_layout_missing_help:
     en: |
-        A Workspace's own Layout is the one it works in; a fetched copy of a Vault's is named `truth@VAULT`
+      A Workspace's own Layout is the one it works in; a fetched copy of a Vault's is named `truth@VAULT`
     zh-CN: |
-        工作区自身的布局就是它在使用的布局；保险库布局的取回副本写作 `truth@保险库`
+      工作区自身的布局就是它在使用的布局；保险库布局的取回副本写作 `truth@保险库`
 
   err_track_not_bound:
     en: "`%{track}` is not a Vault this Workspace has bound"
@@ -109,9 +108,9 @@ cmd_layout:
 
   err_track_not_bound_help:
     en: |
-        Please bind it first with `rola vault bind`
+      Please bind it first with `rola vault bind`
     zh-CN: |
-        请先用 `rola vault bind` 绑定它
+      请先用 `rola vault bind` 绑定它
 
   err_not_cached:
     en: "The Layout `%{layout}` of `%{vault}` has not been fetched here"
@@ -135,9 +134,9 @@ cmd_layout:
 
   err_path_taken_help:
     en: |
-        Please choose another path, or move what is there first
+      Please choose another path, or move what is there first
     zh-CN: |
-        请改用其他路径，或先移动那里的内容
+      请改用其他路径，或先移动那里的内容
 
   err_ownership_unknown:
     en: "The fetched Layout names no entry `%{uuid}`"
@@ -153,9 +152,9 @@ cmd_layout:
 
   err_ownership_missing_help:
     en: |
-        Please check the `Uuid`, and fetch the Layout again to see the new state
+      Please check the `Uuid`, and fetch the Layout again to see the new state
     zh-CN: |
-        请检查 `Uuid`，并重新取回布局以查看新状态
+      请检查 `Uuid`，并重新取回布局以查看新状态
 
   err_ownership_held:
     en: "The entry `%{uuid}` is held by `%{owner}`"
@@ -184,16 +183,15 @@ cmd_layout:
 cmd_layout_ls:
   help:
     en: |
-        # List the Layout a run works in
-        **Usage**: rola layout [[GREEN]]__ls__[[/]]
-        **Flags**:
-             __--vault__ __-v__    List the Vault's Layout, rather than the Workspace's
+      "# List the Layout a run works in"
+      {ls}
+      :FLAGS
+      (--vault | -v) "List the Vault's Layout, rather than the Workspace's"
     zh-CN: |
-        # 列出本运行所使用的布局
-        **用法**：rola layout [[GREEN]]__ls__[[/]]
-        **标识**：
-             __--vault__ __-v__    列出保险库的布局，而非工作区的布局
-
+      "# 列出本运行所使用的布局"
+      {ls}
+      :FLAGS
+      (--vault | -v) "列出保险库的布局，而非工作区的布局"
   description:
     en: List the Layout a run works in
     zh-CN: 列出本运行所使用的布局
@@ -201,16 +199,15 @@ cmd_layout_ls:
 cmd_layout_set_track:
   help:
     en: |
-        # Name the Vault upstream the Layout tracks
-        **Usage**: rola layout [[GREEN]]__set-track__[[/]] <VAULT>
-
-        `VAULT` must be the name of a Vault the Workspace has bound
+      "# Name the Vault upstream the Layout tracks"
+      {set-track} <VAULT>
+      ""
+      "`VAULT` must be the name of a Vault the Workspace has bound"
     zh-CN: |
-        # 指定布局所追踪的上游保险库
-        **用法**：rola layout [[GREEN]]__set-track__[[/]] <保险库>
-
-        `保险库` 须是工作区已绑定的保险库名字
-
+      "# 指定布局所追踪的上游保险库"
+      {set-track} <保险库>
+      ""
+      "`保险库` 须是工作区已绑定的保险库名字"
   description:
     en: Name the Vault upstream the Layout tracks
     zh-CN: 指定布局所追踪的上游保险库
@@ -222,12 +219,11 @@ cmd_layout_set_track:
 cmd_layout_un_track:
   help:
     en: |
-        # Make the Layout track no Vault
-        **Usage**: rola layout [[GREEN]]__un-track__[[/]]
+      "# Make the Layout track no Vault"
+      {un-track}
     zh-CN: |
-        # 让布局不再追踪任何保险库
-        **用法**：rola layout [[GREEN]]__un-track__[[/]]
-
+      "# 让布局不再追踪任何保险库"
+      {un-track}
   description:
     en: Make the Layout track no Vault
     zh-CN: 让布局不再追踪任何保险库
@@ -243,18 +239,17 @@ cmd_layout_tree_diff:
       zh-CN: 两个文本文件要多相似才算作同一次移动，取值 0 到 1
   help:
     en: |
-        # Show what the working tree holds beside a Layout
-        **Usage**: rola layout [[GREEN]]__tree-diff__[[/]] [LAYOUT]
-        **Flags**:
-             __--alike__ <0.0-1.0>    The similarity threshold for two text files to count as moved, `0.6` by default
-             __--include-ignored__    Show what the ignore rules govern as well
+      "# Show what the working tree holds beside a Layout"
+      {tree-diff} [LAYOUT]
+      :FLAGS
+      (--alike <RANGE>) "How alike two text files must be to count as the same move, from `0.0` to `1.0`, `0.6` by default"
+      (--include-ignored) "Show what the ignore rules govern as well"
     zh-CN: |
-        # 展示工作树相对于布局的内容
-        **用法**：rola layout [[GREEN]]__tree-diff__[[/]] [布局]
-        **标识**：
-             __--alike__ <0.0-1.0>    两个文本文件算作移动的相似度门槛，默认为 0.6
-             __--include-ignored__    连被忽略规则管辖的条目一并显示
-
+      "# 展示工作树相对于布局的内容"
+      {tree-diff} [布局]
+      :FLAGS
+      (--alike <范围>) "两个文本文件要多相似才算作同一次移动，取值 `0.0` 到 `1.0`，默认为 `0.6`"
+      (--include-ignored) "连被忽略规则管辖的条目一并显示"
   description:
     en: Show what the working tree holds beside a Layout
     zh-CN: 展示工作树相对于布局的内容
@@ -262,20 +257,19 @@ cmd_layout_tree_diff:
 cmd_layout_entry:
   help:
     en: |
-        # Work with the entries in a Layout
-        **Usage**: rola layout [[GREEN]]__entry__[[/]] <COMMAND>
-        **Commands**:
-            create <UUID> <VERSION>    Make an entry hold data
-            update <UUID> <VERSION>    Change what an entry holds
-            remove <UUID>              Drop an entry, and the path that named it
+      "# Work with the entries in a Layout"
+      {entry} <COMMAND>
+      :COMMANDS
+      {create} <UUID> <VERSION> "Make an entry hold data"
+      {update} <UUID> <VERSION> "Change what an entry holds"
+      {remove} <UUID> "Drop an entry, and the path that named it"
     zh-CN: |
-        # 操作布局中的条目
-        **用法**：rola layout [[GREEN]]__entry__[[/]] <子命令>
-        **命令**：
-            create <UUID> <版本>    让条目持有数据
-            update <UUID> <版本>    修改条目所持有的数据
-            remove <UUID>           删除条目，以及命名它的路径
-
+      "# 操作布局中的条目"
+      {entry} <子命令>
+      :COMMANDS
+      {create} <UUID> <版本> "让条目持有数据"
+      {update} <UUID> <版本> "修改条目所持有的数据"
+      {remove} <UUID> "删除条目，以及命名它的路径"
   description:
     en: Work with the entries in a Layout
     zh-CN: 操作布局中的条目
@@ -292,19 +286,19 @@ cmd_layout_entry:
       zh-CN: 要操作的布局，未指定时用当前使用的布局
   create_help:
     en: |
-        # Make an entry hold data
-        **Usage**: rola layout entry [[GREEN]]__create__[[/]] <UUID> <VERSION>
-        **Flags**:
-             __--vault__ __-v__              Edit the Vault's Layout, rather than the Workspace's
-             __--owner__ <ACCOUNT>       Name the account that holds the entry
-             __--description__ <TEXT>    Write a description for the entry
+      "# Make an entry hold data"
+      {create} <UUID> <VERSION>
+      :FLAGS
+      (--vault | -v) "Edit the Vault's Layout, rather than the Workspace's"
+      (--owner <ACCOUNT>) "Name the account that holds the entry"
+      (--description <TEXT>) "Write a description for the entry"
     zh-CN: |
-        # 让条目持有数据
-        **用法**：rola layout entry [[GREEN]]__create__[[/]] <UUID> <版本>
-        **标识**：
-             __--vault__ __-v__              编辑保险库的布局，而非工作区的布局
-             __--owner__ <账户>          指定持有该条目的账户
-             __--description__ <文本>    给该条目写一段说明
+      "# 让条目持有数据"
+      {create} <UUID> <版本>
+      :FLAGS
+      (--vault | -v) "编辑保险库的布局，而非工作区的布局"
+      (--owner <账户>) "指定持有该条目的账户"
+      (--description <文本>) "给该条目写一段说明"
 
   create_description:
     en: Make an entry hold data
@@ -312,19 +306,19 @@ cmd_layout_entry:
 
   update_help:
     en: |
-        # Change what an entry holds
-        **Usage**: rola layout entry [[GREEN]]__update__[[/]] <UUID> <VERSION>
-        **Flags**:
-             __--vault__ __-v__              Edit the Vault's Layout, rather than the Workspace's
-             __--owner__ <ACCOUNT>       Name the account that holds the entry
-             __--description__ <TEXT>    Write a description for the entry
+      "# Change what an entry holds"
+      {update} <UUID> <VERSION>
+      :FLAGS
+      (--vault | -v) "Edit the Vault's Layout, rather than the Workspace's"
+      (--owner <ACCOUNT>) "Name the account that holds the entry"
+      (--description <TEXT>) "Write a description for the entry"
     zh-CN: |
-        # 修改条目所持有的数据
-        **用法**：rola layout entry [[GREEN]]__update__[[/]] <UUID> <版本>
-        **标识**：
-             __--vault__ __-v__              编辑保险库的布局，而非工作区的布局
-             __--owner__ <账户>          指定持有该条目的账户
-             __--description__ <文本>    给该条目写一段说明
+      "# 修改条目所持有的数据"
+      {update} <UUID> <版本>
+      :FLAGS
+      (--vault | -v) "编辑保险库的布局，而非工作区的布局"
+      (--owner <账户>) "指定持有该条目的账户"
+      (--description <文本>) "给该条目写一段说明"
 
   update_description:
     en: Change what an entry holds
@@ -332,15 +326,15 @@ cmd_layout_entry:
 
   remove_help:
     en: |
-        # Drop an entry, and the path that named it
-        **Usage**: rola layout entry [[GREEN]]__remove__[[/]] <UUID>
-        **Flags**:
-             __--vault__ __-v__    Edit the Vault's Layout, rather than the Workspace's
+      "# Drop an entry, and the path that named it"
+      {remove} <UUID>
+      :FLAGS
+      (--vault | -v) "Edit the Vault's Layout, rather than the Workspace's"
     zh-CN: |
-        # 删除条目，以及命名它的路径
-        **用法**：rola layout entry [[GREEN]]__remove__[[/]] <UUID>
-        **标识**：
-             __--vault__ __-v__    编辑保险库的布局，而非工作区的布局
+      "# 删除条目，以及命名它的路径"
+      {remove} <UUID>
+      :FLAGS
+      (--vault | -v) "编辑保险库的布局，而非工作区的布局"
 
   remove_description:
     en: Drop an entry, and the path that named it
@@ -361,24 +355,23 @@ cmd_layout_entry:
 cmd_layout_path:
   help:
     en: |
-        # Work with the paths in a Layout
-        **Usage**: rola layout [[GREEN]]__path__[[/]] <COMMAND>
-        **Commands**:
-            create <PATH> <UUID>       Make a path name an entry
-            remove <PATH>              Make a path name no entry
-            move <FROM> <TO>           Move the entry at one path to another
-            change-uuid <PATH> <UUID>  Make a path name another entry
-            new-uuid <PATH>            Give a path's entry a new Uuid
+      "# Work with the paths in a Layout"
+      {path} <COMMAND>
+      :COMMANDS
+      {create} <PATH> <UUID> "Make a path name an entry"
+      {remove} <PATH> "Make a path name no entry"
+      {move} <FROM> <TO> "Move the entry at one path to another"
+      {change-uuid} <PATH> <UUID> "Make a path name another entry"
+      {new-uuid} <PATH> "Give a path's entry a new Uuid"
     zh-CN: |
-        # 操作布局中的路径
-        **用法**：rola layout [[GREEN]]__path__[[/]] <子命令>
-        **命令**：
-            create <路径> <UUID>       让路径指向一个条目
-            remove <路径>              让路径不再指向任何条目
-            move <源路径> <目标路径>   把条目从旧路径移到新路径
-            change-uuid <路径> <UUID>  让路径改指另一个条目
-            new-uuid <路径>            给路径上的条目换一个新的 Uuid
-
+      "# 操作布局中的路径"
+      {path} <子命令>
+      :COMMANDS
+      {create} <路径> <UUID> "让路径指向一个条目"
+      {remove} <路径> "让路径不再指向任何条目"
+      {move} <源路径> <目标路径> "把条目从旧路径移到新路径"
+      {change-uuid} <路径> <UUID> "让路径改指另一个条目"
+      {new-uuid} <路径> "给路径上的条目换一个新的 Uuid"
   description:
     en: Work with the paths in a Layout
     zh-CN: 操作布局中的路径
@@ -392,21 +385,21 @@ cmd_layout_path:
       zh-CN: 把路径移到 @/removed/ 下，而非删除
   create_help:
     en: |
-        # Make a path name an entry
-        **Usage**: rola layout path [[GREEN]]__create__[[/]] <PATH> <UUID>
-        **Flags**:
-             __--vault__ __-v__    Edit the Vault's Layout, rather than the Workspace's
-        > [!Note]
-        > An entry is at only one path, and naming it elsewhere is moving it
-        > The entry may not yet hold data
+      "# Make a path name an entry"
+      {create} <PATH> <UUID>
+      :FLAGS
+      (--vault | -v) "Edit the Vault's Layout, rather than the Workspace's"
+      "> [!Note]"
+      "> An entry is at only one path, and naming it elsewhere is moving it"
+      "> The entry may not yet hold data"
     zh-CN: |
-        # 让路径指向条目
-        **用法**：rola layout path [[GREEN]]__create__[[/]] <路径> <UUID>
-        **标识**：
-             __--vault__ __-v__    编辑保险库的布局，而非工作区的布局
-        > [!Note]
-        > 一个条目只位于一个路径，在别处命名它等于移动它
-        > 该条目可以尚未持有数据
+      "# 让路径指向条目"
+      {create} <路径> <UUID>
+      :FLAGS
+      (--vault | -v) "编辑保险库的布局，而非工作区的布局"
+      "> [!Note]"
+      "> 一个条目只位于一个路径，在别处命名它等于移动它"
+      "> 该条目可以尚未持有数据"
 
   create_description:
     en: Make a path name an entry
@@ -414,30 +407,27 @@ cmd_layout_path:
 
   remove_help:
     en: |
-        # Make a path name nothing, take an entry out of the Vault's Layout, or archive a path
-        **Usage**: rola layout path [[GREEN]]__remove__[[/]] <PATH>
-        **Flags**:
-             __--soft__                     Move the path under `@/removed/<date>/` rather than removing it
-             __--layout__ <NAME[@VAULT]>    Remove the path in that Layout
-                                    Write `truth@VAULT` to point at the Vault's Layout
-             __--vault__ __-v__                 Switch to editing the Vault's Layout
-             __--offline__                  Do not reach the Vault, using only what was fetched locally
-        > [!Note]
-        > `--soft` keeps the entry: its path is moved under `@/removed/`, dated in UTC
-        > The path it moves to may not already name anything
-
+      "# Make a path name nothing, take an entry out of the Vault's Layout, or archive a path"
+      {remove} <PATH>
+      :FLAGS
+      (--soft) "Move the path under `@/removed/<date>/` rather than removing it"
+      (--layout <NAME>) "Remove the path in that Layout, writing `truth@VAULT` to point at the Vault's Layout"
+      (--vault | -v) "Switch to editing the Vault's Layout"
+      (--offline) "Do not reach the Vault, using only what was fetched locally"
+      "> [!Note]"
+      "> `--soft` keeps the entry: its path is moved under `@/removed/`, dated in UTC"
+      "> The path it moves to may not already name anything"
     zh-CN: |
-        # 让路径不再指向任何条目，从保险库的布局中删除条目，或归档一条路径
-        **用法**：rola layout path [[GREEN]]__remove__[[/]] <路径>
-        **标识**：
-             __--soft__                     把路径移到 `@/removed/<日期>/` 下，而非删除
-             __--layout__ <名称[@保险库]>    在指定布局中删除路径
-                                     以 `truth@VAULT` 指向保险库布局
-             __--vault__ __-v__                  切换为编辑保险库的布局
-             __--offline__                   不访问保险库，仅使用本地已取回的内容
-        > [!Note]
-        > `--soft` 会保留条目：路径被移到 `@/removed/` 下，日期取 UTC
-        > 目标路径不得已指向任何条目
+      "# 让路径不再指向任何条目，从保险库的布局中删除条目，或归档一条路径"
+      {remove} <路径>
+      :FLAGS
+      (--soft) "把路径移到 `@/removed/<日期>/` 下，而非删除"
+      (--layout <名称>) "在指定布局中删除路径，用 `truth@VAULT` 指向保险库布局"
+      (--vault | -v) "切换为编辑保险库的布局"
+      (--offline) "不访问保险库，仅使用本地已取回的内容"
+      "> [!Note]"
+      "> `--soft` 会保留条目：路径被移到 `@/removed/` 下，日期取 UTC"
+      "> 目标路径不得已指向任何条目"
 
   remove_description:
     en: Make a path name nothing, take an entry out of the Vault's Layout, or archive the path
@@ -445,22 +435,19 @@ cmd_layout_path:
 
   move_help:
     en: |
-        # Move the entry at one path to another
-        **Usage**: rola layout path [[GREEN]]__move__[[/]] <FROM> <TO>
-        **Flags**:
-             __--layout__ <NAME[@VAULT]>    Move the path in that Layout
-                                        Write `truth@VAULT` to point at the Vault's Layout
-             __--vault__ __-v__                 Switch to editing the Vault's Layout
-             __--offline__                  Do not reach the Vault when moving, using only what was fetched locally
+      "# Move the entry at one path to another"
+      {move} <FROM> <TO>
+      :FLAGS
+      (--layout <NAME>) "Move the path in that Layout, writing `truth@VAULT` to point at the Vault's Layout"
+      (--vault | -v) "Switch to editing the Vault's Layout"
+      (--offline) "Do not reach the Vault when moving, using only what was fetched locally"
     zh-CN: |
-        # 把条目从旧路径移到新路径
-        **用法**：rola layout path [[GREEN]]__move__[[/]] <源路径> <目标路径>
-        **标识**：
-             __--layout__ <名称[@保险库]>    在指定布局中移动路径
-                                         以 `truth@VAULT` 指向保险库布局
-             __--vault__ __-v__                  切换为编辑保险库的布局
-             __--offline__                   移动时不连接保险库，仅使用本地已取回的内容
-
+      "# 把条目从旧路径移到新路径"
+      {move} <源路径> <目标路径>
+      :FLAGS
+      (--layout <名称>) "在指定布局中移动路径，用 `truth@VAULT` 指向保险库布局"
+      (--vault | -v) "切换为编辑保险库的布局"
+      (--offline) "移动时不连接保险库，仅使用本地已取回的内容"
 
   move_description:
     en: Move the entry at one path to another
@@ -468,28 +455,25 @@ cmd_layout_path:
 
   change_uuid_help:
     en: |
-        # Make a path name another entry
-        **Usage**: rola layout path [[GREEN]]__change-uuid__[[/]] <PATH> <UUID>
-        **Flags**:
-             __--layout__ <NAME[@VAULT]>    Change the path in that Layout
-                                        Write `truth@VAULT` to point at the Vault's Layout
-             __--vault__ __-v__                 Switch to editing the Vault's Layout
-             __--offline__                  Do not reach the Vault, using only what was fetched locally
-
-        > [!Note]
-        > The entry the path named is dropped, and the entry given takes its place
-        > `UUID` must be one the Layout holds at no path
+      "# Make a path name another entry"
+      {change-uuid} <PATH> <UUID>
+      :FLAGS
+      (--layout <NAME>) "Change the path in that Layout, writing `truth@VAULT` to point at the Vault's Layout"
+      (--vault | -v) "Switch to editing the Vault's Layout"
+      (--offline) "Do not reach the Vault, using only what was fetched locally"
+      "> [!Note]"
+      "> The entry the path named is dropped, and the entry given takes its place"
+      "> `UUID` must be one the Layout holds at no path"
     zh-CN: |
-        # 让路径改指另一个条目
-        **用法**：rola layout path [[GREEN]]__change-uuid__[[/]] <路径> <UUID>
-        **标识**：
-             __--layout__ <名称[@保险库]>    在指定布局中修改路径
-                                     以 `truth@VAULT` 指向保险库布局
-             __--vault__ __-v__                  切换为编辑保险库的布局
-             __--offline__                   不访问保险库，仅使用本地已取回的内容
-        > [!Note]
-        > 路径原本指向的条目会被删除，改由给出的条目占据该路径
-        > `UUID` 须是布局持有、但没有任何路径指向的条目
+      "# 让路径改指另一个条目"
+      {change-uuid} <路径> <UUID>
+      :FLAGS
+      (--layout <名称>) "在指定布局中修改路径，用 `truth@VAULT` 指向保险库布局"
+      (--vault | -v) "切换为编辑保险库的布局"
+      (--offline) "不访问保险库，仅使用本地已取回的内容"
+      "> [!Note]"
+      "> 路径原本指向的条目会被删除，改由给出的条目占据该路径"
+      "> `UUID` 须是布局持有、但没有任何路径指向的条目"
 
   change_uuid_description:
     en: Make a path name another entry
@@ -497,26 +481,23 @@ cmd_layout_path:
 
   new_uuid_help:
     en: |
-        # Give a path's entry a new Uuid
-        **Usage**: rola layout path [[GREEN]]__new-uuid__[[/]] <PATH>
-        **Flags**:
-             __--layout__ <NAME[@VAULT]>    Change the path in that Layout
-                                        Write `truth@VAULT` to point at the Vault's Layout
-             __--vault__ __-v__                 Switch to editing the Vault's Layout
-             __--offline__                  Do not reach the Vault, using only what was fetched locally
-        > [!Note]
-        > The entry the path named is dropped and made again under a new Uuid, holding what it held
+      "# Give a path's entry a new Uuid"
+      {new-uuid} <PATH>
+      :FLAGS
+      (--layout <NAME>) "Change the path in that Layout, writing `truth@VAULT` to point at the Vault's Layout"
+      (--vault | -v) "Switch to editing the Vault's Layout"
+      (--offline) "Do not reach the Vault, using only what was fetched locally"
+      "> [!Note]"
+      "> The entry the path named is dropped and made again under a new Uuid, holding what it held"
     zh-CN: |
-        # 给路径上的条目换一个新的 Uuid
-        **用法**：rola layout path [[GREEN]]__new-uuid__[[/]] <路径>
-        **标识**：
-             __--layout__ <名称[@保险库]>    在指定布局中修改路径
-                                         以 `truth@VAULT` 指向保险库布局
-             __--vault__ __-v__                  切换为编辑保险库的布局
-             __--offline__                   不访问保险库，仅使用本地已取回的内容
-        > [!Note]
-        > 路径原本指向的条目会被删除，并以新的 Uuid 重新创建，所持有的内容不变
-
+      "# 给路径上的条目换一个新的 Uuid"
+      {new-uuid} <路径>
+      :FLAGS
+      (--layout <名称>) "在指定布局中修改路径，用 `truth@VAULT` 指向保险库布局"
+      (--vault | -v) "切换为编辑保险库的布局"
+      (--offline) "不访问保险库，仅使用本地已取回的内容"
+      "> [!Note]"
+      "> 路径原本指向的条目会被删除，并用新的 Uuid 重新建立，保持原有的内容"
 
   new_uuid_description:
     en: Give a path's entry a new Uuid
@@ -544,9 +525,9 @@ cmd_layout_path:
 
   err_uuid_missing_help:
     en: |
-        Please check the Uuid, or make the entry first with `rola layout entry create`
+      Please check the Uuid, or make the entry first with `rola layout entry create`
     zh-CN: |
-        请检查该 Uuid，或先用 `rola layout entry create` 创建该条目
+      请检查该 Uuid，或先用 `rola layout entry create` 创建该条目
 
   result_bound:
     en: "The path now names the entry: %{what}"
@@ -582,23 +563,19 @@ cmd_layout_entries:
       zh-CN: 只列出该条目，未指定时列出全部条目
   help:
     en: |
-        # List what a Layout's entries hold
-        **Usage**: rola layout [[GREEN]]__entries__[[/]]
-        **Flags**:
-             __--vault__ __-v__                 List the Vault's Layout, rather than the Workspace's
-             __--layout__ <NAME[@VAULT]>    List that Layout
-                                        Write `truth@VAULT` to point at the Vault's Layout
-             __--uuid__ <UUID>              List only the entry with this UUID
+      "# List what a Layout's entries hold"
+      {entries}
+      :FLAGS
+      (--vault | -v) "List the Vault's Layout, rather than the Workspace's"
+      (--layout <NAME>) "List that Layout, writing `truth@VAULT` to point at the Vault's Layout"
+      (--uuid <UUID>) "List only the entry with this UUID"
     zh-CN: |
-        # 列出布局中各条目所持有的内容
-        **用法**：rola layout [[GREEN]]__entries__[[/]]
-        **标识**：
-             __--vault__ __-v__                  列出保险库的布局，而非工作区的布局
-             __--layout__ <名称[@保险库]>    列出指定布局
-                                         以 `truth@VAULT` 指向保险库布局
-             __--uuid__ <UUID>               只列出该 UUID 的条目
-
-
+      "# 列出布局中各条目所持有的内容"
+      {entries}
+      :FLAGS
+      (--vault | -v) "列出保险库的布局，而非工作区的布局"
+      (--layout <名称>) "列出指定布局，用 `truth@VAULT` 指向保险库布局"
+      (--uuid <UUID>) "只列出该 UUID 的条目"
   description:
     en: List what a Layout's entries hold
     zh-CN: 列出布局中各条目所持有的内容

@@ -38,7 +38,14 @@ pub const DEFAULT_FORMAT: &str = "manifest:{{ keys | replace(\"blake3:\", \"\") 
 
 #[help(buffer)]
 pub fn help_storage_ls_manifests(_: EntryStorageLsManifests, ec: &mut ResExitCode) {
-    r_eprintln!("{}", trd!(t!("storage_ls_manifests.help")).trim());
+    r_eprintln!(
+        "{}",
+        trd!(crate::help::render(
+            &t!("storage_ls_manifests.help"),
+            "rola storage"
+        ))
+        .trim()
+    );
     ec.exit_code = EC_HELP;
 }
 

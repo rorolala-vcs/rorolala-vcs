@@ -29,7 +29,10 @@ use rust_i18n::t;
 
 #[help(buffer)]
 pub fn help_tree_init(_: EntryTreeInit, ec: &mut ResExitCode) {
-    r_eprintln!("{}", trd!(t!("tree.init.help")).trim());
+    r_eprintln!(
+        "{}",
+        trd!(crate::help::render(&t!("tree.init.help"), "rola tree")).trim()
+    );
     ec.exit_code = EC_HELP;
 }
 

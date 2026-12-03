@@ -3,16 +3,15 @@ _version: 2
 explain:
   help:
     en: |
-        # Explain what a number or a name the program left behind means
-        **Usage**: rola [[GREEN]]__explain__[[/]] <COMMAND>
-        **Commands**:
-            exit-code [N]    Explain exit code N, or the last failing exit code when N is omitted
+        "# Explain what a number or a name the program left behind means"
+        {explain} <COMMAND>
+        :COMMANDS
+        {exit-code} [N] "Explain exit code N, or the last failing exit code when N is omitted"
     zh-CN: |
-        # 解释程序留下的数字或名字的含义
-        **用法**：rola [[GREEN]]__explain__[[/]] <命令>
-        **命令**：
-            exit-code [N]    解释退出码 N，省略 N 时解释上次失败的退出码
-
+        "# 解释程序留下的数字或名字的含义"
+        {explain} <命令>
+        :COMMANDS
+        {exit-code} [N] "解释退出码 N，省略 N 时解释上次失败的退出码"
   cmd_explain_description:
     en: Explain what a number or a name the program left behind means
     zh-CN: 解释程序留下的数字或名字的含义
@@ -20,12 +19,11 @@ explain:
 explain_exit_code:
   help:
     en: |
-        # Explain an exit code
-        **Usage**: rola explain [[GREEN]]__exit-code__[[/]] [N]
+        "# Explain an exit code"
+        {exit-code} [N]
     zh-CN: |
-        # 解释一个退出码
-        **用法**：rola explain [[GREEN]]__exit-code__[[/]] [N]
-
+        "# 解释一个退出码"
+        {exit-code} [N]
   cmd_explain_exit_code_description:
     en: Explain an exit code
     zh-CN: 解释一个退出码

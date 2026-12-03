@@ -3,16 +3,15 @@ _version: 2
 vcs_index_ls_str:
   help:
     en: |
-        # List the hashes of the text objects the index holds
-        **Usage**: rola vcs-index [[GREEN]]__ls-str__[[/]]
-        **Flags**:
-             __--json__    Output as JSON
+        "# List the hashes of the text objects the index holds"
+        {ls-str}
+        :FLAGS
+        (--json) "Output as JSON"
     zh-CN: |
-        # 列出索引中文本对象的哈希
-        **用法**：rola vcs-index [[GREEN]]__ls-str__[[/]]
-        **标识**：
-             __--json__    以 JSON 输出
-
+        "# 列出索引中文本对象的哈希"
+        {ls-str}
+        :FLAGS
+        (--json) "以 JSON 输出"
   cmd_vcs_index_ls_str_description:
     en: List the hashes of the creator and message objects the index holds
     zh-CN: 列出索引中 Creator 与 Message 对象的哈希

@@ -3,22 +3,21 @@ _version: 2
 fsck:
   help:
     en: |
-        # Check that the store holds together
-        **Usage**: rola [[GREEN]]__fsck__[[/]] [__--full__]
-        **Flags**:
-             __--full__    Read every object and check it against its key
-
-        > [!Note]
-        > The check reads the store and changes nothing
+        "# Check that the store holds together"
+        {fsck} [--full]
+        :FLAGS
+        (--full) "Read every object and check it against its key"
+        ""
+        "> [!Note]"
+        "> The check reads the store and changes nothing"
     zh-CN: |
-        # 检查仓库是否完整
-        **用法**：rola [[GREEN]]__fsck__[[/]] [__--full__]
-        **标识**：
-             __--full__    读取每个对象并与它的键核对
-
-        > [!Note]
-        > 检查只读取仓库，不修改任何内容
-
+        "# 检查仓库是否完整"
+        {fsck} [--full]
+        :FLAGS
+        (--full) "读取每个对象并与它的键核对"
+        ""
+        "> [!Note]"
+        "> 检查只读取仓库，不修改任何内容"
   cmd_fsck_description:
     en: Check that every store the run can reach holds together
     zh-CN: 检查本次运行能到达的每个仓库是否完整

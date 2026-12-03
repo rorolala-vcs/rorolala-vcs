@@ -82,7 +82,10 @@ const ARG_ALLOW_PARTIAL: PickerArg<'static, Flag> = arg![allow_partial: Flag];
 
 #[help(buffer)]
 pub fn help_hold(_: EntryHold, ec: &mut ResExitCode) {
-    r_eprintln!("{}", trd!(t!("hold.help")).trim());
+    r_eprintln!(
+        "{}",
+        trd!(crate::help::render(&t!("hold.help"), "rola")).trim()
+    );
     ec.exit_code = EC_HELP;
 }
 
@@ -231,7 +234,10 @@ pub fn handle_hold(
 
 #[help(buffer)]
 pub fn help_giveup(_: EntryGiveup, ec: &mut ResExitCode) {
-    r_eprintln!("{}", trd!(t!("giveup.help")).trim());
+    r_eprintln!(
+        "{}",
+        trd!(crate::help::render(&t!("giveup.help"), "rola")).trim()
+    );
     ec.exit_code = EC_HELP;
 }
 

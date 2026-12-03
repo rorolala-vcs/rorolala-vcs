@@ -62,6 +62,7 @@ mod fetch;
 mod format;
 mod graph;
 mod hash;
+mod help;
 mod ignore;
 mod inv_idx;
 mod key;
@@ -189,7 +190,7 @@ pub(crate) fn help_rola(args: EntryFallback, ec: &mut ResExitCode) {
     // The program's help is the program's to give, so a run that named one is answered by it and
     // this program's own help is not written over the top of it.
     if !external::tell_help(&args.0, ec) {
-        r_eprintln!("{}", trd!(t!("rola.help")).trim());
+        r_eprintln!("{}", trd!(crate::help::render(&t!("rola.help"), "")).trim());
         ec.exit_code = EC_HELP;
     }
 }

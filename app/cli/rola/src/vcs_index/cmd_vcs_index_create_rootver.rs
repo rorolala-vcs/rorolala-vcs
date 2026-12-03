@@ -22,7 +22,14 @@ use crate::vcs_index::{ErrorVcsIndexNoIndex, ErrorVcsIndexWrite, ResultVcsIndexH
 
 #[help(buffer)]
 pub fn help_vcs_index_create_rootver(_: EntryVcsIndexCreateRootver, ec: &mut ResExitCode) {
-    r_eprintln!("{}", trd!(t!("vcs_index_create_rootver.help")).trim());
+    r_eprintln!(
+        "{}",
+        trd!(crate::help::render(
+            &t!("vcs_index_create_rootver.help"),
+            "rola vcs-index"
+        ))
+        .trim()
+    );
     ec.exit_code = EC_HELP;
 }
 

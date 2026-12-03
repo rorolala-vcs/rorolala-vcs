@@ -80,7 +80,10 @@ dispatcher!("vcs-index", EntryVcsIndex);
 
 #[help(buffer)]
 pub fn help_vcs_index(_: EntryVcsIndex, ec: &mut ResExitCode) {
-    r_eprintln!("{}", trd!(t!("vcs_index.help")).trim());
+    r_eprintln!(
+        "{}",
+        trd!(crate::help::render(&t!("vcs_index.help"), "rola")).trim()
+    );
     ec.exit_code = EC_HELP;
 }
 
@@ -108,7 +111,10 @@ pub struct ResultVcsIndexHelp;
 
 #[renderer(buffer)]
 pub fn render_result_vcs_index_help(_: ResultVcsIndexHelp, ec: &mut ResExitCode) {
-    r_eprintln!("{}", trd!(t!("vcs_index.help")).trim());
+    r_eprintln!(
+        "{}",
+        trd!(crate::help::render(&t!("vcs_index.help"), "rola")).trim()
+    );
     ec.exit_code = EC_HELP;
 }
 

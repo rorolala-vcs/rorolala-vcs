@@ -83,7 +83,10 @@ const ARG_NO_HINT: PickerArg<'static, Flag> = arg![no_hint: Flag];
 
 #[help(buffer)]
 pub fn help_status(_: EntryStatus, ec: &mut ResExitCode) {
-    r_eprintln!("{}", trd!(t!("status.help")).trim());
+    r_eprintln!(
+        "{}",
+        trd!(crate::help::render(&t!("status.help"), "rola")).trim()
+    );
     ec.exit_code = EC_HELP;
 }
 

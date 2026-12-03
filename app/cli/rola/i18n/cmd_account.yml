@@ -3,24 +3,23 @@ _version: 2
 account:
   help:
     en: |
-        # Query or Set the account used by the current user
-        **Query account**:rola [[GREEN]]__account__[[/]] [COMMAND]
-        **  Set account**:rola [[GREEN]]__account__[[/]] <NAME>
-        **Commands**:
-            ls             List available accounts
-            current        Print current account
-        **Flags**:
-             __--vault__ __-v__    Also show the account of the current vault
+        "# Query or Set the account used by the current user"
+        {account} [COMMAND] "Query account"
+        {account} <NAME> "Set account"
+        :COMMANDS
+        {ls} "List available accounts"
+        {current} "Print current account"
+        :FLAGS
+        (--vault | -v) "Also show the account of the current vault"
     zh-CN: |
-        # 查询 或 设置 当前用户所使用的账户
-        **查询账户**：rola [[GREEN]]__account__[[/]] [命令]
-        **设置账户**：rola [[GREEN]]__account__[[/]] <账户名>
-        **命令**：
-            ls             列出可用账户
-            current        输出当前账户
-        **标识**：
-             __--vault__ __-v__    同时显示当前所在保险库的账户
-
+        "# 查询 或 设置 当前用户所使用的账户"
+        {account} [命令] "查询账户"
+        {account} <账户名> "设置账户"
+        :COMMANDS
+        {ls} "列出可用账户"
+        {current} "输出当前账户"
+        :FLAGS
+        (--vault | -v) "同时显示当前所在保险库的账户"
   cmd_account_description:
     en: Query or switch the available accounts on this machine
     zh-CN: 查询或切换本机的可用账户
@@ -60,20 +59,19 @@ account:
 account_ls:
   help:
     en: |
-        # List available accounts on this machine
-        **Usage**: rola account current [[GREEN]]__ls__[[/]]
-        **Flags**:
-             __--vault__ __-v__    Also show the account of the current vault
-        > [!Note]
-        > This command behaves the same as `rola account`
+        "# List available accounts on this machine"
+        {ls} "Usage"
+        :FLAGS
+        (--vault | -v) "Also show the account of the current vault"
+        "> [!Note]"
+        "> This command behaves the same as `rola account`"
     zh-CN: |
-        # 列出本机可用账户
-        **用法**：rola account current [[GREEN]]__ls__[[/]]
-        **标识**：
-             __--vault__ __-v__    同时显示当前所在保险库的账户
-        > [!Note]
-        > 该命令效果和 `rola account` 一致
-
+        "# 列出本机可用账户"
+        {ls} "用法"
+        :FLAGS
+        (--vault | -v) "同时显示当前所在保险库的账户"
+        "> [!Note]"
+        "> 该命令效果和 `rola account` 一致"
   description:
     en: List the available accounts on this machine
     zh-CN: 列出本机可用账户
@@ -81,15 +79,15 @@ account_ls:
 account_current:
   help:
     en: |
-        # Output the account currently in use
-        **Usage**: rola account [[GREEN]]__current__[[/]]
-        > [!Note]
-        > Writes only to stdout; completely silent if no account is set
+        "# Output the account currently in use"
+        {current} "Usage"
+        "> [!Note]"
+        "> Writes only to stdout; completely silent if no account is set"
     zh-CN: |
-        # 直接输出当前使用的账户
-        **用法**：rola account [[GREEN]]__current__[[/]]
-        > [!Note]
-        > 仅输出内容到 Stdout，若未设置账户则完全静默
+        "# 直接输出当前使用的账户"
+        {current} "用法"
+        "> [!Note]"
+        "> 仅输出内容到 Stdout，若未设置账户则完全静默"
   description:
     en: Print the account currently in use
     zh-CN: 直接输出当前使用的账户

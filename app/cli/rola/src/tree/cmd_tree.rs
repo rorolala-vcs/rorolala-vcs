@@ -33,7 +33,10 @@ dispatcher!("tree", EntryTree);
 
 #[help(buffer)]
 pub fn help_tree(_: EntryTree, ec: &mut ResExitCode) {
-    r_eprintln!("{}", trd!(t!("tree.help")).trim());
+    r_eprintln!(
+        "{}",
+        trd!(crate::help::render(&t!("tree.help"), "rola")).trim()
+    );
     ec.exit_code = EC_HELP;
 }
 
@@ -58,7 +61,10 @@ pub struct ResultTreeHelp;
 
 #[renderer(buffer)]
 pub fn render_result_tree_help(_: ResultTreeHelp, ec: &mut ResExitCode) {
-    r_eprintln!("{}", trd!(t!("tree.help")).trim());
+    r_eprintln!(
+        "{}",
+        trd!(crate::help::render(&t!("tree.help"), "rola")).trim()
+    );
     ec.exit_code = EC_HELP;
 }
 

@@ -34,7 +34,14 @@ use crate::storage::cmd_storage_ls_remote_storaged::keys_of;
 
 #[help(buffer)]
 pub fn help_storage_ls_remote_manifests(_: EntryStorageLsRemoteManifests, ec: &mut ResExitCode) {
-    r_eprintln!("{}", trd!(t!("storage_ls_remote_manifests.help")).trim());
+    r_eprintln!(
+        "{}",
+        trd!(crate::help::render(
+            &t!("storage_ls_remote_manifests.help"),
+            "rola storage"
+        ))
+        .trim()
+    );
     ec.exit_code = EC_HELP;
 }
 

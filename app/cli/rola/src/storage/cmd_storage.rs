@@ -26,7 +26,10 @@ dispatcher!("storage", EntryStorage);
 
 #[help(buffer)]
 pub fn help_storage(_: EntryStorage, ec: &mut ResExitCode) {
-    r_eprintln!("{}", trd!(t!("storage.help")).trim());
+    r_eprintln!(
+        "{}",
+        trd!(crate::help::render(&t!("storage.help"), "rola")).trim()
+    );
     ec.exit_code = EC_HELP;
 }
 
@@ -56,6 +59,9 @@ pub struct ResultStorageHelp;
 
 #[renderer(buffer)]
 pub fn render_result_storage_help(_: ResultStorageHelp, ec: &mut ResExitCode) {
-    r_eprintln!("{}", trd!(t!("storage.help")).trim());
+    r_eprintln!(
+        "{}",
+        trd!(crate::help::render(&t!("storage.help"), "rola")).trim()
+    );
     ec.exit_code = EC_HELP;
 }

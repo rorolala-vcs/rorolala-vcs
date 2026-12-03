@@ -34,7 +34,10 @@ const ARG_RECURSIVE: PickerArg<'static, Flag> = arg![recursive: Flag];
 
 #[help(buffer)]
 pub fn help_tree_rm(_: EntryTreeRm, ec: &mut ResExitCode) {
-    r_eprintln!("{}", trd!(t!("tree.rm.help")).trim());
+    r_eprintln!(
+        "{}",
+        trd!(crate::help::render(&t!("tree.rm.help"), "rola tree")).trim()
+    );
     ec.exit_code = EC_HELP;
 }
 

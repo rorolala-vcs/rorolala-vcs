@@ -91,7 +91,10 @@ const ARG_TREE_MERGE: PickerArg<'static, Flag> = arg![tree_merge: Flag];
 
 #[help(buffer)]
 pub fn help_bring(_: EntryBring, ec: &mut ResExitCode) {
-    r_eprintln!("{}", trd!(t!("bring.help")).trim());
+    r_eprintln!(
+        "{}",
+        trd!(crate::help::render(&t!("bring.help"), "rola")).trim()
+    );
     ec.exit_code = EC_HELP;
 }
 

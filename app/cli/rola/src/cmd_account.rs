@@ -44,7 +44,10 @@ const DEFAULT_ACCOUNT_CURRENT_FORMAT: &str = "{{ name }}";
 
 #[help(buffer)]
 pub fn help_account(_: EntryAccount, ec: &mut ResExitCode) {
-    r_eprintln!("{}", trd!(t!("account.help")).trim());
+    r_eprintln!(
+        "{}",
+        trd!(crate::help::render(&t!("account.help"), "rola")).trim()
+    );
     ec.exit_code = EC_HELP;
 }
 
@@ -174,7 +177,14 @@ pub fn render_result_accounts(result: ResultAccounts) {
 
 #[help(buffer)]
 pub fn help_account_ls(_: EntryAccountLs, ec: &mut ResExitCode) {
-    r_eprintln!("{}", trd!(t!("account_ls.help")).trim());
+    r_eprintln!(
+        "{}",
+        trd!(crate::help::render(
+            &t!("account_ls.help"),
+            "rola account current"
+        ))
+        .trim()
+    );
     ec.exit_code = EC_HELP;
 }
 
@@ -279,7 +289,14 @@ pub fn render_result_account_ls(result: ResultAccountLs, format: &ResFormat, ec:
 
 #[help(buffer)]
 pub fn help_account_current(_: EntryAccountCurrent, ec: &mut ResExitCode) {
-    r_eprintln!("{}", trd!(t!("account_current.help")).trim());
+    r_eprintln!(
+        "{}",
+        trd!(crate::help::render(
+            &t!("account_current.help"),
+            "rola account"
+        ))
+        .trim()
+    );
     ec.exit_code = EC_HELP;
 }
 

@@ -49,7 +49,14 @@ const ARG_SOFT: PickerArg<'static, Flag> = arg![soft: Flag];
 
 #[help(buffer)]
 pub fn help_layout_path(_: EntryLayoutPath, ec: &mut ResExitCode) {
-    r_eprintln!("{}", trd!(t!("cmd_layout_path.help")).trim());
+    r_eprintln!(
+        "{}",
+        trd!(crate::help::render(
+            &t!("cmd_layout_path.help"),
+            "rola layout"
+        ))
+        .trim()
+    );
     ec.exit_code = EC_HELP;
 }
 
@@ -74,13 +81,27 @@ pub struct ResultLayoutPathHelp;
 
 #[renderer(buffer)]
 pub fn render_result_layout_path_help(_: ResultLayoutPathHelp, ec: &mut ResExitCode) {
-    r_eprintln!("{}", trd!(t!("cmd_layout_path.help")).trim());
+    r_eprintln!(
+        "{}",
+        trd!(crate::help::render(
+            &t!("cmd_layout_path.help"),
+            "rola layout"
+        ))
+        .trim()
+    );
     ec.exit_code = EC_HELP;
 }
 
 #[help(buffer)]
 pub fn help_layout_path_create(_: EntryLayoutPathCreate, ec: &mut ResExitCode) {
-    r_eprintln!("{}", trd!(t!("cmd_layout_path.create_help")).trim());
+    r_eprintln!(
+        "{}",
+        trd!(crate::help::render(
+            &t!("cmd_layout_path.create_help"),
+            "rola layout path"
+        ))
+        .trim()
+    );
     ec.exit_code = EC_HELP;
 }
 
@@ -198,7 +219,14 @@ pub fn handle_layout_path_create(
 
 #[help(buffer)]
 pub fn help_layout_path_remove(_: EntryLayoutPathRemove, ec: &mut ResExitCode) {
-    r_eprintln!("{}", trd!(t!("cmd_layout_path.remove_help")).trim());
+    r_eprintln!(
+        "{}",
+        trd!(crate::help::render(
+            &t!("cmd_layout_path.remove_help"),
+            "rola layout path"
+        ))
+        .trim()
+    );
     ec.exit_code = EC_HELP;
 }
 
@@ -452,7 +480,14 @@ pub fn handle_layout_path_remove(
 
 #[help(buffer)]
 pub fn help_layout_path_move(_: EntryLayoutPathMove, ec: &mut ResExitCode) {
-    r_eprintln!("{}", trd!(t!("cmd_layout_path.move_help")).trim());
+    r_eprintln!(
+        "{}",
+        trd!(crate::help::render(
+            &t!("cmd_layout_path.move_help"),
+            "rola layout path"
+        ))
+        .trim()
+    );
     ec.exit_code = EC_HELP;
 }
 

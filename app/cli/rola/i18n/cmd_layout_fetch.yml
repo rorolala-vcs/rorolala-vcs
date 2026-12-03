@@ -3,31 +3,29 @@ _version: 2
 cmd_layout_fetch:
   help:
     en: |
-      # Bring a Vault's Layout here as a read-only copy
-      **Usage**: rola layout [[GREEN]]__fetch__[[/]] [VAULT] [--with <ANY>...] [--layout <LAYOUT>] [--recursive | --shallow] [--no-ignore-rules] [--no-index] [--offline] [--concurrency <N>]
-      **Flags**:
-           __--with__ <ANY>...      Bring the content of the entries, variants or versions these paths, UUIDs or hashes name
-           __--layout__ <LAYOUT>    Read the words in this Layout, `truth@VAULT` being the copy a fetch left
-           __--recursive__          Follow each version back to its root and bring the whole chain
-           __--shallow__            Bring only the version each entry names, which is the default
-           __--no-ignore-rules__    Fetch only the Layout, leaving the Vault's ignore rules unfetched
-           __--no-index__           Bring the Layout and its ignore rules without the full index sync
-           __--offline__            This command needs to reach the Vault, and does not run when offline
-           __--concurrency__ <N>    Carry the content N units at a time (default 4)
-
+      "# Bring a Vault's Layout here as a read-only copy"
+      {fetch} [VAULT] [--with <ANY>...] [--layout <LAYOUT>] [--recursive | --shallow] [--no-ignore-rules] [--no-index] [--offline] [--concurrency <N>]
+      :FLAGS
+      (--with <ANY>...) "Bring the content of the entries, variants or versions these paths, UUIDs or hashes name"
+      (--layout <LAYOUT>) "Read the words in this Layout, `truth@VAULT` being the copy a fetch left"
+      (--recursive) "Follow each version back to its root and bring the whole chain"
+      (--shallow) "Bring only the version each entry names, which is the default"
+      (--no-ignore-rules) "Fetch only the Layout, leaving the Vault's ignore rules unfetched"
+      (--no-index) "Bring the Layout and its ignore rules without the full index sync"
+      (--offline) "This command needs to reach the Vault, and does not run when offline"
+      (--concurrency <N>) "Carry the content N units at a time (default 4)"
     zh-CN: |
-      # 取回保险库的布局只读副本
-      **用法**：rola layout [[GREEN]]__fetch__[[/]] [保险库] [--with <ANY>...] [--layout <LAYOUT>] [--recursive | --shallow] [--no-ignore-rules] [--no-index] [--offline] [--concurrency <N>]
-      **标识**：
-           __--with__ <ANY>...      取回这些路径、UUID 或哈希所命名的条目、变体或版本的内容
-           __--layout__ <LAYOUT>    在这些布局中读取上面的词，`truth@保险库` 是取回的副本
-           __--recursive__          把每个版本回溯到根，连同整条链一起取回
-           __--shallow__            只取回每个条目命中的版本，默认如此
-           __--no-ignore-rules__    只取回布局，不取保险库的忽略规则
-           __--no-index__           只取回布局与忽略规则，不做全量索引同步
-           __--offline__            本命令需要访问保险库，离线时不执行
-           __--concurrency__ <N>    每次同时搬运 N 份内容（默认 4）
-
+      "# 取回保险库的布局只读副本"
+      {fetch} [保险库] [--with <ANY>...] [--layout <LAYOUT>] [--recursive | --shallow] [--no-ignore-rules] [--no-index] [--offline] [--concurrency <N>]
+      :FLAGS
+      (--with <ANY>...) "取回这些路径、UUID 或哈希所命名的条目、变体或版本的内容"
+      (--layout <LAYOUT>) "在这些布局中读取上面的词，`truth@保险库` 是取回的副本"
+      (--recursive) "把每个版本回溯到根，连同整条链一起取回"
+      (--shallow) "只取回每个条目命中的版本，默认如此"
+      (--no-ignore-rules) "只取回布局，不取保险库的忽略规则"
+      (--no-index) "只取回布局与忽略规则，不做全量索引同步"
+      (--offline) "本命令需要访问保险库，离线时不执行"
+      (--concurrency <N>) "每次同时搬运 N 份内容（默认 4）"
   description:
     en: Bring a Vault's Layout here as a read-only copy, and bring its index down
     zh-CN: 取回保险库的布局只读副本，并取回其索引

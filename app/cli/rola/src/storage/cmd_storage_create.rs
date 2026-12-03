@@ -23,7 +23,14 @@ use crate::exit_codes::EC_HELP;
 
 #[help(buffer)]
 pub fn help_storage_create(_: EntryStorageCreate, ec: &mut ResExitCode) {
-    r_eprintln!("{}", trd!(t!("storage_create.help")).trim());
+    r_eprintln!(
+        "{}",
+        trd!(crate::help::render(
+            &t!("storage_create.help"),
+            "rola storage"
+        ))
+        .trim()
+    );
     ec.exit_code = EC_HELP;
 }
 

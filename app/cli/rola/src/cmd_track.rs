@@ -111,7 +111,10 @@ const ARG_POLICY: PickerArg<'static, Option<String>> = arg![policy: Option<Strin
 
 #[help(buffer)]
 pub fn help_track(_: EntryTrack, ec: &mut ResExitCode) {
-    r_eprintln!("{}", trd!(t!("track.help")).trim());
+    r_eprintln!(
+        "{}",
+        trd!(crate::help::render(&t!("track.help"), "rola")).trim()
+    );
     ec.exit_code = EC_HELP;
 }
 

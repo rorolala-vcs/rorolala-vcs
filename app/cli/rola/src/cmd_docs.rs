@@ -58,7 +58,10 @@ const ARG_RAW: PickerArg<'static, Flag> = arg![raw: Flag];
 
 #[help(buffer)]
 pub fn help_docs(_: EntryDocs, ec: &mut ResExitCode) {
-    r_eprintln!("{}", trd!(t!("docs.help")).trim());
+    r_eprintln!(
+        "{}",
+        trd!(crate::help::render(&t!("docs.help"), "rola")).trim()
+    );
     ec.exit_code = EC_HELP;
 }
 
@@ -341,7 +344,10 @@ pub struct ResultDocsHelp;
 
 #[renderer(buffer)]
 pub fn render_result_docs_help(_: ResultDocsHelp, ec: &mut ResExitCode) {
-    r_eprintln!("{}", trd!(t!("docs.help")).trim());
+    r_eprintln!(
+        "{}",
+        trd!(crate::help::render(&t!("docs.help"), "rola")).trim()
+    );
     ec.exit_code = EC_HELP;
 }
 

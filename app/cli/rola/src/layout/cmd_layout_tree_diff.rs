@@ -43,7 +43,14 @@ const ARG_ALIKE: PickerArg<'static, Option<f32>> = arg![alike: Option<f32>];
 
 #[help(buffer)]
 pub fn help_layout_tree_diff(_: EntryLayoutTreeDiff, ec: &mut ResExitCode) {
-    r_eprintln!("{}", trd!(t!("cmd_layout_tree_diff.help")).trim());
+    r_eprintln!(
+        "{}",
+        trd!(crate::help::render(
+            &t!("cmd_layout_tree_diff.help"),
+            "rola layout"
+        ))
+        .trim()
+    );
     ec.exit_code = EC_HELP;
 }
 

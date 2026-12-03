@@ -7,16 +7,15 @@ entries:
       zh-CN: 读取保险库自己的布局，而非当前工作的布局
   help:
     en: |
-        # List the paths a Layout names, one per line
-        **Usage**: rola [[GREEN]]__entries__[[/]]
-        **Flags**:
-             __--remote__    Read the Vault's own Layout instead of the one being worked in
+        "# List the paths a Layout names, one per line"
+        {entries}
+        :FLAGS
+        (--remote) "Read the Vault's own Layout instead of the one being worked in"
     zh-CN: |
-        # 列出布局命名的路径，一行一个
-        **用法**：rola [[GREEN]]__entries__[[/]]
-        **标识**：
-             __--remote__    读取保险库自己的布局，而非当前工作的布局
-
+        "# 列出布局命名的路径，一行一个"
+        {entries}
+        :FLAGS
+        (--remote) "读取保险库自己的布局，而非当前工作的布局"
   description:
     en: List the paths a Layout names
     zh-CN: 列出布局命名的路径

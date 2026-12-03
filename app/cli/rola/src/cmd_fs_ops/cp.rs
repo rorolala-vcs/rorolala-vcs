@@ -36,7 +36,10 @@ use crate::exit_codes::EC_HELP;
 
 #[help(buffer)]
 pub fn help_fs_ops_cp(_: EntryFsOpsCp, ec: &mut ResExitCode) {
-    r_eprintln!("{}", trd!(t!("fs_ops.cp_help")).trim());
+    r_eprintln!(
+        "{}",
+        trd!(crate::help::render(&t!("fs_ops.cp_help"), "rola fs-ops")).trim()
+    );
     ec.exit_code = EC_HELP;
 }
 

@@ -3,24 +3,23 @@ _version: 2
 cut:
   help:
     en: |
-      # Cut the old history off a file and start a new file at a kept version
-      **Usage**: rola [[GREEN]]__cut__[[/]] <path...> [target]
-      A target may be given only when one path is named.
-      **Flags**:
-           __--keep-uuid__             Keep the entry's Uuid, which forks it from the Vault
-           __--strip-join__            Drop every merge in the kept range
-           __--offline__               Do not connect to the vault; use only existing local content and versions
-           __--concurrency__ <N>       Transfer N pieces of content at a time (default 4)
+      "# Cut the old history off a file and start a new file at a kept version"
+      {cut} <path...> [target]
+      "A target may be given only when one path is named."
+      :FLAGS
+      (--keep-uuid) "Keep the entry's Uuid, which forks it from the Vault"
+      (--strip-join) "Drop every merge in the kept range"
+      (--offline) "Do not connect to the vault; use only existing local content and versions"
+      (--concurrency <N>) "Transfer N pieces of content at a time (default 4)"
     zh-CN: |
-      # 从一个文件上截掉老历史，并在保留的版本处开始一个新文件
-      **用法**：rola [[GREEN]]__cut__[[/]] <路径...> [目标]
-      只有指定一个路径时才能给出目标。
-      **标识**：
-           __--keep-uuid__             保留条目的 Uuid，这会与保险库分叉
-           __--strip-join__            丢弃保留范围内的所有合并
-           __--offline__               不连接保险库，只使用本地已有的内容与版本
-           __--concurrency__ <N>       每次同时搬运 N 份内容（默认 4）
-
+      "# 从一个文件上截掉老历史，并在保留的版本处开始一个新文件"
+      {cut} <路径...> [目标]
+      "只有指定一个路径时才能给出目标。"
+      :FLAGS
+      (--keep-uuid) "保留条目的 Uuid，这会与保险库分叉"
+      (--strip-join) "丢弃保留范围内的所有合并"
+      (--offline) "不连接保险库，只使用本地已有的内容与版本"
+      (--concurrency <N>) "每次同时搬运 N 份内容（默认 4）"
   complete:
     keep_uuid:
       en: Keep the entry's Uuid, which forks it from the Vault

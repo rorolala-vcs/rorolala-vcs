@@ -117,8 +117,13 @@ rorolala-vcs = { path = "modules/vcs" }
 rorolala-version-search = { path = "modules/version-search" }
 rorolala-workspace = { path = "modules/workspace" }
 
-# CLI Framework
-mingling = { version = "0.6.0", features = [
+# CLI Framework. Tracked at the `unreleased` tag of `mingling-rs/mingling` on GitHub, ahead of the
+# published release.
+mingling = { git = "https://github.com/mingling-rs/mingling", tag = "unreleased", features = [
+    # `usage_lang` is the language rola's help documents are written in, and `experimental` is
+    # the gate it sits behind until the framework calls it stable.
+    "experimental",
+    "usage_lang",
     "picker",
     "comp",
     "pathf",

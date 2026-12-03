@@ -34,7 +34,14 @@ pub const DEFAULT_FORMAT: &str =
 
 #[help(buffer)]
 pub fn help_layout_ls(_: EntryLayoutLs, ec: &mut ResExitCode) {
-    r_eprintln!("{}", trd!(t!("cmd_layout_ls.help")).trim());
+    r_eprintln!(
+        "{}",
+        trd!(crate::help::render(
+            &t!("cmd_layout_ls.help"),
+            "rola layout"
+        ))
+        .trim()
+    );
     ec.exit_code = crate::exit_codes::EC_HELP;
 }
 

@@ -135,7 +135,14 @@ pub fn render_error_layout_uuid_missing(error: ErrorLayoutUuidMissing, ec: &mut 
 
 #[help(buffer)]
 pub fn help_layout_path_change_uuid(_: EntryLayoutPathChangeUuid, ec: &mut ResExitCode) {
-    r_eprintln!("{}", trd!(t!("cmd_layout_path.change_uuid_help")).trim());
+    r_eprintln!(
+        "{}",
+        trd!(crate::help::render(
+            &t!("cmd_layout_path.change_uuid_help"),
+            "rola layout path"
+        ))
+        .trim()
+    );
     ec.exit_code = crate::exit_codes::EC_HELP;
 }
 

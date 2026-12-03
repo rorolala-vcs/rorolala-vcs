@@ -26,7 +26,14 @@ use crate::inv_idx::{
 
 #[help(buffer)]
 pub fn help_inv_idx_creator_dep(_: EntryInvIdxCreatorDep, ec: &mut ResExitCode) {
-    r_eprintln!("{}", trd!(t!("inv_idx_creator_dep.help")).trim());
+    r_eprintln!(
+        "{}",
+        trd!(crate::help::render(
+            &t!("inv_idx_creator_dep.help"),
+            "rola inv-idx"
+        ))
+        .trim()
+    );
     ec.exit_code = EC_HELP;
 }
 

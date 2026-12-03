@@ -3,22 +3,21 @@ _version: 2
 storage_sync_all:
   help:
     en: |
-      # Make the stores at both ends hold the same keys
-      **Usage**: rola storage [[GREEN]]__sync-all__[[/]] [VAULT] [--up-only | --down-only]
-      **Flags**:
-           __--up-only__      Send only what the Workspace's store holds, leaving the Vault's alone
-           __--down-only__    Bring only what the Vault's store holds, leaving the Workspace's alone
-           __--confirm__      Confirm in advance that the stores will be changed
-           __--offline__      This command needs to reach the Vault, and does not run when offline
+      "# Make the stores at both ends hold the same keys"
+      {sync-all} [VAULT] [--up-only | --down-only]
+      :FLAGS
+      (--up-only) "Send only what the Workspace's store holds, leaving the Vault's alone"
+      (--down-only) "Bring only what the Vault's store holds, leaving the Workspace's alone"
+      (--confirm) "Confirm in advance that the stores will be changed"
+      (--offline) "This command needs to reach the Vault, and does not run when offline"
     zh-CN: |
-      # 让两端的仓库持有相同的密钥
-      **用法**：rola storage [[GREEN]]__sync-all__[[/]] [保险库] [--up-only | --down-only]
-      **标识**：
-           __--up-only__      只发送本地仓库持有的内容，不改动保险库的仓库
-           __--down-only__    只取回保险库仓库持有的内容，不改动本地仓库
-           __--confirm__      预先确认仓库会被改动
-           __--offline__      本命令需要访问保险库，离线时不执行
-
+      "# 让两端的仓库持有相同的密钥"
+      {sync-all} [保险库] [--up-only | --down-only]
+      :FLAGS
+      (--up-only) "只发送本地仓库持有的内容，不改动保险库的仓库"
+      (--down-only) "只取回保险库仓库持有的内容，不改动本地仓库"
+      (--confirm) "预先确认仓库会被改动"
+      (--offline) "本命令需要访问保险库，离线时不执行"
   cmd_storage_sync_all_description:
     en: Make the stores at both ends hold the same keys
     zh-CN: 让两端的仓库持有相同的密钥

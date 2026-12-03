@@ -89,7 +89,10 @@ const ARG_COMPLETELY: PickerArg<'static, Flag> = arg![completely: Flag];
 
 #[help(buffer)]
 pub fn help_align(_: EntryAlign, ec: &mut ResExitCode) {
-    r_eprintln!("{}", trd!(t!("align.help")).trim());
+    r_eprintln!(
+        "{}",
+        trd!(crate::help::render(&t!("align.help"), "rola")).trim()
+    );
     ec.exit_code = EC_HELP;
 }
 

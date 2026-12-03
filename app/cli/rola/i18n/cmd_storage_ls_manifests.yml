@@ -3,12 +3,11 @@ _version: 2
 storage_ls_manifests:
   help:
     en: |
-        # List every content the store keeps in chunks
-        **Usage**: rola storage [[GREEN]]__ls-manifests__[[/]]
+        "# List every content the store keeps in chunks"
+        {ls-manifests}
     zh-CN: |
-        # 列出仓库中分块保存的全部内容
-        **用法**：rola storage [[GREEN]]__ls-manifests__[[/]]
-
+        "# 列出仓库中分块保存的全部内容"
+        {ls-manifests}
   cmd_storage_ls_manifests_description:
     en: List every content the store keeps in chunks
     zh-CN: 列出仓库中分块保存的全部内容

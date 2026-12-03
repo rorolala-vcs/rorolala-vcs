@@ -36,7 +36,14 @@ use crate::hash::{HashMiss, resolve};
 
 #[help(buffer)]
 pub fn help_storage_extract_file(_: EntryStorageExtractFile, ec: &mut ResExitCode) {
-    r_eprintln!("{}", trd!(t!("storage_extract_file.help")).trim());
+    r_eprintln!(
+        "{}",
+        trd!(crate::help::render(
+            &t!("storage_extract_file.help"),
+            "rola storage"
+        ))
+        .trim()
+    );
     ec.exit_code = EC_HELP;
 }
 

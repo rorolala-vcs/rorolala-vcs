@@ -48,7 +48,14 @@ dispatcher!("layout.entry", EntryLayoutEntry);
 
 #[help(buffer)]
 pub fn help_layout_entry(_: EntryLayoutEntry, ec: &mut ResExitCode) {
-    r_eprintln!("{}", trd!(t!("cmd_layout_entry.help")).trim());
+    r_eprintln!(
+        "{}",
+        trd!(crate::help::render(
+            &t!("cmd_layout_entry.help"),
+            "rola layout"
+        ))
+        .trim()
+    );
     ec.exit_code = EC_HELP;
 }
 
@@ -73,7 +80,14 @@ pub struct ResultLayoutEntryHelp;
 
 #[renderer(buffer)]
 pub fn render_result_layout_entry_help(_: ResultLayoutEntryHelp, ec: &mut ResExitCode) {
-    r_eprintln!("{}", trd!(t!("cmd_layout_entry.help")).trim());
+    r_eprintln!(
+        "{}",
+        trd!(crate::help::render(
+            &t!("cmd_layout_entry.help"),
+            "rola layout"
+        ))
+        .trim()
+    );
     ec.exit_code = EC_HELP;
 }
 
@@ -84,7 +98,14 @@ fn uuid_of(text: &str) -> Result<Uuid, Next> {
 
 #[help(buffer)]
 pub fn help_layout_entry_create(_: EntryLayoutEntryCreate, ec: &mut ResExitCode) {
-    r_eprintln!("{}", trd!(t!("cmd_layout_entry.create_help")).trim());
+    r_eprintln!(
+        "{}",
+        trd!(crate::help::render(
+            &t!("cmd_layout_entry.create_help"),
+            "rola layout entry"
+        ))
+        .trim()
+    );
     ec.exit_code = EC_HELP;
 }
 
@@ -254,7 +275,14 @@ pub fn layout_entry_create(args: EntryLayoutEntryCreate) -> Next {
 
 #[help(buffer)]
 pub fn help_layout_entry_update(_: EntryLayoutEntryUpdate, ec: &mut ResExitCode) {
-    r_eprintln!("{}", trd!(t!("cmd_layout_entry.update_help")).trim());
+    r_eprintln!(
+        "{}",
+        trd!(crate::help::render(
+            &t!("cmd_layout_entry.update_help"),
+            "rola layout entry"
+        ))
+        .trim()
+    );
     ec.exit_code = EC_HELP;
 }
 
@@ -306,7 +334,14 @@ pub fn layout_entry_update(args: EntryLayoutEntryUpdate) -> Next {
 
 #[help(buffer)]
 pub fn help_layout_entry_remove(_: EntryLayoutEntryRemove, ec: &mut ResExitCode) {
-    r_eprintln!("{}", trd!(t!("cmd_layout_entry.remove_help")).trim());
+    r_eprintln!(
+        "{}",
+        trd!(crate::help::render(
+            &t!("cmd_layout_entry.remove_help"),
+            "rola layout entry"
+        ))
+        .trim()
+    );
     ec.exit_code = EC_HELP;
 }
 

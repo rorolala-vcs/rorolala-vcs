@@ -7,18 +7,17 @@ hold:
       zh-CN: 无法全部处理时，先处理可以处理的部分
   help:
     en: |
-      # Hold entries for your account
-      **Usage**: rola [[GREEN]]__hold__[[/]] <PATH>...
-      **Flags**:
-           __--allow-partial__    Move what can be processed first when not everything can be processed
-           __--force__            Skip the version consistency check
+      "# Hold entries for your account"
+      {hold} <PATH>...
+      :FLAGS
+      (--allow-partial) "Move what can be processed first when not everything can be processed"
+      (--force) "Skip the version consistency check"
     zh-CN: |
-      # 为本机账户持有条目
-      **用法**：rola [[GREEN]]__hold__[[/]] <路径>...
-      **标识**：
-           __--allow-partial__    无法全部处理时，先处理可以处理的部分
-           __--force__            跳过版本一致性的检查
-
+      "# 为本机账户持有条目"
+      {hold} <路径>...
+      :FLAGS
+      (--allow-partial) "无法全部处理时，先处理可以处理的部分"
+      (--force) "跳过版本一致性的检查"
   description:
     en: Hold entries for your account
     zh-CN: 为本机账户持有条目
@@ -26,18 +25,17 @@ hold:
 giveup:
   help:
     en: |
-      # Let go of entries your account holds
-      **Usage**: rola [[GREEN]]__giveup__[[/]] <PATH>...
-      **Flags**:
-           __--allow-partial__    Move what can be processed first when not everything can be processed
-           __--force__            Skip the version consistency and unrecorded change checks
+      "# Let go of entries your account holds"
+      {giveup} <PATH>...
+      :FLAGS
+      (--allow-partial) "Move what can be processed first when not everything can be processed"
+      (--force) "Skip the version consistency and unrecorded change checks"
     zh-CN: |
-      # 放弃本机账户持有的条目
-      **用法**：rola [[GREEN]]__giveup__[[/]] <路径>...
-      **标识**：
-           __--allow-partial__    无法全部处理时，先处理可以处理的部分
-           __--force__            跳过版本一致性与未记录改动的检查
-
+      "# 放弃本机账户持有的条目"
+      {giveup} <路径>...
+      :FLAGS
+      (--allow-partial) "无法全部处理时，先处理可以处理的部分"
+      (--force) "跳过版本一致性与未记录改动的检查"
   description:
     en: Let go of entries your account holds
     zh-CN: 放弃本机账户持有的条目

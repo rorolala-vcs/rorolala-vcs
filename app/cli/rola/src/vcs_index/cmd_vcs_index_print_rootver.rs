@@ -27,7 +27,14 @@ use crate::vcs_index::{
 
 #[help(buffer)]
 pub fn help_vcs_index_print_rootver(_: EntryVcsIndexPrintRootver, ec: &mut ResExitCode) {
-    r_eprintln!("{}", trd!(t!("vcs_index_print_rootver.help")).trim());
+    r_eprintln!(
+        "{}",
+        trd!(crate::help::render(
+            &t!("vcs_index_print_rootver.help"),
+            "rola vcs-index"
+        ))
+        .trim()
+    );
     ec.exit_code = EC_HELP;
 }
 

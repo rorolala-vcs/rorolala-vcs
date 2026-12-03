@@ -54,7 +54,10 @@ dispatcher!("fs-ops", EntryFsOps);
 
 #[help(buffer)]
 pub fn help_fs_ops(_: EntryFsOps, ec: &mut ResExitCode) {
-    r_eprintln!("{}", trd!(t!("fs_ops.help")).trim());
+    r_eprintln!(
+        "{}",
+        trd!(crate::help::render(&t!("fs_ops.help"), "rola")).trim()
+    );
     ec.exit_code = EC_HELP;
 }
 
@@ -79,7 +82,10 @@ pub struct ResultFsOpsHelp;
 
 #[renderer(buffer)]
 pub fn render_result_fs_ops_help(_: ResultFsOpsHelp, ec: &mut ResExitCode) {
-    r_eprintln!("{}", trd!(t!("fs_ops.help")).trim());
+    r_eprintln!(
+        "{}",
+        trd!(crate::help::render(&t!("fs_ops.help"), "rola")).trim()
+    );
     ec.exit_code = EC_HELP;
 }
 

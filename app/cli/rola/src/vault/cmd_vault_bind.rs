@@ -33,7 +33,10 @@ const ARG_SET_DEFAULT: PickerArg<'static, Flag> = arg![set_default: Flag];
 
 #[help(buffer)]
 pub fn help_vault_bind(_: EntryVaultBind, ec: &mut ResExitCode) {
-    r_eprintln!("{}", trd!(t!("vault_bind.help")).trim());
+    r_eprintln!(
+        "{}",
+        trd!(crate::help::render(&t!("vault_bind.help"), "rola vault")).trim()
+    );
     ec.exit_code = EC_HELP;
 }
 

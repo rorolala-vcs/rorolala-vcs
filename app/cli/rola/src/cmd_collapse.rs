@@ -64,7 +64,10 @@ const ARG_KEEP_JOIN: PickerArg<'static, Flag> = arg![keep_join: Flag];
 
 #[help(buffer)]
 pub fn help_collapse(_: EntryCollapse, ec: &mut ResExitCode) {
-    eprintln!("{}", trd!(t!("collapse.help")).trim());
+    eprintln!(
+        "{}",
+        trd!(crate::help::render(&t!("collapse.help"), "rola")).trim()
+    );
     ec.exit_code = EC_HELP;
 }
 

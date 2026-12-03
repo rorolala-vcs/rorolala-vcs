@@ -43,7 +43,10 @@ const ARG_PEM: PickerArg<'static, Flag> = arg![pem: Flag];
 
 #[help(buffer)]
 pub fn help_key(_: EntryKey, ec: &mut ResExitCode) {
-    r_eprintln!("{}", trd!(t!("key.help")).trim());
+    r_eprintln!(
+        "{}",
+        trd!(crate::help::render(&t!("key.help"), "rola")).trim()
+    );
     ec.exit_code = EC_HELP;
 }
 

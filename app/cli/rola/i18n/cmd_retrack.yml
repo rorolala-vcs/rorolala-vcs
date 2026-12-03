@@ -13,26 +13,25 @@ retrack:
       zh-CN: 给路径的条目换一个新的 Uuid，保持一致所记录的内容
   help:
     en: |
-        # Record a version, or another entry, for a path, file or tree
-        **Usage**: rola [[GREEN]]__retrack__[[/]] <PATH> [TARGET]
-        **Flags**:
-             __--only-index__         Move the record and leave the file on disk as it is
-             __--deny-jump__          Refuse a version or an entry that is not on the way to what the path records
-             __--fork__               Give the path's entry a fresh Uuid, holding what it records now
-             __--force__              Discard unrecorded changes or end a merge, and forcibly switch the content
-             __--offline__            Do not reach for a Vault: use only what is already here
-             __--concurrency__ <N>    Carry the content N units at a time (default 4)
+        "# Record a version, or another entry, for a path, file or tree"
+        {retrack} <PATH> [TARGET]
+        :FLAGS
+        (--only-index) "Move the record and leave the file on disk as it is"
+        (--deny-jump) "Refuse a version or an entry that is not on the way to what the path records"
+        (--fork) "Give the path's entry a fresh Uuid, holding what it records now"
+        (--force) "Discard unrecorded changes or end a merge, and forcibly switch the content"
+        (--offline) "Do not reach for a Vault: use only what is already here"
+        (--concurrency <N>) "Carry the content N units at a time (default 4)"
     zh-CN: |
-        # 为文件的路径记录一个版本，或另一个条目
-        **用法**：rola [[GREEN]]__retrack__[[/]] <路径> [目标]
-        **标识**：
-             __--only-index__         只移动记录，磁盘上的文件保持原样
-             __--deny-jump__          拒绝不在通往当前记录路径上的版本或条目
-             __--fork__               给路径的条目换一个新的 Uuid，保持一致所记录的内容
-             __--force__              丢弃未记录的改动或结束合并，强制切换内容
-             __--offline__            不连接保险库，只使用本地已有的内容与版本
-             __--concurrency__ <N>    每次同时搬运 N 份内容（默认 4）
-
+        "# 为文件的路径记录一个版本，或另一个条目"
+        {retrack} <路径> [目标]
+        :FLAGS
+        (--only-index) "只移动记录，磁盘上的文件保持原样"
+        (--deny-jump) "拒绝不在通往当前记录路径上的版本或条目"
+        (--fork) "给路径的条目换一个新的 Uuid，保持一致所记录的内容"
+        (--force) "丢弃未记录的改动或结束合并，强制切换内容"
+        (--offline) "不连接保险库，只使用本地已有的内容与版本"
+        (--concurrency <N>) "每次同时搬运 N 份内容（默认 4）"
   description:
     en: Record a version, or another entry, for a path, file or tree
     zh-CN: 为路径、文件或树记录一个版本，或另一个条目

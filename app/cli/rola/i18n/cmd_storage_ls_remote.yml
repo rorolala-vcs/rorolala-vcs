@@ -3,18 +3,17 @@ _version: 2
 storage_ls_remote_storaged:
   help:
     en: |
-        # List the objects the other end's store holds
-        **Usage**: rola storage [[GREEN]]__ls-remote-storaged__[[/]] [VAULT]
-        **Flags**:
-             __--json__       Output in JSON format
-             __--offline__    This command needs to reach the Vault, and does not run when offline
+        "# List the objects the other end's store holds"
+        {ls-remote-storaged} [VAULT]
+        :FLAGS
+        (--json) "Output in JSON format"
+        (--offline) "This command needs to reach the Vault, and does not run when offline"
     zh-CN: |
-        # 列出对端仓库持有的对象
-        **用法**：rola storage [[GREEN]]__ls-remote-storaged__[[/]] [保险库]
-        **标识**：
-             __--json__       以 JSON 格式输出
-             __--offline__    本命令需要访问保险库，离线时不执行
-
+        "# 列出对端仓库持有的对象"
+        {ls-remote-storaged} [保险库]
+        :FLAGS
+        (--json) "以 JSON 格式输出"
+        (--offline) "本命令需要访问保险库，离线时不执行"
   description:
     en: List the objects the other end's store holds
     zh-CN: 列出对端仓库持有的对象
@@ -22,18 +21,17 @@ storage_ls_remote_storaged:
 storage_ls_remote_manifests:
   help:
     en: |
-        # List the content the other end's store keeps in chunks
-        **Usage**: rola storage [[GREEN]]__ls-remote-manifests__[[/]] [VAULT]
-        **Flags**:
-             __--json__       Output in JSON format
-             __--offline__    This command needs to reach the Vault, and does not run when offline
+        "# List the content the other end's store keeps in chunks"
+        {ls-remote-manifests} [VAULT]
+        :FLAGS
+        (--json) "Output in JSON format"
+        (--offline) "This command needs to reach the Vault, and does not run when offline"
     zh-CN: |
-        # 列出对端仓库分块保存的内容
-        **用法**：rola storage [[GREEN]]__ls-remote-manifests__[[/]] [保险库]
-        **标识**：
-             __--json__       以 JSON 格式输出
-             __--offline__    本命令需要访问保险库，离线时不执行
-
+        "# 列出对端仓库分块保存的内容"
+        {ls-remote-manifests} [保险库]
+        :FLAGS
+        (--json) "以 JSON 格式输出"
+        (--offline) "本命令需要访问保险库，离线时不执行"
   description:
     en: List the content the other end's store keeps in chunks
     zh-CN: 列出对端仓库分块保存的内容
@@ -41,18 +39,17 @@ storage_ls_remote_manifests:
 storage_sync_hashes:
   help:
     en: |
-        # Make the stores at both ends hold the hashes named
-        **Usage**: rola storage [[GREEN]]__sync-hashes__[[/]] <HASH>... [VAULT]
-        **Flags**:
-             __--json__       Output in JSON format
-             __--offline__    This command needs to reach the Vault, and does not run when offline
+        "# Make the stores at both ends hold the hashes named"
+        {sync-hashes} <HASH>... [VAULT]
+        :FLAGS
+        (--json) "Output in JSON format"
+        (--offline) "This command needs to reach the Vault, and does not run when offline"
     zh-CN: |
-        # 让两端的仓库持有指定的哈希
-        **用法**：rola storage [[GREEN]]__sync-hashes__[[/]] <哈希>... [保险库]
-        **标识**：
-             __--json__       以 JSON 格式输出
-             __--offline__    本命令需要访问保险库，离线时不执行
-
+        "# 让两端的仓库持有指定的哈希"
+        {sync-hashes} <哈希>... [保险库]
+        :FLAGS
+        (--json) "以 JSON 格式输出"
+        (--offline) "本命令需要访问保险库，离线时不执行"
   description:
     en: Make the stores at both ends hold the hashes named
     zh-CN: 让两端的仓库持有指定的哈希

@@ -15,7 +15,10 @@ use crate::exit_codes::EC_HELP;
 
 #[help(buffer)]
 pub fn help_init(_: EntryInit, ec: &mut ResExitCode) {
-    r_eprintln!("{}", trd!(t!("init.help")).trim());
+    r_eprintln!(
+        "{}",
+        trd!(crate::help::render(&t!("init.help"), "rola")).trim()
+    );
     ec.exit_code = EC_HELP;
 }
 

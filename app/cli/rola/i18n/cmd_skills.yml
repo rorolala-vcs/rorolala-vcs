@@ -3,24 +3,21 @@ _version: 2
 skills:
   help:
     en: |
-        # Install and remove the user-level skills this program ships
-        **Usage**: rola [[GREEN]]__skills__[[/]] <COMMAND>
-        **Commands**:
-            install                  Install every skill this build carries into the user's skill directory
-            uninstall                Remove every skill this build carries from the user's skill directory
-
-        The skills are written under `~/.agents/skills`, one directory per skill
-        Installing a skill replaces the directory that is already there
+      "# Install and remove the user-level skills this program ships"
+      {skills} <COMMAND>
+      :COMMANDS
+      {install} "Install every skill this build carries into the user's skill directory"
+      {uninstall} "Remove every skill this build carries from the user's skill directory"
+      ""
+      "The skills are written under `~/.agents/skills`, one directory per skill. Installing a skill replaces the directory that is already there"
     zh-CN: |
-        # 安装和卸载本程序随附的用户级技能
-        **用法**：rola [[GREEN]]__skills__[[/]] <子命令>
-        **命令**：
-            install                  将本次构建随附的全部技能安装到用户的技能目录
-            uninstall                从用户的技能目录删除本次构建随附的全部技能
-
-        技能写入 `~/.agents/skills`，每个技能一个目录
-        安装会替换已存在的技能目录
-
+      "# 安装和卸载本程序随附的用户级技能"
+      {skills} <子命令>
+      :COMMANDS
+      {install} "将本次构建随附的全部技能安装到用户的技能目录"
+      {uninstall} "从用户的技能目录删除本次构建随附的全部技能"
+      ""
+      "技能写入 `~/.agents/skills`，每个技能一个目录。安装会替换已存在的技能目录"
   description:
     en: Install and remove the user-level skills this program ships
     zh-CN: 安装和卸载本程序随附的用户级技能

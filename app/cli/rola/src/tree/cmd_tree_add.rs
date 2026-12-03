@@ -28,7 +28,10 @@ use crate::tree::cmd_tree::{ErrorTreeNotATree, ErrorTreeShouldInWorkspace};
 
 #[help(buffer)]
 pub fn help_tree_add(_: EntryTreeAdd, ec: &mut ResExitCode) {
-    r_eprintln!("{}", trd!(t!("tree.add.help")).trim());
+    r_eprintln!(
+        "{}",
+        trd!(crate::help::render(&t!("tree.add.help"), "rola tree")).trim()
+    );
     ec.exit_code = EC_HELP;
 }
 

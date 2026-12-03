@@ -3,24 +3,21 @@ _version: 2
 create:
   help:
     en: |
-        # Create a Workspace, a Vault or a store
-        **Usage**: rola [[GREEN]]__create__[[/]] <PATH>
-        **Flags**:
-             __--vault__ __-v__    Create a Vault instead of a Workspace
-             __--storage__     Create a store instead of a Workspace
-
-        Create a Workspace at the given path, use `--vault` to create a Vault, or use
-        `--storage` to make the path a store that other places bind.
+        "# Create a Workspace, a Vault or a store"
+        {create} <PATH>
+        :FLAGS
+        (--vault | -v) "Create a Vault instead of a Workspace"
+        (--storage) "Create a store instead of a Workspace"
+        ""
+        "Create a Workspace at the given path, use `--vault` to create a Vault, or use `--storage` to make the path a store that other places bind."
     zh-CN: |
-        # 创建工作区、保险库或存储
-        **用法**：rola [[GREEN]]__create__[[/]] <路径>
-        **标识**：
-             __--vault__ __-v__    创建保险库而不是工作区
-             __--storage__     创建存储而不是工作区
-
-        在给定路径创建工作区，使用 `--vault` 创建保险库，或使用 `--storage` 把该路径
-        变成可供其他位置绑定的存储。
-
+        "# 创建工作区、保险库或存储"
+        {create} <路径>
+        :FLAGS
+        (--vault | -v) "创建保险库而不是工作区"
+        (--storage) "创建存储而不是工作区"
+        ""
+        "在给定路径创建工作区，使用 `--vault` 创建保险库，或使用 `--storage` 把该路径变成可供其他位置绑定的存储。"
   cmd_create_description:
     en: Create a Workspace, a Vault or a store
     zh-CN: 创建工作区、保险库或存储

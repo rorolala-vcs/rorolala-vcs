@@ -28,7 +28,14 @@ use crate::layout::cached_vault_copy;
 
 #[help(buffer)]
 pub fn help_layout_ls_ownership(_: EntryLayoutLsOwnership, ec: &mut ResExitCode) {
-    r_eprintln!("{}", trd!(t!("cmd_layout_ls_ownership.help")).trim());
+    r_eprintln!(
+        "{}",
+        trd!(crate::help::render(
+            &t!("cmd_layout_ls_ownership.help"),
+            "rola layout"
+        ))
+        .trim()
+    );
     ec.exit_code = EC_HELP;
 }
 

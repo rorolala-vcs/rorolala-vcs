@@ -31,7 +31,14 @@ use crate::keys::account_named;
 
 #[help(buffer)]
 pub fn help_vault_handshake(_: EntryVaultHandshake, ec: &mut ResExitCode) {
-    r_eprintln!("{}", trd!(t!("vault_handshake.help")).trim());
+    r_eprintln!(
+        "{}",
+        trd!(crate::help::render(
+            &t!("vault_handshake.help"),
+            "rola vault"
+        ))
+        .trim()
+    );
     ec.exit_code = EC_HELP;
 }
 

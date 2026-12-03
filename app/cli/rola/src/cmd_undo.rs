@@ -43,7 +43,10 @@ const ARG_SOFT: PickerArg<'static, Flag> = arg![soft: Flag];
 
 #[help(buffer)]
 pub fn help_undo(_: EntryUndo, ec: &mut ResExitCode) {
-    r_eprintln!("{}", trd!(t!("undo.help")).trim());
+    r_eprintln!(
+        "{}",
+        trd!(crate::help::render(&t!("undo.help"), "rola")).trim()
+    );
     ec.exit_code = EC_HELP;
 }
 

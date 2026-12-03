@@ -29,7 +29,10 @@ use crate::tree::cmd_tree::{ErrorTreeFailed, ErrorTreeShouldInWorkspace};
 
 #[help(buffer)]
 pub fn help_tree_cat_desc(_: EntryTreeCatDesc, ec: &mut ResExitCode) {
-    r_eprintln!("{}", trd!(t!("tree.cat_desc.help")).trim());
+    r_eprintln!(
+        "{}",
+        trd!(crate::help::render(&t!("tree.cat_desc.help"), "rola tree")).trim()
+    );
     ec.exit_code = EC_HELP;
 }
 

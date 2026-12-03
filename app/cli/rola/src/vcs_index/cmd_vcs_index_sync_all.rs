@@ -43,7 +43,14 @@ use crate::vcs_index::rebuild_inverse_index_here;
 
 #[help(buffer)]
 pub fn help_vcs_index_sync_all(_: EntryVcsIndexSyncAll, ec: &mut ResExitCode) {
-    r_eprintln!("{}", trd!(t!("vcs_index_sync_all.help")).trim());
+    r_eprintln!(
+        "{}",
+        trd!(crate::help::render(
+            &t!("vcs_index_sync_all.help"),
+            "rola vcs-index"
+        ))
+        .trim()
+    );
     ec.exit_code = EC_HELP;
 }
 

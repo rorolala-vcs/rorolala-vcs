@@ -105,7 +105,10 @@ const ARG_TARGET: PickerArg<'static, Option<String>> = arg![Option<String>];
 
 #[help(buffer)]
 pub fn help_tweak(_: EntryTweak, ec: &mut ResExitCode) {
-    eprintln!("{}", trd!(t!("tweak.help")).trim());
+    eprintln!(
+        "{}",
+        trd!(crate::help::render(&t!("tweak.help"), "rola")).trim()
+    );
     ec.exit_code = EC_HELP;
 }
 

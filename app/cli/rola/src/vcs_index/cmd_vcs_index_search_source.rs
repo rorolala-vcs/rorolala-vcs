@@ -46,7 +46,14 @@ use crate::vcs_index::{
 
 #[help(buffer)]
 pub fn help_vcs_index_search_source(_: EntryVcsIndexSearchSource, ec: &mut ResExitCode) {
-    r_eprintln!("{}", trd!(t!("vcs_index_search_source.help")).trim());
+    r_eprintln!(
+        "{}",
+        trd!(crate::help::render(
+            &t!("vcs_index_search_source.help"),
+            "rola vcs-index"
+        ))
+        .trim()
+    );
     ec.exit_code = EC_HELP;
 }
 

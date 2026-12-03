@@ -46,7 +46,14 @@ const ARG_LIMIT: PickerArg<'static, Option<usize>> = arg![limit: Option<usize>];
 
 #[help(buffer)]
 pub fn help_inv_idx_list(_: EntryInvIdxList, ec: &mut ResExitCode) {
-    r_eprintln!("{}", trd!(t!("inv_idx_list.help")).trim());
+    r_eprintln!(
+        "{}",
+        trd!(crate::help::render(
+            &t!("inv_idx_list.help"),
+            "rola inv-idx"
+        ))
+        .trim()
+    );
     ec.exit_code = EC_HELP;
 }
 

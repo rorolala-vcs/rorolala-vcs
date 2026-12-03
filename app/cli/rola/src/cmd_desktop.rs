@@ -245,7 +245,10 @@ const ARG_READY: PickerArg<'static, Flag> = arg![ready: Flag];
 
 #[help(buffer)]
 pub fn help_desktop(_: EntryDesktop, ec: &mut ResExitCode) {
-    r_eprintln!("{}", trd!(t!("desktop.help")).trim());
+    r_eprintln!(
+        "{}",
+        trd!(crate::help::render(&t!("desktop.help"), "rola")).trim()
+    );
     ec.exit_code = EC_HELP;
 }
 

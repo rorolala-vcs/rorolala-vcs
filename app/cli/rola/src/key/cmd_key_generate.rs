@@ -42,7 +42,10 @@ const ARG_INSTALL: PickerArg<'static, Flag> = arg![install: Flag];
 
 #[help(buffer)]
 pub fn help_key_generate(_: EntryKeyGenerate, ec: &mut ResExitCode) {
-    r_eprintln!("{}", trd!(t!("key_generate.help")).trim());
+    r_eprintln!(
+        "{}",
+        trd!(crate::help::render(&t!("key_generate.help"), "rola key")).trim()
+    );
     ec.exit_code = EC_HELP;
 }
 

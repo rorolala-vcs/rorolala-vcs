@@ -8,35 +8,34 @@ _version: 2
 fs_ops:
   help:
     en: |
-      # Move, copy or remove a path
-      **Usage**: rola [[GREEN]]__fs-ops__[[/]] <SUBCOMMAND>
-      **Commands**:
-          mv <FROM> <TO>    Move or rename
-          cp <FROM> <TO>    Copy
-          rm <PATH>         Remove
+      "# Move, copy or remove a path"
+      {fs-ops} <SUBCOMMAND>
+      :COMMANDS
+      {mv} <FROM> <TO> "Move or rename"
+      {cp} <FROM> <TO> "Copy"
+      {rm} <PATH> "Remove"
     zh-CN: |
-      # 移动、复制或删除路径
-      **用法**：rola [[GREEN]]__fs-ops__[[/]] <子命令>
-      **命令**：
-          mv <源路径> <目标路径>    移动或重命名
-          cp <源路径> <目标路径>    复制
-          rm <路径>                 删除
-
+      "# 移动、复制或删除路径"
+      {fs-ops} <子命令>
+      :COMMANDS
+      {mv} <源路径> <目标路径> "移动或重命名"
+      {cp} <源路径> <目标路径> "复制"
+      {rm} <路径> "删除"
   cmd_fs_ops_description:
     en: Move, copy or remove a path
     zh-CN: 移动、复制或删除路径
 
   mv_help:
     en: |
-      # Put a path at another position
-      **Usage**: rola fs-ops [[GREEN]]__mv__[[/]] <FROM> <TO>
-
-      A destination that names a directory receives the path under the name it already has.
+      "# Put a path at another position"
+      {mv} <FROM> <TO>
+      ""
+      "A destination that names a directory receives the path under the name it already has."
     zh-CN: |
-      # 把路径放到另一个位置
-      **用法**：rola fs-ops [[GREEN]]__mv__[[/]] <源路径> <目标路径>
-
-      目标为已存在的目录时，路径会被放入其中，并保留原来的名字。
+      "# 把路径放到另一个位置"
+      {mv} <源路径> <目标路径>
+      ""
+      "目标为已存在的目录时，路径会被放入其中，并保留原来的名字。"
 
   mv_description:
     en: Put a path at another position
@@ -44,15 +43,15 @@ fs_ops:
 
   cp_help:
     en: |
-      # Put a copy of a path at another position
-      **Usage**: rola fs-ops [[GREEN]]__cp__[[/]] <FROM> <TO>
-
-      A destination that names a directory receives the copy under the name the source already has.
+      "# Put a copy of a path at another position"
+      {cp} <FROM> <TO>
+      ""
+      "A destination that names a directory receives the copy under the name the source already has."
     zh-CN: |
-      # 把路径的副本放到另一个位置
-      **用法**：rola fs-ops [[GREEN]]__cp__[[/]] <源路径> <目标路径>
-
-      目标为已存在的目录时，副本会被放入其中，并沿用源路径的名字。
+      "# 把路径的副本放到另一个位置"
+      {cp} <源路径> <目标路径>
+      ""
+      "目标为已存在的目录时，副本会被放入其中，并沿用源路径的名字。"
 
   cp_description:
     en: Put a copy of a path at another position
@@ -60,11 +59,11 @@ fs_ops:
 
   rm_help:
     en: |
-      # Take a path away
-      **Usage**: rola fs-ops [[GREEN]]__rm__[[/]] <PATH>
+      "# Take a path away"
+      {rm} <PATH>
     zh-CN: |
-      # 把路径移除
-      **用法**：rola fs-ops [[GREEN]]__rm__[[/]] <路径>
+      "# 把路径移除"
+      {rm} <路径>
 
   rm_description:
     en: Take a path away

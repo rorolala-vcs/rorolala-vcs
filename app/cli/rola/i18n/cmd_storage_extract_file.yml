@@ -3,12 +3,11 @@ _version: 2
 storage_extract_file:
   help:
     en: |
-        # Take the content back out by the hash it is kept under
-        **Usage**: rola storage [[GREEN]]__extract-file__[[/]] <HASH> [DIR]
+        "# Take the content back out by the hash it is kept under"
+        {extract-file} <HASH> [DIR]
     zh-CN: |
-        # 按内容所用的哈希将内容取出
-        **用法**：rola storage [[GREEN]]__extract-file__[[/]] <哈希> [目录]
-
+        "# 按内容所用的哈希将内容取出"
+        {extract-file} <哈希> [目录]
   cmd_storage_extract_file_description:
     en: Write the stored content out by its hash
     zh-CN: 按哈希将存储的内容写出

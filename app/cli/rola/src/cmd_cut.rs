@@ -65,7 +65,10 @@ const ARG_STRIP_JOIN: PickerArg<'static, Flag> = arg![strip_join: Flag];
 
 #[help(buffer)]
 pub fn help_cut(_: EntryCut, ec: &mut ResExitCode) {
-    eprintln!("{}", trd!(t!("cut.help")).trim());
+    eprintln!(
+        "{}",
+        trd!(crate::help::render(&t!("cut.help"), "rola")).trim()
+    );
     ec.exit_code = EC_HELP;
 }
 

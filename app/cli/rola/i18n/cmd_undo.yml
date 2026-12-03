@@ -3,20 +3,19 @@ _version: 2
 undo:
   help:
     en: |
-      # Undo the last recorded operations, newest first
-      **Usage**: rola [[GREEN]]__undo__[[/]] [COUNT]
-      COUNT is how many recorded operations to undo, newest first (default 1).
-      **Flags**:
-           __--force__    Continue when the operation matches only in part, and write over files that changed
-           __--soft__     Move only the record back, and leave the work on disk as it is
+      "# Undo the last recorded operations, newest first"
+      {undo} [COUNT]
+      "COUNT is how many recorded operations to undo, newest first (default 1)."
+      :FLAGS
+      (--force) "Continue when the operation matches only in part, and write over files that changed"
+      (--soft) "Move only the record back, and leave the work on disk as it is"
     zh-CN: |
-      # 撤回最近记录的操作，最新的先撤
-      **用法**：rola [[GREEN]]__undo__[[/]] [数量]
-      数量是要撤回的操作数，最新的先撤（默认 1）。
-      **标识**：
-           __--force__    操作只局部命中时继续，并覆盖已改动的文件
-           __--soft__     只把记录移回，磁盘上的文件保持原样
-
+      "# 撤回最近记录的操作，最新的先撤"
+      {undo} [数量]
+      "数量是要撤回的操作数，最新的先撤（默认 1）。"
+      :FLAGS
+      (--force) "操作只局部命中时继续，并覆盖已改动的文件"
+      (--soft) "只把记录移回，磁盘上的文件保持原样"
   complete:
     soft:
       en: Move only the record back, and leave the work on disk as it is

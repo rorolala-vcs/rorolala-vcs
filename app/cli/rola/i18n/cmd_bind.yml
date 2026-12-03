@@ -3,24 +3,19 @@ _version: 2
 bind:
   help:
     en: |
-      # Bind a Vault link or a store
-
-      **Usage**: rola [[GREEN]]__bind__[[/]] <LINK|DIR> [NAME]
-      **Flags**:
-           __--no-set-default-vault__    Do not set the default Vault
-
-      `LINK` binds a Vault address under a name. `DIR` binds a store to the current
-      Workspace and the current Vault. A store is a directory carrying `rolast.toml`.
-      `--no-set-default-vault` belongs to the `LINK` form.
+      "# Bind a Vault link or a store"
+      {bind} <LINK|DIR> [NAME]
+      :FLAGS
+      (--no-set-default-vault) "Do not set the default Vault"
+      ""
+      "`LINK` binds a Vault address under a name. `DIR` binds a store to the current Workspace and the current Vault. A store is a directory carrying `rolast.toml`. `--no-set-default-vault` belongs to the `LINK` form."
     zh-CN: |
-      # 绑定保险库链接或存储
-      **用法**：rola [[GREEN]]__bind__[[/]] <链接|目录> [名字]
-      **标识**：
-           __--no-set-default-vault__    不设置默认保险库
-
-      `链接` 按名字绑定保险库地址。`目录` 把存储绑定到当前工作区和当前保险库。
-      存储是带有 `rolast.toml` 的目录。`--no-set-default-vault` 只属于 `链接` 形式。
-
+      "# 绑定保险库链接或存储"
+      {bind} <链接|目录> [名字]
+      :FLAGS
+      (--no-set-default-vault) "不设置默认保险库"
+      ""
+      "`链接` 按名字绑定保险库地址。`目录` 把存储绑定到当前工作区和当前保险库。存储是带有 `rolast.toml` 的目录。`--no-set-default-vault` 只属于 `链接` 形式。"
   description:
     en: Bind a Vault link or a store
     zh-CN: 绑定保险库链接或存储

@@ -7,16 +7,15 @@ key_generate:
       zh-CN: 将密钥对写入用户密钥目录
   help:
     en: |
-        # Generate an Ed25519 key pair under a name
-        **Usage**: rola key [[GREEN]]__generate__[[/]] <NAME>
-        **Flags**:
-             __--install__    Write the pair into this machine's user key directory
+        "# Generate an Ed25519 key pair under a name"
+        {generate} <NAME>
+        :FLAGS
+        (--install) "Write the pair into this machine's user key directory"
     zh-CN: |
-        # 按名字生成一对 Ed25519 密钥
-        **用法**：rola key [[GREEN]]__generate__[[/]] <名字>
-        **标识**：
-             __--install__    将密钥对写入本机用户密钥目录
-
+        "# 按名字生成一对 Ed25519 密钥"
+        {generate} <名字>
+        :FLAGS
+        (--install) "将密钥对写入本机用户密钥目录"
   cmd_key_generate_description:
     en: Generate an Ed25519 key pair under a name
     zh-CN: 按名字生成一对 Ed25519 密钥

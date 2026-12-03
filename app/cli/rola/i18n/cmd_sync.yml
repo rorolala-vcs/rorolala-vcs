@@ -25,34 +25,33 @@ sync:
       zh-CN: 不动保险库的布局，只双向交换索引并上传存储
   help:
     en: |
-        # Bring the local Layout and the Vault it tracks into agreement
-        **Usage**: rola [[GREEN]]__sync__[[/]]
-        **Flags**:
-             __--up-only__            Only what the local Layout holds goes up; cannot be used with --no-layout
-             __--down-only__          Only what the Vault holds comes down; cannot be used with --no-layout
-             __--both__               Sync in both directions, the default when no direction is given
-
-             __--dry-run__            Show the plan and change nothing
-             __--no-index__           Leave the index alone; only the Layout and the store move
-             __--no-storage__         Leave the store alone; only the Layout and the index move
-             __--no-layout__          Do not read or write the Vault's Layout; exchange the index both ways and upload storage
-             __--force__              Go on uploading when the version chain has moved apart
-             __--concurrency__ <N>    Carry the content N units at a time (default 4)
+        "# Bring the local Layout and the Vault it tracks into agreement"
+        {sync}
+        :FLAGS
+        (--up-only) "Only what the local Layout holds goes up; cannot be used with --no-layout"
+        (--down-only) "Only what the Vault holds comes down; cannot be used with --no-layout"
+        (--both) "Sync in both directions, the default when no direction is given"
+        ""
+        (--dry-run) "Show the plan and change nothing"
+        (--no-index) "Leave the index alone; only the Layout and the store move"
+        (--no-storage) "Leave the store alone; only the Layout and the index move"
+        (--no-layout) "Do not read or write the Vault's Layout; exchange the index both ways and upload storage"
+        (--force) "Go on uploading when the version chain has moved apart"
+        (--concurrency <N>) "Carry the content N units at a time (default 4)"
     zh-CN: |
-        # 让本地布局与它所追踪的保险库保持一致
-        **用法**：rola [[GREEN]]__sync__[[/]]
-        **标识**：
-             __--up-only__            只上传本地布局持有的内容；与 --no-layout 互斥
-             __--down-only__          只下拉保险库持有的内容；与 --no-layout 互斥
-             __--both__               双向同步，未指定方向时即此
-
-             __--dry-run__            只显示计划，不做任何改动
-             __--no-index__           不动索引，只移动布局和仓库
-             __--no-storage__         不动仓库，只移动布局和索引
-             __--no-layout__          不读写保险库布局；索引双向交换，存储只上传
-             __--force__              版本链已分叉时仍然上传
-             __--concurrency__ <N>    每次同时搬运 N 份内容（默认 4）
-
+        "# 让本地布局与它所追踪的保险库保持一致"
+        {sync}
+        :FLAGS
+        (--up-only) "只上传本地布局持有的内容；与 --no-layout 互斥"
+        (--down-only) "只下拉保险库持有的内容；与 --no-layout 互斥"
+        (--both) "双向同步，未指定方向时即此"
+        ""
+        (--dry-run) "只显示计划，不做任何改动"
+        (--no-index) "不动索引，只移动布局和仓库"
+        (--no-storage) "不动仓库，只移动布局和索引"
+        (--no-layout) "不读写保险库布局；索引双向交换，存储只上传"
+        (--force) "版本链已分叉时仍然上传"
+        (--concurrency <N>) "每次同时搬运 N 份内容（默认 4）"
   description:
     en: Bring the local Layout and the Vault it tracks into agreement
     zh-CN: 让本地布局与追踪的保险库保持一致

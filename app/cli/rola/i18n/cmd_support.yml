@@ -3,14 +3,13 @@ _version: 2
 support:
   help:
     en: |
-      # Show what this build can read, and what the place it runs in states
-      **Usage**: rola [[GREEN]]__support__[[/]]
-      The protocol section lists every action this build answers to, by id. The two version lines are the newest model versions this build reads, and the place the run stands in is compared with them.
+      "# Show what this build can read, and what the place it runs in states"
+      {support}
+      "The protocol section lists every action this build answers to, by id. The two version lines are the newest model versions this build reads, and the place the run stands in is compared with them."
     zh-CN: |
-      # 显示本构建能读取的内容，以及本次运行所在地所声明的版本
-      **用法**：rola [[GREEN]]__support__[[/]]
-      协议一节按编号列出本构建响应的每一个动作。两行版本是本构建能读取的最高模型版本，运行所在地的版本与它们对比。
-
+      "# 显示本构建能读取的内容，以及本次运行所在地所声明的版本"
+      {support}
+      "协议一节按编号列出本构建响应的每一个动作。两行版本是本构建能读取的最高模型版本，运行所在地的版本与它们对比。"
   description:
     en: Show what this build can read, and what the place it runs in states
     zh-CN: 显示本构建能读取的内容，以及本次运行所在地所声明的版本

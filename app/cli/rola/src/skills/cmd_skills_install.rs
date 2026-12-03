@@ -25,7 +25,14 @@ use crate::skills::{ErrorSkillsNoDir, SkillInstall, install_into, target};
 
 #[help(buffer)]
 pub fn help_skills_install(_: EntrySkillsInstall, ec: &mut ResExitCode) {
-    r_eprintln!("{}", trd!(t!("skills_install.help")).trim());
+    r_eprintln!(
+        "{}",
+        trd!(crate::help::render(
+            &t!("skills_install.help"),
+            "rola skills"
+        ))
+        .trim()
+    );
     ec.exit_code = EC_HELP;
 }
 

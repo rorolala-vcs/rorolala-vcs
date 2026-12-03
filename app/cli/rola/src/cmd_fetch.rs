@@ -25,7 +25,10 @@ use crate::layout::cmd_layout_fetch::{
 
 #[help(buffer)]
 pub fn help_fetch(_: EntryFetch, ec: &mut ResExitCode) {
-    r_eprintln!("{}", trd!(t!("cmd_fetch.help")).trim());
+    r_eprintln!(
+        "{}",
+        trd!(crate::help::render(&t!("cmd_fetch.help"), "rola")).trim()
+    );
     ec.exit_code = EC_HELP;
 }
 

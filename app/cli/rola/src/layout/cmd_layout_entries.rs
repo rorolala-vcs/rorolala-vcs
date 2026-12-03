@@ -53,7 +53,14 @@ const ARG_UUID: PickerArg<'static, Option<String>> = arg![uuid: Option<String>];
 
 #[help(buffer)]
 pub fn help_layout_entries(_: EntryLayoutEntries, ec: &mut ResExitCode) {
-    r_eprintln!("{}", trd!(t!("cmd_layout_entries.help")).trim());
+    r_eprintln!(
+        "{}",
+        trd!(crate::help::render(
+            &t!("cmd_layout_entries.help"),
+            "rola layout"
+        ))
+        .trim()
+    );
     ec.exit_code = EC_HELP;
 }
 

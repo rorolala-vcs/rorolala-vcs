@@ -26,7 +26,14 @@ use crate::tree::cmd_tree::ErrorTreeShouldInWorkspace;
 
 #[help(buffer)]
 pub fn help_tree_write_desc(_: EntryTreeWriteDesc, ec: &mut ResExitCode) {
-    r_eprintln!("{}", trd!(t!("tree.write_desc.help")).trim());
+    r_eprintln!(
+        "{}",
+        trd!(crate::help::render(
+            &t!("tree.write_desc.help"),
+            "rola tree"
+        ))
+        .trim()
+    );
     ec.exit_code = EC_HELP;
 }
 

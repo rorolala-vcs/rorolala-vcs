@@ -32,7 +32,14 @@ use crate::layout::{
 
 #[help(buffer)]
 pub fn help_layout_path_new_uuid(_: EntryLayoutPathNewUuid, ec: &mut ResExitCode) {
-    r_eprintln!("{}", trd!(t!("cmd_layout_path.new_uuid_help")).trim());
+    r_eprintln!(
+        "{}",
+        trd!(crate::help::render(
+            &t!("cmd_layout_path.new_uuid_help"),
+            "rola layout path"
+        ))
+        .trim()
+    );
     ec.exit_code = crate::exit_codes::EC_HELP;
 }
 

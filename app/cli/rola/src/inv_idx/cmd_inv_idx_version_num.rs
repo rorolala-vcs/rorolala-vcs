@@ -29,7 +29,14 @@ const DEFAULT_FORMAT: &str = "{{ number }}";
 
 #[help(buffer)]
 pub fn help_inv_idx_version_num(_: EntryInvIdxVersionNum, ec: &mut ResExitCode) {
-    r_eprintln!("{}", trd!(t!("inv_idx_version_num.help")).trim());
+    r_eprintln!(
+        "{}",
+        trd!(crate::help::render(
+            &t!("inv_idx_version_num.help"),
+            "rola inv-idx"
+        ))
+        .trim()
+    );
     ec.exit_code = EC_HELP;
 }
 

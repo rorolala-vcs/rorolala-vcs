@@ -16,30 +16,29 @@ pack:
       zh-CN: 不整理仓库
   help:
     en: |
-        # Tidy the objects of the store and the index into packs
-        **Usage**: rola [[GREEN]]__pack__[[/]]
-        **Flags**:
-             __--garbage-collect__    Collect what the Layout does not reference, then tidy the rest
-             __--grace__              How long to keep what nothing references, like `24h`; `0` keeps nothing
-             __--no-index__           Do not tidy the index, leave it as it is
-             __--no-storage__         Do not tidy the store, leave it as it is
-
-        > [!Note]
-        > The `--garbage-collect` flag makes irreversible deletions, so it will ask first
-        > Suppress the questions with `--force`
+        "# Tidy the objects of the store and the index into packs"
+        {pack}
+        :FLAGS
+        (--garbage-collect) "Collect what the Layout does not reference, then tidy the rest"
+        (--grace) "How long to keep what nothing references, like `24h`; `0` keeps nothing"
+        (--no-index) "Do not tidy the index, leave it as it is"
+        (--no-storage) "Do not tidy the store, leave it as it is"
+        ""
+        "> [!Note]"
+        "> The `--garbage-collect` flag makes irreversible deletions, so it will ask first"
+        "> Suppress the questions with `--force`"
     zh-CN: |
-        # 把仓库与索引中的对象整理进 pack
-        **用法**：rola [[GREEN]]__pack__[[/]]
-        **标识**：
-             __--garbage-collect__    剔除 Layout 未引用的对象，然后整理余下对象
-             __--grace__              无引用对象的保留时长，如 `24h`；`0` 表示不保留
-             __--no-index__           不整理索引，保持原样
-             __--no-storage__         不整理仓库，保持原样
-
-        > [!Note]
-        > `--garbage-collect` 标识会做出不可逆删除，所以会做出询问
-        > 可用 `--force` 抑制
-
+        "# 把仓库与索引中的对象整理进 pack"
+        {pack}
+        :FLAGS
+        (--garbage-collect) "剔除 Layout 未引用的对象，然后整理余下对象"
+        (--grace) "无引用对象的保留时长，如 `24h`；`0` 表示不保留"
+        (--no-index) "不整理索引，保持原样"
+        (--no-storage) "不整理仓库，保持原样"
+        ""
+        "> [!Note]"
+        "> `--garbage-collect` 标识会做出不可逆删除，所以会做出询问"
+        "> 可用 `--force` 抑制"
   cmd_pack_description:
     en: Tidy the objects of the store and the index, or collect what the Layout does not reference
     zh-CN: 整理仓库与索引中的对象，或收集 Layout 未引用的对象

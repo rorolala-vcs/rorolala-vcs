@@ -23,7 +23,14 @@ use crate::layout::{ErrorLayoutArgument, ErrorLayoutTrackNotBound, failed_write}
 
 #[help(buffer)]
 pub fn help_layout_set_track(_: EntryLayoutSetTrack, ec: &mut ResExitCode) {
-    r_eprintln!("{}", trd!(t!("cmd_layout_set_track.help")).trim());
+    r_eprintln!(
+        "{}",
+        trd!(crate::help::render(
+            &t!("cmd_layout_set_track.help"),
+            "rola layout"
+        ))
+        .trim()
+    );
     ec.exit_code = EC_HELP;
 }
 

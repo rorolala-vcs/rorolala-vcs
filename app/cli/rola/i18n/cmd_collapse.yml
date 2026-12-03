@@ -3,24 +3,23 @@ _version: 2
 collapse:
   help:
     en: |
-      # Fold the local versions above the tracked Vault's version into one
-      **Usage**: rola [[GREEN]]__collapse__[[/]] <path...> [target]
-      A target may be given only when one path is named.
-      **Flags**:
-           __--keep-join__             Keep the merge versions in the range as separate versions
-           __--keep__       <TARGET>   Keep a version from being folded, and repeatable
-           __--offline__               Do not connect to the vault; use only existing local content and versions
-           __--concurrency__ <N>       Transfer N pieces of content at a time (default 4)
+      "# Fold the local versions above the tracked Vault's version into one"
+      {collapse} <path...> [target]
+      "A target may be given only when one path is named."
+      :FLAGS
+      (--keep-join) "Keep the merge versions in the range as separate versions"
+      (--keep <TARGET>) "Keep a version from being folded, and repeatable"
+      (--offline) "Do not connect to the vault; use only existing local content and versions"
+      (--concurrency <N>) "Transfer N pieces of content at a time (default 4)"
     zh-CN: |
-      # 把所追踪保险库版本之上的本地版本折成一个
-      **用法**：rola [[GREEN]]__collapse__[[/]] <路径...> [目标]
-      只有指定一个路径时才能给出目标。
-      **标识**：
-           __--keep-join__             把范围内的合并版本保留为独立版本
-           __--keep__       <目标>     保留某个版本，不参与折叠，可重复
-           __--offline__               不连接保险库，只使用本地已有的内容与版本
-           __--concurrency__ <N>       每次同时搬运 N 份内容（默认 4）
-
+      "# 把所追踪保险库版本之上的本地版本折成一个"
+      {collapse} <路径...> [目标]
+      "只有指定一个路径时才能给出目标。"
+      :FLAGS
+      (--keep-join) "把范围内的合并版本保留为独立版本"
+      (--keep <目标>) "保留某个版本，不参与折叠，可重复"
+      (--offline) "不连接保险库，只使用本地已有的内容与版本"
+      (--concurrency <N>) "每次同时搬运 N 份内容（默认 4）"
   complete:
     keep:
       en: Keep a version from being folded

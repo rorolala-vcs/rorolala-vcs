@@ -40,7 +40,10 @@ const DEFAULT_VAULT_DEFAULT_FORMAT: &str = "{{ name }}";
 
 #[help(buffer)]
 pub fn help_vault(_: EntryVault, ec: &mut ResExitCode) {
-    r_eprintln!("{}", trd!(t!("vault.help")).trim());
+    r_eprintln!(
+        "{}",
+        trd!(crate::help::render(&t!("vault.help"), "rola")).trim()
+    );
     ec.exit_code = EC_HELP;
 }
 
@@ -137,7 +140,10 @@ pub fn render_result_vaults(result: ResultVaults) {
 
 #[help(buffer)]
 pub fn help_vault_ls(_: EntryVaultLs, ec: &mut ResExitCode) {
-    r_eprintln!("{}", trd!(t!("vault_ls.help")).trim());
+    r_eprintln!(
+        "{}",
+        trd!(crate::help::render(&t!("vault_ls.help"), "rola vault")).trim()
+    );
     ec.exit_code = EC_HELP;
 }
 
@@ -251,7 +257,10 @@ pub fn render_result_vault_ls(result: ResultVaultLs, format: &ResFormat, ec: &mu
 
 #[help(buffer)]
 pub fn help_vault_default(_: EntryVaultDefault, ec: &mut ResExitCode) {
-    r_eprintln!("{}", trd!(t!("vault_default.help")).trim());
+    r_eprintln!(
+        "{}",
+        trd!(crate::help::render(&t!("vault_default.help"), "rola vault")).trim()
+    );
     ec.exit_code = EC_HELP;
 }
 

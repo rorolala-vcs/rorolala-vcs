@@ -25,7 +25,14 @@ use crate::skills::{ErrorSkillsNoDir, SkillUninstall, target, uninstall_from};
 
 #[help(buffer)]
 pub fn help_skills_uninstall(_: EntrySkillsUninstall, ec: &mut ResExitCode) {
-    r_eprintln!("{}", trd!(t!("skills_uninstall.help")).trim());
+    r_eprintln!(
+        "{}",
+        trd!(crate::help::render(
+            &t!("skills_uninstall.help"),
+            "rola skills"
+        ))
+        .trim()
+    );
     ec.exit_code = EC_HELP;
 }
 

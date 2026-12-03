@@ -3,27 +3,25 @@ _version: 2
 docs:
   help:
     en: |
-      **Usage**: rola [[GREEN]]__docs__[[/]] [--search] [--limit <N>] <text>
-
-      **Flags**:
-           __--search__       Search the articles; support multi keywords
-           __--limit__ <N>    Show at most N results
-           __--no-pager__     Do not use a pager; write the results out directly
-           __--raw__          Output the raw article content
-
-      **When searching, if only one entry matches, its content is printed directly**
-
+      {docs} [--search] [--limit <N>] <text>
+      ""
+      :FLAGS
+      (--search) "Search the articles; support multi keywords"
+      (--limit <N>) "Show at most N results"
+      (--no-pager) "Do not use a pager; write the results out directly"
+      (--raw) "Output the raw article content"
+      ""
+      "**When searching, if only one entry matches, its content is printed directly**"
     zh-CN: |
-      **用法**：rola [[GREEN]]__docs__[[/]] [--search] [--limit <N>] <文本>
-
-      **标识**：
-           __--search__       搜索文章，支持多个关键词缩小范围
-           __--limit__ <N>    显示最多 N 条结果
-           __--no-pager__     不使用分页器，直接写出结果
-           __--raw__          输出原始文章内容
-
-      **搜索时，若只命中一个条目，将直接打印文章内容**
-
+      {docs} [--search] [--limit <N>] <文本>
+      ""
+      :FLAGS
+      (--search) "搜索文章，支持多个关键词缩小范围"
+      (--limit <N>) "显示最多 N 条结果"
+      (--no-pager) "不使用分页器，直接写出结果"
+      (--raw) "输出原始文章内容"
+      ""
+      "**搜索时，若只命中一个条目，将直接打印文章内容**"
   cmd_docs_description:
     en: Read or search an article
     zh-CN: 阅读或搜索一篇文章

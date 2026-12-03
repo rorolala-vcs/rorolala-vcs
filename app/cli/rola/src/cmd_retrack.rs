@@ -84,7 +84,10 @@ const WORDS: usize = 2;
 
 #[help(buffer)]
 pub fn help_retrack(_: EntryRetrack, ec: &mut ResExitCode) {
-    r_eprintln!("{}", trd!(t!("retrack.help")).trim());
+    r_eprintln!(
+        "{}",
+        trd!(crate::help::render(&t!("retrack.help"), "rola")).trim()
+    );
     ec.exit_code = EC_HELP;
 }
 

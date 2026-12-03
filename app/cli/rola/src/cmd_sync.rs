@@ -89,7 +89,10 @@ const ARG_NO_LAYOUT: PickerArg<'static, Flag> = arg![no_layout: Flag];
 
 #[help(buffer)]
 pub fn help_sync(_: EntrySync, ec: &mut ResExitCode) {
-    r_eprintln!("{}", trd!(t!("sync.help")).trim());
+    r_eprintln!(
+        "{}",
+        trd!(crate::help::render(&t!("sync.help"), "rola")).trim()
+    );
     ec.exit_code = EC_HELP;
 }
 

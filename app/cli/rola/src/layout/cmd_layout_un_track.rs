@@ -20,7 +20,14 @@ use crate::layout::failed_write;
 
 #[help(buffer)]
 pub fn help_layout_un_track(_: EntryLayoutUnTrack, ec: &mut ResExitCode) {
-    r_eprintln!("{}", trd!(t!("cmd_layout_un_track.help")).trim());
+    r_eprintln!(
+        "{}",
+        trd!(crate::help::render(
+            &t!("cmd_layout_un_track.help"),
+            "rola layout"
+        ))
+        .trim()
+    );
     ec.exit_code = EC_HELP;
 }
 

@@ -36,7 +36,10 @@ use crate::lastec;
 
 #[help(buffer)]
 pub fn help_explain(_: EntryExplain, ec: &mut ResExitCode) {
-    r_eprintln!("{}", trd!(t!("explain.help")).trim());
+    r_eprintln!(
+        "{}",
+        trd!(crate::help::render(&t!("explain.help"), "rola")).trim()
+    );
     ec.exit_code = EC_HELP;
 }
 
@@ -66,13 +69,23 @@ pub struct ResultExplainHelp;
 
 #[renderer(buffer)]
 pub fn render_result_explain_help(_: ResultExplainHelp, ec: &mut ResExitCode) {
-    r_eprintln!("{}", trd!(t!("explain.help")).trim());
+    r_eprintln!(
+        "{}",
+        trd!(crate::help::render(&t!("explain.help"), "rola")).trim()
+    );
     ec.exit_code = EC_HELP;
 }
 
 #[help(buffer)]
 pub fn help_explain_exit_code(_: EntryExplainExitCode, ec: &mut ResExitCode) {
-    r_eprintln!("{}", trd!(t!("explain_exit_code.help")).trim());
+    r_eprintln!(
+        "{}",
+        trd!(crate::help::render(
+            &t!("explain_exit_code.help"),
+            "rola explain"
+        ))
+        .trim()
+    );
 
     // The codes the help has just promised are listed below it, read where they are
     // generated: what a code means is the one thing this command was asked to say, so the

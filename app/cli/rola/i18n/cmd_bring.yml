@@ -3,28 +3,25 @@ _version: 2
 bring:
   help:
     en: |
-        # Bring the entries of an upstream Layout into the local Layout
-        **Usage**:
-            rola [[GREEN]]__bring__[[/]] <REF> [TO]
-            rola [[GREEN]]__bring__[[/]] <VARIANT_HASH> --join <FILE>
-        **Flags**:
-             __--join__ <FILE>        Name the file a brought-in variant is to be merged into
-             __--by-name__            Land each reference under the destination by its own name
-             __--offline__            Build the file only from content already stored locally
-             __--force__              Skip the shared-history check for a variant bring
-             __--concurrency__ <N>    Carry the content N units at a time (default 4)
+        "# Bring the entries of an upstream Layout into the local Layout"
+        {bring} <REF> [TO]
+        {bring} <VARIANT_HASH> --join <FILE>
+        :FLAGS
+        (--join <FILE>) "Name the file a brought-in variant is to be merged into"
+        (--by-name) "Land each reference under the destination by its own name"
+        (--offline) "Build the file only from content already stored locally"
+        (--force) "Skip the shared-history check for a variant bring"
+        (--concurrency <N>) "Carry the content N units at a time (default 4)"
     zh-CN: |
-        # 将上游布局的条目带入本地布局中
-        **用法**：
-            rola [[GREEN]]__bring__[[/]] <上游条目> [本地路径]
-            rola [[GREEN]]__bring__[[/]] <变体HASH> --join <本地文件>
-        **标识**：
-             __--join__ <本地文件>    为带入的变体指定待合入的文件
-             __--by-name__            每条参考按自己的名字落在目标目录下
-             __--offline__            仅使用本地已存储的内容来构建文件
-             __--force__              跳过变体带入的共享版本检查
-             __--concurrency__ <N>    每次同时搬运 N 份内容（默认 4）
-
+        "# 将上游布局的条目带入本地布局中"
+        {bring} <上游条目> [本地路径]
+        {bring} <变体HASH> --join <本地文件>
+        :FLAGS
+        (--join <本地文件>) "为带入的变体指定待合入的文件"
+        (--by-name) "每条参考按自己的名字落在目标目录下"
+        (--offline) "仅使用本地已存储的内容来构建文件"
+        (--force) "跳过变体带入的共享版本检查"
+        (--concurrency <N>) "每次同时搬运 N 份内容（默认 4）"
   description:
     en: Bring the entries of an upstream Layout into the local Layout
     zh-CN: 将上游布局的条目带入本地布局中

@@ -38,7 +38,10 @@ pub const ARG_STORAGE: PickerArg<'static, Flag> = arg![storage: Flag];
 
 #[help(buffer)]
 pub fn help_create(_: EntryCreate, ec: &mut ResExitCode) {
-    r_eprintln!("{}", trd!(t!("create.help")).trim());
+    r_eprintln!(
+        "{}",
+        trd!(crate::help::render(&t!("create.help"), "rola")).trim()
+    );
     ec.exit_code = EC_HELP;
 }
 

@@ -43,7 +43,14 @@ use crate::progress::Reporting;
 
 #[help(buffer)]
 pub fn help_storage_sync_all(_: EntryStorageSyncAll, ec: &mut ResExitCode) {
-    r_eprintln!("{}", trd!(t!("storage_sync_all.help")).trim());
+    r_eprintln!(
+        "{}",
+        trd!(crate::help::render(
+            &t!("storage_sync_all.help"),
+            "rola storage"
+        ))
+        .trim()
+    );
     ec.exit_code = EC_HELP;
 }
 

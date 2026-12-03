@@ -34,7 +34,10 @@ use crate::tree::cmd_tree::{ErrorTreeFailed, ErrorTreeShouldInWorkspace, locate,
 
 #[help(buffer)]
 pub fn help_tree_status(_: EntryTreeStatus, ec: &mut ResExitCode) {
-    r_eprintln!("{}", trd!(t!("tree.status.help")).trim());
+    r_eprintln!(
+        "{}",
+        trd!(crate::help::render(&t!("tree.status.help"), "rola tree")).trim()
+    );
     ec.exit_code = EC_HELP;
 }
 

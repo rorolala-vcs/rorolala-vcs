@@ -3,36 +3,35 @@ _version: 2
 inv_idx:
   help:
     en: |
-      # Build and ask the inverse index, by hand
-      **Usage**: rola [[GREEN]]__inv-idx__[[/]] <COMMAND>
-      **Commands**:
-          rebuild               Build the inverse index from the index's objects
-          list                  List the variants and versions the records name
-          store-dep <STORE>     List the variants made from a stored entry
-          variant-dep <HASH>    List the versions that fix a variant
-          version-dep <HASH>    List the variants based on a version
-          creator-dep <HASH>    List the variants made by a creator
-          msg-dep <HASH>        List the variants that carry a message
-          version-num <HASH>    Print a version's number
-      > [!Note]
-      > The inverse index is built by the `rebuild` subcommand
-      > A stale index falls back to ordinary queries and does not affect correctness
+      "# Build and ask the inverse index, by hand"
+      {inv-idx} <COMMAND>
+      :COMMANDS
+      {rebuild} "Build the inverse index from the index's objects"
+      {list} "List the variants and versions the records name"
+      {store-dep} <STORE> "List the variants made from a stored entry"
+      {variant-dep} <HASH> "List the versions that fix a variant"
+      {version-dep} <HASH> "List the variants based on a version"
+      {creator-dep} <HASH> "List the variants made by a creator"
+      {msg-dep} <HASH> "List the variants that carry a message"
+      {version-num} <HASH> "Print a version's number"
+      "> [!Note]"
+      "> The inverse index is built by the `rebuild` subcommand"
+      "> A stale index falls back to ordinary queries and does not affect correctness"
     zh-CN: |
-      # 手工建立并查询反向索引
-      **用法**：rola [[GREEN]]__inv-idx__[[/]] <子命令>
-      **命令**：
-          rebuild                 由索引中的对象建立反向索引
-          list                    列出记录中保存的变体与版本
-          store-dep <存储条目>    列出基于某存储条目建立的变体
-          variant-dep <哈希>      列出固定某变体的版本
-          version-dep <哈希>      列出基于某版本的变体
-          creator-dep <哈希>      列出某 Creator 创建的变体
-          msg-dep <哈希>          列出携带某 Message 的变体
-          version-num <哈希>      输出某版本的号
-      > [!Note]
-      > 反向索引由 `rebuild` 子命令建立
-      > 索引过期会回退到普通的查询，不影响正确性
-
+      "# 手工建立并查询反向索引"
+      {inv-idx} <子命令>
+      :COMMANDS
+      {rebuild} "由索引中的对象建立反向索引"
+      {list} "列出记录中保存的变体与版本"
+      {store-dep} <存储条目> "列出基于某存储条目建立的变体"
+      {variant-dep} <哈希> "列出固定某变体的版本"
+      {version-dep} <哈希> "列出基于某版本的变体"
+      {creator-dep} <哈希> "列出某 Creator 创建的变体"
+      {msg-dep} <哈希> "列出携带某 Message 的变体"
+      {version-num} <哈希> "输出某版本的号"
+      "> [!Note]"
+      "> 反向索引由 `rebuild` 子命令建立"
+      "> 索引过期会回退到普通的查询，不影响正确性"
   cmd_inv_idx_description:
     en: Build and ask the inverse index, by hand
     zh-CN: 手工建立并查询反向索引
@@ -100,20 +99,19 @@ inv_idx:
 inv_idx_list:
   help:
     en: |
-      # List the variants and versions the inverse index holds
-      **Usage**: rola inv-idx [[GREEN]]__list__[[/]]
-      **Flags**:
-           __--kind__ <KIND>     List `variant`, `version` or `all`
-           __--limit__ <ROWS>    Stop after this many rows
-           __--json__            Write as JSON
+      "# List the variants and versions the inverse index holds"
+      {list}
+      :FLAGS
+      (--kind <KIND>) "List `variant`, `version` or `all`"
+      (--limit <ROWS>) "Stop after this many rows"
+      (--json) "Write as JSON"
     zh-CN: |
-      # 列出反向索引持有的变体与版本
-      **用法**：rola inv-idx [[GREEN]]__list__[[/]]
-      **标识**：
-           __--kind__ <种类>     只列出 `variant`、`version` 或 `all`
-           __--limit__ <行数>    最多可以列出的行数
-           __--json__            写为 JSON
-
+      "# 列出反向索引持有的变体与版本"
+      {list}
+      :FLAGS
+      (--kind <种类>) "只列出 `variant`、`version` 或 `all`"
+      (--limit <行数>) "最多可以列出的行数"
+      (--json) "写为 JSON"
   description:
     en: List the variants and versions the inverse index holds
     zh-CN: 列出反向索引持有的变体与版本
@@ -129,16 +127,15 @@ inv_idx_list:
 inv_idx_rebuild:
   help:
     en: |
-      # Bring the inverse index up to date with the index's objects
-      **Usage**: rola inv-idx [[GREEN]]__rebuild__[[/]]
-      **Flags**:
-           __--json__    Write the report of this build as JSON
+      "# Bring the inverse index up to date with the index's objects"
+      {rebuild}
+      :FLAGS
+      (--json) "Write the report of this build as JSON"
     zh-CN: |
-      # 让反向索引跟上索引中的对象
-      **用法**：rola inv-idx [[GREEN]]__rebuild__[[/]]
-      **标识**：
-           __--json__    以 JSON 输出本次构建的报告
-
+      "# 让反向索引跟上索引中的对象"
+      {rebuild}
+      :FLAGS
+      (--json) "以 JSON 输出本次构建的报告"
   description:
     en: Bring the inverse index up to date with the index's objects
     zh-CN: 让反向索引跟上索引中的对象
@@ -146,16 +143,15 @@ inv_idx_rebuild:
 inv_idx_store_dep:
   help:
     en: |
-      # List the variants made from a stored entry
-      **Usage**: rola inv-idx [[GREEN]]__store-dep__[[/]] <STORE>
-      **Flags**:
-           __--json__    Write as JSON
+      "# List the variants made from a stored entry"
+      {store-dep} <STORE>
+      :FLAGS
+      (--json) "Write as JSON"
     zh-CN: |
-      # 列出基于某存储条目建立的变体
-      **用法**：rola inv-idx [[GREEN]]__store-dep__[[/]] <存储条目>
-      **标识**：
-           __--json__    以 JSON 输出
-
+      "# 列出基于某存储条目建立的变体"
+      {store-dep} <存储条目>
+      :FLAGS
+      (--json) "以 JSON 输出"
   description:
     en: List the variants made from a stored entry
     zh-CN: 列出基于某存储条目建立的变体
@@ -163,16 +159,15 @@ inv_idx_store_dep:
 inv_idx_variant_dep:
   help:
     en: |
-      # List the versions that fix a variant
-      **Usage**: rola inv-idx [[GREEN]]__variant-dep__[[/]] <HASH>
-      **Flags**:
-           __--json__    Write as JSON
+      "# List the versions that fix a variant"
+      {variant-dep} <HASH>
+      :FLAGS
+      (--json) "Write as JSON"
     zh-CN: |
-      # 列出固定某变体的版本
-      **用法**：rola inv-idx [[GREEN]]__variant-dep__[[/]] <哈希>
-      **标识**：
-           __--json__    以 JSON 输出
-
+      "# 列出固定某变体的版本"
+      {variant-dep} <哈希>
+      :FLAGS
+      (--json) "以 JSON 输出"
   description:
     en: List the versions that fix a variant
     zh-CN: 列出固定某变体的版本
@@ -180,16 +175,15 @@ inv_idx_variant_dep:
 inv_idx_version_dep:
   help:
     en: |
-      # List the variants based on a version
-      **Usage**: rola inv-idx [[GREEN]]__version-dep__[[/]] <HASH>
-      **Flags**:
-           __--json__    Write as JSON
+      "# List the variants based on a version"
+      {version-dep} <HASH>
+      :FLAGS
+      (--json) "Write as JSON"
     zh-CN: |
-      # 列出基于某版本的变体
-      **用法**：rola inv-idx [[GREEN]]__version-dep__[[/]] <哈希>
-      **标识**：
-           __--json__    以 JSON 输出
-
+      "# 列出基于某版本的变体"
+      {version-dep} <哈希>
+      :FLAGS
+      (--json) "以 JSON 输出"
   description:
     en: List the variants based on a version
     zh-CN: 列出基于某版本的变体
@@ -197,16 +191,15 @@ inv_idx_version_dep:
 inv_idx_creator_dep:
   help:
     en: |
-      # List the variants made by a creator
-      **Usage**: rola inv-idx [[GREEN]]__creator-dep__[[/]] <HASH>
-      **Flags**:
-           __--json__    Write as JSON
+      "# List the variants made by a creator"
+      {creator-dep} <HASH>
+      :FLAGS
+      (--json) "Write as JSON"
     zh-CN: |
-      # 列出某 Creator 创建的变体
-      **用法**：rola inv-idx [[GREEN]]__creator-dep__[[/]] <哈希>
-      **标识**：
-           __--json__    以 JSON 输出
-
+      "# 列出某 Creator 创建的变体"
+      {creator-dep} <哈希>
+      :FLAGS
+      (--json) "以 JSON 输出"
   description:
     en: List the variants made by a creator
     zh-CN: 列出某 Creator 创建的变体
@@ -214,16 +207,15 @@ inv_idx_creator_dep:
 inv_idx_msg_dep:
   help:
     en: |
-      # List the variants that carry a message
-      **Usage**: rola inv-idx [[GREEN]]__msg-dep__[[/]] <HASH>
-      **Flags**:
-           __--json__    Write as JSON
+      "# List the variants that carry a message"
+      {msg-dep} <HASH>
+      :FLAGS
+      (--json) "Write as JSON"
     zh-CN: |
-      # 列出携带某 Message 的变体
-      **用法**：rola inv-idx [[GREEN]]__msg-dep__[[/]] <哈希>
-      **标识**：
-           __--json__    以 JSON 输出
-
+      "# 列出携带某 Message 的变体"
+      {msg-dep} <哈希>
+      :FLAGS
+      (--json) "以 JSON 输出"
   description:
     en: List the variants that carry a message
     zh-CN: 列出携带某 Message 的变体
@@ -231,16 +223,15 @@ inv_idx_msg_dep:
 inv_idx_version_num:
   help:
     en: |
-      # Print a version's number
-      **Usage**: rola inv-idx [[GREEN]]__version-num__[[/]] <HASH>
-      **Flags**:
-           __--json__    Write as JSON
+      "# Print a version's number"
+      {version-num} <HASH>
+      :FLAGS
+      (--json) "Write as JSON"
     zh-CN: |
-      # 输出某版本的号
-      **用法**：rola inv-idx [[GREEN]]__version-num__[[/]] <哈希>
-      **标识**：
-           __--json__    以 JSON 输出
-
+      "# 输出某版本的号"
+      {version-num} <哈希>
+      :FLAGS
+      (--json) "以 JSON 输出"
   description:
     en: Print a version's number
     zh-CN: 输出某版本的号

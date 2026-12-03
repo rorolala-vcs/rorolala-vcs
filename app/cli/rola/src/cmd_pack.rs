@@ -62,7 +62,10 @@ const ARG_NO_STORAGE: PickerArg<'static, Flag> = arg![no_storage: Flag];
 
 #[help(buffer)]
 pub fn help_pack(_: EntryPack, ec: &mut ResExitCode) {
-    r_eprintln!("{}", trd!(t!("pack.help")).trim());
+    r_eprintln!(
+        "{}",
+        trd!(crate::help::render(&t!("pack.help"), "rola")).trim()
+    );
     ec.exit_code = EC_HELP;
 }
 

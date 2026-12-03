@@ -31,7 +31,14 @@ use crate::layout::{
 
 #[help(buffer)]
 pub fn help_layout_read_ownership(_: EntryLayoutReadOwnership, ec: &mut ResExitCode) {
-    r_eprintln!("{}", trd!(t!("cmd_layout_read_ownership.help")).trim());
+    r_eprintln!(
+        "{}",
+        trd!(crate::help::render(
+            &t!("cmd_layout_read_ownership.help"),
+            "rola layout"
+        ))
+        .trim()
+    );
     ec.exit_code = EC_HELP;
 }
 

@@ -40,7 +40,10 @@ const DEFAULT_FORMAT: &str =
 
 #[help(buffer)]
 pub fn help_tree_ls_tree(_: EntryTreeLsTree, ec: &mut ResExitCode) {
-    r_eprintln!("{}", trd!(t!("tree.ls_tree.help")).trim());
+    r_eprintln!(
+        "{}",
+        trd!(crate::help::render(&t!("tree.ls_tree.help"), "rola tree")).trim()
+    );
     ec.exit_code = EC_HELP;
 }
 

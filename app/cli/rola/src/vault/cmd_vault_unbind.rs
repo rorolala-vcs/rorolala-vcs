@@ -22,7 +22,10 @@ use crate::exit_codes::EC_HELP;
 
 #[help(buffer)]
 pub fn help_vault_unbind(_: EntryVaultUnbind, ec: &mut ResExitCode) {
-    r_eprintln!("{}", trd!(t!("vault_unbind.help")).trim());
+    r_eprintln!(
+        "{}",
+        trd!(crate::help::render(&t!("vault_unbind.help"), "rola vault")).trim()
+    );
     ec.exit_code = EC_HELP;
 }
 

@@ -35,7 +35,14 @@ use crate::storage::cmd_storage_ls_storaged::{DEFAULT_FORMAT, ResultLs};
 
 #[help(buffer)]
 pub fn help_storage_ls_remote_storaged(_: EntryStorageLsRemoteStoraged, ec: &mut ResExitCode) {
-    r_eprintln!("{}", trd!(t!("storage_ls_remote_storaged.help")).trim());
+    r_eprintln!(
+        "{}",
+        trd!(crate::help::render(
+            &t!("storage_ls_remote_storaged.help"),
+            "rola storage"
+        ))
+        .trim()
+    );
     ec.exit_code = EC_HELP;
 }
 

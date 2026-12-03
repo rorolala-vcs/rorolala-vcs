@@ -35,7 +35,10 @@ const ARG_FULL: PickerArg<'static, Flag> = arg![full: Flag];
 
 #[help(buffer)]
 pub fn help_fsck(_: EntryFsck, ec: &mut ResExitCode) {
-    r_eprintln!("{}", trd!(t!("fsck.help")).trim());
+    r_eprintln!(
+        "{}",
+        trd!(crate::help::render(&t!("fsck.help"), "rola")).trim()
+    );
     ec.exit_code = EC_HELP;
 }
 

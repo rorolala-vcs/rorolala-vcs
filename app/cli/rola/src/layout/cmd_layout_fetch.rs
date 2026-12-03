@@ -71,7 +71,14 @@ use crate::vcs_index::ErrorVcsIndexNoIndex;
 
 #[help(buffer)]
 pub fn help_layout_fetch(_: EntryLayoutFetch, ec: &mut ResExitCode) {
-    r_eprintln!("{}", trd!(t!("cmd_layout_fetch.help")).trim());
+    r_eprintln!(
+        "{}",
+        trd!(crate::help::render(
+            &t!("cmd_layout_fetch.help"),
+            "rola layout"
+        ))
+        .trim()
+    );
     ec.exit_code = EC_HELP;
 }
 

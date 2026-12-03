@@ -34,7 +34,14 @@ use crate::vcs_index::{ErrorVcsIndexArgument, ErrorVcsIndexNoIndex, runtime, tar
 
 #[help(buffer)]
 pub fn help_vcs_index_can_retrack_offline(_: EntryVcsIndexCanRetrackOffline, ec: &mut ResExitCode) {
-    r_eprintln!("{}", trd!(t!("vcs_index_can_retrack_offline.help")).trim());
+    r_eprintln!(
+        "{}",
+        trd!(crate::help::render(
+            &t!("vcs_index_can_retrack_offline.help"),
+            "rola vcs-index"
+        ))
+        .trim()
+    );
     ec.exit_code = EC_HELP;
 }
 

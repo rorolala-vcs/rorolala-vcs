@@ -34,7 +34,14 @@ const DEFAULT_FORMAT: &str = "{% if versions.version_num is none %}?{% else %}{{
 
 #[help(buffer)]
 pub fn help_vcs_index_ls_versions(_: EntryVcsIndexLsVersions, ec: &mut ResExitCode) {
-    r_eprintln!("{}", trd!(t!("vcs_index_ls_versions.help")).trim());
+    r_eprintln!(
+        "{}",
+        trd!(crate::help::render(
+            &t!("vcs_index_ls_versions.help"),
+            "rola vcs-index"
+        ))
+        .trim()
+    );
     ec.exit_code = EC_HELP;
 }
 
