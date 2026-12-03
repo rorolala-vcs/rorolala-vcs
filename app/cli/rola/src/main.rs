@@ -44,6 +44,7 @@ mod cmd_init;
 mod cmd_opslog;
 mod cmd_ownership;
 mod cmd_pack;
+mod cmd_renderer_probe;
 mod cmd_retrack;
 mod cmd_status;
 mod cmd_support;
@@ -251,6 +252,9 @@ pub(crate) fn commands() -> Vec<String> {
         .get_nodes()
         .into_iter()
         .filter(|(node, _)| !node.is_empty() && !node.starts_with('_'))
+        .filter(|(node, _)| {
+            cfg!(feature = "develop") || !node.starts_with(cmd_renderer_probe::NODE)
+        })
         .filter_map(|(node, _)| node.split(' ').next().map(str::to_string))
         .collect::<BTreeSet<String>>()
         .into_iter()

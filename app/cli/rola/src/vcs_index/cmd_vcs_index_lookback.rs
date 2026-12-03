@@ -661,6 +661,82 @@ fn anomalous(standing: &Standing) -> bool {
         )
 }
 
+/// A fabricated chain for `rola renderer-probe status-file`.
+///
+/// Number 0 is a settled chain, 1 is one whose top is being edited and whose work waits to be
+/// joined, and 2 adds the variants no link reaches.
+#[must_use]
+pub fn probe_status_file(kind: usize) -> ResultVcsIndexLookback {
+    let variant = |hash: &str, creator: &str, message: &str| VariantView {
+        hash: hash.to_owned(),
+        join: None,
+        creator: creator.to_owned(),
+        message: message.to_owned(),
+    };
+
+    let mut result = ResultVcsIndexLookback {
+        levels: vec![
+            LevelView {
+                number: 3,
+                variant: variant("a3f1", "Weicao", "Add the shadow pass"),
+                merged: Vec::new(),
+            },
+            LevelView {
+                number: 2,
+                variant: variant("b2c4", "SmallFox", "Round the edge"),
+                merged: vec![variant("m2d8", "wzc35418", "Tune the edge")],
+            },
+            LevelView {
+                number: 1,
+                variant: variant("c1e9", "Weicao", "Import the first render"),
+                merged: Vec::new(),
+            },
+        ],
+        top: TopKind::Version,
+        origin: Some(Origin {
+            number: 2,
+            vault: "localhost".to_owned(),
+        }),
+        first: Some(variant("f0a2", "Weicao", "Start the chain")),
+        unjoined: Vec::new(),
+        standing: Some(Standing {
+            vault: "localhost".to_owned(),
+            source: Some("Assets/hero.psd".to_owned()),
+            holder: Some("Weicao".to_owned()),
+            mine: true,
+            modified: false,
+            relation: StandingRelation::Same,
+            distance: None,
+            merging: None,
+        }),
+    };
+
+    match kind {
+        1 => {
+            result.top = TopKind::Editing;
+            if let Some(standing) = &mut result.standing {
+                standing.modified = true;
+                standing.relation = StandingRelation::Ahead;
+                standing.distance = Some(2);
+                standing.merging = Some(MergeHint {
+                    variant: "d4b7".to_owned(),
+                    path: "Assets/hero.psd.variant".to_owned(),
+                });
+            }
+        }
+        2 => {
+            result.unjoined = vec![BasedVariant {
+                number: 2,
+                version: "b2c4".to_owned(),
+                variant: variant("u9c1", "wzc35418", "Unjoined experiment"),
+            }];
+        }
+        _ => {}
+    }
+
+    result
+}
+
 #[cfg(test)]
 mod tests {
     use rust_i18n::t;

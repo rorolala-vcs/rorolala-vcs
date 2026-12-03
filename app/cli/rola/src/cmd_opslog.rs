@@ -187,3 +187,34 @@ pub fn render_error_opslog_read(error: ErrorOpslogRead, ec: &mut ResExitCode) {
     r_eprintln!("{}", help_line!(t!("opslog.err_read_help").trim()));
     ec.exit_code = EC_ERR_TWEAK;
 }
+
+/// A fabricated operation list for `rola renderer-probe opslog`.
+///
+/// Number 0 is an empty log and 1 lists a few operations, so both the empty answer and the list are
+/// drawn without a Workspace behind them.
+#[must_use]
+pub fn probe_opslog(kind: usize) -> ResultOpslog {
+    let items = if kind == 0 {
+        Vec::new()
+    } else {
+        vec![
+            Operation {
+                command: "rola track Assets/hero.psd".to_owned(),
+                time: "2026-12-04T09:12:00Z".to_owned(),
+                count: 2,
+            },
+            Operation {
+                command: "rola align".to_owned(),
+                time: "2026-12-04T09:20:00Z".to_owned(),
+                count: 1,
+            },
+            Operation {
+                command: "rola bring Assets/hero.psd".to_owned(),
+                time: "2026-12-04T09:31:00Z".to_owned(),
+                count: 4,
+            },
+        ]
+    };
+
+    ResultOpslog { items }
+}

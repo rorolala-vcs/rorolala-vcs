@@ -2014,6 +2014,156 @@ pub fn render_result_status(result: ResultStatus) {
     }
 }
 
+/// A fabricated workspace reading for `rola renderer-probe status-workspace`.
+///
+/// The cases are the shapes the drawing has to lay out: a clean worktree, one holding every kind of
+/// finding at once, and one whose only difference from the Vault is where the entries stand.
+#[must_use]
+pub fn probe_status_workspace(kind: usize) -> ResultStatus {
+    let empty = |vault: Option<VaultRelation>| ResultStatus {
+        lost: Vec::new(),
+        untagged: Vec::new(),
+        modified: Vec::new(),
+        renamed: Vec::new(),
+        unowned: Vec::new(),
+        unclaimed: Vec::new(),
+        trees_structural: Vec::new(),
+        trees_content: Vec::new(),
+        merging: Vec::new(),
+        broken: Vec::new(),
+        vault,
+    };
+
+    match kind {
+        1 => ResultStatus {
+            lost: vec!["Assets/old.psd".to_owned()],
+            untagged: vec!["Assets/new.psd".to_owned()],
+            modified: vec![
+                "Assets/changed.psd".to_owned(),
+                "Assets/moved.psd".to_owned(),
+            ],
+            renamed: vec![RenameItem {
+                from: "Assets/hero.psd".to_owned(),
+                to: "Assets/hero-final.psd".to_owned(),
+                modified: true,
+                strong: true,
+            }],
+            unowned: vec!["Assets/someone-else.psd".to_owned()],
+            unclaimed: vec!["Assets/nobody.psd".to_owned()],
+            trees_structural: vec![
+                TreeStructuralLine {
+                    path: "Textures".to_owned(),
+                    change: "lost",
+                },
+                TreeStructuralLine {
+                    path: "Models".to_owned(),
+                    change: "added",
+                },
+            ],
+            trees_content: vec![TreeContentLine {
+                path: "Renders".to_owned(),
+                staged: 2,
+                unstaged: 1,
+                untracked: 3,
+                conflicts: 1,
+            }],
+            merging: vec![MergingItem {
+                target: "Assets/hero.psd".to_owned(),
+                variant: "9f3a2c4d5e6f".to_owned(),
+                path: "Assets/hero.psd.variant".to_owned(),
+                moved: None,
+            }],
+            broken: vec!["The merge has no target file".to_owned()],
+            vault: Some(VaultRelation {
+                ahead: vec![RelationItem {
+                    path: "Assets/ahead.psd".to_owned(),
+                    distance: Some(2),
+                }],
+                behind: vec![RelationItem {
+                    path: "Assets/behind.psd".to_owned(),
+                    distance: None,
+                }],
+                apart: vec![RelationItem {
+                    path: "Assets/apart.psd".to_owned(),
+                    distance: None,
+                }],
+            }),
+        },
+        2 => empty(Some(VaultRelation {
+            ahead: vec![RelationItem {
+                path: "Assets/ahead.psd".to_owned(),
+                distance: Some(1),
+            }],
+            behind: vec![RelationItem {
+                path: "Assets/behind.psd".to_owned(),
+                distance: None,
+            }],
+            apart: vec![RelationItem {
+                path: "Assets/apart.psd".to_owned(),
+                distance: None,
+            }],
+        })),
+        _ => empty(None),
+    }
+}
+
+/// A fabricated tree reading for `rola renderer-probe status-tree`.
+///
+/// Number 0 is a clean tree and 1 holds one path of every kind a reading can report.
+#[must_use]
+pub fn probe_status_tree(kind: usize) -> ResultStatusTree {
+    use librorolala::tree::{Change, ChangeKind, Conflict, EntryKind, TreeStatus, Untracked};
+
+    let status = if kind == 0 {
+        TreeStatus::default()
+    } else {
+        TreeStatus {
+            staged: vec![
+                Change {
+                    path: "Assets/hero.psd".to_owned(),
+                    kind: EntryKind::File,
+                    change: ChangeKind::Added,
+                    old_path: None,
+                },
+                Change {
+                    path: "Assets/old.psd".to_owned(),
+                    kind: EntryKind::File,
+                    change: ChangeKind::Deleted,
+                    old_path: None,
+                },
+            ],
+            unstaged: vec![
+                Change {
+                    path: "Assets/hero.psd".to_owned(),
+                    kind: EntryKind::File,
+                    change: ChangeKind::Modified,
+                    old_path: None,
+                },
+                Change {
+                    path: "Assets/hero-final.psd".to_owned(),
+                    kind: EntryKind::File,
+                    change: ChangeKind::Renamed,
+                    old_path: Some("Assets/hero.psd".to_owned()),
+                },
+            ],
+            untracked: vec![Untracked {
+                path: "Assets/draft.psd".to_owned(),
+                kind: EntryKind::File,
+            }],
+            conflicts: vec![Conflict {
+                path: "Assets/hero.psd".to_owned(),
+                theirs: "Assets/hero.conflict.psd".to_owned(),
+            }],
+            wrong: true,
+        }
+    };
+
+    ResultStatusTree {
+        path: "Renders".to_owned(),
+        status,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::path::Path;

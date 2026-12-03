@@ -1,0 +1,78 @@
+_version: 2
+
+renderer_probe:
+  help:
+    en: |
+      "# Draw fabricated data through the CLI renderers"
+      {renderer-probe} <COMMAND>
+      :COMMANDS
+      {status-workspace} [TYPE] "Workspace status: 0 clean, 1 all findings, 2 vault only"
+      {status-file} [TYPE] "File chain: 0 settled, 1 editing, 2 unjoined variants"
+      {status-tree} [TYPE] "Tree status: 0 clean, 1 everything"
+      {opslog} [TYPE] "Operation log: 0 empty, 1 listed"
+    zh-CN: |
+      "# 用命令行渲染器绘制虚拟数据"
+      {renderer-probe} <子命令>
+      :COMMANDS
+      {status-workspace} [类型] "工作区状态：0 干净，1 全部发现，2 只显示保险库关系"
+      {status-file} [类型] "文件版本链：0 稳定，1 正在编辑，2 含未并入变体"
+      {status-tree} [类型] "树状态：0 干净，1 全部情形"
+      {opslog} [类型] "操作日志：0 空，1 有列表"
+  description:
+    en: Draw fabricated data through the CLI renderers
+    zh-CN: 用命令行渲染器绘制虚拟数据
+
+  unavailable:
+    en: The renderer probes are available only in a development build
+    zh-CN: 渲染器探针只在开发构建中可用
+  unavailable_help:
+    en: Build rola with the develop feature, or run it through `cargo dev`
+    zh-CN: 请使用 develop 特性构建 rola，或通过 `cargo dev` 运行
+
+  status_workspace:
+    help:
+      en: |
+        "# Preview the workspace status drawing"
+        {status-workspace} [TYPE]
+      zh-CN: |
+        "# 预览工作区状态绘制"
+        {status-workspace} [类型]
+    description:
+      en: Preview the workspace status drawing
+      zh-CN: 预览工作区状态绘制
+
+  status_file:
+    help:
+      en: |
+        "# Preview the file chain drawing"
+        {status-file} [TYPE]
+      zh-CN: |
+        "# 预览文件版本链绘制"
+        {status-file} [类型]
+    description:
+      en: Preview the file chain drawing
+      zh-CN: 预览文件版本链绘制
+
+  status_tree:
+    help:
+      en: |
+        "# Preview the tree status drawing"
+        {status-tree} [TYPE]
+      zh-CN: |
+        "# 预览树状态绘制"
+        {status-tree} [类型]
+    description:
+      en: Preview the tree status drawing
+      zh-CN: 预览树状态绘制
+
+  opslog:
+    help:
+      en: |
+        "# Preview the operation log drawing"
+        {opslog} [TYPE]
+      zh-CN: |
+        "# 预览操作日志绘制"
+        {opslog} [类型]
+    description:
+      en: Preview the operation log drawing
+      zh-CN: 预览操作日志绘制
