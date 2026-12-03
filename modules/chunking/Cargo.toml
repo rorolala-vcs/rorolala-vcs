@@ -16,3 +16,7 @@ license.workspace = true
 [build-dependencies]
 just_template.workspace = true
 syn.workspace = true
+
+[features]
+# Enabled by a development build; no workspace dependency to forward it to.
+develop = []

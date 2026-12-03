@@ -51,3 +51,14 @@ just_fmt.workspace = true
 # again so the shell sees what git would have left it.
 [target.'cfg(unix)'.dependencies]
 libc.workspace = true
+
+[features]
+# Enabled by a development build, and forwarded so the switch reaches the whole graph.
+develop = [
+    "librorolala/develop",
+    "rola-define-format/develop",
+    "rola-git-support/develop",
+    "rorolala-utils-constants/develop",
+    "rorolala-utils-location/develop",
+    "rorolala-utils-progress/develop",
+]

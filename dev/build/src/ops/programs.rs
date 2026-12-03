@@ -43,15 +43,12 @@ pub struct StateCli;
 ///
 /// Reports the build's own failure.
 pub fn build_programs(userdata_name: &str) -> Result<(), crate::Error> {
-    let mut arguments: Vec<String> = vec![
-        "build".to_owned(),
-        "--release".to_owned(),
-        "--all-features".to_owned(),
-    ];
+    let mut arguments: Vec<&str> = vec!["build", "--release"];
+    arguments.extend(crate::feature_arguments(userdata_name));
 
     for program in PROGRAMS.into_iter().chain(PROGRAMS_WITHOUT_COMPLETIONS) {
-        arguments.push("-p".to_owned());
-        arguments.push(program.to_owned());
+        arguments.push("-p");
+        arguments.push(program);
     }
 
     Tool::cargo().run_with_env(

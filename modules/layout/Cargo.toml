@@ -11,3 +11,12 @@ rorolala-utils-location.workspace = true
 tokio.workspace = true
 unicode-normalization.workspace = true
 uuid.workspace = true
+
+[features]
+# Enabled by a development build, and forwarded so the switch reaches the whole graph.
+develop = [
+    "rorolala-storage/develop",
+    "rorolala-utils-constants/develop",
+    "rorolala-utils-lazyffi/develop",
+    "rorolala-utils-location/develop",
+]

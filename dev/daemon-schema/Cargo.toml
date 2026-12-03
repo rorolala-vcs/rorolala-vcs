@@ -13,3 +13,7 @@ path = "src/lib.rs"
 [[bin]]
 name = "daemon-schema"
 path = "src/main.rs"
+
+[features]
+# Enabled by a development build; no workspace dependency to forward it to.
+develop = []

@@ -12,3 +12,10 @@ rorolala-utils-lazyffi.workspace = true
 # The one normalization the tokenizer applies. It is used on a token rather than on a position, so
 # a character that expands under it still names the characters it was taken from.
 unicode-normalization.workspace = true
+
+[features]
+# Enabled by a development build, and forwarded so the switch reaches the whole graph.
+develop = [
+    "rorolala-errors/develop",
+    "rorolala-utils-lazyffi/develop",
+]

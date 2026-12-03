@@ -18,3 +18,16 @@ uuid.workspace = true
 
 [dev-dependencies]
 toml.workspace = true
+
+[features]
+# Enabled by a development build, and forwarded so the switch reaches the whole graph.
+develop = [
+    "rorolala-errors/develop",
+    "rorolala-ignore/develop",
+    "rorolala-layout/develop",
+    "rorolala-storage/develop",
+    "rorolala-utils-configure/develop",
+    "rorolala-utils-constants/develop",
+    "rorolala-utils-lazyffi/develop",
+    "rorolala-utils-location/develop",
+]

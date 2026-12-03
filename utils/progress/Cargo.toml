@@ -7,3 +7,7 @@ license.workspace = true
 [dependencies]
 serde.workspace = true
 tokio = { workspace = true, features = ["sync"] }
+
+[features]
+# Enabled by a development build; no workspace dependency to forward it to.
+develop = []

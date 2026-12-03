@@ -18,3 +18,7 @@ crossterm.workspace = true
 # character with is its own to say, and the CJK material this editor is opened on is two columns
 # wide per character.
 unicode-width.workspace = true
+
+[features]
+# Enabled by a development build; no workspace dependency to forward it to.
+develop = []

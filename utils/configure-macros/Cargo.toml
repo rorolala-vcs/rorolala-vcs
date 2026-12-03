@@ -16,3 +16,7 @@ syn.workspace = true
 [dev-dependencies]
 rorolala-utils-configure.workspace = true
 serde.workspace = true
+
+[features]
+# Enabled by a development build; no workspace dependency to forward it to.
+develop = []

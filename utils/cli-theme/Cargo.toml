@@ -11,3 +11,7 @@ console.workspace = true
 mingling.workspace = true
 prettytable-rs.workspace = true
 unicode-width.workspace = true
+
+[features]
+# Enabled by a development build; no workspace dependency to forward it to.
+develop = []

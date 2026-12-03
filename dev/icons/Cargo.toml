@@ -13,3 +13,7 @@ serde_json.workspace = true
 # that what is drawn is the same wherever this runs, and so that the shell and the PowerShell twin
 # have nothing left to differ on.
 resvg.workspace = true
+
+[features]
+# Enabled by a development build; no workspace dependency to forward it to.
+develop = []

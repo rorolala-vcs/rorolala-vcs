@@ -21,3 +21,7 @@ futures.workspace = true
 # `jj-cli` does not compile. It is one feature more of a dependency already in the graph, and not a
 # second tokio.
 tokio = { workspace = true, features = ["net"] }
+
+[features]
+# Enabled by a development build; no workspace dependency to forward it to.
+develop = []

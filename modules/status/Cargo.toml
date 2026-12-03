@@ -17,3 +17,19 @@ rorolala-vcs.workspace = true
 rorolala-workspace.workspace = true
 tokio.workspace = true
 uuid.workspace = true
+
+[features]
+# Enabled by a development build, and forwarded so the switch reaches the whole graph.
+develop = [
+    "rorolala-ignore/develop",
+    "rorolala-inverse-index/develop",
+    "rorolala-layout/develop",
+    "rorolala-storage/develop",
+    "rorolala-tree/develop",
+    "rorolala-utils-constants/develop",
+    "rorolala-utils-lazyffi/develop",
+    "rorolala-utils-location/develop",
+    "rorolala-vcs/develop",
+    "rorolala-workspace/develop",
+    "rorolala-workspace-analyze/develop",
+]

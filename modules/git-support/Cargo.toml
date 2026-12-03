@@ -20,3 +20,11 @@ uuid.workspace = true
 # A tree entry names its content by the store's key type, so a test that builds a structure names
 # the same key the tree module does.
 rorolala-storage.workspace = true
+
+[features]
+# Enabled by a development build, and forwarded so the switch reaches the whole graph.
+develop = [
+    "rola-define-format/develop",
+    "rorolala-tree/develop",
+    "rorolala-utils-mapped/develop",
+]

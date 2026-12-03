@@ -10,3 +10,7 @@ proc-macro2.workspace = true
 syn.workspace = true
 # The translation files are the ones `rust-i18n` reads, which are YAML.
 serde_yaml.workspace = true
+
+[features]
+# Enabled by a development build; no workspace dependency to forward it to.
+develop = []

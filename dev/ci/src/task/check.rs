@@ -50,7 +50,7 @@ type Step = fn(&mut ResExitCode);
 fn build(ec: &mut ResExitCode) {
     run_check(
         "build",
-        "cargo build --release --all-features -p rorolala-ffi, then the programs",
+        "cargo build --release -p rorolala-ffi, then the programs, with the development feature",
         ec,
         || rola_build::build_everything(rola_build::DEVELOPMENT_USERDATA_NAME),
     );

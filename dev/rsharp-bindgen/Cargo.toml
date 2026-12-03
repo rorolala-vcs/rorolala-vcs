@@ -5,3 +5,9 @@ edition.workspace = true
 
 [dependencies]
 rorolala-chunking.workspace = true
+
+[features]
+# Enabled by a development build, and forwarded so the switch reaches the whole graph.
+develop = [
+    "rorolala-chunking/develop",
+]

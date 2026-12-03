@@ -76,6 +76,26 @@ pub use error::Error;
 /// spelling of either would be a second place the name is decided.
 pub use rorolala_utils_constants::{DEVELOPMENT_USERDATA_NAME, USERDATA_NAME_ENV_VAR};
 
+/// The cargo feature a development build enables on every crate.
+///
+/// It is a feature rather than a value read at run time: which code a development build carries and
+/// a released one does not is decided while compiling. Its name is the development userdata name
+/// because the two are one switch seen from two sides, one choosing a directory, the other a build.
+pub const DEVELOP_FEATURE: &str = "develop";
+
+/// The feature words a cargo build for `userdata_name` is given.
+///
+/// The development switch is a cargo feature, so the code it guards is compiled here and left out
+/// of a released build. `--all-features` is not used: it would turn the switch on in a release as
+/// well, and a feature a released build needs belongs in a list of its own.
+pub(crate) fn feature_arguments(userdata_name: &str) -> Vec<&'static str> {
+    if userdata_name == DEVELOPMENT_USERDATA_NAME {
+        vec!["--features", DEVELOP_FEATURE]
+    } else {
+        Vec::new()
+    }
+}
+
 /// Everything that ships, built: the library first, and the programs after it.
 ///
 /// It is reached by name as well as by the `build` command, because the gate is a sequence of steps
@@ -172,3 +192,17 @@ pub fn render_failed_build(failed: FailedBuild, ec: &mut ResExitCode) -> RenderR
 }
 
 gen_program!();
+
+#[cfg(test)]
+mod tests {
+    use super::{DEVELOP_FEATURE, DEVELOPMENT_USERDATA_NAME, feature_arguments};
+
+    #[test]
+    fn only_the_development_name_asks_for_the_development_feature() {
+        assert_eq!(
+            feature_arguments(DEVELOPMENT_USERDATA_NAME),
+            vec!["--features", DEVELOP_FEATURE]
+        );
+        assert_eq!(feature_arguments("release"), Vec::<&str>::new());
+    }
+}

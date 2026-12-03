@@ -14,3 +14,14 @@ blake3.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 tokio = { workspace = true, features = ["io-util"] }
+
+[features]
+# Enabled by a development build, and forwarded so the switch reaches the whole graph.
+develop = [
+    "rorolala-errors/develop",
+    "rorolala-storage/develop",
+    "rorolala-utils-constants/develop",
+    "rorolala-utils-lazyffi/develop",
+    "rorolala-utils-location/develop",
+    "rorolala-utils-progress/develop",
+]

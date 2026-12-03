@@ -8,3 +8,7 @@ edition.workspace = true
 # ones on another one path rather than two, which is the same reason the Layout's own paths are
 # normalized. It is the crate's only dependency: nothing else about a lock needs a library.
 unicode-normalization.workspace = true
+
+[features]
+# Enabled by a development build; no workspace dependency to forward it to.
+develop = []

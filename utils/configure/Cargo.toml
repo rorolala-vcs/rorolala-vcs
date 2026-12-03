@@ -11,3 +11,10 @@ serde.workspace = true
 serde_json.workspace = true
 serde_yaml.workspace = true
 toml.workspace = true
+
+[features]
+# Enabled by a development build, and forwarded so the switch reaches the whole graph.
+develop = [
+    "rorolala-utils-configure-macros/develop",
+    "rorolala-utils-lazyffi/develop",
+]

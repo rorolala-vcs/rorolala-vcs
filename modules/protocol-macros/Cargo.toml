@@ -5,3 +5,7 @@ edition.workspace = true
 
 [lib]
 proc-macro = true
+
+[features]
+# Enabled by a development build; no workspace dependency to forward it to.
+develop = []

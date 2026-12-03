@@ -324,3 +324,32 @@ serde_json.workspace = true
 # so the report it makes of the dependency above is told to stay quiet.
 [lints.cargo]
 unused_dependencies = "allow"
+
+[features]
+# Enabled by a development build, and forwarded so the switch reaches the whole graph.
+develop = [
+    "rola-define-format/develop",
+    "rola-desktop-pty/develop",
+    "rorolala-auth/develop",
+    "rorolala-book-search/develop",
+    "rorolala-chunking/develop",
+    "rorolala-daemon/develop",
+    "rorolala-errors/develop",
+    "rorolala-ignore/develop",
+    "rorolala-inverse-index/develop",
+    "rorolala-layout/develop",
+    "rorolala-protocol/develop",
+    "rorolala-status/develop",
+    "rorolala-storage/develop",
+    "rorolala-tree/develop",
+    "rorolala-utils-configure/develop",
+    "rorolala-utils-constants/develop",
+    "rorolala-utils-lazyffi/develop",
+    "rorolala-utils-location/develop",
+    "rorolala-utils-progress/develop",
+    "rorolala-vault/develop",
+    "rorolala-vcs/develop",
+    "rorolala-version-search/develop",
+    "rorolala-workspace/develop",
+    "rorolala-workspace-analyze/develop",
+]

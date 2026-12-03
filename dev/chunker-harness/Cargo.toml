@@ -21,3 +21,9 @@ toml.workspace = true
 
 # Writing a chain into a store is asynchronous, and so is reading it back.
 tokio = { workspace = true }
+
+[features]
+# Enabled by a development build, and forwarded so the switch reaches the whole graph.
+develop = [
+    "rorolala-storage/develop",
+]

@@ -21,3 +21,17 @@ uuid.workspace = true
 [dev-dependencies]
 serde_json.workspace = true
 tokio.workspace = true
+
+[features]
+# Enabled by a development build, and forwarded so the switch reaches the whole graph.
+develop = [
+    "rorolala-errors/develop",
+    "rorolala-ignore/develop",
+    "rorolala-layout/develop",
+    "rorolala-storage/develop",
+    "rorolala-utils-constants/develop",
+    "rorolala-utils-location/develop",
+    "rorolala-utils-mapped/develop",
+    "rorolala-vcs/develop",
+    "rorolala-workspace-analyze/develop",
+]

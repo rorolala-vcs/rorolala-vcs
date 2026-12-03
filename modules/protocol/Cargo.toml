@@ -17,3 +17,17 @@ rorolala-workspace.workspace = true
 serde.workspace = true
 bincode2.workspace = true
 tokio = { workspace = true, features = ["io-util"] }
+
+[features]
+# Enabled by a development build, and forwarded so the switch reaches the whole graph.
+develop = [
+    "rorolala-auth/develop",
+    "rorolala-errors/develop",
+    "rorolala-protocol-macros/develop",
+    "rorolala-storage/develop",
+    "rorolala-utils-constants/develop",
+    "rorolala-utils-lazyffi/develop",
+    "rorolala-utils-progress/develop",
+    "rorolala-vault/develop",
+    "rorolala-workspace/develop",
+]

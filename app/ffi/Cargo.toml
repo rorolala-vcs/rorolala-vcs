@@ -15,3 +15,10 @@ crate-type = ["cdylib", "staticlib"]
 [dependencies]
 librorolala.workspace = true
 rorolala-utils-lazyffi.workspace = true
+
+[features]
+# Enabled by a development build, and forwarded so the switch reaches the whole graph.
+develop = [
+    "librorolala/develop",
+    "rorolala-utils-lazyffi/develop",
+]

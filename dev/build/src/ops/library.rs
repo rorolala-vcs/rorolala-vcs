@@ -34,10 +34,11 @@ pub struct StateLibrary;
 
 /// Builds the release library the C ABI is handed over as, for `userdata_name`.
 ///
-/// `--all-features` is what reaches the ABI the crate only carries behind a feature, and the header
-/// is written by the root build script while the crate compiles, so building the artifact is also
-/// what refreshes the header. The name is compiled into the library, which is what the C# bindings
-/// and the Desktop program it is laid beside read back.
+/// The development feature is on for a development build and off for a release, so the code it
+/// guards is compiled where it belongs. The header is written by the root build script while the
+/// crate compiles, so building the artifact is also what refreshes the header. The name is compiled
+/// into the library, which is what the C# bindings and the Desktop program it is laid beside read
+/// back.
 ///
 /// # Errors
 ///
@@ -54,23 +55,23 @@ pub fn build_library(userdata_name: &str) -> Result<(), crate::Error> {
     // glibc machine cannot link one. What that target can hand a C consumer is the static library;
     // the header beside it is the same one every platform is given.
     if is_musl(&workspace) {
+        let mut arguments = vec!["rustc", "--release"];
+        arguments.extend(crate::feature_arguments(userdata_name));
+        arguments.extend(["-p", "rorolala-ffi", "--crate-type", "staticlib"]);
+
         return Tool::cargo().run_with_env(
             &[(USERDATA_NAME_ENV_VAR, OsStr::new(userdata_name))],
-            [
-                "rustc",
-                "--release",
-                "--all-features",
-                "-p",
-                "rorolala-ffi",
-                "--crate-type",
-                "staticlib",
-            ],
+            arguments,
         );
     }
 
+    let mut arguments = vec!["build", "--release"];
+    arguments.extend(crate::feature_arguments(userdata_name));
+    arguments.extend(["-p", "rorolala-ffi"]);
+
     Tool::cargo().run_with_env(
         &[(USERDATA_NAME_ENV_VAR, OsStr::new(userdata_name))],
-        ["build", "--release", "--all-features", "-p", "rorolala-ffi"],
+        arguments,
     )
 }
 
@@ -129,20 +130,16 @@ pub fn build_suite_library(workspace: &Workspace, userdata_name: &str) -> Result
     // `CC` is stated for this run because the run around it names `musl-gcc`: a dependency that
     // compiles C would otherwise be compiled by a musl driver into a library the glibc target it is
     // being built for cannot link.
+    let mut arguments = vec!["build", "--release"];
+    arguments.extend(crate::feature_arguments(userdata_name));
+    arguments.extend(["-p", "rorolala-ffi", "--target", host.as_str()]);
+
     Tool::cargo().run_with_env(
         &[
             ("CC", OsStr::new("cc")),
             (USERDATA_NAME_ENV_VAR, OsStr::new(userdata_name)),
         ],
-        [
-            "build",
-            "--release",
-            "--all-features",
-            "-p",
-            "rorolala-ffi",
-            "--target",
-            host.as_str(),
-        ],
+        arguments,
     )?;
 
     let library = workspace

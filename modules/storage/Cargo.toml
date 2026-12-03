@@ -19,3 +19,13 @@ tokio = { workspace = true, features = ["io-util"] }
 toml.workspace = true
 toml_edit.workspace = true
 zstd.workspace = true
+
+[features]
+# Enabled by a development build, and forwarded so the switch reaches the whole graph.
+develop = [
+    "rorolala-chunking/develop",
+    "rorolala-utils-constants/develop",
+    "rorolala-utils-location/develop",
+    "rorolala-utils-mapped/develop",
+    "rorolala-utils-progress/develop",
+]

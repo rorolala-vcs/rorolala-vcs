@@ -27,3 +27,11 @@ just_fmt.workspace = true
 # A tool file is read as a reader sees it: one `pub fn migrate_tool_entry`, which is what the table
 # is generated from.
 syn.workspace = true
+
+[features]
+# Enabled by a development build, and forwarded so the switch reaches the whole graph.
+develop = [
+    "librorolala/develop",
+    "rorolala-utils-constants/develop",
+    "rorolala-utils-location/develop",
+]

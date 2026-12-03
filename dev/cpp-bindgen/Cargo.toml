@@ -6,3 +6,7 @@ edition.workspace = true
 [[bin]]
 name = "cpp-bindgen"
 path = "src/main.rs"
+
+[features]
+# Enabled by a development build; no workspace dependency to forward it to.
+develop = []

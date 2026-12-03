@@ -9,3 +9,7 @@ edition.workspace = true
 [build-dependencies]
 image.workspace = true
 toml.workspace = true
+
+[features]
+# Enabled by a development build; no workspace dependency to forward it to.
+develop = []

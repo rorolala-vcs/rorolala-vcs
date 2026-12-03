@@ -11,3 +11,10 @@ rorolala-utils-lazyffi-macros.workspace = true
 # generator the build does rather than a copy of its output.
 [dev-dependencies]
 rorolala-dev-bindgen.workspace = true
+
+[features]
+# Enabled by a development build, and forwarded so the switch reaches the whole graph.
+develop = [
+    "rorolala-utils-lazyffi-core/develop",
+    "rorolala-utils-lazyffi-macros/develop",
+]

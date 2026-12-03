@@ -8,3 +8,9 @@ dirs.workspace = true
 just_fmt.workspace = true
 tokio.workspace = true
 rorolala-utils-constants.workspace = true
+
+[features]
+# Enabled by a development build, and forwarded so the switch reaches the whole graph.
+develop = [
+    "rorolala-utils-constants/develop",
+]

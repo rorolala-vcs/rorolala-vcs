@@ -11,3 +11,13 @@ rorolala-vcs.workspace = true
 rorolala-utils-location.workspace = true
 blake3.workspace = true
 tokio = { workspace = true, features = ["io-util"] }
+
+[features]
+# Enabled by a development build, and forwarded so the switch reaches the whole graph.
+develop = [
+    "rorolala-errors/develop",
+    "rorolala-storage/develop",
+    "rorolala-utils-lazyffi/develop",
+    "rorolala-utils-location/develop",
+    "rorolala-vcs/develop",
+]

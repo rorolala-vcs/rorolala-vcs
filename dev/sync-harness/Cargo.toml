@@ -19,3 +19,12 @@ rorolala-auth.workspace = true
 
 # Running two ends of a sync at once is what measures it, so the harness is asynchronous.
 tokio = { workspace = true }
+
+[features]
+# Enabled by a development build, and forwarded so the switch reaches the whole graph.
+develop = [
+    "rorolala-auth/develop",
+    "rorolala-daemon/develop",
+    "rorolala-protocol/develop",
+    "rorolala-storage/develop",
+]

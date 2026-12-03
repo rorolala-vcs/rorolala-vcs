@@ -37,3 +37,18 @@ rorolala-utils-icons.workspace = true
 # told to stay quiet.
 [lints.cargo]
 unused_dependencies = "allow"
+
+[features]
+# Enabled by a development build, and forwarded so the switch reaches the whole graph.
+develop = [
+    "librorolala/develop",
+    "rorolala-cli-setups/develop",
+    "rorolala-daemon/develop",
+    "rorolala-errors/develop",
+    "rorolala-utils-cli-theme/develop",
+    "rorolala-utils-configure/develop",
+    "rorolala-utils-constants/develop",
+    "rorolala-utils-lazyffi/develop",
+    "rorolala-utils-location/develop",
+    "rorolala-vault/develop",
+]

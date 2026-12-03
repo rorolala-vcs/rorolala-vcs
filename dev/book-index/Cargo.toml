@@ -12,3 +12,9 @@ rorolala-book-search.workspace = true
 # that moves within the block is still found.
 serde.workspace = true
 serde_yaml.workspace = true
+
+[features]
+# Enabled by a development build, and forwarded so the switch reaches the whole graph.
+develop = [
+    "rorolala-book-search/develop",
+]

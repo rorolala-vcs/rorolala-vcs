@@ -16,3 +16,12 @@ sha2.workspace = true
 tokio = { workspace = true, features = ["io-util", "time"] }
 x25519-dalek.workspace = true
 serde.workspace = true
+
+[features]
+# Enabled by a development build, and forwarded so the switch reaches the whole graph.
+develop = [
+    "rorolala-errors/develop",
+    "rorolala-utils-constants/develop",
+    "rorolala-utils-lazyffi/develop",
+    "rorolala-utils-location/develop",
+]

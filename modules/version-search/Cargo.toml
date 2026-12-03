@@ -6,3 +6,10 @@ edition.workspace = true
 [dependencies]
 rorolala-storage.workspace = true
 rorolala-vcs.workspace = true
+
+[features]
+# Enabled by a development build, and forwarded so the switch reaches the whole graph.
+develop = [
+    "rorolala-storage/develop",
+    "rorolala-vcs/develop",
+]

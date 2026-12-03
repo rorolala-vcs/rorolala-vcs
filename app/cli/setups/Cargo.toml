@@ -13,3 +13,13 @@ mingling.workspace = true
 minijinja.workspace = true
 rust-i18n.workspace = true
 serde_json.workspace = true
+
+[features]
+# Enabled by a development build, and forwarded so the switch reaches the whole graph.
+develop = [
+    "librorolala/develop",
+    "rorolala-errors/develop",
+    "rorolala-utils-cli-theme/develop",
+    "rorolala-utils-configure/develop",
+    "rorolala-utils-location/develop",
+]
