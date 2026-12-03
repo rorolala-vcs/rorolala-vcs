@@ -165,13 +165,13 @@ pub fn collect(
 
     // What every place the store records keeps is kept too: a collecting run that only read the
     // place it stands in would take another place's content away.
-    let own_root = vault
+    let own_root = workspace
         .as_ref()
-        .and_then(rorolala_vault::Vault::get_current_rola_storage)
+        .and_then(rorolala_workspace::Workspace::get_current_rola_storage)
         .or_else(|| {
-            workspace
+            vault
                 .as_ref()
-                .and_then(rorolala_workspace::Workspace::get_current_rola_storage)
+                .and_then(rorolala_vault::Vault::get_current_rola_storage)
         })
         .map(|held| held.get_root().to_path_buf());
     let connected = connected_live(store, own_root.as_deref(), &runtime, &reporting.progress());
@@ -384,7 +384,9 @@ fn connected_live(
                 live.absorb(more);
             }
 
-            if root.join("vault.toml").is_file() {
+            if root.join("vault.toml").is_file()
+                && !root.join(".rola").join("workspace.toml").is_file()
+            {
                 found = true;
                 let vault = Vault::locate(&root).ok_or_else(|| {
                     ConnectedFailure::Failed(format!("`{written}` is not a Vault any more"))
@@ -470,11 +472,11 @@ fn roots_of(
     vault: &ResVault,
     workspace: &ResWorkspace,
 ) -> Result<Option<librorolala::layout::Layout>, String> {
-    if let Some(held) = vault.as_ref() {
+    if let Some(held) = workspace.as_ref() {
         return held.layout().map(Some).map_err(|error| error.to_string());
     }
 
-    if let Some(held) = workspace.as_ref() {
+    if let Some(held) = vault.as_ref() {
         return held.layout().map(Some).map_err(|error| error.to_string());
     }
 
@@ -483,22 +485,22 @@ fn roots_of(
 
 /// How long the configuration says an entry nothing references is kept, when it says.
 ///
-/// The Vault the roots came from is asked first, the Workspace second, and a configuration that
+/// The Workspace the roots came from is asked first, the Vault second, and a configuration that
 /// says nothing is answered with nothing, which is the run's own default to fill.
 fn config_grace(
     vault_config: &ResVaultConfig,
     workspace_config: &ResWorkspaceConfig,
 ) -> Option<u64> {
-    if let Some(config) = vault_config.config() {
-        return config
-            .gc_config()
-            .and_then(librorolala::vault::GcConfig::grace);
-    }
-
     if let Some(config) = workspace_config.config() {
         return config
             .gc_config()
             .and_then(librorolala::workspace::GcConfig::grace);
+    }
+
+    if let Some(config) = vault_config.config() {
+        return config
+            .gc_config()
+            .and_then(librorolala::vault::GcConfig::grace);
     }
 
     None

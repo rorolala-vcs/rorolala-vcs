@@ -3,7 +3,8 @@
 //! A run that is in a store works on that store, since it is where the caller deliberately stands.
 //! A run that is not may be inside a Vault or a Workspace, and each of those names the stores it
 //! binds; the deeper one wins, because it is the one the caller is in, and a Vault and a Workspace
-//! at the same root are one place, which is read as a Vault the way the store search reads it.
+//! at the same root are one place, which is read as a Workspace because the Workspace's marker
+//! outranks the Vault's there.
 //!
 //! What this answers is the order a run reaches for its stores in. It does not read a
 //! configuration for itself: that is the Vault's or the Workspace's, and a configuration that is
@@ -24,7 +25,7 @@ use crate::write::WriteError;
 /// The stores `directory` works on, when it works on any.
 ///
 /// A store at or above `directory` is the whole set. Otherwise the deeper of the Vault and the
-/// Workspace holding `directory` answers with the stores it binds, and a Vault wins a tie.
+/// Workspace holding `directory` answers with the stores it binds, and a Workspace wins a tie.
 ///
 /// # Errors
 ///
@@ -48,7 +49,7 @@ pub fn for_directory(directory: &Path) -> Result<Option<StorageSet>, StorageConf
             let vault_root = vault.get_root();
             let workspace_root = workspace.get_root();
 
-            if depth(vault_root) >= depth(workspace_root) {
+            if depth(vault_root) > depth(workspace_root) {
                 Ok(Some(vault.storage_set()?))
             } else {
                 Ok(Some(workspace.storage_set()?))
@@ -489,6 +490,40 @@ mod tests {
         assert_eq!(set.write_target().get_root(), shared.as_path());
 
         let _ = fs::remove_dir_all(&parent);
+    }
+
+    #[test]
+    fn a_workspace_answers_where_a_vault_and_a_workspace_share_a_root() {
+        let dir = scratch("both");
+        Workspace::create(&dir).unwrap();
+        Vault::create(&dir).unwrap();
+
+        let workspace = Workspace::locate(&dir).unwrap();
+        let from_workspace = dir.join("workspace-store");
+        let from_vault = dir.join("vault-store");
+        let _ = RorolalaStorage::create(&from_workspace);
+        let _ = RorolalaStorage::create(&from_vault);
+
+        // Both places name a store of their own, so the one that answers says which place won.
+        let mut workspace_config = Config::read_from(&workspace.config_path()).unwrap();
+        workspace_config
+            .default_config_mut()
+            .add_storage(from_workspace.to_string_lossy());
+        workspace_config.write_to(&workspace.config_path()).unwrap();
+
+        let mut vault_config = VaultConfig::read_from(&Vault::at(&dir).config_path()).unwrap();
+        vault_config
+            .storage_config_mut()
+            .add_storage(from_vault.to_string_lossy());
+        vault_config
+            .write_to(&Vault::at(&dir).config_path())
+            .unwrap();
+
+        let set = for_directory(&dir).unwrap().unwrap();
+
+        assert_eq!(set.write_target().get_root(), from_workspace.as_path());
+
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

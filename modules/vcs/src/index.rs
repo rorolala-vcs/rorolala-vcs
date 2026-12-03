@@ -18,11 +18,9 @@ use rorolala_storage::{
     Blake3Hash, Codec, FRAME_HEADER_LEN, FRAME_VERSION, Frame, Layout, LockError, Lockable,
     LockingGuard,
 };
-use rorolala_utils_constants::{
-    LOCK_FILE, VAULT_CONFIG_PATH, VAULT_INDEX_DIR, WORKSPACE_DATA_DIR, WORKSPACE_INDEX_DIR,
-};
+use rorolala_utils_constants::{LOCK_FILE, VAULT_INDEX_DIR, WORKSPACE_INDEX_DIR};
 use rorolala_utils_lazyffi::lazyffi;
-use rorolala_utils_location::{Locate, LocateHelper};
+use rorolala_utils_location::{Locate, LocateHelper, holds_vault, holds_workspace};
 use serde::Serialize;
 
 use crate::error::{
@@ -92,14 +90,12 @@ impl Locate for VCSIndex {
     /// directory is where the work recorded there is read from, and a Vault at the same root
     /// would put the index of that work in the work tree itself.
     fn locate(cwd: &Path) -> Option<Self> {
-        let root = cwd.locate(|dir| {
-            dir.join(VAULT_CONFIG_PATH).exists() || dir.join(WORKSPACE_DATA_DIR).is_dir()
-        })?;
+        let root = cwd.locate(|dir| holds_vault(dir) || holds_workspace(dir))?;
 
         // A Vault keeps its index at its root; a Workspace keeps it inside its data
         // directory. The path is walked back into the shape it names, so the `./` the
         // layout writes is not left in the middle of a path a reader is shown.
-        let layout = if root.join(WORKSPACE_DATA_DIR).is_dir() {
+        let layout = if holds_workspace(&root) {
             WORKSPACE_INDEX_DIR
         } else {
             VAULT_INDEX_DIR

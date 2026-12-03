@@ -18,7 +18,7 @@ use std::path::{Path, PathBuf};
 
 use just_fmt::fmt_path_str;
 use rorolala_storage::{LockError, Lockable, LockingGuard};
-use rorolala_utils_location::Locate;
+use rorolala_utils_location::{Locate, holds_vault};
 use tokio::fs;
 
 use crate::{CONFIG_PATH, VAULTS_DIR, Vault};
@@ -46,7 +46,8 @@ pub struct RootVault {
 /// Vault the directory sits inside. Returns `None` if no Vault could be found.
 ///
 /// The nearest configuration is [`Vault::locate`]'s: that answers where a caller is, while this
-/// answers what that sits inside.
+/// answers what that sits inside. A directory holding a Workspace is not a Vault here either, so
+/// it is passed over by the walk.
 #[must_use]
 pub fn locate_root_vault(vault_dir: &Path) -> Option<RootVault> {
     RootVault::locate(vault_dir)
@@ -61,7 +62,7 @@ impl Locate for RootVault {
         let mut current = Some(cwd);
 
         while let Some(path) = current {
-            if path.join(CONFIG_PATH).exists() {
+            if holds_vault(path) {
                 outermost = Some(Vault::at(path.to_path_buf()));
             }
 

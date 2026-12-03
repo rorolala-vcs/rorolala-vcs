@@ -16,7 +16,7 @@ use rorolala_storage::{
 use rorolala_utils_configure::{Configure as _, Error as ConfigureError, Reason};
 use rorolala_utils_constants::{LAYOUT_TRACK_FILE, WORKSPACE_READONLY_LAYOUTS_DIR};
 use rorolala_utils_lazyffi::lazyffi;
-use rorolala_utils_location::{Locate, LocateHelper};
+use rorolala_utils_location::{Locate, LocateHelper, holds_workspace};
 
 mod cache;
 mod config;
@@ -69,8 +69,8 @@ pub fn locate_workspace(workspace_dir: &Path) -> Option<Workspace> {
 }
 
 impl Locate for Workspace {
-    fn locate(cwd: &std::path::Path) -> Option<Self> {
-        let path = cwd.locate(|cwd| cwd.join(DATA_DIR).is_dir())?;
+    fn locate(cwd: &Path) -> Option<Self> {
+        let path = cwd.locate(holds_workspace)?;
         Some(Self { current_dir: path })
     }
 

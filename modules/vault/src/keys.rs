@@ -6,12 +6,15 @@
 //! holds is therefore what the whole tree supports, and what only a Vault below the root holds
 //! admits to that Vault and to nothing above it.
 //!
+//! A directory holding a Workspace is not a Vault for this search: the Workspace outranks it at
+//! the same root, and its keys are found through the Workspace's own scopes.
+//!
 //! The order is the precedence, and it is the whole of it: a key found nearer shadows the same
 //! name further out, so a Vault's own record of a member is the one that stands for that
 //! member wherever both hold it.
 
-use crate::{CONFIG_PATH, KEYS_DIR, Vault};
-use rorolala_utils_location::Locate;
+use crate::{KEYS_DIR, Vault};
+use rorolala_utils_location::{Locate, holds_vault};
 use std::path::{Path, PathBuf};
 
 /// The directories a key search covers for the Vault rooted at `root`, nearest first.
@@ -19,7 +22,8 @@ use std::path::{Path, PathBuf};
 /// `root` is taken to be a Vault, it is where a configuration was found, so its own keys are
 /// always the first scope, whether or not the directory is there yet. What follows is every
 /// directory above that is a Vault in its own right; a directory in between that is not one
-/// contributes nothing, since a Vault is one only because a configuration says so.
+/// contributes nothing, since a Vault is one only because a configuration says so. A directory
+/// holding a Workspace is not such a Vault: the Workspace outranks it at the same root.
 #[must_use]
 pub fn key_scopes(root: &Path) -> Vec<PathBuf> {
     let mut scopes = vec![root.join(KEYS_DIR)];
@@ -28,7 +32,7 @@ pub fn key_scopes(root: &Path) -> Vec<PathBuf> {
         root.ancestors()
             // The Vault itself is already the first scope; what is added is what holds it.
             .skip(1)
-            .filter(|dir| dir.join(CONFIG_PATH).exists())
+            .filter(|dir| holds_vault(dir))
             .map(|dir| dir.join(KEYS_DIR)),
     );
 

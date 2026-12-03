@@ -6,17 +6,22 @@ This document records all Changelog entries for Rorolala VCS starting from 0.1.0
 
 ## Bugfix
 
-### 1. **\[BREAKING!\]** [`modules`] [`vcs`] [`index`] Take the Workspace's index where a directory is both a Vault and a Workspace
+### 1. **\[BREAKING!\]** [`utils`] [`location`] [`marker`] Read a directory holding a Workspace as the Workspace wherever a place is found
 
-A directory holding both `vault.toml` and `.rola` now resolves to the Workspace's `.rola/index/`
-rather than the Vault's `./index/`. The rule used to take the Vault, which put index-derived files,
-the inverse index among them, in the work tree itself when a Vault and a Workspace shared a root.
-What a graph or a status reads there is the work the Workspace records, so the Workspace's index is
-the one that answers for it.
+A directory holding both `vault.toml` and `.rola` is now read as the Workspace everywhere a place
+is discovered, not only where its index is: the version control index, the stores a run works on,
+the Vault a search returns, the Vault keys a member search covers, and the place
+garbage collection and `rola-migrate tree-bumper` choose. The Workspace's marker outranks the
+Vault's at one root, and `utils/location` holds that one rule so every search reads it the same
+way.
 
-Breaking: a caller that reached a Vault's index through a directory that is both now reaches the
-Workspace's. Read the Vault at that root from outside it, or through a directory that is not also a
-Workspace.
+The rule used to take the Vault, which put index-derived files, the inverse index among them, in
+the work tree itself, and made a Workspace's own store and index lose to a Vault beside them. A
+Workspace nested in a Vault is unchanged: the nearer marker still wins. A Vault named by its
+exact path is still that Vault.
+
+Breaking: a caller that reached a Vault by searching from a directory that is also a Workspace no
+longer finds it there. Name the Vault's path exactly, or reach it from outside the Workspace.
 
 ### 2. [`modules`] [`plinth-host`] [`plugins`] Skip a plugin the file names that discovery does not find
 

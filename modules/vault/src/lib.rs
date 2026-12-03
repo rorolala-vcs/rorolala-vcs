@@ -14,7 +14,7 @@ use rorolala_storage::{
 use rorolala_utils_configure::{Configure as _, Error as ConfigureError, Reason};
 use rorolala_utils_constants::LOCK_FILE;
 use rorolala_utils_lazyffi::lazyffi;
-use rorolala_utils_location::{Locate, LocateHelper};
+use rorolala_utils_location::{Locate, LocateHelper, holds_vault};
 
 mod config;
 mod error;
@@ -56,6 +56,10 @@ pub struct Vault {
 /// the Vault configuration file ([`CONFIG_PATH`]). Returns `Some(Vault)`
 /// pointing at the directory that contains the configuration file, or
 /// `None` if no Vault could be found.
+///
+/// A directory that also holds a Workspace is not a Vault: the Workspace outranks it at the
+/// same root, and the walk carries on above it. Naming a Vault by its exact path is not this
+/// search and still finds it.
 #[must_use]
 #[lazyffi(export = rola_vault_locate)]
 pub fn locate_vault(vault_dir: &Path) -> Option<Vault> {
@@ -64,7 +68,7 @@ pub fn locate_vault(vault_dir: &Path) -> Option<Vault> {
 
 impl Locate for Vault {
     fn locate(cwd: &Path) -> Option<Self> {
-        let path = cwd.locate(|cwd| cwd.join(CONFIG_PATH).exists())?;
+        let path = cwd.locate(holds_vault)?;
         Some(Self { current_dir: path })
     }
 
@@ -230,6 +234,7 @@ mod tests {
 
     use rorolala_storage::{RorolalaStorage, StorageNote};
     use rorolala_utils_configure::Configure as _;
+    use rorolala_utils_constants::WORKSPACE_DATA_DIR;
     use rorolala_utils_location::Locate;
 
     use crate::{CONFIG_PATH, Config, Vault};
@@ -248,6 +253,27 @@ mod tests {
         fs::create_dir_all(&dir).unwrap();
 
         dir
+    }
+
+    #[test]
+    fn a_workspace_in_the_same_directory_shadows_the_vault() {
+        let parent = scratch("shadowed");
+        let both = parent.join("both");
+        Vault::create(&both).unwrap();
+        fs::create_dir_all(both.join(WORKSPACE_DATA_DIR)).unwrap();
+
+        assert!(Vault::locate(&both).is_none());
+
+        // What is above the Workspace is still a Vault, so the walk carries on past it.
+        let outer = parent.join("vault");
+        Vault::create(&outer).unwrap();
+        let inner = outer.join("both");
+        Vault::create(&inner).unwrap();
+        fs::create_dir_all(inner.join(WORKSPACE_DATA_DIR)).unwrap();
+
+        assert_eq!(Vault::locate(&inner).unwrap().get_root(), outer.as_path());
+
+        let _ = fs::remove_dir_all(&parent);
     }
 
     #[test]

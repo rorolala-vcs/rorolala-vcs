@@ -27,6 +27,9 @@ pub use hidden::*;
 mod normalize;
 pub use normalize::*;
 
+mod marker;
+pub use marker::*;
+
 /// A trait for locating the file system
 ///
 /// # Examples

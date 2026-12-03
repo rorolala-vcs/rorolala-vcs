@@ -112,7 +112,7 @@ async fn migrate_at(at: &Path, dry: bool) -> Result<(), Refusal> {
 
     match (workspace, vault) {
         (Some(workspace), Some(vault)) => {
-            if depth(vault.get_root()) >= depth(workspace.get_root()) {
+            if depth(vault.get_root()) > depth(workspace.get_root()) {
                 migrate_vault(vault, dry).await
             } else {
                 migrate_workspace(workspace, dry).await
