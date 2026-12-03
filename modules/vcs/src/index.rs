@@ -88,8 +88,9 @@ impl Locate for VCSIndex {
     ///
     /// It is one walk up the tree, not two: whichever marker is nearer is the one the run
     /// is inside, so a Workspace nested in a Vault is the Workspace's index. Where a single
-    /// directory is both, it holds `vault.toml` and `.rola`, the Vault is taken, since
-    /// that is the one a run reached from there is served by.
+    /// directory is both, it holds `vault.toml` and `.rola`, the Workspace is taken: its data
+    /// directory is where the work recorded there is read from, and a Vault at the same root
+    /// would put the index of that work in the work tree itself.
     fn locate(cwd: &Path) -> Option<Self> {
         let root = cwd.locate(|dir| {
             dir.join(VAULT_CONFIG_PATH).exists() || dir.join(WORKSPACE_DATA_DIR).is_dir()
@@ -98,10 +99,10 @@ impl Locate for VCSIndex {
         // A Vault keeps its index at its root; a Workspace keeps it inside its data
         // directory. The path is walked back into the shape it names, so the `./` the
         // layout writes is not left in the middle of a path a reader is shown.
-        let layout = if root.join(VAULT_CONFIG_PATH).exists() {
-            VAULT_INDEX_DIR
-        } else {
+        let layout = if root.join(WORKSPACE_DATA_DIR).is_dir() {
             WORKSPACE_INDEX_DIR
+        } else {
+            VAULT_INDEX_DIR
         };
 
         Some(Self {
@@ -1430,14 +1431,17 @@ mod tests {
     }
 
     #[test]
-    fn a_vault_is_taken_where_one_directory_is_both() {
+    fn a_workspace_is_taken_where_one_directory_is_both() {
         let dir = scratch("both");
         fs::write(dir.join(VAULT_CONFIG_PATH), b"").unwrap();
         fs::create_dir_all(dir.join(WORKSPACE_DATA_DIR)).unwrap();
 
         let index = VCSIndex::locate(&dir).unwrap();
 
-        assert_eq!(index.get_root(), laid_out(&dir, VAULT_INDEX_DIR).as_path());
+        assert_eq!(
+            index.get_root(),
+            laid_out(&dir, WORKSPACE_INDEX_DIR).as_path()
+        );
 
         let _ = fs::remove_dir_all(&dir);
     }

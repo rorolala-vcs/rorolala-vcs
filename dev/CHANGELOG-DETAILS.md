@@ -6,13 +6,25 @@ This document records all Changelog entries for Rorolala VCS starting from 0.1.0
 
 ## Bugfix
 
-### 1. [`modules`] [`plinth-host`] [`plugins`] Skip a plugin the file names that discovery does not find
+### 1. **\[BREAKING!\]** [`modules`] [`vcs`] [`index`] Take the Workspace's index where a directory is both a Vault and a Workspace
+
+A directory holding both `vault.toml` and `.rola` now resolves to the Workspace's `.rola/index/`
+rather than the Vault's `./index/`. The rule used to take the Vault, which put index-derived files,
+the inverse index among them, in the work tree itself when a Vault and a Workspace shared a root.
+What a graph or a status reads there is the work the Workspace records, so the Workspace's index is
+the one that answers for it.
+
+Breaking: a caller that reached a Vault's index through a directory that is both now reaches the
+Workspace's. Read the Vault at that root from outside it, or through a directory that is not also a
+Workspace.
+
+### 2. [`modules`] [`plinth-host`] [`plugins`] Skip a plugin the file names that discovery does not find
 
 `plugins.json` no longer stops the program when it names a plugin that is not installed. The entry
 is removed and the file is rewritten, and the plugin manager reports which name was dropped. Removing
 a plugin's assembly is enough; the file no longer has to be edited by hand.
 
-### 2. [`utils`] [`cli-theme`] [`palette`] Draw named colors in the Pretty theme from the terminal palette
+### 3. [`utils`] [`cli-theme`] [`palette`] Draw named colors in the Pretty theme from the terminal palette
 
 In the `Pretty` theme, a color named by the palette, `cyan`, `RED` and the rest, is now written as
 the terminal's own sixteen-color entry, so it follows the terminal's theme. A color written as an
