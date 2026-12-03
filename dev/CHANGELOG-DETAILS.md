@@ -12,6 +12,12 @@ This document records all Changelog entries for Rorolala VCS starting from 0.1.0
 is removed and the file is rewritten, and the plugin manager reports which name was dropped. Removing
 a plugin's assembly is enough; the file no longer has to be edited by hand.
 
+### 2. [`utils`] [`cli-theme`] [`palette`] Draw named colors in the Pretty theme from the terminal palette
+
+In the `Pretty` theme, a color named by the palette, `cyan`, `RED` and the rest, is now written as
+the terminal's own sixteen-color entry, so it follows the terminal's theme. A color written as an
+exact code, `#RRGGBB`, is still drawn in 24-bit. The `Simple` and `Text` themes are unchanged.
+
 ## Optimized
 
 ### 1. [`app`] [`RorolalaDesktop`] [`plugins`] [`rorolala-vcs`] Write the Tree dock's description when the keyboard leaves it

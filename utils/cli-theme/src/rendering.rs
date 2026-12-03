@@ -4,7 +4,8 @@
 //! drawn once by [`TextRendering::render`], or, more briefly, by `trd!`. What the
 //! drawing may use is not decided here: it is read off the program's
 //! [`ThemeChoice`] and coloring switch, so one source draws itself as plain text on a
-//! terminal that wants none of it and as glyphs in true color on one that wants both.
+//! terminal that wants none of it and as glyphs, with an exact color in 24-bit, on one
+//! that wants both.
 //!
 //! The blocks are the ones a person already knows from Markdown, headings, quotes,
 //! alerts, rules, pipe tables and fenced code, and the inline styles are a smaller,
@@ -1044,6 +1045,21 @@ mod tests {
 
         assert!(simple.contains("\u{1b}[31mred"), "{simple:?}");
         assert!(pretty.contains("\u{1b}[38;2;255;0;0mred"), "{pretty:?}");
+    }
+
+    #[test]
+    fn a_named_colour_in_the_pretty_theme_follows_the_terminal_palette() {
+        let (foreground, background) = with_color(|| {
+            (
+                render_with("[[cyan]]cyan[[/]]", colored(ThemeChoice::Pretty)),
+                render_with("[[~cyan]]cyan[[/]]", colored(ThemeChoice::Pretty)),
+            )
+        });
+
+        assert!(foreground.contains("\u{1b}[36mcyan"), "{foreground:?}");
+        assert!(background.contains("\u{1b}[46mcyan"), "{background:?}");
+        assert!(!foreground.contains("38;2"), "{foreground:?}");
+        assert!(!background.contains("48;2"), "{background:?}");
     }
 
     #[test]

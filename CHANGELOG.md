@@ -7,6 +7,7 @@ This document records all Changelog entries for Rorolala VCS starting from 0.1.0
 ## Bugfix
 
 1. [`modules`] [`plinth-host`] [`plugins`] Skip a plugin the file names that discovery does not find. [See details](dev/CHANGELOG-DETAILS.md#1-modules-plinth-host-plugins-skip-a-plugin-the-file-names-that-discovery-does-not-find)
+2. [`utils`] [`cli-theme`] [`palette`] Draw named colors in the Pretty theme from the terminal palette. [See details](dev/CHANGELOG-DETAILS.md#2-utils-cli-theme-palette-draw-named-colors-in-the-pretty-theme-from-the-terminal-palette)
 
 ## Optimized
 

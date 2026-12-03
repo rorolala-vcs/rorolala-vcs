@@ -33,9 +33,10 @@ impl Rgb {
 
 /// The sixteen colours a terminal is expected to have.
 ///
-/// The values are the ones a terminal falls back to when it has been told nothing
-/// else, so that a colour named here and the same colour written out as `#RRGGBB` come
-/// out the same.
+/// A named colour asks the terminal for its palette entry of that name, so the
+/// terminal's theme decides what the name looks like. The values below are only the
+/// fallbacks [`nearest`] uses to place an exact colour in a theme that carries nothing
+/// more than these sixteen.
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum NamedColor {
@@ -73,7 +74,7 @@ pub(super) enum NamedColor {
     BrightWhite,
 }
 
-/// The colour each of the sixteen is drawn in by default.
+/// The colour each of the sixteen stands for when an exact colour must be placed.
 const STANDARD: [Rgb; 16] = [
     Rgb {
         red: 0x00,
@@ -199,7 +200,10 @@ impl NamedColor {
         }
     }
 
-    /// The colour this one is, as the terminal's palette spells it.
+    /// The colour this one stands for, as the fallback palette spells it.
+    ///
+    /// Used when a colour arrives as a palette number and has to be placed again. A named
+    /// colour itself is drawn by the terminal, not by these channels.
     // `as` rather than `usize::from`, because a `const fn` cannot call the conversion.
     #[allow(clippy::cast_lossless)]
     #[must_use]
@@ -440,21 +444,29 @@ pub(super) fn paint(text: &str, style: &StyleState<'_>, options: RenderOptions) 
         return text.to_owned();
     }
 
-    // An exact colour is written out here rather than asked of `colored`, which reads
-    // `COLORTERM` for itself and asks for the nearest of the sixteen whenever that says
-    // the terminal is not twenty-four bit deep. Whether a terminal carries the depth is
-    // not a question to be answered twice: `Pretty` is never picked automatically, so
-    // the person who chose it said the terminal carries it, and a library reading the
-    // environment would be overruling them. The sixteen and the attributes are still
-    // `colored`'s, neither being anything the environment is asked about.
-    let exact = options.theme == ThemeChoice::Pretty;
+    // A named colour is asked of `colored`, which writes the terminal's own palette entry:
+    // `cyan` is whatever this terminal's theme draws for cyan, not a `#RRGGBB` this
+    // program chose. An exact colour is written out here instead, because `colored` reads
+    // `COLORTERM` and would reduce it to the nearest of the sixteen on a terminal that
+    // does not advertise twenty-four bit depth. `Pretty` is never picked automatically, so
+    // the person who chose it said the terminal carries the depth, and a library reading
+    // the environment would be overruling them. Attributes are still `colored`'s.
+    let pretty = options.theme == ThemeChoice::Pretty;
 
     let mut painted = ColoredString::from(text);
-    if !exact && let Some(foreground) = style.foreground {
-        painted = painted.color(sixteen(foreground));
+    if let Some(foreground) = style.foreground {
+        painted = match foreground {
+            Color::Named(named) => painted.color(named.colored()),
+            Color::Exact(rgb) if !pretty => painted.color(nearest(rgb).colored()),
+            Color::Exact(_) => painted,
+        };
     }
-    if !exact && let Some(background) = style.background {
-        painted = painted.on_color(sixteen(background));
+    if let Some(background) = style.background {
+        painted = match background {
+            Color::Named(named) => painted.on_color(named.colored()),
+            Color::Exact(rgb) if !pretty => painted.on_color(nearest(rgb).colored()),
+            Color::Exact(_) => painted,
+        };
     }
     if style.bold {
         painted = painted.bold();
@@ -472,11 +484,11 @@ pub(super) fn paint(text: &str, style: &StyleState<'_>, options: RenderOptions) 
         painted = painted.reversed();
     }
     let mut painted = painted.to_string();
-    if exact && let Some(foreground) = style.foreground {
-        painted = drawn_in(false, channels(foreground), &painted);
+    if pretty && let Some(Color::Exact(rgb)) = style.foreground {
+        painted = drawn_in(false, rgb, &painted);
     }
-    if exact && let Some(background) = style.background {
-        painted = drawn_in(true, channels(background), &painted);
+    if pretty && let Some(Color::Exact(rgb)) = style.background {
+        painted = drawn_in(true, rgb, &painted);
     }
 
     match style.link {
@@ -484,30 +496,6 @@ pub(super) fn paint(text: &str, style: &StyleState<'_>, options: RenderOptions) 
             format!("\u{1b}]8;;{address}\u{1b}\\{painted}\u{1b}]8;;\u{1b}\\")
         }
         _ => painted,
-    }
-}
-
-/// How `color` is asked of a terminal that carries nothing but the sixteen.
-///
-/// A named colour is the palette entry it names. An exact colour is one such a terminal
-/// cannot be handed, so it moves to the nearest of them: a highlight that is nearly the
-/// right colour is worth more than one nobody can see.
-fn sixteen(color: Color) -> colored::Color {
-    match color {
-        Color::Named(named) => named.colored(),
-        Color::Exact(rgb) => nearest(rgb).colored(),
-    }
-}
-
-/// The channels `color` is drawn in, to twenty-four bits.
-///
-/// [`NamedColor::rgb`] is the same colour and not a stand-in for it: the sixteen are the
-/// values a terminal falls back to when it has been told nothing else, so asking for the
-/// channels they stand for draws the colour the name meant.
-const fn channels(color: Color) -> Rgb {
-    match color {
-        Color::Named(named) => named.rgb(),
-        Color::Exact(rgb) => rgb,
     }
 }
 

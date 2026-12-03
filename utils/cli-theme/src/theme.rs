@@ -27,11 +27,13 @@ pub enum ThemeChoice {
     /// program is drawn in, which is the global and starts as the terminal's answer.
     #[default]
     Simple = 1,
-    /// `NerdFont` glyphs in true color
+    /// `NerdFont` glyphs, with exact colours in true color
     ///
-    /// Asks for a font whose glyphs are not ASCII, and for 24-bit color. A font cannot be
-    /// asked of a terminal, so [`auto_select`](Self::auto_select) approximates the answer:
-    /// it picks this only where the environment says the color depth is there and the
+    /// Asks for a font whose glyphs are not ASCII, and for 24-bit color when a colour is
+    /// written as an exact code. A colour named from the palette is drawn from the
+    /// terminal's own sixteen, so it follows the terminal's theme. A font cannot be asked
+    /// of a terminal, so [`auto_select`](Self::auto_select) approximates the answer: it
+    /// picks this only where the environment says the color depth is there and the
     /// terminal is one of the modern ones, and every run can still be told otherwise with
     /// `--theme-choice simple`.
     Pretty = 2,
