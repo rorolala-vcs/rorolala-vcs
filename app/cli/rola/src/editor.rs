@@ -8,6 +8,7 @@
 //! everything after that is the caller's.
 
 use std::env;
+use std::io::IsTerminal as _;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -197,6 +198,16 @@ fn built_in() -> Option<Editor> {
         .join(format!("rola-edit{}", env::consts::EXE_SUFFIX));
 
     program.is_file().then_some(Editor::BuiltIn(program))
+}
+
+/// Whether this run is being driven at a terminal, where a person can type into an editor.
+///
+/// Both `stdin` and `stdout` have to be terminals, the same pair the pager asks about: an editor
+/// reads what a person types and draws on the screen, and a run whose input or output is a pipe or
+/// a file is another program driving this one. Opening an editor there waits for keys nobody will
+/// press, which is a hang rather than an answer.
+pub fn at_terminal() -> bool {
+    std::io::stdin().is_terminal() && std::io::stdout().is_terminal()
 }
 
 /// Opens `editor` on `path`, waiting for it to end.

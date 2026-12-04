@@ -23,13 +23,21 @@ exact path is still that Vault.
 Breaking: a caller that reached a Vault by searching from a directory that is also a Workspace no
 longer finds it there. Name the Vault's path exactly, or reach it from outside the Workspace.
 
-### 2. [`modules`] [`plinth-host`] [`plugins`] Skip a plugin the file names that discovery does not find
+### 2. [`app`] [`rola`] [`track`] Refuse to open the editor in a run that is not at a terminal
+
+`rola track` no longer opens an editor when its input or output is a pipe or a file, which is how
+an agent or a script drives it. The editor waits for keys nobody will press, so the run was a hang
+rather than an answer. A run that has to ask for a message now fails with the editor's exit code and
+names `--message` and `--file-message` as the way to say it. `--message`, `--file-message` and
+`--no-editor` are unchanged, and a person at a terminal still gets the editor.
+
+### 3. [`modules`] [`plinth-host`] [`plugins`] Skip a plugin the file names that discovery does not find
 
 `plugins.json` no longer stops the program when it names a plugin that is not installed. The entry
 is removed and the file is rewritten, and the plugin manager reports which name was dropped. Removing
 a plugin's assembly is enough; the file no longer has to be edited by hand.
 
-### 3. [`utils`] [`cli-theme`] [`palette`] Draw named colors in the Pretty theme from the terminal palette
+### 4. [`utils`] [`cli-theme`] [`palette`] Draw named colors in the Pretty theme from the terminal palette
 
 In the `Pretty` theme, a color named by the palette, `cyan`, `RED` and the rest, is now written as
 the terminal's own sixteen-color entry, so it follows the terminal's theme. A color written as an

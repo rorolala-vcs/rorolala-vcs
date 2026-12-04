@@ -213,6 +213,18 @@ track:
     zh-CN: |
       请为每个文件各给一个 `--file-message`，或在编辑器中撰写提交信息
 
+  err_no_terminal:
+    en: |
+      This run is not at a terminal, so no editor was opened to write the message
+    zh-CN: |
+      本次运行不在终端中，无法打开编辑器撰写提交信息
+
+  err_no_terminal_help:
+    en: |
+      Write the message with `--message`, or give each file its own with `--file-message`
+    zh-CN: |
+      请用 `--message` 撰写提交信息，或用 `--file-message` 为每个文件分别撰写
+
   err_no_store:
     en: This run works on no store to put the content into
     zh-CN: 本运行没有可用于写入内容的仓库

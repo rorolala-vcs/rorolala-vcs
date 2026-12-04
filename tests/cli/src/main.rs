@@ -2577,6 +2577,21 @@ fn ignore_rules(rola: &Rola, dir: &Path, checked: &mut Checked) {
         "untagged scratch.mb",
     );
 
+    // An editor is opened only for a person at a terminal. The suite drives the program with no
+    // input and pipes for output, as an agent does, so a recording that would have to ask for a
+    // message is refused rather than left waiting for keys nobody will press.
+    let ran = rola.run(dir, &["track", "loose.txt"]);
+    checked.exits(
+        "a recording that would open an editor away from a terminal is refused",
+        &ran,
+        210,
+    );
+    checked.stderr_has(
+        "the refusal names the argument that says the message",
+        &ran,
+        "--message",
+    );
+
     // A file the rules govern cannot be selected by a recording...
     let ran = rola.run(
         dir,

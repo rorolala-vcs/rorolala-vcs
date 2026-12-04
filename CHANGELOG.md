@@ -7,8 +7,9 @@ This document records all Changelog entries for Rorolala VCS starting from 0.1.0
 ## Bugfix
 
 1. **\[BREAKING!\]** [`utils`] [`location`] [`marker`] Read a directory holding a Workspace as the Workspace wherever a place is found. [See details](dev/CHANGELOG-DETAILS.md#1-breaking-utils-location-marker-read-a-directory-holding-a-workspace-as-the-workspace-wherever-a-place-is-found)
-2. [`modules`] [`plinth-host`] [`plugins`] Skip a plugin the file names that discovery does not find. [See details](dev/CHANGELOG-DETAILS.md#2-modules-plinth-host-plugins-skip-a-plugin-the-file-names-that-discovery-does-not-find)
-3. [`utils`] [`cli-theme`] [`palette`] Draw named colors in the Pretty theme from the terminal palette. [See details](dev/CHANGELOG-DETAILS.md#3-utils-cli-theme-palette-draw-named-colors-in-the-pretty-theme-from-the-terminal-palette)
+2. [`app`] [`rola`] [`track`] Refuse to open the editor in a run that is not at a terminal. [See details](dev/CHANGELOG-DETAILS.md#2-app-rola-track-refuse-to-open-the-editor-in-a-run-that-is-not-at-a-terminal)
+3. [`modules`] [`plinth-host`] [`plugins`] Skip a plugin the file names that discovery does not find. [See details](dev/CHANGELOG-DETAILS.md#3-modules-plinth-host-plugins-skip-a-plugin-the-file-names-that-discovery-does-not-find)
+4. [`utils`] [`cli-theme`] [`palette`] Draw named colors in the Pretty theme from the terminal palette. [See details](dev/CHANGELOG-DETAILS.md#4-utils-cli-theme-palette-draw-named-colors-in-the-pretty-theme-from-the-terminal-palette)
 
 ## Optimized
 

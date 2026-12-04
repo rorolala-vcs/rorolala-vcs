@@ -8,7 +8,8 @@
 //!
 //! What is recorded about a change is a message, and a message covers a group: one for the whole run
 //! and, when a file wants its own words, one per file. A run is not always able to say them on the
-//! command line, so what it does not say is asked for in an editor. See [`crate::editor`].
+//! command line, so what it does not say is asked for in an editor, which only a run at a terminal
+//! opens: a run driven through a pipe has nobody to type into it. See [`crate::editor`].
 //!
 //! The order is read, ask, then write, and the library owns the reading and the writing: the plan
 //! reads every file and tree that is to be recorded, the command asks for a message for the subjects
@@ -64,9 +65,9 @@ use rust_i18n::t;
 use crate::Next;
 use crate::account::ResCurrentAccount;
 use crate::complete::{filling_flag, is_flag, offer, strip_written, typing_flag};
-use crate::editor::{ResEditor, open};
+use crate::editor::{ResEditor, at_terminal, open};
 use crate::exit_codes::{
-    EC_ABORT, EC_ERR_TRACK, EC_ERR_TRACK_ARGUMENT, EC_ERR_TRACK_OWNERSHIP, EC_HELP,
+    EC_ABORT, EC_ERR_EDITOR, EC_ERR_TRACK, EC_ERR_TRACK_ARGUMENT, EC_ERR_TRACK_OWNERSHIP, EC_HELP,
 };
 use crate::failure::failure;
 use crate::layout::{
@@ -171,7 +172,9 @@ pub fn complete_track(ctx: ShellContext) -> Suggest {
 /// `--message` says what the whole group did and is what each file carries; `--file-message` gives
 /// one file its own words, one for each file named, paired with the files by position. A file whose
 /// own message is empty carries the group's alone; one that begins with `!` carries its own alone,
-/// without the group's. When neither says enough, an editor is opened.
+/// without the group's. When neither says enough, an editor is opened, but only in a run at a
+/// terminal: a run whose input or output is a pipe or a file is refused, and says the message with
+/// an argument instead.
 ///
 /// `--replace` redoes the version each file is at rather than adding one after it, the way
 /// `git commit --amend` redoes the last commit: the new version is built on what the version being
@@ -203,7 +206,8 @@ pub fn complete_track(ctx: ShellContext) -> Suggest {
 /// does not carry, [`ErrorTrackPreference`] when a file's recorded preference names one it does not
 /// carry, [`ErrorTrackReplace`] when `--replace` names a file the Layout
 /// records no version for or one whose version is a merge, [`ErrorTrackMessage`] when the messages
-/// do not line up or are too long, [`ErrorTrackUnowned`] when a file named is one another account
+/// do not line up or are too long, [`ErrorTrackNoTerminal`] when no message was given and the run
+/// is not at a terminal, [`ErrorTrackUnowned`] when a file named is one another account
 /// holds, [`ErrorTrackIgnored`] when a file named is one the ignore rules govern,
 /// [`ErrorNoEditor`](crate::editor::ErrorNoEditor) when an editor is needed and none is
 /// named, [`ErrorLayoutShouldInWorkspace`] when the run is not inside a Workspace, and
@@ -539,6 +543,13 @@ fn decide(
 
     if no_editor {
         return assemble_all(subjects, "", own);
+    }
+
+    // The editor is opened only where a person can type into it. A run whose input or output is a
+    // pipe or a file is another program driving this one, so an editor there waits for keys nobody
+    // will press; the message has to come from an argument instead.
+    if !at_terminal() {
+        return Err(ErrorTrackNoTerminal.into());
     }
 
     edit_messages(subjects, own, editor, root)
@@ -1215,6 +1226,29 @@ pub fn render_error_track_message(error: ErrorTrackMessage, ec: &mut ResExitCode
     r_eprintln!("{}", err_line!(error.reason()));
     r_eprintln!("{}", help_line!(t!("track.err_message_help").trim()));
     ec.exit_code = EC_ERR_TRACK_ARGUMENT;
+}
+
+/// Error: a message was not given, and no editor was opened because the run is not at a terminal.
+#[derive(Grouped)]
+pub struct ErrorTrackNoTerminal;
+
+impl Failure for ErrorTrackNoTerminal {
+    fn name(&self) -> &'static str {
+        "error_track_no_terminal"
+    }
+
+    fn reason(&self) -> String {
+        t!("track.err_no_terminal").trim().to_string()
+    }
+}
+
+failure!(ErrorTrackNoTerminal);
+
+#[renderer(buffer)]
+pub fn render_error_track_no_terminal(_: ErrorTrackNoTerminal, ec: &mut ResExitCode) {
+    r_eprintln!("{}", err_line!(t!("track.err_no_terminal").trim()));
+    r_eprintln!("{}", help_line!(t!("track.err_no_terminal_help").trim()));
+    ec.exit_code = EC_ERR_EDITOR;
 }
 
 /// Error: the editor was opened and nothing was written, so there is no message to record.
