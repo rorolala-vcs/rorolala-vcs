@@ -38,6 +38,9 @@ internal sealed partial class VersionGraphView
     /// <summary>The room between a node's ring and the line meeting it.</summary>
     private const double RailGap = RailRing + 2;
 
+    /// <summary>The radius of the turn where a lane leaves the line or comes back into it.</summary>
+    private const double RailCorner = 6;
+
     /// <summary>The broken line a draft, a merge in progress or an unmerged variant is drawn with.</summary>
     private static readonly DashStyle RailDash = new([1.5, 1.5], 0);
 
@@ -374,34 +377,65 @@ internal sealed partial class VersionGraphView
             if (line.Open)
             {
                 var origin = main + (line.OpenLane * RailPitch);
-                var source = x >= origin ? origin + RailGap : origin - RailGap;
+                var direction = Math.Sign(x - origin);
+
+                if (direction == 0)
+                {
+                    context.DrawLine(above, new Point(x, mid), new Point(x, bottom));
+                    continue;
+                }
+
+                var source = origin + (direction * RailGap);
+                var turn = x - (direction * RailCorner);
+                context.DrawLine(above, new Point(source, mid), new Point(turn, mid));
+
                 var curve = new StreamGeometry();
 
                 using (var shape = curve.Open())
                 {
-                    shape.BeginFigure(new Point(source, mid), false);
-                    shape.QuadraticBezierTo(new Point(x, mid), new Point(x, mid + 10));
+                    shape.BeginFigure(new Point(turn, mid), false);
+                    shape.QuadraticBezierTo(
+                        new Point(x, mid),
+                        new Point(x, mid + RailCorner)
+                    );
                     shape.EndFigure(false);
                 }
 
                 context.DrawGeometry(null, above, curve);
-                context.DrawLine(above, new Point(x, mid + 10), new Point(x, bottom));
+                context.DrawLine(above, new Point(x, mid + RailCorner), new Point(x, bottom));
             }
             else if (line.Close)
             {
-                context.DrawLine(above, new Point(x, top), new Point(x, mid - 10));
+                var node = main + (line.CloseLane * RailPitch);
+                var direction = Math.Sign(x - node);
 
-                var into = main + (line.CloseLane * RailPitch) + RailGap;
+                if (direction == 0)
+                {
+                    context.DrawLine(above, new Point(x, top), new Point(x, mid));
+                    continue;
+                }
+
+                context.DrawLine(above, new Point(x, top), new Point(x, mid - RailCorner));
+
+                var into = node + (direction * RailGap);
+                var turn = x - (direction * RailCorner);
                 var curve = new StreamGeometry();
 
                 using (var shape = curve.Open())
                 {
-                    shape.BeginFigure(new Point(x, mid - 10), false);
-                    shape.QuadraticBezierTo(new Point(x, mid), new Point(into, mid));
+                    shape.BeginFigure(new Point(x, mid - RailCorner), false);
+                    shape.QuadraticBezierTo(new Point(x, mid), new Point(turn, mid));
                     shape.EndFigure(false);
                 }
 
                 context.DrawGeometry(null, above, curve);
+                context.DrawLine(above, new Point(turn, mid), new Point(into, mid));
+            }
+            else if (line.Join)
+            {
+                var origin = main + (line.OpenLane * RailPitch);
+                var source = origin + (Math.Sign(x - origin) * RailGap);
+                context.DrawLine(above, new Point(source, mid), new Point(x, mid));
             }
             else if (line.Arrive)
             {

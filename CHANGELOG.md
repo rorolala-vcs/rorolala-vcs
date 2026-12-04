@@ -8,8 +8,9 @@ This document records all Changelog entries for Rorolala VCS starting from 0.1.0
 
 1. **\[BREAKING!\]** [`utils`] [`location`] [`marker`] Read a directory holding a Workspace as the Workspace wherever a place is found. [See details](dev/CHANGELOG-DETAILS.md#1-breaking-utils-location-marker-read-a-directory-holding-a-workspace-as-the-workspace-wherever-a-place-is-found)
 2. [`app`] [`rola`] [`track`] Refuse to open the editor in a run that is not at a terminal. [See details](dev/CHANGELOG-DETAILS.md#2-app-rola-track-refuse-to-open-the-editor-in-a-run-that-is-not-at-a-terminal)
-3. [`modules`] [`plinth-host`] [`plugins`] Skip a plugin the file names that discovery does not find. [See details](dev/CHANGELOG-DETAILS.md#3-modules-plinth-host-plugins-skip-a-plugin-the-file-names-that-discovery-does-not-find)
-4. [`utils`] [`cli-theme`] [`palette`] Draw named colors in the Pretty theme from the terminal palette. [See details](dev/CHANGELOG-DETAILS.md#4-utils-cli-theme-palette-draw-named-colors-in-the-pretty-theme-from-the-terminal-palette)
+3. [`app`] [`RorolalaDesktop`] [`plugins`] [`rorolala-vcs`] [`version-graph`] Keep a branch merged more than once on one lane in the Compat view. [See details](dev/CHANGELOG-DETAILS.md#3-app-rorolaladesktop-plugins-rorolala-vcs-version-graph-keep-a-branch-merged-more-than-once-on-one-lane-in-the-compat-view)
+4. [`modules`] [`plinth-host`] [`plugins`] Skip a plugin the file names that discovery does not find. [See details](dev/CHANGELOG-DETAILS.md#4-modules-plinth-host-plugins-skip-a-plugin-the-file-names-that-discovery-does-not-find)
+5. [`utils`] [`cli-theme`] [`palette`] Draw named colors in the Pretty theme from the terminal palette. [See details](dev/CHANGELOG-DETAILS.md#5-utils-cli-theme-palette-draw-named-colors-in-the-pretty-theme-from-the-terminal-palette)
 
 ## Optimized
 
@@ -17,15 +18,17 @@ This document records all Changelog entries for Rorolala VCS starting from 0.1.0
 
 ## Feature
 
-1. **\[BREAKING!\]** [`modules`] [`protocol`] Negotiate action versions and state the model version of a store and a Layout. [See details](dev/CHANGELOG-DETAILS.md#1-breaking-modules-protocol-negotiate-action-versions-and-state-the-model-version-of-a-store-and-a-layout)
-2. [`app`] [`rola`] [`skills`] Add `rola skills` to install and remove the bundled skills. [See details](dev/CHANGELOG-DETAILS.md#2-app-rola-skills-add-rola-skills-to-install-and-remove-the-bundled-skills)
-3. [`app`] [`rola`] [`support`] Add `rola support` to print what this build reads and what the place states. [See details](dev/CHANGELOG-DETAILS.md#3-app-rola-support-add-rola-support-to-print-what-this-build-reads-and-what-the-place-states)
-4. [`app`] [`rola-daemon`] [`cfg`] Add `rola-daemon cfg` to read and change the machine's preferences. [See details](dev/CHANGELOG-DETAILS.md#4-app-rola-daemon-cfg-add-rola-daemon-cfg-to-read-and-change-the-machines-preferences)
-5. [`app`] [`rola-daemon`] [`web`] Serve a read-only web view of the registered Vaults. [See details](dev/CHANGELOG-DETAILS.md#5-app-rola-daemon-web-serve-a-read-only-web-view-of-the-registered-vaults)
-6. [`app`] [`rola-daemon-gui`] [`preferences`] Add a Preferences page to the window over the daemon. [See details](dev/CHANGELOG-DETAILS.md#6-app-rola-daemon-gui-preferences-add-a-preferences-page-to-the-window-over-the-daemon)
-7. [`app`] [`rola-migrate`] Add `rola-migrate`, the program a migration tool ships as. [See details](dev/CHANGELOG-DETAILS.md#7-app-rola-migrate-add-rola-migrate-the-program-a-migration-tool-ships-as)
-8. [`modules`] [`chunking`] [`policies`] Add the maya-binary-basic chunking policy. [See details](dev/CHANGELOG-DETAILS.md#8-modules-chunking-policies-add-the-maya-binary-basic-chunking-policy)
-9. [`modules`] [`daemon`] [`preference`] Give the daemon a preference schema, a default localhost Vault and automatic creation. [See details](dev/CHANGELOG-DETAILS.md#9-modules-daemon-preference-give-the-daemon-a-preference-schema-a-default-localhost-vault-and-automatic-creation)
+1. **\[BREAKING!\]** [`app`] [`rola`] Draw version chains as compact lanes with source capsules. [See details](dev/CHANGELOG-DETAILS.md#1-breaking-app-rola-draw-version-chains-as-compact-lanes-with-source-capsules)
+2. **\[BREAKING!\]** [`modules`] [`protocol`] Negotiate action versions and state the model version of a store and a Layout. [See details](dev/CHANGELOG-DETAILS.md#2-breaking-modules-protocol-negotiate-action-versions-and-state-the-model-version-of-a-store-and-a-layout)
+3. [`app`] [`rola`] [`skills`] Add `rola skills` to install and remove the bundled skills. [See details](dev/CHANGELOG-DETAILS.md#3-app-rola-skills-add-rola-skills-to-install-and-remove-the-bundled-skills)
+4. [`app`] [`rola`] [`status`] Draw `rola status` findings with bright symbols and whole-line merge errors. [See details](dev/CHANGELOG-DETAILS.md#4-app-rola-status-draw-rola-status-findings-with-bright-symbols-and-whole-line-merge-errors)
+5. [`app`] [`rola`] [`support`] Add `rola support` to print what this build reads and what the place states. [See details](dev/CHANGELOG-DETAILS.md#5-app-rola-support-add-rola-support-to-print-what-this-build-reads-and-what-the-place-states)
+6. [`app`] [`rola-daemon`] [`cfg`] Add `rola-daemon cfg` to read and change the machine's preferences. [See details](dev/CHANGELOG-DETAILS.md#6-app-rola-daemon-cfg-add-rola-daemon-cfg-to-read-and-change-the-machines-preferences)
+7. [`app`] [`rola-daemon`] [`web`] Serve a read-only web view of the registered Vaults. [See details](dev/CHANGELOG-DETAILS.md#7-app-rola-daemon-web-serve-a-read-only-web-view-of-the-registered-vaults)
+8. [`app`] [`rola-daemon-gui`] [`preferences`] Add a Preferences page to the window over the daemon. [See details](dev/CHANGELOG-DETAILS.md#8-app-rola-daemon-gui-preferences-add-a-preferences-page-to-the-window-over-the-daemon)
+9. [`app`] [`rola-migrate`] Add `rola-migrate`, the program a migration tool ships as. [See details](dev/CHANGELOG-DETAILS.md#9-app-rola-migrate-add-rola-migrate-the-program-a-migration-tool-ships-as)
+10. [`modules`] [`chunking`] [`policies`] Add the maya-binary-basic chunking policy. [See details](dev/CHANGELOG-DETAILS.md#10-modules-chunking-policies-add-the-maya-binary-basic-chunking-policy)
+11. [`modules`] [`daemon`] [`preference`] Give the daemon a preference schema, a default localhost Vault and automatic creation. [See details](dev/CHANGELOG-DETAILS.md#11-modules-daemon-preference-give-the-daemon-a-preference-schema-a-default-localhost-vault-and-automatic-creation)
 
 ## Refactor
 

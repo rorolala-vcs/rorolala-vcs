@@ -31,13 +31,26 @@ rather than an answer. A run that has to ask for a message now fails with the ed
 names `--message` and `--file-message` as the way to say it. `--message`, `--file-message` and
 `--no-editor` are unchanged, and a person at a terminal still gets the editor.
 
-### 3. [`modules`] [`plinth-host`] [`plugins`] Skip a plugin the file names that discovery does not find
+### 3. [`app`] [`RorolalaDesktop`] [`plugins`] [`rorolala-vcs`] [`version-graph`] Keep a branch merged more than once on one lane in the Compat view
+
+The Compat view drew every merge target as the head of a new lane, so a branch that feeds more
+than one merge widened the graph by a column at each merge. A merge target now stays on the chain
+it grows from, and a recorded merge joins that lane instead of opening another, so one branch is
+one column however many times it is merged in.
+
+Rows are read newest version first, and a variant merged in beside a version stands just above the
+version it is read with. A repeat of a change an entry already names, which no entry names itself,
+is the same variant written down again and is left out. Lane turns are drawn as a straight run and
+a rounded corner rather than one stretched curve, and a merge that meets a lane already drawn
+through the row runs straight into it.
+
+### 4. [`modules`] [`plinth-host`] [`plugins`] Skip a plugin the file names that discovery does not find
 
 `plugins.json` no longer stops the program when it names a plugin that is not installed. The entry
 is removed and the file is rewritten, and the plugin manager reports which name was dropped. Removing
 a plugin's assembly is enough; the file no longer has to be edited by hand.
 
-### 4. [`utils`] [`cli-theme`] [`palette`] Draw named colors in the Pretty theme from the terminal palette
+### 5. [`utils`] [`cli-theme`] [`palette`] Draw named colors in the Pretty theme from the terminal palette
 
 In the `Pretty` theme, a color named by the palette, `cyan`, `RED` and the rest, is now written as
 the terminal's own sixteen-color entry, so it follows the terminal's theme. A color written as an
@@ -56,7 +69,25 @@ not, and Ctrl+S saves them without leaving the field.
 
 ## Feature
 
-### 1. **\[BREAKING!\]** [`modules`] [`protocol`] Negotiate action versions and state the model version of a store and a Layout
+### 1. **\[BREAKING!\]** [`app`] [`rola`] Draw version chains as compact lanes with source capsules
+
+`rola status <TARGET>` and `rola vcs-index lookback` draw a version chain as compact lanes: one
+column per branch, a branch merged into the chain more than once staying on its column, and a merge
+joining that column rather than opening another. Rows are read newest version first, and a variant
+merged in beside a version stands just above it. A merged variant whose base version belongs to a
+branch is placed there instead of being left out, and the same change written down twice is drawn
+once.
+
+Every row keeps the seven-character variant hash, the creator and the italic message. A source
+capsule names where the row stands: `(LOCAL:path)` in bright white, `(ORIGIN:path)` in bright cyan,
+and `(path)` in bright green when both sides name the same entry. Lane lines cycle green, magenta,
+yellow and cyan, and a node is the bright form of its lane's colour. `--no-source` hides the
+capsules.
+
+`--compact` and `--no-graph` are removed. A caller that passes either has to drop it: the chain is
+always drawn as lanes, and `--no-source` is the only switch over the drawing.
+
+### 2. **\[BREAKING!\]** [`modules`] [`protocol`] Negotiate action versions and state the model version of a store and a Layout
 
 An action now declares the API it belongs to and which version of that API it is, beside the id it answers to. The daemon's build script reads the three together and writes the table of every action the build serves, so a row and the behavior behind it cannot disagree, and two actions claiming one API and version stop the build.
 
@@ -68,7 +99,7 @@ A store states the model version its content is written in, as `version` in `rol
 
 Breaking: the request names an action with a narrowed id and the confirmation echoes the whole of it, so a daemon and a program have to be built together and an earlier pair cannot reach this one. A repository is not broken by the version a store or a Layout now states: this build reads everything an earlier one wrote, and refuses what a later one writes.
 
-### 2. [`app`] [`rola`] [`skills`] Add `rola skills` to install and remove the bundled skills
+### 3. [`app`] [`rola`] [`skills`] Add `rola skills` to install and remove the bundled skills
 
 `rola skills install` writes every skill under `res/skills` into `~/.agents/skills`, one directory
 per skill, and `rola skills uninstall` removes them. The skills are embedded in the program at
@@ -81,13 +112,30 @@ carry is removed with it. Uninstalling touches only the skill names this build c
 other skill under the user directory alone, and reports a skill that is already gone rather than
 treating it as a failure.
 
-### 3. [`app`] [`rola`] [`support`] Add `rola support` to print what this build reads and what the place states
+### 4. [`app`] [`rola`] [`status`] Draw `rola status` findings with bright symbols and whole-line merge errors
+
+Each finding in the status list is now two spaces, one symbol, one space and its text, with the
+symbol carrying the colour and the text plain. Structural changes use `+` bright green, `-` bright
+red, `>` bright blue for a move, and `*` bright yellow for a move that also changes content. A
+modified entry uses a bright green `*`; one nobody holds uses a red `*` on a red line, and one that
+has to be claimed first uses a yellow `!` on a yellow line.
+
+A tree's rows use `?` in bright green for an unstaged add, bright red for an unstaged delete and
+bright yellow for an unstaged modify, `-` in yellow for a partly staged change and `*` in green for
+a fully staged one, and a conflict keeps the partial mark. A merge line begins with `&` and is
+yellow as a whole; a broken merge is red and names its reason in parentheses at the end, and a
+moving merge adds a second `>` line naming the paths it moves between.
+
+The gray that marked a modified entry is gone, and every symbol is drawn in the bright form of its
+colour.
+
+### 5. [`app`] [`rola`] [`support`] Add `rola support` to print what this build reads and what the place states
 
 `rola support` prints every action this build answers to, by its four-digit id, then the newest model version of a store and of a Layout it reads. When the run is inside a Workspace or a Vault it adds that place's path and the two versions the place states, each marked `supported` or `unsupported` with the newest version this build reads.
 
 A version above this build ends the run with the status an incompatible version takes and a hint to update `rola`, and `--json` answers the same reading as data. It reads no daemon: what the build is comes from the build, and what the place states comes from the place.
 
-### 4. [`app`] [`rola-daemon`] [`cfg`] Add `rola-daemon cfg` to read and change the machine's preferences
+### 6. [`app`] [`rola-daemon`] [`cfg`] Add `rola-daemon cfg` to read and change the machine's preferences
 
 `rola-daemon cfg` lists every preference as `key = value`, one a line. `cfg <KEY>` shows one key,
 `--value` shows only its value, `cfg <KEY> <VALUE>` writes it, and `--check` checks the file
@@ -98,7 +146,7 @@ also drawn through `--format` and `--json`.
 `--disable-auto-creation` is a run flag: a daemon started with it makes neither the default
 Vault's directory nor the Vault.
 
-### 5. [`app`] [`rola-daemon`] [`web`] Serve a read-only web view of the registered Vaults
+### 7. [`app`] [`rola-daemon`] [`web`] Serve a read-only web view of the registered Vaults
 
 `rola-daemon --web` starts an HTTP listener on `127.0.0.1` beside the daemon and serves a
 read-only view of every registered namespace. `--no-web` keeps it off for one run, and
@@ -115,14 +163,14 @@ The embedded styles are `default`, `drafting` and `retro`. The preference schema
 integers, decimals and strings, so both windows edit the port and the style names, and the
 override has a file picker.
 
-### 6. [`app`] [`rola-daemon-gui`] [`preferences`] Add a Preferences page to the window over the daemon
+### 8. [`app`] [`rola-daemon-gui`] [`preferences`] Add a Preferences page to the window over the daemon
 
 Both windows, the Win32 one and the GTK 4 one, gain a Preferences tab. It lists every key under
 its section, shows the sentence the daemon's schema holds for it, and checks or clears a switch by
 calling `rola-daemon cfg`. The keys, kinds and sentences are compiled in from a header generated
 by `cargo dev daemon-gui` from the schema, so the page cannot list a key the daemon does not have.
 
-### 7. [`app`] [`rola-migrate`] Add `rola-migrate`, the program a migration tool ships as
+### 9. [`app`] [`rola-migrate`] Add `rola-migrate`, the program a migration tool ships as
 
 `rola migrate <tool>` is handed to `rola-migrate` beside the program, the way `rola daemon` reaches `rola-daemon`, and every word after `migrate` is passed on as it was written. The program carries a table of tools, lists what it carries when asked for nothing or for `--help`, and ends a run with the tool's own code: 0 when it finished, 1 when it did not, and 2 when the word named no tool this build carries.
 
@@ -132,7 +180,7 @@ The first tool is `tree-bumper`. It rebuilds a tree recorded as one flat `RLTR` 
 
 The program is laid out by `cargo dev export-cli` beside the others, and its README states what a tool is and what a machine needs to check one.
 
-### 8. [`modules`] [`chunking`] [`policies`] Add the maya-binary-basic chunking policy
+### 10. [`modules`] [`chunking`] [`policies`] Add the maya-binary-basic chunking policy
 
 `maya-binary-basic` cuts a Maya binary document at its scene nodes, at content-defined runs inside
 the groups large enough to split, at runs of connection records inside the connection list, and at
@@ -144,7 +192,7 @@ The corpus of ten patterns is captured from Maya 2023, over a Steve character ch
 chain. Over it the policy scores 0.697 against 0.589 for `cdc-1k`, the best general cut, and the
 score is recorded in `modules/chunking/corpus/maya-binary-basic/SCORE.md`.
 
-### 9. [`modules`] [`daemon`] [`preference`] Give the daemon a preference schema, a default localhost Vault and automatic creation
+### 11. [`modules`] [`daemon`] [`preference`] Give the daemon a preference schema, a default localhost Vault and automatic creation
 
 The daemon's `preference.toml` now has `[auto-create]` (`directories`, `vaults`) and `[registry]`
 (`register-default-vault`) beside `[security]`. Every key is declared once as a field, and the

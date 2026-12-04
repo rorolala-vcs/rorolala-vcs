@@ -45,6 +45,7 @@ internal enum CompatRailKind
 /// <param name="CloseLane">The lane the closing curve comes into, which is the node it joins.</param>
 /// <param name="OpenLane">The lane the opening curve leaves, which is the node it comes from.</param>
 /// <param name="Arrive">Whether it runs from the row's top edge to the node it enters from above.</param>
+/// <param name="Join">Whether it meets a lane already drawn through the row, so its line runs straight into it rather than turning.</param>
 internal sealed record CompatLaneLine(
     int Lane,
     CompatRailKind Kind,
@@ -57,7 +58,8 @@ internal sealed record CompatLaneLine(
     CompatRailKind? BelowKind = null,
     int CloseLane = 0,
     int OpenLane = 0,
-    bool Arrive = false
+    bool Arrive = false,
+    bool Join = false
 );
 
 /// <summary>One version of the chosen file's chain, as the compat list draws it.</summary>
@@ -102,12 +104,17 @@ internal sealed record CompatRow(
 /// the versions an entry names: a future version upstream recorded, and a history branch nothing names,
 /// are both rows the reader can act on.
 /// <para>
-/// The rail follows the rule a straight line is always preferred. The line is the chain of first children
-/// from the newest version down through the file's record and its past, and a lane is opened only for a
-/// chain that leaves it and comes back into it. A version with more than one successor continues the line
-/// through its first successor, which is the one upstream names where it names one, and its other
-/// successors are branches above it; a branch's own successors are branches of that branch. The history
-/// older than the version the file's chain and upstream's parted at is drawn straight and faded.
+/// The rail follows the rule a straight line is always preferred. Rows are read newest version first, and
+/// a variant merged in beside a version stands just above the version it is read with. The line is the
+/// chain of first children from the newest version down through the file's record and its past, and a lane
+/// is opened only for a chain that leaves it and comes back into it. A version with more than one successor
+/// continues the line through its first successor, which is the one upstream names where it names one, and
+/// its other successors are branches above it; a branch's own successors are branches of that branch. The
+/// history older than the version the file's chain and upstream's parted at is drawn straight and faded.
+/// </para>
+/// <para>
+/// A repeat of a change an entry already names, which no entry names itself, is the same variant written
+/// down again, and is left out: the entry-named card is the one drawn.
 /// </para>
 /// <para>
 /// Nothing here touches the toolkit: the rows, their lanes and their pills are values a test can read.
@@ -231,16 +238,9 @@ internal sealed class CompatChain
             )
             .ToList();
 
-        var relevant = Relevant(drawing, onSpine);
-        var children = Children(drawing, relevant);
-
-        // A variant a merge records is the top of a lane of its own rather than a step of the chain it is
-        // based on: the merge line has to reach it on that lane, and a chain that ran through it would leave
-        // the merge no column to stand in.
-        var joined = drawing
-            .Cards.Where(card => card.Join is { Length: > 0 })
-            .Select(card => card.Join!)
-            .ToHashSet(StringComparer.Ordinal);
+        var named = ChangesWithEntries(drawing);
+        var relevant = Relevant(drawing, onSpine, named);
+        var children = Children(drawing, relevant, named);
 
         // The line is the chain the reader is following: upstream's when it holds a version the file's
         // own chain does not, and the file's own chain otherwise. It runs from the newest version of that
@@ -318,7 +318,9 @@ internal sealed class CompatChain
             groups.Add(group);
 
             // A chain keeps one lane for its whole length: it runs from the version it is based on up
-            // through each version's first successor, which is what makes a straight chain straight.
+            // through each version's first successor, which is what makes a straight chain straight. A
+            // variant a merge reaches stays on that lane too, since the merge joins the lane rather than
+            // opening a second one.
             var chain = new List<GraphCard> { root };
             var seen = new HashSet<string>(StringComparer.Ordinal) { root.Hash };
 
@@ -328,7 +330,6 @@ internal sealed class CompatChain
                         !seen.Contains(child.Hash)
                         && !emitted.Contains(child.Hash)
                         && !lineSet.Contains(child.Hash)
-                        && !joined.Contains(child.Hash)
                     )
                 is { } next
             )
@@ -371,6 +372,48 @@ internal sealed class CompatChain
         if (order.Count == 0)
         {
             return new CompatChain([], drawing.Truncated, found: true);
+        }
+
+        // The list is read newest version first, and a variant merged in beside a version stands just
+        // above the version it is read with: a chain merged in again and again keeps one lane for its
+        // whole length instead of being a block at the foot of the list.
+        var draftRows = order.Where(work => work.Kind == CompatRowKind.Draft).ToList();
+        var chainRows = order
+            .Where(work => work.Kind != CompatRowKind.Draft)
+            .OrderByDescending(work => SortNumber(work.Card, drawing))
+            .ThenBy(work => lineSet.Contains(work.Card.Hash) ? 1 : 0)
+            .ToList();
+        order.Clear();
+        order.AddRange(draftRows);
+        order.AddRange(chainRows);
+
+        // A group's rows are no longer one block: the first of its own rows is where its lane starts,
+        // and the block starts where it or any branch above it does.
+        foreach (var group in groups)
+        {
+            group.Start = -1;
+            group.BlockStart = int.MaxValue;
+        }
+
+        for (var index = 0; index < order.Count; index++)
+        {
+            if (order[index].Group is not { } group)
+            {
+                continue;
+            }
+
+            if (group.Start < 0 || index < group.Start)
+            {
+                group.Start = index;
+            }
+
+            for (var held = group; held is not null; held = held.Parent)
+            {
+                if (index < held.BlockStart)
+                {
+                    held.BlockStart = index;
+                }
+            }
         }
 
         var rowOfHash = new Dictionary<string, int>(StringComparer.Ordinal);
@@ -506,7 +549,13 @@ internal sealed class CompatChain
                 else if (group.Merge && group.Start == index)
                 {
                     // A merge leaves the node of the card that records it and runs down the merged variant's
-                    // own lane, which is the lane the line enters that variant's node on.
+                    // own lane, which is the lane the line enters that variant's node on. When that lane is
+                    // already drawn through this row, the merge only runs straight into it; a corner there
+                    // would read as a second branch opening.
+                    var through =
+                        group.LaneOf is { } target
+                        && index >= target.Start
+                        && index <= target.JoinRow;
                     lanes.Add(
                         new CompatLaneLine(
                             lane,
@@ -514,10 +563,11 @@ internal sealed class CompatChain
                             Dashed: group.Dashed,
                             Node: false,
                             Above: false,
-                            Below: true,
-                            Open: true,
+                            Below: !through,
+                            Open: !through,
                             Close: false,
-                            OpenLane: work.Group?.Lane ?? 0
+                            OpenLane: work.Group?.Lane ?? 0,
+                            Join: through
                         )
                     );
                 }
@@ -577,7 +627,7 @@ internal sealed class CompatChain
                     Card: work.Card,
                     Kind: work.Kind,
                     Number: work.Kind == CompatRowKind.Draft
-                        ? DraftNumber(drawing, work.Card)
+                        ? NumberPastBase(drawing, work.Card)
                         : work.Card.Number,
                     Lane: work.Group?.Lane ?? 0,
                     Rail: rail,
@@ -635,20 +685,72 @@ internal sealed class CompatChain
     internal static string ShortHash(string? hash) =>
         hash is { Length: > 0 } ? hash[..Math.Min(HashLength, hash.Length)] : UnknownHash;
 
+    /// <summary>
+    /// What makes two variant cards one change: the variant they are based on, the stored entry they
+    /// point at and the variant they merge in.
+    /// </summary>
+    /// <param name="Base">The base variant, as hex.</param>
+    /// <param name="Storage">The stored entry, as hex.</param>
+    /// <param name="Join">The variant merged in, as hex; nothing for a plain change.</param>
+    private readonly record struct Change(string? Base, string Storage, string? Join);
+
+    /// <summary>The change a card records.</summary>
+    /// <param name="card">The card.</param>
+    /// <returns>The change.</returns>
+    private static Change ChangeOf(GraphCard card) => new(card.BaseVariant, card.Storage, card.Join);
+
+    /// <summary>The changes a card with entries records.</summary>
+    /// <remarks>
+    /// A variant written down twice, with another message, is one change: the cards name the same
+    /// base variant, the same stored entry and the same merge. The one an entry points at is the one
+    /// drawn, and the wordless repeat beside it is not.
+    /// </remarks>
+    /// <param name="drawing">The drawing.</param>
+    /// <returns>The changes, by base, storage and join.</returns>
+    private static HashSet<Change> ChangesWithEntries(VariantGraphDrawing drawing)
+    {
+        var changes = new HashSet<Change>();
+
+        foreach (var card in drawing.Cards)
+        {
+            if (card.Kind == GraphCardKind.Variant && card.Entries.Count > 0)
+            {
+                _ = changes.Add(ChangeOf(card));
+            }
+        }
+
+        return changes;
+    }
+
+    /// <summary>Whether a card is a repeat of a change an entry already names, which no entry names itself.</summary>
+    /// <param name="card">The card.</param>
+    /// <param name="named">The changes an entry names.</param>
+    /// <returns>Whether the card is left out of the chain.</returns>
+    private static bool Shadowed(GraphCard card, IReadOnlySet<Change> named) =>
+        card.Kind == GraphCardKind.Variant
+        && card.Entries.Count == 0
+        && named.Contains(ChangeOf(card));
+
     /// <summary>The variants the file's chain gives rise to, by hash.</summary>
     /// <param name="drawing">The drawing.</param>
     /// <param name="onSpine">The file's own chain, by hash.</param>
+    /// <param name="named">The changes an entry names, whose entry-less repeats are left out.</param>
     /// <returns>The hashes of the chain and every variant based on it, at any depth.</returns>
     private static HashSet<string> Relevant(
         VariantGraphDrawing drawing,
-        IReadOnlySet<string> onSpine
+        IReadOnlySet<string> onSpine,
+        IReadOnlySet<Change> named
     )
     {
         var relevant = onSpine.ToHashSet(StringComparer.Ordinal);
 
         foreach (var card in drawing.Cards)
         {
-            if (card.Kind != GraphCardKind.Variant || relevant.Contains(card.Hash))
+            if (
+                card.Kind != GraphCardKind.Variant
+                || relevant.Contains(card.Hash)
+                || Shadowed(card, named)
+            )
             {
                 continue;
             }
@@ -676,10 +778,12 @@ internal sealed class CompatChain
     /// <summary>The variants each variant in the window is the base of.</summary>
     /// <param name="drawing">The drawing.</param>
     /// <param name="relevant">The variants the file's chain gives rise to.</param>
+    /// <param name="named">The changes an entry names, whose entry-less repeats are left out.</param>
     /// <returns>The children of each hash.</returns>
     private static Dictionary<string, List<GraphCard>> Children(
         VariantGraphDrawing drawing,
-        IReadOnlySet<string> relevant
+        IReadOnlySet<string> relevant,
+        IReadOnlySet<Change> named
     )
     {
         var children = new Dictionary<string, List<GraphCard>>(StringComparer.Ordinal);
@@ -689,6 +793,7 @@ internal sealed class CompatChain
             if (
                 card.Kind != GraphCardKind.Variant
                 || !relevant.Contains(card.Hash)
+                || Shadowed(card, named)
                 || card.BaseVariant is not { } parent
             )
             {
@@ -858,11 +963,18 @@ internal sealed class CompatChain
             ? parent
             : null;
 
-    /// <summary>The version number a draft would be recorded as: one past the version it is based on.</summary>
+    /// <summary>The version number a row is read at: the number it carries, or one past its base's.</summary>
+    /// <param name="card">The card.</param>
     /// <param name="drawing">The drawing.</param>
-    /// <param name="card">The draft card.</param>
+    /// <returns>The number, or nothing when neither it nor its base has one.</returns>
+    private static ulong? SortNumber(GraphCard card, VariantGraphDrawing drawing) =>
+        card.Number ?? NumberPastBase(drawing, card);
+
+    /// <summary>The number a variant fixed over the version it is based on would carry.</summary>
+    /// <param name="drawing">The drawing.</param>
+    /// <param name="card">The card.</param>
     /// <returns>The number, or nothing when the version it is based on has none.</returns>
-    private static ulong? DraftNumber(VariantGraphDrawing drawing, GraphCard card) =>
+    private static ulong? NumberPastBase(VariantGraphDrawing drawing, GraphCard card) =>
         ParentOf(drawing, card) is { Number: { } number } ? number + 1 : null;
 
     /// <summary>The ink a row is drawn in.</summary>
