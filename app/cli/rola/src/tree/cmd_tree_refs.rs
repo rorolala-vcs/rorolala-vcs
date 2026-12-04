@@ -1,8 +1,9 @@
 //! The `rola tree refs` command: list the names this Workspace gives root trees.
 
-use librorolala::layout::{Layout, LayoutPath};
+use librorolala::layout::{EntryKind, Layout, LayoutPath};
 use librorolala::storage::Key;
 use librorolala::tree_refs;
+use librorolala::workspace::Workspace;
 use mingling::{
     Grouped, LazyRes, ShellContext, Suggest,
     consts::UNMATCHED,
@@ -17,12 +18,14 @@ use mingling::{
 use rorolala_cli_setups::ResWorkspace;
 use rorolala_errors::Failure;
 use rorolala_utils_cli_theme::{err_line, help_line, trd};
+use rorolala_utils_constants::VAULT_LAYOUT_NAME;
 use rorolala_utils_location::Locate as _;
 use rust_i18n::t;
 
 use crate::Next;
 use crate::exit_codes::{EC_ERR_TREE_ARGUMENT, EC_ERR_TREE_FAILED, EC_HELP};
 use crate::failure::failure;
+use crate::layout::readonly_layout_copy;
 use crate::tree::cmd_tree::ErrorTreeShouldInWorkspace;
 
 #[help(buffer)]
@@ -51,8 +54,9 @@ pub fn complete_tree_refs(_ctx: ShellContext) -> Suggest {
 ///
 /// A name is `current`, the name a root tree with no upstream entry waits under, or a ref under
 /// `.rola/info/tree/refs/`. One line each: the name, the `Uuid` it points at, and the head of the
-/// object the `Uuid` recorded. Neither `current` nor a ref goes to a Vault; they name trees for this
-/// Workspace alone.
+/// object the `Uuid` recorded. `current` is listed only while no ref and no upstream entry names
+/// the root, since a pending name that has done its work is stale. Neither `current` nor a ref
+/// goes to a Vault; they name trees for this Workspace alone.
 ///
 /// # Errors
 ///
@@ -92,26 +96,40 @@ pub fn handle_tree_refs(_: StateTreeRefs, workspace: &mut LazyRes<ResWorkspace>)
     };
 
     let root = held.get_root();
+    let refs = match tree_refs::refs(root) {
+        Ok(refs) => refs,
+        Err(error) => return ErrorTreeRefsFailed::new(error.to_string()).into(),
+    };
+    let root_id = layout.id_of(&LayoutPath::root()).filter(|id| {
+        layout
+            .entry(*id)
+            .is_some_and(|data| data.kind() == EntryKind::Tree)
+    });
+    // `current` is the name a root tree waits under until something else names it, so it is listed
+    // only while no ref and no upstream entry names the root. A name that has done its work is
+    // stale rather than another name, and listing both would say the tree has two.
+    let named = root_id.is_some_and(|id| {
+        refs.iter().any(|tree_ref| tree_ref.id == id)
+            || tracked_layout(held).is_some_and(|remote| remote.entry(id).is_some())
+    });
     let mut lines: Vec<(String, String)> = Vec::new();
 
-    if let Ok(Some(name)) = tree_refs::current(root) {
+    if !named
+        && root_id.is_some()
+        && let Ok(Some(name)) = tree_refs::current(root)
+    {
         let (uuid, version) = root_record(&layout);
 
         lines.push((name.to_string(), line(&uuid, &version)));
     }
 
-    match tree_refs::refs(root) {
-        Ok(refs) => {
-            for tree_ref in refs {
-                let version = Key::new(tree_ref.cached).hex();
+    for tree_ref in refs {
+        let version = Key::new(tree_ref.cached).hex();
 
-                lines.push((
-                    tree_ref.name.to_string(),
-                    line(&tree_ref.id.to_string(), &version),
-                ));
-            }
-        }
-        Err(error) => return ErrorTreeRefsFailed::new(error.to_string()).into(),
+        lines.push((
+            tree_ref.name.to_string(),
+            line(&tree_ref.id.to_string(), &version),
+        ));
     }
 
     lines.sort_by(|left, right| left.0.cmp(&right.0));
@@ -123,6 +141,14 @@ pub fn handle_tree_refs(_: StateTreeRefs, workspace: &mut LazyRes<ResWorkspace>)
             .collect(),
     }
     .into()
+}
+
+/// The copy of the Vault's own Layout the Layout being worked in tracks, when there is one here.
+fn tracked_layout(held: &Workspace) -> Option<Layout> {
+    let vault = held.layout_track().ok().flatten()?;
+    let dir = readonly_layout_copy(held, &vault, VAULT_LAYOUT_NAME)?;
+
+    Layout::open_existing(&dir).ok()
 }
 
 /// The `Uuid` and version the root entry records, or empty strings when it records none.

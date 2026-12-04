@@ -51,10 +51,7 @@ impl Checkout {
     /// Returns [`WriteError::InvalidPath`] when the path is malformed, and [`WriteError::Io`]
     /// when the file or the cache cannot be read or written.
     pub fn remember(&mut self, path: &str) -> Result<(), WriteError> {
-        let path = LayoutPath::new(path).map_err(|error| WriteError::InvalidPath {
-            path: path.to_owned(),
-            reason: error.to_string(),
-        })?;
+        let path = layout_path(path)?;
         let disk = self.root.join(path.to_path_buf());
 
         if !disk.is_file() {
@@ -95,16 +92,29 @@ impl Checkout {
     ///
     /// Returns [`WriteError::InvalidPath`] when the path is malformed.
     pub fn forget(&mut self, path: &str) -> Result<(), WriteError> {
-        let path = LayoutPath::new(path).map_err(|error| WriteError::InvalidPath {
-            path: path.to_owned(),
-            reason: error.to_string(),
-        })?;
+        let path = layout_path(path)?;
         if self.cache.remove(&path).is_some() {
             self.dirty = true;
         }
 
         Ok(())
     }
+}
+
+/// The `LayoutPath` a path written as text names.
+///
+/// An empty path is the Workspace root, which a tree records as its reserved root path: a tree's
+/// own entry is written through the same reading as a file's, and refusing the root here would
+/// leave a received tree's Layout and work saying different things.
+fn layout_path(path: &str) -> Result<LayoutPath, WriteError> {
+    if path.is_empty() {
+        return Ok(LayoutPath::root());
+    }
+
+    LayoutPath::new(path).map_err(|error| WriteError::InvalidPath {
+        path: path.to_owned(),
+        reason: error.to_string(),
+    })
 }
 
 /// Writes down that the path `path` under `root` holds what the Layout now names.
@@ -440,15 +450,10 @@ mod tests {
         written.forget("a.txt").unwrap();
         written.finish().unwrap();
 
-        let mut refused = Checkout::open(&layout, &dir);
-        assert!(matches!(
-            refused.remember(""),
-            Err(WriteError::InvalidPath { .. })
-        ));
-        assert!(matches!(
-            refused.forget(""),
-            Err(WriteError::InvalidPath { .. })
-        ));
+        let mut root = Checkout::open(&layout, &dir);
+        root.remember("").unwrap();
+        root.forget("").unwrap();
+        root.finish().unwrap();
 
         let _ = fs::remove_dir_all(&dir);
     }

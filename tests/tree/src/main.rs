@@ -1063,14 +1063,34 @@ fn root_tree(rola: &Rola, ws: &Path, checked: &mut Checked) {
         .and_then(serde_json::Value::as_str)
         .expect("the forked root's uuid")
         .to_owned();
+
+    // The fork records a version of its own before the ref is written, so the tree the ref names
+    // is behind the one the path records. A ref is the user asking for the tree it points at, and
+    // the version has to move back to it rather than the path keeping the later one.
+    fs::write(root.join("b.psd"), b"two").expect("work the fork records");
+    let ran = rola.run(&root, &["tree", "add", "."]);
+    checked.exits("the fork's work is staged", &ran, 0);
+    let ran = rola.run(
+        &root,
+        &["track", ".", "--message", "the fork moves on", "--no-editor"],
+    );
+    checked.exits("the fork records a later version", &ran, 0);
+
+    let ran = rola.run(&root, &["layout", "entries", "--json"]);
+    checked.exits("the advanced fork is read", &ran, 0);
+    let fork_entry = jsonl(&ran)
+        .into_iter()
+        .next()
+        .expect("the advanced fork entry");
     let dev_version = fork_entry
         .get("version")
         .and_then(serde_json::Value::as_str)
-        .expect("the forked root's version")
+        .expect("the advanced fork's version")
         .to_owned();
 
     // A ref written by hand names the root tree that was recorded first, so a retrack through it
-    // switches the root back to that tree and leaves the pending name where it is.
+    // switches the root back to that tree, its version and its work, and leaves the pending name
+    // where it is.
     let refs = root.join(".rola/info/tree/refs");
     fs::create_dir_all(&refs).expect("a refs directory");
     fs::write(
@@ -1088,6 +1108,37 @@ fn root_tree(rola: &Rola, ws: &Path, checked: &mut Checked) {
         &said(&ran),
     );
 
+    let ran = rola.run(&root, &["layout", "entries", "--json"]);
+    checked.exits("the switched root is read", &ran, 0);
+    let switched = jsonl(&ran)
+        .into_iter()
+        .next()
+        .expect("the switched root entry");
+    checked.wants(
+        "the root records the tree its ref names",
+        switched
+            .get("uuid")
+            .and_then(serde_json::Value::as_str)
+            == Some(old_uuid.as_str()),
+        &said(&ran),
+    );
+    checked.wants(
+        "the root records the version its ref caches",
+        switched
+            .get("version")
+            .and_then(serde_json::Value::as_str)
+            == Some(old_version.as_str()),
+        &format!(
+            "the root records {:?}",
+            switched.get("version").and_then(serde_json::Value::as_str)
+        ),
+    );
+    checked.wants(
+        "the switch restores the ref's work",
+        fs::read(root.join("b.psd")).is_ok_and(|content| content == b"one"),
+        "the work the ref names was not put back",
+    );
+
     let ran = rola.run(&root, &["status", "."]);
     checked.stdout_has("the root's ref is drawn", &ran, "(ref:root)");
     checked.wants(
@@ -1096,15 +1147,11 @@ fn root_tree(rola: &Rola, ws: &Path, checked: &mut Checked) {
         &said(&ran),
     );
 
-    let ran = rola.run(&root, &["layout", "entries", "--json"]);
-    checked.exits("the switched root is read", &ran, 0);
+    let ran = rola.run(&root, &["tree", "refs"]);
+    checked.stdout_has("the root's ref is listed", &ran, "root  ");
     checked.wants(
-        "the root records the tree its ref names",
-        jsonl(&ran)
-            .first()
-            .and_then(|entry| entry.get("uuid"))
-            .and_then(serde_json::Value::as_str)
-            == Some(old_uuid.as_str()),
+        "the stale pending name is not listed",
+        !ran.stdout.lines().any(|line| line.starts_with("dev  ")),
         &said(&ran),
     );
 

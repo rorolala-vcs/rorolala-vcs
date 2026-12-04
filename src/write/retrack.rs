@@ -58,7 +58,9 @@ use crate::daemon::{
 };
 use crate::fetch::Sources;
 use crate::status::variant_moves;
-use crate::tree::{Staging, Tree, TreeStructure, compare, conflict_copy, read_structure};
+use crate::tree::{
+    Staging, Tree, TreeStructure, compare, conflict_copy, read_storage, read_structure,
+};
 use crate::tree_refs::{self, TreeRef};
 use crate::write::checkout::{
     WriteRestore, forget, remember, restore as restore_path, restore_vault,
@@ -2669,12 +2671,32 @@ fn retrack_tree_entry(
 
         relation(current, there, &here_chain, &there_chain)
     };
-    let action = match switch_action(relation, options.only_index, options.deny_jump) {
-        Ok(action) => action,
-        Err(SwitchRefusal::NotOnChain) => {
-            return Err(RetrackRefusal::Jump {
-                path: path.as_str().to_owned(),
-            });
+    // A local name is the user asking for the tree it points at, and a root named by its entry is
+    // the same request: the version moves to the one the target resolves even when the path
+    // records a later version on the same chain. The rule that keeps a later version is for a
+    // file path naming another entry, which says nothing about which version the path should
+    // record. A tree below the root reached by an entry keeps that rule, since it was made for
+    // entries rather than for switching the worktree.
+    let pinned = path.is_root() || matches!(entry, EntryTarget::Ref(_));
+    let action = if pinned {
+        match relation {
+            Relation::Equal => SwitchAction::Keep,
+            Relation::Apart if options.deny_jump => {
+                return Err(RetrackRefusal::Jump {
+                    path: path.as_str().to_owned(),
+                });
+            }
+            _ if options.only_index => SwitchAction::Pointer,
+            _ => SwitchAction::Content,
+        }
+    } else {
+        match switch_action(relation, options.only_index, options.deny_jump) {
+            Ok(action) => action,
+            Err(SwitchRefusal::NotOnChain) => {
+                return Err(RetrackRefusal::Jump {
+                    path: path.as_str().to_owned(),
+                });
+            }
         }
     };
 
@@ -2693,11 +2715,7 @@ fn retrack_tree_entry(
     let wanted = if action == SwitchAction::Keep {
         None
     } else {
-        Some(
-            run.runtime
-                .block_on(read_structure(run.index, store, &there))
-                .map_err(|error| tree_error(&error))?,
-        )
+        Some(structure_here(run, store, there)?)
     };
     let recorded = if action == SwitchAction::Content {
         Some(
@@ -2794,10 +2812,11 @@ fn ref_entry(
     }
 
     let version = source.map_or(tree_ref.cached, MutableData::version);
-    let structure = run
-        .runtime
-        .block_on(read_structure(run.index, store, &version))
-        .map_err(|_| RetrackRefusal::RefNotTree {
+    // A name may point at a tree this side has never carried, and the nodes are what says it is a
+    // tree at all. They are asked for when the store is short of them, since a name that reads
+    // and then cannot be followed is worse than one refused here.
+    let structure =
+        structure_here(run, store, version).map_err(|_| RetrackRefusal::RefNotTree {
             name: tree_ref.name.to_string(),
         })?;
 
@@ -2822,6 +2841,48 @@ fn ref_entry(
     align_refs(run, tree_ref.id, version)?;
 
     Ok((tree_ref.id, data, version))
+}
+
+/// The structure a version names, bringing the nodes from a Vault when the store is short of them.
+///
+/// A tree's version names its root node through the index, and every directory names the node under
+/// it through the store. A version this side has read of but never carried is therefore a name
+/// without a shape, which a run that may reach a Vault asks for before it reads: the nodes are
+/// brought one directory at a time, and the files they name are left to the run that writes work.
+fn structure_here(
+    run: &Run<'_>,
+    store: &StorageSet,
+    version: Blake3Hash,
+) -> Result<TreeStructure, RetrackRefusal> {
+    let read = || {
+        run.runtime
+            .block_on(read_structure(run.index, store, &version))
+    };
+
+    let missing = match read() {
+        Ok(structure) => return Ok(structure),
+        Err(error) => error,
+    };
+
+    // The index is what turns a version into the root node: without the version or its variant
+    // there is nothing to ask a Vault for, and the reading is the answer.
+    let Ok(root) = run.runtime.block_on(read_storage(run.index, &version)) else {
+        return Err(tree_error(&missing));
+    };
+    let Some(account) = run.account else {
+        return Err(tree_error(&missing));
+    };
+
+    let sources = sources_of(run, account)?;
+
+    match sources.bring_tree(store, root) {
+        Ok(Some(structure)) => {
+            run.absorb(&sources);
+
+            Ok(structure)
+        }
+        _ => Err(tree_error(&missing)),
+    }
 }
 
 /// Brings the content a tree structure names from a Vault when the store here is short of it.
