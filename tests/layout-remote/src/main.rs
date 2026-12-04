@@ -1595,7 +1595,7 @@ async fn main() {
     ));
     checked.wants(
         "a lookback says who made each version and what it says",
-        said.success() && said.stdout.contains("alice: \"mine now\""),
+        said.success() && said.stdout.contains("alice: mine now"),
         &format!(
             "it ended with {:?} and said {:?}",
             said.code,
@@ -1606,13 +1606,11 @@ async fn main() {
     let said = run(&mut client(
         &workspace,
         &data,
-        &["vcs-index", "lookback", &version, "--compact"],
+        &["vcs-index", "lookback", &version],
     ));
     checked.wants(
-        "a compact lookback draws one line per variant",
+        "a lookback draws one line per variant",
         said.success()
-            && !said.stdout.contains('\\')
-            && !said.stdout.contains('|')
             && said
                 .stdout
                 .lines()
@@ -1867,7 +1865,7 @@ async fn main() {
     let chain = clean(&said.stdout);
     checked.wants(
         "the version the Vault records is marked in the chain",
-        said.success() && chain.contains("ORIGIN") && chain.contains('['),
+        said.success() && chain.contains("(hero.psd)"),
         &format!("it ended with {:?} and said {chain:?}", said.code),
     );
     checked.wants(
@@ -1890,13 +1888,13 @@ async fn main() {
     let said = run(&mut client(
         &workspace,
         &data,
-        &["status", "models/hero.psd", "--no-graph"],
+        &["status", "models/hero.psd", "--no-source"],
     ));
-    let hinted = clean(&said.stdout);
+    let hidden = clean(&said.stdout);
     checked.wants(
-        "`--no-graph` says how the file stands and draws no chain",
-        said.success() && hinted.contains("The file is mapped from") && !hinted.contains('\\'),
-        &format!("it ended with {:?} and said {hinted:?}", said.code),
+        "`--no-source` draws the chain without a source capsule",
+        said.success() && !hidden.contains("(hero.psd)"),
+        &format!("it ended with {:?} and said {hidden:?}", said.code),
     );
 
     let said = run(&mut client(
@@ -1907,7 +1905,9 @@ async fn main() {
     let graphed = clean(&said.stdout);
     checked.wants(
         "`--no-hint` draws the chain and says nothing about the file",
-        said.success() && !graphed.contains("mapped from") && graphed.contains("alice: \""),
+        said.success()
+            && !graphed.contains("mapped from")
+            && graphed.contains("alice: the second model"),
         &format!("it ended with {:?} and said {graphed:?}", said.code),
     );
 
@@ -2166,7 +2166,7 @@ async fn main() {
     let said = clean(&run(&mut client(&workspace, &data, &["status"])).stdout);
     checked.wants(
         "a move whose file was edited is marked as a content change",
-        said.contains("models/moved.psd -> models/moved-again.psd (*)"),
+        said.contains("* models/moved.psd -> models/moved-again.psd"),
         &format!("it said {said:?}"),
     );
 

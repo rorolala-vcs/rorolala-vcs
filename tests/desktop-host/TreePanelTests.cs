@@ -88,6 +88,7 @@ public sealed class TreePanelTests
             Pump();
 
             var field = Field(window);
+            var body = window.GetVisualDescendants().OfType<TextBox>().Last();
 
             Assert.True(field.IsEnabled, "the description field is not enabled for a tree");
             Assert.Equal(
@@ -95,7 +96,14 @@ public sealed class TreePanelTests
                 view.Title
             );
 
+            // The write is the one a keyboard leaving the editor makes, so the test puts the keyboard
+            // in the title and moves it to the description. A field that was never focused has no
+            // keyboard to leave, and the write would not happen.
+            field.Focus();
+            Pump();
             field.Text = "the next version";
+            Pump();
+            body.Focus();
             Pump();
 
             Assert.Equal(
@@ -103,7 +111,11 @@ public sealed class TreePanelTests
                 File.ReadAllText(TreePanelCommands.Description.PathOf(tree))
             );
 
+            field.Focus();
+            Pump();
             field.Text = "  ";
+            Pump();
+            body.Focus();
             Pump();
 
             Assert.False(

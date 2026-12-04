@@ -120,7 +120,7 @@ fn build_release_library(workspace: &Workspace, environment: &[(&str, &OsStr)]) 
     match Tool::cargo().status_in(
         workspace.root(),
         environment,
-        ["build", "--release", "--all-features", "-p", "rororala-ffi"],
+        ["build", "--release", "--all-features", "-p", "rorolala-ffi"],
     ) {
         Ok(status) if status.success() => true,
         Ok(status) => {
