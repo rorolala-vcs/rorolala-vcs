@@ -206,6 +206,12 @@ jobs:
         working-directory: tests
         run: cargo build --workspace --all-targets
 
+      # `RorolalaSharp.sln` names the desktop framework under `THIRD_PARTY`, which a fresh checkout
+      # does not carry; the clone is fetched here so the restore below can find it.
+      - name: Fetch the desktop framework
+        if: steps.nuget.outputs.cache-hit != 'true'
+        run: cargo dev plinth
+
       - name: Restore the .NET side
         if: steps.nuget.outputs.cache-hit != 'true'
         run: dotnet restore RorolalaSharp.sln
