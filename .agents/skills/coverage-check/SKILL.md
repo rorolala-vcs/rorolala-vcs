@@ -12,7 +12,7 @@ source-based coverage. The number is what those runs actually executed, not what
 
 ```sh
 rustup component add llvm-tools-preview
-cargo install cargo-llvm-cov --version 0.8.7 --locked
+cargo install cargo-llvm-cov --version 0.9.3 --locked
 ```
 
 The version is pinned to what CI installs, so a local run and the CI job agree. `cargo ci coverage`
@@ -37,7 +37,12 @@ non-zero status means a phase failed; the report is still written so the failure
 2. `cargo llvm-cov show-env` gives the instrumenting environment.
 3. `cargo ci test` and `cargo ci integration-test` run as children under that environment, so the
    phases are exactly the gate's own commands.
-4. The summary is printed, then `lcov.info` and the html pages are written.
+4. After them, the report asks `cargo llvm-cov report --help` whether it knows `--object`. When it
+   does, the coverage task builds the release shared library with the same command the C suite uses
+   and adds it as an extra object, so the release build of `modules/` is counted. On Windows and
+   musl the C suites are skipped, and an older `cargo-llvm-cov` has no such flag; the report is then
+   written without it.
+5. The summary is printed, then `lcov.info` and the html pages are written.
 
 ## What is and is not counted
 
@@ -71,8 +76,10 @@ cargo llvm-cov -p <crate> --lib --summary-only
 ```
 
 Three files are in this state: `modules/workspace/src/ffi.rs`, `modules/vault/src/ffi.rs` and
-`modules/desktop-pty/src/pty.rs`. They read 63 to 65 percent in the workspace report while the
-single crate run reads about 94 to 98. For these three, the single crate number is the truth.
+`modules/desktop-pty/src/pty.rs`. Without the extra object, they read 63 to 65 percent in the
+workspace report while the single crate run reads about 94 to 98; the single crate number is then
+the truth. On a platform where the coverage task builds the shared library, the report adds it as
+an extra object, so the workspace report counts the release copies too.
 
 Do not add `black_box` or `#[inline(never)]`, and do not split a thin wrapper from an inner
 function, to chase the workspace number: each was tried and each made the merge report the file

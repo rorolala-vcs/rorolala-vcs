@@ -41,7 +41,7 @@ const FFI_SUITE: &str = "ffi-c";
 const CXX_SUITE: &str = "ffi-cxx";
 
 /// Whether this build is for a musl target, which has no shared library to link against.
-fn is_musl(workspace: &Workspace) -> bool {
+pub(super) fn is_musl(workspace: &Workspace) -> bool {
     workspace
         .target_triple()
         .is_some_and(|triple| triple.contains("musl"))

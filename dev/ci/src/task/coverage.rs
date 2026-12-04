@@ -5,7 +5,7 @@
 //! here restates what a test run or a suite run is. The report counts `src/` and `modules/` only.
 
 use std::ffi::{OsStr, OsString};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use mingling::{
     Grouped,
@@ -14,6 +14,7 @@ use mingling::{
 };
 use rola_build::{Error, paths::Workspace, toolchain::Tool};
 
+use super::integration_test::is_musl;
 use super::run_check;
 use crate::Next;
 use crate::reporter::Reporter;
@@ -80,7 +81,12 @@ fn run_coverage() -> Result<(), Error> {
         .inspect_err(|error| eprintln!("{error}"))
         .is_err();
 
-    write_report(&workspace, &environment)?;
+    // The C suite is what exercises the shared library, and the report adds it only where the suite
+    // runs. Building it here under the same environment keeps the object and the profile from the
+    // same run, which a stale library from an earlier export does not.
+    let library_built = build_release_library(&workspace, &environment);
+
+    write_report(&workspace, &environment, library_built)?;
 
     if test_failed || integration_failed {
         return Err(Error::Status {
@@ -90,6 +96,42 @@ fn run_coverage() -> Result<(), Error> {
     }
 
     Ok(())
+}
+
+/// Whether the report can include the release C ABI shared library.
+///
+/// The C suites are the only callers of the standalone copies, and they are skipped on Windows and
+/// musl: the platform's C toolchain is not POSIX there, and a musl build makes no cdylib.
+fn uses_release_library(workspace: &Workspace) -> bool {
+    !cfg!(windows) && !is_musl(workspace)
+}
+
+/// Builds the release C ABI library under the coverage environment, answering whether it can be
+/// reported.
+///
+/// The command is the one `tests/ffi-c` runs, so a warm cache makes it a no-op and a changed tree
+/// rebuilds the object the report reads. A failure is a warning: the report is still written, just
+/// without the object.
+fn build_release_library(workspace: &Workspace, environment: &[(&str, &OsStr)]) -> bool {
+    if !uses_release_library(workspace) {
+        return true;
+    }
+
+    match Tool::cargo().status_in(
+        workspace.root(),
+        environment,
+        ["build", "--release", "--all-features", "-p", "rororala-ffi"],
+    ) {
+        Ok(status) if status.success() => true,
+        Ok(status) => {
+            eprintln!("warning: building the release C ABI library ended with {status}");
+            false
+        }
+        Err(error) => {
+            eprintln!("warning: {error}");
+            false
+        }
+    }
 }
 
 /// The environment `cargo llvm-cov` builds and runs under.
@@ -105,7 +147,7 @@ fn show_env() -> Result<Vec<(String, String)>, Error> {
         return Err(Error::Missing {
             summary: "`cargo llvm-cov` could not read its environment".to_owned(),
             advice: vec![
-                "cargo install cargo-llvm-cov --version 0.8.7 --locked".to_owned(),
+                "cargo install cargo-llvm-cov --version 0.9.3 --locked".to_owned(),
                 "rustup component add llvm-tools-preview".to_owned(),
             ],
         });
@@ -133,27 +175,104 @@ fn parse_show_env(text: &str) -> Vec<(String, String)> {
         .collect()
 }
 
+/// The file name `tests/ffi-c` looks for beside the programs.
+fn library_file_name() -> String {
+    format!(
+        "{}rorolala{}",
+        std::env::consts::DLL_PREFIX,
+        std::env::consts::DLL_SUFFIX
+    )
+}
+
+/// The release shared library, when this platform builds one and the build left it.
+fn release_library(workspace: &Workspace) -> Option<PathBuf> {
+    if !uses_release_library(workspace) {
+        return None;
+    }
+
+    let library = workspace.release_dir().ok()?.join(library_file_name());
+    library.is_file().then_some(library)
+}
+
+/// Whether `cargo llvm-cov report` knows `--object`.
+fn help_mentions_object(help: &str) -> bool {
+    help.contains("--object")
+}
+
+/// Whether the installed `cargo llvm-cov` accepts the report's `--object`.
+///
+/// The skill pins 0.9.3, which has it; the probe keeps a run on an older install working instead of
+/// failing on an unknown option.
+fn supports_object() -> bool {
+    Tool::cargo()
+        .capture(["llvm-cov", "report", "--help"])
+        .is_ok_and(|output| {
+            help_mentions_object(&String::from_utf8_lossy(&output.stdout))
+                || help_mentions_object(&String::from_utf8_lossy(&output.stderr))
+        })
+}
+
+/// The `--object` value, relative to the workspace root.
+///
+/// The flag parses its value by splitting on spaces or commas, so an absolute path under a checkout
+/// with either would become several paths. The report runs from the root, where the returned path is
+/// one argument.
+fn object_argument(root: &Path, library: &Path) -> Option<OsString> {
+    let relative = library.strip_prefix(root).ok()?;
+    let text = relative.to_str()?;
+    if text.contains(' ') || text.contains(',') {
+        return None;
+    }
+
+    Some(relative.as_os_str().to_owned())
+}
+
+/// The `--object` arguments for the report, empty when it cannot use them.
+fn report_objects(workspace: &Workspace, library_built: bool) -> Vec<OsString> {
+    if !library_built || !uses_release_library(workspace) || !supports_object() {
+        return Vec::new();
+    }
+
+    let Some(library) = release_library(workspace) else {
+        return Vec::new();
+    };
+    let Some(relative) = object_argument(workspace.root(), &library) else {
+        eprintln!(
+            "warning: the release C ABI library path cannot be passed as one object; the report \
+             omits it"
+        );
+        return Vec::new();
+    };
+
+    vec![OsString::from("--object"), relative]
+}
+
 /// Writes the summary, the lcov file and the html pages.
 ///
 /// # Errors
 ///
 /// Reports [`Error::Io`] when the directory cannot be made, and whatever `cargo llvm-cov report`
 /// reports after that.
-fn write_report(workspace: &Workspace, environment: &[(&str, &OsStr)]) -> Result<(), Error> {
+fn write_report(
+    workspace: &Workspace,
+    environment: &[(&str, &OsStr)],
+    library_built: bool,
+) -> Result<(), Error> {
     let directory = workspace.root().join(COVERAGE);
     std::fs::create_dir_all(&directory).map_err(|error| Error::Io {
         doing: "creating the coverage report directory",
         detail: format!("{}: {error}", directory.display()),
     })?;
 
-    let manifest = workspace.manifest_path();
+    let objects = report_objects(workspace, library_built);
     let lcov = directory.join("lcov.info");
     let html = directory.join("html");
 
-    report(&manifest, environment, &[])?;
+    report(workspace, environment, &objects, &[])?;
     report(
-        &manifest,
+        workspace,
         environment,
+        &objects,
         &[
             OsStr::new("--lcov"),
             OsStr::new("--output-path"),
@@ -161,8 +280,9 @@ fn write_report(workspace: &Workspace, environment: &[(&str, &OsStr)]) -> Result
         ],
     )?;
     report(
-        &manifest,
+        workspace,
         environment,
+        &objects,
         &[
             OsStr::new("--html"),
             OsStr::new("--output-dir"),
@@ -171,25 +291,42 @@ fn write_report(workspace: &Workspace, environment: &[(&str, &OsStr)]) -> Result
     )
 }
 
-/// Runs `cargo llvm-cov report` over the manifest, with the report environment and `extra`.
-fn report(manifest: &Path, environment: &[(&str, &OsStr)], extra: &[&OsStr]) -> Result<(), Error> {
-    // `report` rejects `--workspace`; it already collects every workspace member the manifest names.
+/// Runs `cargo llvm-cov report` from the workspace root, with the report environment, the extra
+/// objects and `extra`.
+fn report(
+    workspace: &Workspace,
+    environment: &[(&str, &OsStr)],
+    objects: &[OsString],
+    extra: &[&OsStr],
+) -> Result<(), Error> {
+    // `report` already collects every workspace member the manifest names, so `--workspace` would restate it.
     let mut arguments: Vec<OsString> = vec![
         OsString::from("llvm-cov"),
         OsString::from("report"),
         OsString::from("--manifest-path"),
-        manifest.as_os_str().to_owned(),
+        workspace.manifest_path().as_os_str().to_owned(),
         OsString::from("--ignore-filename-regex"),
         OsString::from(IGNORE),
     ];
+    arguments.extend(objects.iter().cloned());
     arguments.extend(extra.iter().map(|argument| (*argument).to_owned()));
 
-    Tool::cargo().run_with_env(environment, arguments)
+    let status = Tool::cargo().status_in(workspace.root(), environment, arguments)?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err(Error::Status {
+            program: "cargo llvm-cov report".to_owned(),
+            code: status.code().unwrap_or(1),
+        })
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::parse_show_env;
+    use std::path::Path;
+
+    use super::{help_mentions_object, library_file_name, object_argument, parse_show_env};
 
     #[test]
     fn the_environment_is_read_as_names_and_values() {
@@ -203,5 +340,66 @@ mod tests {
                 ("RUSTC_WRAPPER".to_owned(), "cargo-llvm-cov".to_owned()),
             ]
         );
+    }
+
+    #[test]
+    fn help_names_the_object_flag_only_when_present() {
+        assert!(help_mentions_object("  --object <PATH>\n"));
+        assert!(!help_mentions_object("  --output-path <PATH>\n"));
+    }
+
+    #[test]
+    fn library_is_named_the_way_the_c_suite_looks_for_it() {
+        assert_eq!(
+            library_file_name(),
+            format!(
+                "{}rorolala{}",
+                std::env::consts::DLL_PREFIX,
+                std::env::consts::DLL_SUFFIX
+            )
+        );
+    }
+
+    #[test]
+    fn object_is_relative_to_the_workspace_root() {
+        let root = Path::new("workspace");
+        let library = root
+            .join(".cache")
+            .join("rs-target")
+            .join("release")
+            .join("librororala.so");
+        let relative = Path::new(".cache")
+            .join("rs-target")
+            .join("release")
+            .join("librororala.so");
+
+        assert_eq!(
+            object_argument(root, &library),
+            Some(relative.into_os_string())
+        );
+    }
+
+    #[test]
+    fn object_with_a_space_or_comma_is_refused() {
+        let root = Path::new("workspace");
+        let with_space = root
+            .join(".cache")
+            .join("with space")
+            .join("librororala.so");
+        let with_comma = root
+            .join(".cache")
+            .join("with,comma")
+            .join("librororala.so");
+
+        assert_eq!(object_argument(root, &with_space), None);
+        assert_eq!(object_argument(root, &with_comma), None);
+    }
+
+    #[test]
+    fn object_outside_the_root_is_refused() {
+        let root = Path::new("workspace");
+        let library = Path::new("elsewhere").join("librororala.so");
+
+        assert_eq!(object_argument(root, &library), None);
     }
 }
