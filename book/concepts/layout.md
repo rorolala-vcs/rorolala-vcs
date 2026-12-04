@@ -21,13 +21,13 @@ A path names one `Uuid`, and a `Uuid` is at one path. A move changes the path an
 
 What a Layout keeps for one `Uuid` is the entry:
 
-| Field | What it is |
-| --- | --- |
-| Kind | Whether the entry names a file or a tree. It is one kind for the entry's whole life. |
-| Owner | The account that holds the entry, or nothing when no account does. |
-| Version | The hash of the version the entry is at. |
-| Description | What the entry says about itself. |
-| Preference | The chunking policy its content is written with next time, by name. |
+| Field       | What it is                                                                           |
+| ----------- | ------------------------------------------------------------------------------------ |
+| Kind        | Whether the entry names a file or a tree. It is one kind for the entry's whole life. |
+| Owner       | The account that holds the entry, or nothing when no account does.                   |
+| Version     | The hash of the version the entry is at.                                             |
+| Description | What the entry says about itself.                                                    |
+| Preference  | The chunking policy its content is written with next time, by name.                  |
 
 The preference is a name and nothing more. The Layout does not know what a policy is; the name is the one thing both sides agree on, and a name nothing answers to is refused where it is used rather than here.
 
@@ -59,6 +59,12 @@ One that never resolves is worth seeing, because it is a create that did not fin
 A Workspace has one Layout, and the `TRACK` file inside it names the Vault whose Layout the work is compared with. A Vault has one Layout, and it is the record of what the Vault holds.
 
 A Workspace also keeps read-only copies of Vault Layouts under `.rola/cache/readonly-layouts/`. Those copies are fetched, never written, and are what ownership is read from. See `concepts/ownership`.
+
+## The root path and local names
+
+The root path is the one path a Layout holds that names no component. Only a tree can be recorded at it, and `rola tree init .` and `rola bring <TREE> .` are what record one there. A Layout with a tree at the root has no other entry: the work under it belongs to that tree.
+
+A Workspace can also name a root tree outside its Layout. `.rola/info/tree/current` holds the name a root tree waits under before its first sync, and `.rola/info/tree/refs/` holds one file per name, each the `Uuid` it points at and the object that `Uuid` recorded. A name points at a tree `Uuid`, not a version, and `rola retrack` reads the names before it reads a `Uuid`, a version or a path. Neither file goes to a Vault, and a collecting run reads both as roots.
 
 ## What changes a Layout
 

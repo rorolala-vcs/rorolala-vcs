@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
 
-use librorolala::layout::{Layout, LayoutPath, MutableData};
+use librorolala::layout::{EntryKind, Layout, LayoutPath, MutableData};
 use librorolala::storage::{Key, store_file};
 use librorolala::vault::{INDEX_DIR, KEYS_DIR, LAYOUT_DIR, Vault};
 use librorolala::vcs::{ComputeBlake3 as _, Creator, Message, VCSIndex, Version};
@@ -2613,6 +2613,262 @@ async fn main() {
     );
     run(&mut client(&workspace, &data, &["account", ALICE])).expect_success();
 
+    // A Workspace root can be a tree. Its first sync creates it upstream under the name it waited
+    // under, and once the Vault takes it the name becomes a local ref and the name file stays.
+    let rootws = sandbox.join("rootws");
+    Workspace::create(&rootws).expect("a Workspace whose root is a tree");
+    let auth = rootws.join(".rola/auth");
+    fs::create_dir_all(&auth).expect("the root workspace's keys");
+    for suffix in ["pem", "pub"] {
+        fs::copy(
+            workspace.join(format!(".rola/auth/{ALICE}.{suffix}")),
+            auth.join(format!("{ALICE}.{suffix}")),
+        )
+        .expect("the account's key");
+    }
+    run(&mut client(&rootws, &data, &["account", ALICE])).expect_success();
+    run(&mut client(
+        &rootws,
+        &data,
+        &["vault", "bind", VAULT_NAME, &address(PORT)],
+    ))
+    .expect_success();
+    run(&mut client(
+        &rootws,
+        &data,
+        &["layout", "set-track", VAULT_NAME],
+    ))
+    .expect_success();
+
+    fs::write(rootws.join("a.psd"), b"gone").expect("work the root takeover deletes");
+    run(&mut client(
+        &rootws,
+        &data,
+        &["tree", "init", ".", "--force", "--set-name", "root"],
+    ))
+    .expect_success();
+    fs::write(rootws.join("b.psd"), b"two").expect("work for the root tree");
+    run(&mut client(&rootws, &data, &["tree", "add", "."])).expect_success();
+    run(&mut client(
+        &rootws,
+        &data,
+        &[
+            "track",
+            ".",
+            "--message",
+            "the root tree",
+            "--no-editor",
+        ],
+    ))
+    .expect_success();
+    run(&mut client(&rootws, &data, &["sync"])).expect_success();
+
+    let current = fs::read_to_string(rootws.join(".rola/info/tree/current"))
+        .expect("the name the root waited under");
+    checked.wants(
+        "the sync keeps the name the root waited under",
+        current.trim() == "root",
+        &format!("the name reads {:?}", current.trim()),
+    );
+
+    let reference = fs::read_to_string(rootws.join(".rola/info/tree/refs/root"))
+        .expect("the ref the sync wrote");
+    checked.wants(
+        "the sync writes a ref under that name",
+        reference.split_whitespace().count() == 2,
+        &format!("the ref reads {:?}", reference.trim()),
+    );
+
+    let remote_root = LayoutPath::new("root").unwrap();
+    let vault_after = Layout::open(root.join(LAYOUT_DIR)).expect("the Vault's Layout after the sync");
+    checked.wants(
+        "the Vault names the root tree as a tree",
+        vault_after
+            .id_of(&remote_root)
+            .is_some_and(|id| vault_after.entry(id).is_some_and(|data| data.kind() == EntryKind::Tree)),
+        &format!(
+            "the Vault names {:?}",
+            vault_after.id_of(&remote_root).map(|id| vault_after.entry(id))
+        ),
+    );
+
+    // Tracking the root again moves the object beside its name with the entry.
+    fs::write(rootws.join("b.psd"), b"three").expect("work the root tree records again");
+    run(&mut client(&rootws, &data, &["tree", "add", "."])).expect_success();
+    run(&mut client(
+        &rootws,
+        &data,
+        &[
+            "track",
+            ".",
+            "--message",
+            "the root tree again",
+            "--no-editor",
+        ],
+    ))
+    .expect_success();
+    let layout = Layout::open(rootws.join(".rola/layout")).expect("the root Layout");
+    let root_id = layout.id_of(&LayoutPath::root()).expect("the root entry");
+    let version = Key::new(
+        layout
+            .entry(root_id)
+            .expect("the root entry's data")
+            .version(),
+    )
+    .hex();
+    let reference = fs::read_to_string(rootws.join(".rola/info/tree/refs/root"))
+        .expect("the ref the sync wrote");
+    checked.wants(
+        "tracking the root aligns its ref",
+        reference
+            .split_whitespace()
+            .nth(1)
+            .is_some_and(|cached| cached.ends_with(&version)),
+        &format!("the ref reads {:?}", reference.trim()),
+    );
+
+    let said = run(&mut client(&rootws, &data, &["status", "."]));
+    checked.wants(
+        "the synced root's ref is drawn",
+        said.success() && said.stdout.contains("(ref:root)"),
+        &format!("it ended with {:?}: {}", said.code, said.stdout.trim()),
+    );
+
+    // A name may be given to a tree by the path the Vault's cached Layout names it by.
+    let said = run(&mut client(
+        &rootws,
+        &data,
+        &["tree", "set-refs", "main", "root"],
+    ));
+    checked.wants(
+        "a ref is created from the Vault's path",
+        said.success() && rootws.join(".rola/info/tree/refs/main").is_file(),
+        &format!("it ended with {:?}: {}", said.code, said.stderr.trim()),
+    );
+
+    let said = run(&mut client(&rootws, &data, &["tree", "refs"]));
+    checked.wants(
+        "the refs name the tree the path names",
+        said.success() && said.stdout.contains("main"),
+        &format!("it ended with {:?}: {}", said.code, said.stdout.trim()),
+    );
+
+    let said = run(&mut client(
+        &rootws,
+        &data,
+        &["tree", "rm-refs", "main"],
+    ));
+    checked.wants(
+        "a ref is removed",
+        said.success() && !rootws.join(".rola/info/tree/refs/main").exists(),
+        &format!("it ended with {:?}: {}", said.code, said.stderr.trim()),
+    );
+
+    // A tree the Vault holds can take over a Workspace root, replacing everything under it. The
+    // local ref names it, and a second takeover is refused rather than overwriting the first.
+    let bringws = bound_workspace(sandbox.dir(), "bringws", &workspace, &data);
+    fs::write(bringws.join("keep.psd"), b"gone").expect("work the takeover deletes");
+    fs::create_dir_all(bringws.join(".git")).expect("a directory the takeover deletes");
+    fs::write(bringws.join(".git/HEAD"), b"ref: refs/heads/main").expect("a git file");
+
+    let said = run(&mut client(
+        &bringws,
+        &data,
+        &["bring", "root", ".", "--force", "--set-name", "main"],
+    ));
+    checked.wants(
+        "a tree takes the Workspace root over",
+        said.success(),
+        &format!("it ended with {:?}: {}", said.code, said.stderr.trim()),
+    );
+    checked.wants(
+        "the takeover deletes the work",
+        !bringws.join("keep.psd").exists(),
+        "the work under the root survived",
+    );
+    checked.wants(
+        "the takeover deletes .git",
+        !bringws.join(".git").exists(),
+        "the git directory survived",
+    );
+    checked.wants(
+        "the takeover keeps the Workspace's data",
+        bringws.join(".rola/workspace.toml").is_file(),
+        "the Workspace's own data was deleted",
+    );
+    checked.wants(
+        "the takeover writes the ref under the name",
+        fs::read_to_string(bringws.join(".rola/info/tree/refs/main"))
+            .is_ok_and(|text| text.split_whitespace().count() == 2),
+        "the ref was not written",
+    );
+    checked.wants(
+        "the takeover writes no current name",
+        !bringws.join(".rola/info/tree/current").exists(),
+        "a current name was written",
+    );
+    checked.wants(
+        "the root records the tree",
+        Layout::open(bringws.join(".rola/layout"))
+            .expect("the taken-over Layout")
+            .id_of(&LayoutPath::root())
+            .is_some(),
+        "the root records no entry",
+    );
+
+    let said = run(&mut client(&bringws, &data, &["status"]));
+    checked.wants(
+        "the taken-over root reads clean",
+        said.success(),
+        &format!("it ended with {:?}: {}", said.code, said.stderr.trim()),
+    );
+
+    let said = run(&mut client(
+        &bringws,
+        &data,
+        &["bring", "root", ".", "--force"],
+    ));
+    checked.wants(
+        "a root that records a tree takes no other",
+        said.code == Some(240),
+        &format!("it ended with {:?}: {}", said.code, said.stderr.trim()),
+    );
+
+    // The name the run gives is the one the ref takes when the Vault's path is not wanted.
+    let devws = bound_workspace(sandbox.dir(), "devws", &workspace, &data);
+    run(&mut client(
+        &devws,
+        &data,
+        &["bring", "root", ".", "--force", "--set-name", "dev"],
+    ))
+    .expect_success();
+    checked.wants(
+        "a root takes the name the run gives",
+        devws.join(".rola/info/tree/refs/dev").is_file(),
+        "the ref under the given name was not written",
+    );
+
+    // Without `--force` and without a terminal, the confirmation is answered no and nothing is
+    // deleted: the prompt is the gate, not the emptiness of the root.
+    let keptws = bound_workspace(sandbox.dir(), "keptws", &workspace, &data);
+    fs::write(keptws.join("keep.psd"), b"keep").expect("work the refusal keeps");
+
+    let said = run(&mut client(
+        &keptws,
+        &data,
+        &["bring", "root", ".", "--set-name", "main"],
+    ));
+    checked.wants(
+        "a root takeover without confirmation is refused",
+        said.code == Some(240),
+        &format!("it ended with {:?}: {}", said.code, said.stderr.trim()),
+    );
+    checked.wants(
+        "the refused takeover deletes nothing",
+        keptws.join("keep.psd").exists(),
+        "the work under the root was deleted",
+    );
+
     serving.stop();
     checked.report();
 }
@@ -2654,6 +2910,37 @@ fn clean(said: &str) -> String {
 }
 
 /// A command that runs the client, working in `workspace` and keeping its own files under `data`.
+/// A Workspace that acts as alice and tracks the served Vault, with `source`'s keys copied beside it.
+fn bound_workspace(sandbox: &Path, name: &str, source: &Path, data: &Path) -> PathBuf {
+    let workspace = sandbox.join(name);
+    Workspace::create(&workspace).expect("a Workspace");
+    let auth = workspace.join(".rola/auth");
+    fs::create_dir_all(&auth).expect("the Workspace's keys");
+    for suffix in ["pem", "pub"] {
+        fs::copy(
+            source.join(format!(".rola/auth/{ALICE}.{suffix}")),
+            auth.join(format!("{ALICE}.{suffix}")),
+        )
+        .expect("the account's key");
+    }
+
+    run(&mut client(&workspace, data, &["account", ALICE])).expect_success();
+    run(&mut client(
+        &workspace,
+        data,
+        &["vault", "bind", VAULT_NAME, &address(PORT)],
+    ))
+    .expect_success();
+    run(&mut client(
+        &workspace,
+        data,
+        &["layout", "set-track", VAULT_NAME],
+    ))
+    .expect_success();
+
+    workspace
+}
+
 fn client(workspace: &Path, data: &Path, args: &[&str]) -> Command {
     let mut command = command("rola");
 

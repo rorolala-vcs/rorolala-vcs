@@ -39,6 +39,12 @@ The two are read against each other, not kept in step by watching the filesystem
 
 A Workspace that has been edited but not tracked has a tree that says more than its Layout does. That is a normal state, and it is what `status` is for.
 
+## The Workspace root as a tree
+
+The Workspace root can be a tree. `rola tree init . --set-name NAME` makes an empty root tree and deletes the work under the root, and `rola bring <TREE> .` takes an existing tree over the root the same way: both clear the local Layout, keep `.rola` and `.rola-tree`, and cannot be undone.
+
+A root tree has no path of its own, so its first name waits in `.rola/info/tree/current`. The first `sync` creates the Vault entry under that name, then writes `.rola/info/tree/refs/NAME`, and the name file stays. `rola tree refs` lists the names, `rola tree set-refs` creates or moves one, and `rola tree rm-refs` removes one. The names are local: a ref points at a tree `Uuid`, never goes to the Vault, and keeps the tree it names reachable for a collecting run.
+
 ## The versions it states
 
 Two of those directories state which model version they are written in: the store states one in `.rola/storage/rolast.toml` as `version`, and the Layout states one in `.rola/layout/model-version`. The number travels with the content rather than with the program, so a build can say whether it reads a Workspace before it writes anything into one.

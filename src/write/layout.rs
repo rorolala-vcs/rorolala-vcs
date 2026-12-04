@@ -1346,12 +1346,17 @@ pub fn add_cached_entry(
     path: &LayoutPath,
     version: [u8; 32],
     owner: Option<String>,
+    kind: EntryKind,
 ) -> Result<(), LayoutError> {
     if copy.entry(id).is_some() || copy.names(path) {
         return Ok(());
     }
 
-    copy.create_file(id, MutableData::new(owner, version, String::new()), path)
+    copy.create_file(
+        id,
+        MutableData::new(owner, version, String::new()).with_kind(kind),
+        path,
+    )
 }
 
 /// Moves an entry of a fetched copy to a version, leaving its path and holder alone.
@@ -1914,8 +1919,24 @@ mod op_tests {
 
         let layout = workspace.layout().unwrap();
         let mut batch = layout.batch();
-        add_cached_entry(&mut batch, id, &path, [1; 32], Some("alice".to_owned())).unwrap();
-        add_cached_entry(&mut batch, id, &path, [1; 32], None).unwrap();
+        add_cached_entry(
+            &mut batch,
+            id,
+            &path,
+            [1; 32],
+            Some("alice".to_owned()),
+            rorolala_layout::EntryKind::File,
+        )
+        .unwrap();
+        add_cached_entry(
+            &mut batch,
+            id,
+            &path,
+            [1; 32],
+            None,
+            rorolala_layout::EntryKind::File,
+        )
+        .unwrap();
         batch.commit().unwrap();
 
         let layout = workspace.layout().unwrap();

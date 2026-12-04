@@ -17,6 +17,7 @@ use crate::layout::{EntryKind, Layout, LayoutPath};
 use crate::protocol::VaultAddress;
 use crate::storage::{Blake3Hash, Key, StorageSet};
 use crate::tree::TreeReader;
+use crate::tree_refs::{self, RefName};
 use crate::vcs::{VCSIndex, VCSIndexObject, VCSIndexReadingError, Version};
 use crate::workspace::Workspace;
 use crate::workspace_analyze::tree_diff;
@@ -26,6 +27,7 @@ use crate::write::request::{Common, Reached, WriteCommon};
 use crate::write::{Cancellation, WriteError};
 use rorolala_errors::Failure as _;
 use rorolala_utils_lazyffi::lazyffi;
+use rorolala_utils_location::Locate as _;
 use rorolala_utils_progress::Progress;
 use serde::{Deserialize, Serialize};
 
@@ -251,6 +253,9 @@ pub async fn plan(
         }
     })?;
     let modified: BTreeSet<LayoutPath> = diff.modified.into_iter().collect();
+    let root_name = tree_refs::current(workspace.get_root()).map_err(|error| WriteError::Tree {
+        reason: error.to_string(),
+    })?;
 
     let (mut entries, up_to_date) = local_entries(
         local,
@@ -259,6 +264,7 @@ pub async fn plan(
         me,
         direction,
         &modified,
+        root_name.as_ref(),
         cancellation,
     )
     .await?;
@@ -305,6 +311,10 @@ const fn failed(reason: String) -> WriteError {
 ///
 /// Returns [`WriteError::Internal`] when the index cannot be read, and [`WriteError::Cancelled`]
 /// when `cancellation` was set between two entries.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the plan reads both Layouts, the relations, the account, the direction, the changes, the root name and the stop"
+)]
 async fn local_entries(
     local: &Layout,
     remote: &Layout,
@@ -312,6 +322,7 @@ async fn local_entries(
     me: &str,
     direction: Direction,
     modified: &BTreeSet<LayoutPath>,
+    root_name: Option<&RefName>,
     cancellation: &Cancellation,
 ) -> Result<(Vec<Entry>, usize), WriteError> {
     let mut entries = Vec::new();
@@ -330,9 +341,26 @@ async fn local_entries(
         let Some(held) = remote.entry(id) else {
             if kept(Kind::Create, direction) {
                 let uuid = id.to_string();
-                let planned_path = local_path.as_ref().and_then(|path| {
-                    create_remote_path(path, &uuid, |candidate| remote.id_of(candidate).is_some())
-                });
+                let planned_path = if data.kind() == EntryKind::Tree
+                    && local_path.as_ref().is_some_and(LayoutPath::is_root)
+                {
+                    // A root tree has no path of its own, so the name it waits under is what the
+                    // Vault receives it as. Without that name there is nothing to create it under,
+                    // and the apply says so rather than skipping it silently.
+                    root_name.and_then(|name| {
+                        let name = LayoutPath::new(name.as_str()).ok()?;
+
+                        create_remote_path(&name, &uuid, |candidate| {
+                            remote.id_of(candidate).is_some()
+                        })
+                    })
+                } else {
+                    local_path.as_ref().and_then(|path| {
+                        create_remote_path(path, &uuid, |candidate| {
+                            remote.id_of(candidate).is_some()
+                        })
+                    })
+                };
 
                 entries.push(Entry {
                     uuid,
@@ -2019,6 +2047,75 @@ mod tests {
                     && entry.planned_path.as_deref() == Some("new.psd")),
             "a creation is planned at the path it is tracked at"
         );
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A root tree is created under the name it waits under, and a root with no name has none.
+    #[test]
+    fn a_root_tree_is_planned_under_its_current_name() {
+        let dir =
+            std::env::temp_dir().join(format!("rola-cov-sync-root-name-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        Workspace::create(&dir).unwrap();
+        let workspace = Workspace::locate(&dir).unwrap();
+        let local = workspace.layout().unwrap();
+        let remote = Layout::open(dir.join("remote")).unwrap();
+        let index = index("root-name");
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let id = Uuid::from_u128(9);
+
+        let mut batch = local.batch();
+        batch
+            .create_file(
+                id,
+                MutableData::new(None, [31_u8; 32], String::new()).with_kind(LayoutEntryKind::Tree),
+                &LayoutPath::root(),
+            )
+            .unwrap();
+        batch.commit().unwrap();
+
+        let planned = runtime
+            .block_on(plan(
+                &workspace,
+                &local,
+                &remote,
+                &index,
+                "alice",
+                Direction::Both,
+                false,
+                &Cancellation::new(),
+            ))
+            .unwrap();
+        let entry = planned
+            .entries
+            .iter()
+            .find(|entry| entry.uuid == id.to_string())
+            .unwrap();
+        assert!(matches!(entry.kind, Kind::Create));
+        assert!(entry.planned_path.is_none());
+
+        crate::tree_refs::write_current(&dir, &crate::tree_refs::RefName::new("root").unwrap())
+            .unwrap();
+        let planned = runtime
+            .block_on(plan(
+                &workspace,
+                &local,
+                &remote,
+                &index,
+                "alice",
+                Direction::Both,
+                false,
+                &Cancellation::new(),
+            ))
+            .unwrap();
+        let entry = planned
+            .entries
+            .iter()
+            .find(|entry| entry.uuid == id.to_string())
+            .unwrap();
+        assert_eq!(entry.planned_path.as_deref(), Some("root"));
 
         let _ = std::fs::remove_dir_all(&dir);
     }

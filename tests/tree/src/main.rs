@@ -951,14 +951,56 @@ fn root_tree(rola: &Rola, ws: &Path, checked: &mut Checked) {
 
     fs::write(root.join("a.psd"), b"one").expect("a file under the root tree");
 
-    let ran = rola.run(&root, &["tree", "init", ".", "--force"]);
+    let ran = rola.run(
+        &root,
+        &["tree", "init", ".", "--force", "--set-name", "root"],
+    );
     checked.exits("the Workspace root is made a tree", &ran, 0);
+    checked.wants(
+        "the work under the root is deleted",
+        !root.join("a.psd").exists(),
+        &said(&ran),
+    );
+    checked.wants(
+        "the root tree is named for its first sync",
+        fs::read_to_string(root.join(".rola/info/tree/current"))
+            .is_ok_and(|name| name.trim() == "root"),
+        &said(&ran),
+    );
+    checked.wants(
+        "the root tree has a staging area",
+        root.join(".rola-tree").is_dir(),
+        &said(&ran),
+    );
+
+    let ran = rola.run(&root, &["layout", "entries", "--json"]);
+    checked.exits("the cleared root is read", &ran, 0);
+    checked.wants(
+        "the cleared root records nothing",
+        ran.stdout.trim().is_empty(),
+        &said(&ran),
+    );
+
+    fs::write(root.join("b.psd"), b"one").expect("work for the root tree");
 
     let ran = rola.run(&root, &["tree", "add", "."]);
     checked.exits("the root tree's work is staged", &ran, 0);
 
     let ran = rola.run(&root, &["track", ".", "--message", "the root tree"]);
     checked.exits("the root tree is recorded", &ran, 0);
+    checked.wants(
+        "tracking a root tree writes no local ref",
+        !root.join(".rola/info/tree/refs/root").exists(),
+        &said(&ran),
+    );
+
+    let ran = rola.run(&root, &["status", "."]);
+    checked.exits("the root tree's chain is drawn", &ran, 0);
+    checked.stdout_has(
+        "the pending name is drawn as a current capsule",
+        &ran,
+        "(current:root)",
+    );
 
     let ran = rola.run(&root, &["layout", "entries", "--json"]);
     checked.exits("the Layout is read as data", &ran, 0);
@@ -970,6 +1012,181 @@ fn root_tree(rola: &Rola, ws: &Path, checked: &mut Checked) {
             .and_then(serde_json::Value::as_str)
             == Some("."),
         "the root tree is not shown at the root path",
+    );
+
+    let entry = jsonl(&ran)
+        .into_iter()
+        .next()
+        .expect("the root entry");
+    let old_uuid = entry
+        .get("uuid")
+        .and_then(serde_json::Value::as_str)
+        .expect("the root entry's uuid")
+        .to_owned();
+    let old_version = entry
+        .get("version")
+        .and_then(serde_json::Value::as_str)
+        .expect("the root entry's version")
+        .to_owned();
+
+    // A fork makes a fresh root tree other than the one the first sync would have created. It is
+    // named, and the name waits for that sync: no ref exists until the upstream entry exists.
+    let ran = rola.run(&root, &["retrack", ".", "--fork", "--set-name", "dev"]);
+    checked.exits("the root tree is forked under a name", &ran, 0);
+    checked.wants(
+        "the fork writes only the pending name",
+        fs::read_to_string(root.join(".rola/info/tree/current"))
+            .is_ok_and(|name| name.trim() == "dev"),
+        &said(&ran),
+    );
+    checked.wants(
+        "the fork writes no ref",
+        !root.join(".rola/info/tree/refs/dev").exists(),
+        &said(&ran),
+    );
+
+    let ran = rola.run(&root, &["status", "."]);
+    checked.stdout_has(
+        "the forked root's pending name is drawn",
+        &ran,
+        "(current:dev)",
+    );
+
+    let ran = rola.run(&root, &["layout", "entries", "--json"]);
+    checked.exits("the forked root is read", &ran, 0);
+    let fork_entry = jsonl(&ran)
+        .into_iter()
+        .next()
+        .expect("the forked root entry");
+    let dev_uuid = fork_entry
+        .get("uuid")
+        .and_then(serde_json::Value::as_str)
+        .expect("the forked root's uuid")
+        .to_owned();
+    let dev_version = fork_entry
+        .get("version")
+        .and_then(serde_json::Value::as_str)
+        .expect("the forked root's version")
+        .to_owned();
+
+    // A ref written by hand names the root tree that was recorded first, so a retrack through it
+    // switches the root back to that tree and leaves the pending name where it is.
+    let refs = root.join(".rola/info/tree/refs");
+    fs::create_dir_all(&refs).expect("a refs directory");
+    fs::write(
+        refs.join("root"),
+        format!("{old_uuid} blake3:{old_version}\n"),
+    )
+    .expect("a ref to the root tree that was recorded");
+
+    let ran = rola.run(&root, &["retrack", ".", "root"]);
+    checked.exits("the root switches back through its ref", &ran, 0);
+    checked.wants(
+        "the switch leaves the pending name alone",
+        fs::read_to_string(root.join(".rola/info/tree/current"))
+            .is_ok_and(|name| name.trim() == "dev"),
+        &said(&ran),
+    );
+
+    let ran = rola.run(&root, &["status", "."]);
+    checked.stdout_has("the root's ref is drawn", &ran, "(ref:root)");
+    checked.wants(
+        "the stale pending name is not drawn",
+        !ran.stdout.contains("(current:dev)"),
+        &said(&ran),
+    );
+
+    let ran = rola.run(&root, &["layout", "entries", "--json"]);
+    checked.exits("the switched root is read", &ran, 0);
+    checked.wants(
+        "the root records the tree its ref names",
+        jsonl(&ran)
+            .first()
+            .and_then(|entry| entry.get("uuid"))
+            .and_then(serde_json::Value::as_str)
+            == Some(old_uuid.as_str()),
+        &said(&ran),
+    );
+
+    let ran = rola.run(&root, &["tree", "set-refs", "work", &old_uuid]);
+    checked.exits("a ref is created from a Uuid", &ran, 0);
+    let ran = rola.run(&root, &["tree", "refs"]);
+    checked.exits("the refs are listed", &ran, 0);
+    checked.stdout_has("the created ref is listed", &ran, "work");
+    checked.stdout_has("the created ref names its tree", &ran, &old_uuid);
+
+    let ran = rola.run(&root, &["tree", "rm-refs", "work"]);
+    checked.exits("a ref is removed", &ran, 0);
+    let ran = rola.run(&root, &["tree", "refs"]);
+    checked.wants(
+        "the removed ref is gone",
+        !ran.stdout.lines().any(|line| line.starts_with("work  ")),
+        &said(&ran),
+    );
+
+    let ran = rola.run(&root, &["tree", "refs", "extra"]);
+    checked.exits("refs takes no arguments", &ran, 94);
+
+    // A ref points at a tree: a file of the Layout is refused as its target.
+    let refws = sandbox.join("refws");
+    fs::create_dir_all(&refws).expect("a Workspace to name a file in");
+    let ran = rola.run(&refws, &["init"]);
+    checked.exits("the ref workspace is made", &ran, 0);
+    let ran = rola.run(&refws, &["account", "alice"]);
+    checked.exits("the ref workspace has an account", &ran, 0);
+    fs::write(refws.join("file.psd"), b"one").expect("a file to refuse as a tree");
+    let ran = rola.run(
+        &refws,
+        &["track", "file.psd", "--message", "a file", "--no-editor"],
+    );
+    checked.exits("the file is recorded", &ran, 0);
+
+    let ran = rola.run(&refws, &["layout", "entries", "--json"]);
+    checked.exits("the file's entry is read", &ran, 0);
+    let file_uuid = jsonl(&ran)
+        .first()
+        .and_then(|entry| entry.get("uuid"))
+        .and_then(serde_json::Value::as_str)
+        .expect("the file entry's uuid")
+        .to_owned();
+
+    let ran = rola.run(&refws, &["tree", "set-refs", "bad", &file_uuid]);
+    checked.exits("a file cannot be a ref target", &ran, 94);
+
+    // A tree only its local name points at is kept by a collecting run. The forked root was taken
+    // out of the Layout by the switch above, so the name is the only thing that reaches it.
+    let refs = root.join(".rola/info/tree/refs");
+    fs::write(
+        refs.join("kept"),
+        format!("{dev_uuid} blake3:{dev_version}\n"),
+    )
+    .expect("a ref to the forked root");
+
+    let ran = rola.run(
+        &root,
+        &["pack", "--garbage-collect", "--force", "--grace", "0"],
+    );
+    checked.exits("the named tree is collected around", &ran, 0);
+
+    let ran = rola.run(&root, &["retrack", ".", "kept"]);
+    checked.exits("the named tree survived the collecting", &ran, 0);
+
+    let ran = rola.run(&root, &["retrack", ".", "root"]);
+    checked.exits("the root switches back off the named tree", &ran, 0);
+    let ran = rola.run(&root, &["tree", "rm-refs", "kept"]);
+    checked.exits("the name is removed", &ran, 0);
+
+    let ran = rola.run(
+        &root,
+        &["pack", "--garbage-collect", "--force", "--grace", "0"],
+    );
+    checked.exits("the un-named tree is collected", &ran, 0);
+
+    let ran = rola.run(&root, &["retrack", ".", &dev_uuid]);
+    checked.wants(
+        "the collected tree cannot be switched to",
+        ran.code.is_some_and(|code| code != 0),
+        &said(&ran),
     );
 
     let ran = rola.run(&root, &["status", "."]);
@@ -989,6 +1206,37 @@ fn root_tree(rola: &Rola, ws: &Path, checked: &mut Checked) {
     let ran = rola.run(&root, &["tree", "status", "."]);
     checked.exits("the root tree's own reading is drawn", &ran, 0);
     checked.stdout_has("the root tree is named by the root", &ran, "Tree `.`");
+
+    // A root tree has no path of its own, so its first name is required.
+    let unnamed = sandbox.join("rootws-unnamed");
+    fs::create_dir_all(&unnamed).expect("a Workspace without a root name");
+    let ran = rola.run(&unnamed, &["init"]);
+    checked.exits("the unnamed root's Workspace is made", &ran, 0);
+    fs::write(unnamed.join("keep.psd"), b"keep").expect("work that must survive");
+
+    let ran = rola.run(&unnamed, &["tree", "init", ".", "--force"]);
+    checked.exits("a root tree without a name is refused", &ran, 94);
+    checked.stderr_has("the refusal asks for a name", &ran, "--set-name");
+    checked.wants(
+        "the refused run deletes nothing",
+        unnamed.join("keep.psd").exists(),
+        &said(&ran),
+    );
+
+    // The confirmation is asked even when the root holds only work that was never recorded.
+    let refused = sandbox.join("rootws-refused");
+    fs::create_dir_all(&refused).expect("a Workspace to refuse");
+    let ran = rola.run(&refused, &["init"]);
+    checked.exits("the refused root's Workspace is made", &ran, 0);
+    fs::write(refused.join("keep.psd"), b"keep").expect("work that must survive");
+
+    let ran = rola.run(&refused, &["tree", "init", ".", "--set-name", "root"]);
+    checked.exits("a root takeover without confirmation is refused", &ran, 94);
+    checked.wants(
+        "the unconfirmed run deletes nothing",
+        refused.join("keep.psd").exists(),
+        &said(&ran),
+    );
 }
 
 /// Removing a tree takes its one Layout entry with it, not just the path it was at.

@@ -20,6 +20,7 @@ use rorolala_vcs::{CollectPlan as IndexPlan, CollectReport as IndexReport, VCSIn
 use rorolala_workspace::Workspace;
 
 use crate::gc::Live;
+use crate::tree_refs;
 use crate::write::WriteError;
 
 /// What the two sweeps would take away.
@@ -157,6 +158,20 @@ pub struct Summary {
 }
 
 /// The Layout a collecting run stands in, and the stores it works on.
+/// The local names of the Workspace holding `directory`, or none when no Workspace does.
+///
+/// A Vault keeps no names: a ref is a Workspace's own label for a tree, and a bare store has no
+/// place to keep one at all.
+fn workspace_refs(directory: &Path) -> Result<Vec<tree_refs::TreeRef>, WriteError> {
+    let Some(workspace) = Workspace::locate(directory) else {
+        return Ok(Vec::new());
+    };
+
+    tree_refs::refs(workspace.get_root()).map_err(|error| WriteError::Internal {
+        reason: error.to_string(),
+    })
+}
+
 fn roots(directory: &Path) -> Result<(crate::layout::Layout, StorageSet), WriteError> {
     if let Some(vault) = Vault::locate(directory) {
         let layout = vault.layout().map_err(|error| WriteError::Layout {
@@ -206,10 +221,11 @@ pub fn plan_at(
 ) -> Result<WriteCollect, WriteError> {
     let (layout, set) = roots(directory)?;
     let vcs = VCSIndex::locate(directory).ok_or(WriteError::NoIndex)?;
+    let refs = workspace_refs(directory)?;
     let runtime = runtime()?;
     let progress = Progress::silent();
     let live = runtime
-        .block_on(crate::gc::live_of(&layout, &vcs, &set, &progress))
+        .block_on(crate::gc::live_of(&layout, &refs, &vcs, &set, &progress))
         .map_err(|error| WriteError::Internal {
             reason: format!("{error:?}"),
         })?;
@@ -262,10 +278,11 @@ pub fn collect_at(
 ) -> Result<WriteCollect, WriteError> {
     let (layout, set) = roots(directory)?;
     let vcs = VCSIndex::locate(directory).ok_or(WriteError::NoIndex)?;
+    let refs = workspace_refs(directory)?;
     let runtime = runtime()?;
     let progress = Progress::silent();
     let live = runtime
-        .block_on(crate::gc::live_of(&layout, &vcs, &set, &progress))
+        .block_on(crate::gc::live_of(&layout, &refs, &vcs, &set, &progress))
         .map_err(|error| WriteError::Internal {
             reason: format!("{error:?}"),
         })?;

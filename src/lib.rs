@@ -29,6 +29,7 @@ pub mod remote;
 pub mod status;
 pub mod storage_read;
 pub mod storage_set;
+pub mod tree_refs;
 pub mod write;
 
 pub use address::*;

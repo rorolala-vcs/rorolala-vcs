@@ -40,7 +40,9 @@ use rorolala_ignore::IgnoreRuleSet;
 use rorolala_layout::{EntryKind as LayoutEntryKind, Layout, LayoutPath, MutableData};
 use rorolala_protocol::{ActionError, VaultAddress};
 use rorolala_storage::{Blake3Hash, Key, Resolved, ShortHash, StorageSet, key_of_file};
-use rorolala_utils_constants::{VAULT_LAYOUT_NAME, WORKSPACE_IGNORE_RULES_DIR};
+use rorolala_utils_constants::{
+    VAULT_LAYOUT_NAME, WORKSPACE_IGNORE_RULES_DIR, WORKSPACE_LAYOUT_DIR,
+};
 use rorolala_utils_lazyffi::lazyffi;
 use rorolala_utils_location::{Locate as _, normalize};
 use rorolala_utils_progress::Progress;
@@ -57,6 +59,7 @@ use crate::daemon::{
 use crate::fetch::Sources;
 use crate::status::variant_moves;
 use crate::tree::{Staging, Tree, TreeStructure, compare, conflict_copy, read_structure};
+use crate::tree_refs::{self, TreeRef};
 use crate::write::checkout::{
     WriteRestore, forget, remember, restore as restore_path, restore_vault,
 };
@@ -576,19 +579,26 @@ impl RetrackRequest {
 
         let workspace = self.common.workspace()?;
         let index = self.common.index(&workspace).ok();
+        let layout = self.common.layout(&workspace)?;
+        let refs = if own_layout(&layout, &workspace) {
+            tree_refs::refs(workspace.get_root()).map_err(|error| WriteError::Tree {
+                reason: error.to_string(),
+            })?
+        } else {
+            Vec::new()
+        };
         let recording = if self.fork {
             Recording::Fork
         } else {
             let record = (!self.record.is_empty()).then_some(self.record.as_str());
 
-            recording_of(record, || version_keys(index.as_ref())).map_err(|refusal| {
+            recording_of(record, &refs, || version_keys(index.as_ref())).map_err(|refusal| {
                 WriteError::Precondition {
                     what: format!("the target `{}`", self.record),
                     reason: refusal.to_string(),
                 }
             })?
         };
-        let layout = self.common.layout(&workspace)?;
         let root = normalize(workspace.get_root());
         // A caller has no process directory of its own, so a relative file is read against the
         // Workspace root, which is the only directory the request names.
@@ -688,6 +698,29 @@ fn tree_rules(workspace: &Workspace) -> IgnoreRuleSet {
     .unwrap_or_else(|_| IgnoreRuleSet::empty())
 }
 
+/// Whether `layout` is the Workspace's own, whose local names are read and written.
+///
+/// A Vault's Layout is a read-only copy of what the Vault holds: naming a tree for this Workspace is
+/// not something it can hold, so the names take no part in a run that works from one.
+fn own_layout(layout: &Layout, workspace: &Workspace) -> bool {
+    normalize(layout.dir()) == normalize(&workspace.get_root().join(WORKSPACE_LAYOUT_DIR))
+}
+
+/// Points the local names that name `id` at `version`, when the Layout is the Workspace's own.
+fn align_refs(run: &Run<'_>, id: Uuid, version: Blake3Hash) -> Result<(), RetrackRefusal> {
+    if !own_layout(run.layout, run.workspace) {
+        return Ok(());
+    }
+
+    tree_refs::update_cached_version(run.workspace.get_root(), id, version).map_err(|error| {
+        RetrackRefusal::Failed(WriteError::Tree {
+            reason: error.to_string(),
+        })
+    })?;
+
+    Ok(())
+}
+
 /// The failure a refusal the run may not go past is told as.
 ///
 /// The categories are the ones a caller acts on: a resource the run needed and did not have keeps
@@ -733,6 +766,14 @@ fn refused(refusal: RetrackRefusal, record: &str) -> WriteError {
         RetrackRefusal::Entry(kind) => WriteError::Precondition {
             what: target,
             reason: kind.to_string(),
+        },
+        RetrackRefusal::RefNotTree { name } => WriteError::Precondition {
+            what: name,
+            reason: "the local name points at no tree".to_owned(),
+        },
+        RetrackRefusal::RefMalformed { name } => WriteError::Precondition {
+            what: name,
+            reason: "the local name does not read".to_owned(),
         },
         RetrackRefusal::Action(error) => WriteError::Action {
             reason: error.to_string(),
@@ -989,6 +1030,8 @@ pub enum EntryTarget {
     Uuid(Uuid),
     /// A path of the Vault's own Layout.
     Upstream(LayoutPath),
+    /// A local name of the Workspace's own.
+    Ref(TreeRef),
 }
 
 /// The words a run that retracks says a failure in.
@@ -1113,6 +1156,8 @@ pub struct RetrackedPath {
 /// What moving a tree's record came to.
 #[derive(Debug, Clone)]
 pub struct RetrackedTree {
+    /// The `Uuid` the tree's entry has after the run.
+    pub id: Uuid,
     /// The tree as a person knows it.
     pub path: String,
     /// The version it records now, as hex.
@@ -1158,6 +1203,16 @@ pub enum RetrackRefusal {
     Target(TargetRefusal),
     /// The target names no entry the run can record.
     Entry(EntryRefusal),
+    /// A local name does not point at a tree.
+    RefNotTree {
+        /// The local name.
+        name: String,
+    },
+    /// A local name cannot be read.
+    RefMalformed {
+        /// The local name, or the file that does not read.
+        name: String,
+    },
     /// The exchange with a Vault failed.
     Action(ActionError),
     /// The write stopped: it was cancelled, or a store, an index, a Layout or a step of the run
@@ -1180,6 +1235,12 @@ impl fmt::Display for RetrackRefusal {
             Self::Jump { path } => write!(formatter, "{path} would jump to another chain"),
             Self::Target(refusal) => write!(formatter, "{refusal}"),
             Self::Entry(refusal) => write!(formatter, "{refusal}"),
+            Self::RefNotTree { name } => {
+                write!(formatter, "the local ref {name} names a file, not a tree")
+            }
+            Self::RefMalformed { name } => {
+                write!(formatter, "the local ref {name} does not read")
+            }
             Self::Action(error) => write!(formatter, "{error}"),
             Self::Failed(error) => write!(formatter, "{error}"),
         }
@@ -1735,6 +1796,13 @@ fn recorded_entry(
     old: Uuid,
 ) -> Result<EntryFound, RetrackRefusal> {
     let (id, source) = match target {
+        EntryTarget::Ref(tree_ref) => {
+            // A local name describes a tree: a file path that named one would record an entry the
+            // name does not describe, so it is refused before anything is written.
+            return Err(RetrackRefusal::RefNotTree {
+                name: tree_ref.name.to_string(),
+            });
+        }
         EntryTarget::Uuid(id) => {
             // The copy is used when it is here, and never fetched for a `Uuid`: a `Uuid` gives no
             // reason to reach anywhere, and the entry may be one this Layout holds at no path.
@@ -2346,11 +2414,18 @@ fn stored_hash(run: &Run<'_>, version: &Version) -> Result<Blake3Hash, RetrackRe
 
 /// The tree whose Layout entry holds `path`, when one does.
 ///
-/// It is the path itself when the path is a tree, and its nearest recorded ancestor otherwise: a file
-/// inside a tree is not an entry of its own, and a retrack names the tree's record rather than a path
-/// the Layout does not have.
+/// It is the path itself when the path is a tree, the root included, and its nearest recorded
+/// ancestor otherwise: a file inside a tree is not an entry of its own, and a retrack names the
+/// tree's record rather than a path the Layout does not have.
 #[must_use]
 pub fn tree_above(layout: &Layout, path: &LayoutPath) -> Option<LayoutPath> {
+    if path.is_root() {
+        let id = layout.id_of(path)?;
+        let data = layout.entry(id)?;
+
+        return (data.kind() == LayoutEntryKind::Tree).then(|| path.clone());
+    }
+
     let parts: Vec<&str> = path.as_str().split('/').collect();
 
     for end in (1..=parts.len()).rev() {
@@ -2500,8 +2575,13 @@ fn retrack_tree(
     tree.write_local_id(id)
         .map_err(|error| tree_error(&error))?;
 
+    if path.is_root() {
+        align_refs(run, id, target_hash)?;
+    }
+
     Ok(RetrackOutcome {
         record: Recorded::Tree(RetrackedTree {
+            id,
             path: path.as_str().to_owned(),
             version: hex(target_hash),
         }),
@@ -2531,6 +2611,7 @@ fn retrack_tree_fork(
 
     Ok(RetrackOutcome {
         record: Recorded::Tree(RetrackedTree {
+            id: target,
             path: path.as_str().to_owned(),
             version: hex(data.version()),
         }),
@@ -2559,9 +2640,16 @@ fn retrack_tree_entry(
     let root = run.workspace.get_root();
     let tree_root = root.join(path.to_path_buf());
     let tree = Tree::open(root, &tree_root).map_err(|error| tree_error(&error))?;
-    let target = recorded_entry(run, entry, id)?;
+    let (target_id, target_data, there) = if let EntryTarget::Ref(tree_ref) = entry {
+        ref_entry(run, store, tree_ref)?
+    } else {
+        let target = recorded_entry(run, entry, id)?;
+        let version = target.data.version();
 
-    if target.data.kind() != LayoutEntryKind::Tree {
+        (target.id, target.data, version)
+    };
+
+    if target_data.kind() != LayoutEntryKind::Tree {
         let written = entry_written(entry);
 
         return Err(internal(told(
@@ -2571,7 +2659,6 @@ fn retrack_tree_entry(
     }
 
     let current = data.version();
-    let there = target.data.version();
     let relation = if current == there {
         Relation::Equal
     } else {
@@ -2601,7 +2688,7 @@ fn retrack_tree_entry(
         SwitchAction::Keep => current,
         SwitchAction::Pointer | SwitchAction::Content => there,
     };
-    let written = switched_data(&target.data, data, version).with_kind(LayoutEntryKind::Tree);
+    let written = switched_data(&target_data, data, version).with_kind(LayoutEntryKind::Tree);
 
     let wanted = if action == SwitchAction::Keep {
         None
@@ -2636,7 +2723,7 @@ fn retrack_tree_entry(
         bring_tree_content(run, store, wanted, recorded, !options.force)?;
     }
 
-    if let Err(error) = switch_entry(run.layout, path, target.id, written) {
+    if let Err(error) = switch_entry(run.layout, path, target_id, written) {
         return Err(RetrackRefusal::Failed(error));
     }
 
@@ -2667,16 +2754,74 @@ fn retrack_tree_entry(
             .write_structure(wanted, &there)
             .map_err(|error| tree_error(&error))?;
     }
-    tree.write_local_id(target.id)
+    tree.write_local_id(target_id)
         .map_err(|error| tree_error(&error))?;
 
     Ok(RetrackOutcome {
         record: Recorded::Tree(RetrackedTree {
+            id: target_id,
             path: path.as_str().to_owned(),
             version: hex(version),
         }),
         took: run.took(),
     })
+}
+
+/// The entry a local name points at, resolved to the version the run is to record and the data the
+/// entry is to hold.
+///
+/// A name may point at a tree no Layout here records, which is why the object it cached is what the
+/// version falls back to. When a Layout does record the `Uuid`, its version is the one that entry is
+/// at, and the name takes it: the object beside a name is a cache that follows the entry.
+fn ref_entry(
+    run: &Run<'_>,
+    store: &StorageSet,
+    tree_ref: &TreeRef,
+) -> Result<(Uuid, MutableData, Blake3Hash), RetrackRefusal> {
+    let local = run.layout.entry(tree_ref.id);
+    let upstream = match run.vault {
+        Some(name) => open_copy(run, name)?.and_then(|copy| copy.entry(tree_ref.id)),
+        None => None,
+    };
+    let source = local.as_ref().or(upstream.as_ref());
+
+    if let Some(data) = source
+        && data.kind() != LayoutEntryKind::Tree
+    {
+        return Err(RetrackRefusal::RefNotTree {
+            name: tree_ref.name.to_string(),
+        });
+    }
+
+    let version = source.map_or(tree_ref.cached, MutableData::version);
+    let structure = run
+        .runtime
+        .block_on(read_structure(run.index, store, &version))
+        .map_err(|_| RetrackRefusal::RefNotTree {
+            name: tree_ref.name.to_string(),
+        })?;
+
+    let data = source.map_or_else(
+        || {
+            let description = structure
+                .description()
+                .and_then(|key| run.runtime.block_on(store.read_object(key)).ok())
+                .and_then(|bytes| String::from_utf8(bytes).ok())
+                .unwrap_or_default();
+
+            MutableData::new(run.account.map(Account::name), version, description)
+                .with_kind(LayoutEntryKind::Tree)
+        },
+        |source| {
+            source
+                .renewed(source.owner().map(str::to_owned), version)
+                .with_kind(LayoutEntryKind::Tree)
+        },
+    );
+
+    align_refs(run, tree_ref.id, version)?;
+
+    Ok((tree_ref.id, data, version))
 }
 
 /// Brings the content a tree structure names from a Vault when the store here is short of it.
@@ -2771,6 +2916,7 @@ fn entry_written(entry: &EntryTarget) -> String {
     match entry {
         EntryTarget::Uuid(id) => id.to_string(),
         EntryTarget::Upstream(path) => path.as_str().to_owned(),
+        EntryTarget::Ref(tree_ref) => tree_ref.name.to_string(),
     }
 }
 
@@ -2864,11 +3010,12 @@ fn digests(chain: &[Version]) -> Vec<[u8; 32]> {
 
 /// Reads what a run said the path is to record.
 ///
-/// The shapes are read in the order that cannot be mistaken: a step count and a version number are
-/// digits, a `Uuid` is the one shape that names an entry without a path, a hash is settled among the
-/// versions `versions` names, and anything left is a path of the Vault's own Layout. A hash that is
-/// well formed but names no version is refused rather than read as a path, since a run that wrote one
-/// meant the version.
+/// The shapes are read in the order that cannot be mistaken: a local name first, since a name may
+/// be spelled like a `Uuid` or a hash and the run wrote it as a name; then a step count and a
+/// version number, which are digits; then a `Uuid`, the one shape that names an entry without a
+/// path; then a hash, settled among the versions `versions` names; and anything left is a path of
+/// the Vault's own Layout. A hash that is well formed but names no version is refused rather than
+/// read as a path, since a run that wrote one meant the version.
 ///
 /// `versions` is asked for only when the word is the head of a hash rather than a whole one, so a run
 /// that names a step count does not pay for listing the index.
@@ -2879,6 +3026,7 @@ fn digests(chain: &[Version]) -> Vec<[u8; 32]> {
 /// count written with a dash.
 pub fn recording_of(
     text: Option<&str>,
+    refs: &[TreeRef],
     versions: impl FnOnce() -> Vec<Key>,
 ) -> Result<Recording, TargetRefusal> {
     let Some(text) = text else {
@@ -2888,6 +3036,12 @@ pub fn recording_of(
     // Nothing at all names nothing either: a target is something, and an empty word is not.
     if text.is_empty() {
         return Err(TargetRefusal::NotATarget);
+    }
+
+    // A local name is what the user wrote, even when it is spelled like the shape a later step reads:
+    // the name takes the word before it can be read as an entry, a hash or a path.
+    if let Some(tree_ref) = refs.iter().find(|tree_ref| tree_ref.name.as_str() == text) {
+        return Ok(Recording::Entry(EntryTarget::Ref(tree_ref.clone())));
     }
 
     // A sign that is not a step count is a word the parser would read as an option, and one written
@@ -2974,6 +3128,8 @@ mod tests {
     use rorolala_vault::Vault;
     use rorolala_workspace::Workspace;
     use uuid::Uuid;
+
+    use crate::tree_refs::{RefName, TreeRef};
 
     use super::{
         EntryRefusal, EntryTarget, HashMiss, Recorded, Recording, Relation, RetrackInput,
@@ -3211,11 +3367,11 @@ mod tests {
     #[test]
     fn one_step_back_is_the_default_and_the_word_for_it() {
         assert!(matches!(
-            recording_of(None, Vec::new),
+            recording_of(None, &[], Vec::new),
             Ok(Recording::Version(VersionTarget::Steps(1)))
         ));
         assert!(matches!(
-            recording_of(Some("~1"), Vec::new),
+            recording_of(Some("~1"), &[], Vec::new),
             Ok(Recording::Version(VersionTarget::Steps(1)))
         ));
     }
@@ -3225,29 +3381,30 @@ mod tests {
     #[test]
     fn each_shape_is_read_as_the_target_it_is() {
         assert!(matches!(
-            recording_of(Some("~3"), Vec::new),
+            recording_of(Some("~3"), &[], Vec::new),
             Ok(Recording::Version(VersionTarget::Steps(3)))
         ));
         assert!(matches!(
-            recording_of(Some("~0"), Vec::new),
+            recording_of(Some("~0"), &[], Vec::new),
             Ok(Recording::Version(VersionTarget::Steps(0)))
         ));
         assert!(matches!(
-            recording_of(Some("0"), Vec::new),
+            recording_of(Some("0"), &[], Vec::new),
             Ok(Recording::Version(VersionTarget::Number(0)))
         ));
         assert!(matches!(
-            recording_of(Some("12"), Vec::new),
+            recording_of(Some("12"), &[], Vec::new),
             Ok(Recording::Version(VersionTarget::Number(12)))
         ));
         assert!(matches!(
-            recording_of(Some("art/hero.psd"), Vec::new),
+            recording_of(Some("art/hero.psd"), &[], Vec::new),
             Ok(Recording::Entry(EntryTarget::Upstream(path)))
                 if path.as_str() == "art/hero.psd"
         ));
 
         let hex = "0f".repeat(32);
-        let Ok(Recording::Version(VersionTarget::Hash(key))) = recording_of(Some(&hex), Vec::new)
+        let Ok(Recording::Version(VersionTarget::Hash(key))) =
+            recording_of(Some(&hex), &[], Vec::new)
         else {
             panic!("a hash is read as a hash");
         };
@@ -3262,8 +3419,26 @@ mod tests {
         let id = Uuid::from_u128(7);
 
         assert!(matches!(
-            recording_of(Some(&id.to_string()), Vec::new),
+            recording_of(Some(&id.to_string()), &[], Vec::new),
             Ok(Recording::Entry(EntryTarget::Uuid(read))) if read == id
+        ));
+    }
+
+    /// A local name is read before the shape it is spelled like, and a name that looks like a
+    /// `Uuid` is still the name.
+    #[test]
+    fn a_local_name_is_read_before_a_uuid() {
+        let id = Uuid::new_v4();
+        let name = RefName::new(&id.to_string()).unwrap();
+        let tree_ref = TreeRef {
+            name,
+            id,
+            cached: [7; 32],
+        };
+
+        assert!(matches!(
+            recording_of(Some(&id.to_string()), &[tree_ref], Vec::new),
+            Ok(Recording::Entry(EntryTarget::Ref(read))) if read.id == id
         ));
     }
 
@@ -3277,15 +3452,15 @@ mod tests {
         let two = Key::new(digest);
 
         assert!(matches!(
-            recording_of(Some("0f0f"), || vec![one]),
+            recording_of(Some("0f0f"), &[], || vec![one]),
             Ok(Recording::Version(VersionTarget::Hash(key))) if key == one
         ));
         assert!(matches!(
-            recording_of(Some("0f0f"), Vec::new),
+            recording_of(Some("0f0f"), &[], Vec::new),
             Err(TargetRefusal::NotAVersion)
         ));
         assert!(matches!(
-            recording_of(Some("0f0f"), || vec![one, two]),
+            recording_of(Some("0f0f"), &[], || vec![one, two]),
             Err(TargetRefusal::AmbiguousHash { .. })
         ));
     }
@@ -3294,12 +3469,12 @@ mod tests {
     /// it is: the command line reads `-N` as a flag, so `~N` is the word for one.
     #[test]
     fn a_target_that_is_not_one_is_refused() {
-        assert!(recording_of(Some("~"), Vec::new).is_err());
-        assert!(recording_of(Some("~x"), Vec::new).is_err());
-        assert!(recording_of(Some("+1"), Vec::new).is_err());
-        assert!(recording_of(Some(""), Vec::new).is_err());
+        assert!(recording_of(Some("~"), &[], Vec::new).is_err());
+        assert!(recording_of(Some("~x"), &[], Vec::new).is_err());
+        assert!(recording_of(Some("+1"), &[], Vec::new).is_err());
+        assert!(recording_of(Some(""), &[], Vec::new).is_err());
         assert!(matches!(
-            recording_of(Some("-1"), Vec::new),
+            recording_of(Some("-1"), &[], Vec::new),
             Err(TargetRefusal::DashNumber)
         ));
     }
@@ -3519,6 +3694,7 @@ mod tests {
 
         let tree = RetrackOutcome {
             record: Recorded::Tree(RetrackedTree {
+                id: Uuid::from_u128(7),
                 path: "art".to_owned(),
                 version: "0f".repeat(32),
             }),
@@ -4341,6 +4517,33 @@ mod tests {
         );
         let outside = rorolala_layout::LayoutPath::new("nothing.txt").unwrap();
         assert!(tree_above(&layout, &outside).is_none());
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// The root is itself when its entry is a tree, and no tree when it is not.
+    #[test]
+    fn the_root_is_a_tree_when_its_entry_is_one() {
+        let dir = tree_workspace("tree-above-root");
+        let workspace = Workspace::locate(&dir).unwrap();
+        let layout = workspace.layout().unwrap();
+        let id = Uuid::new_v4();
+        let mut batch = layout.batch();
+        batch
+            .create_file(
+                id,
+                MutableData::new(None, [1; 32], String::new())
+                    .with_kind(rorolala_layout::EntryKind::Tree),
+                &rorolala_layout::LayoutPath::root(),
+            )
+            .unwrap();
+        batch.commit().unwrap();
+
+        assert_eq!(
+            tree_above(&layout, &rorolala_layout::LayoutPath::root())
+                .map(|path| path.as_str().to_owned()),
+            Some(String::new())
+        );
 
         let _ = fs::remove_dir_all(&dir);
     }

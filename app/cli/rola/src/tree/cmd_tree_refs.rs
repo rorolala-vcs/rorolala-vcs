@@ -1,0 +1,303 @@
+//! The `rola tree refs` command: list the names this Workspace gives root trees.
+
+use librorolala::layout::{Layout, LayoutPath};
+use librorolala::storage::Key;
+use librorolala::tree_refs;
+use mingling::{
+    Grouped, LazyRes, ShellContext, Suggest,
+    consts::UNMATCHED,
+    macros::{
+        buffer, chain, command, completion, help, metadata, r_eprintln, r_println, renderer,
+        routeify, suggest,
+    },
+    metadata::Description,
+    picker::EntryPicker,
+    res::ResExitCode,
+};
+use rorolala_cli_setups::ResWorkspace;
+use rorolala_errors::Failure;
+use rorolala_utils_cli_theme::{err_line, help_line, trd};
+use rorolala_utils_location::Locate as _;
+use rust_i18n::t;
+
+use crate::Next;
+use crate::exit_codes::{EC_ERR_TREE_ARGUMENT, EC_ERR_TREE_FAILED, EC_HELP};
+use crate::failure::failure;
+use crate::tree::cmd_tree::ErrorTreeShouldInWorkspace;
+
+#[help(buffer)]
+pub fn help_tree_refs(_: EntryTreeRefs, ec: &mut ResExitCode) {
+    r_eprintln!(
+        "{}",
+        trd!(crate::help::render(&t!("tree.refs.help"), "rola tree")).trim()
+    );
+    ec.exit_code = EC_HELP;
+}
+
+#[metadata(EntryTreeRefs)]
+pub fn desc_tree_refs() -> Description {
+    t!("tree.refs.description").to_string().into()
+}
+
+/// Completes what `rola tree refs` can be given next.
+///
+/// The command names nothing, so there is nothing to answer.
+#[completion(EntryTreeRefs)]
+pub fn complete_tree_refs(_ctx: ShellContext) -> Suggest {
+    suggest!()
+}
+
+/// Lists the local names of root trees
+///
+/// A name is `current`, the name a root tree with no upstream entry waits under, or a ref under
+/// `.rola/info/tree/refs/`. One line each: the name, the `Uuid` it points at, and the head of the
+/// object the `Uuid` recorded. Neither `current` nor a ref goes to a Vault; they name trees for this
+/// Workspace alone.
+///
+/// # Errors
+///
+/// Renders [`ErrorTreeRefsArgument`] when any argument is given, [`ErrorTreeShouldInWorkspace`] when
+/// the run is not inside a Workspace, and [`ErrorTreeRefsFailed`] when the names cannot be read.
+#[command(node = "tree.refs", entry = EntryTreeRefs)]
+pub fn tree_refs(args: EntryTreeRefs) -> Next {
+    let picked = args.pick(&UNMATCHED).to_result();
+    let unmatched = match picked {
+        Ok(unmatched) => unmatched,
+        Err(next) => return next,
+    };
+
+    if !unmatched.is_empty() {
+        return ErrorTreeRefsArgument.into();
+    }
+
+    StateTreeRefs.into()
+}
+
+/// The state `rola tree refs` starts in: it names nothing.
+#[derive(Grouped)]
+pub struct StateTreeRefs;
+
+#[chain(routeify)]
+pub fn handle_tree_refs(_: StateTreeRefs, workspace: &mut LazyRes<ResWorkspace>) -> Next {
+    workspace.get_ref().check()?;
+
+    // UNWRAP: `check` above is what a run without a Workspace fails with, and this run did not
+    // fail, so there is a Workspace here to read.
+    let held = workspace.get_ref().as_ref().unwrap();
+
+    let layout = match held.layout_if_there() {
+        Ok(Some(layout)) => layout,
+        Ok(None) => return ErrorTreeShouldInWorkspace.into(),
+        Err(error) => return ErrorTreeRefsFailed::new(error.to_string()).into(),
+    };
+
+    let root = held.get_root();
+    let mut lines: Vec<(String, String)> = Vec::new();
+
+    if let Ok(Some(name)) = tree_refs::current(root) {
+        let (uuid, version) = root_record(&layout);
+
+        lines.push((name.to_string(), line(&uuid, &version)));
+    }
+
+    match tree_refs::refs(root) {
+        Ok(refs) => {
+            for tree_ref in refs {
+                let version = Key::new(tree_ref.cached).hex();
+
+                lines.push((
+                    tree_ref.name.to_string(),
+                    line(&tree_ref.id.to_string(), &version),
+                ));
+            }
+        }
+        Err(error) => return ErrorTreeRefsFailed::new(error.to_string()).into(),
+    }
+
+    lines.sort_by(|left, right| left.0.cmp(&right.0));
+
+    ResultTreeRefs {
+        lines: lines
+            .into_iter()
+            .map(|(name, rest)| format!("{name}  {rest}"))
+            .collect(),
+    }
+    .into()
+}
+
+/// The `Uuid` and version the root entry records, or empty strings when it records none.
+fn root_record(layout: &Layout) -> (String, String) {
+    let Some(id) = layout.id_of(&LayoutPath::root()) else {
+        return (String::new(), String::new());
+    };
+    let version = layout
+        .entry(id)
+        .map_or_else(String::new, |data| Key::new(data.version()).hex());
+
+    (id.to_string(), version)
+}
+
+/// The rest of a line: the `Uuid`, and the head of the version.
+fn line(uuid: &str, version: &str) -> String {
+    let uuid = if uuid.is_empty() { "-" } else { uuid };
+    let short = if version.is_empty() {
+        "-"
+    } else {
+        &version[..version.len().min(7)]
+    };
+
+    format!("{uuid}  {short}")
+}
+
+/// Result: the local names were listed.
+#[derive(Grouped)]
+pub struct ResultTreeRefs {
+    /// One line per name, already in the order they are printed.
+    lines: Vec<String>,
+}
+
+#[renderer(buffer)]
+pub fn render_result_tree_refs(result: ResultTreeRefs) {
+    for line in &result.lines {
+        r_println!("{line}");
+    }
+}
+
+/// Error: `rola tree refs` takes no arguments.
+#[derive(Grouped)]
+pub struct ErrorTreeRefsArgument;
+
+impl Failure for ErrorTreeRefsArgument {
+    fn name(&self) -> &'static str {
+        "error_tree_refs_argument"
+    }
+
+    fn reason(&self) -> String {
+        t!("tree.refs.err_argument").trim().to_string()
+    }
+}
+
+failure!(ErrorTreeRefsArgument);
+
+#[renderer(buffer)]
+pub fn render_error_tree_refs_argument(_: ErrorTreeRefsArgument, ec: &mut ResExitCode) {
+    r_eprintln!("{}", err_line!(t!("tree.refs.err_argument").trim()));
+    r_eprintln!("{}", help_line!(t!("tree.refs.err_argument_help").trim()));
+    ec.exit_code = EC_ERR_TREE_ARGUMENT;
+}
+
+/// Error: a ref names a file, or the target names no tree.
+#[derive(Grouped)]
+pub struct ErrorTreeRefsNotTree {
+    /// The target as the run wrote it.
+    pub(crate) target: String,
+}
+
+impl Failure for ErrorTreeRefsNotTree {
+    fn name(&self) -> &'static str {
+        "error_tree_refs_not_tree"
+    }
+
+    fn reason(&self) -> String {
+        t!("tree.refs.err_not_tree", target = self.target)
+            .trim()
+            .to_string()
+    }
+}
+
+failure!(ErrorTreeRefsNotTree);
+
+#[renderer(buffer)]
+pub fn render_error_tree_refs_not_tree(error: ErrorTreeRefsNotTree, ec: &mut ResExitCode) {
+    r_eprintln!("{}", err_line!(error.reason()));
+    r_eprintln!("{}", help_line!(t!("tree.refs.err_not_tree_help").trim()));
+    ec.exit_code = EC_ERR_TREE_ARGUMENT;
+}
+
+/// Error: no local ref has the name the run gave.
+#[derive(Grouped)]
+pub struct ErrorTreeRefsNotFound {
+    /// The name as the run wrote it.
+    pub(crate) name: String,
+}
+
+impl Failure for ErrorTreeRefsNotFound {
+    fn name(&self) -> &'static str {
+        "error_tree_refs_not_found"
+    }
+
+    fn reason(&self) -> String {
+        t!("tree.refs.err_not_found", name = self.name)
+            .trim()
+            .to_string()
+    }
+}
+
+failure!(ErrorTreeRefsNotFound);
+
+#[renderer(buffer)]
+pub fn render_error_tree_refs_not_found(error: ErrorTreeRefsNotFound, ec: &mut ResExitCode) {
+    r_eprintln!("{}", err_line!(error.reason()));
+    r_eprintln!("{}", help_line!(t!("tree.refs.err_not_found_help").trim()));
+    ec.exit_code = EC_ERR_TREE_ARGUMENT;
+}
+
+/// Error: the Vault's cached Layout is not here.
+#[derive(Grouped)]
+pub struct ErrorTreeRefsNotCached;
+
+impl Failure for ErrorTreeRefsNotCached {
+    fn name(&self) -> &'static str {
+        "error_tree_refs_not_cached"
+    }
+
+    fn reason(&self) -> String {
+        t!("tree.refs.err_not_cached").trim().to_string()
+    }
+}
+
+failure!(ErrorTreeRefsNotCached);
+
+#[renderer(buffer)]
+pub fn render_error_tree_refs_not_cached(_: ErrorTreeRefsNotCached, ec: &mut ResExitCode) {
+    r_eprintln!("{}", err_line!(t!("tree.refs.err_not_cached").trim()));
+    r_eprintln!("{}", help_line!(t!("tree.refs.err_not_cached_help").trim()));
+    ec.exit_code = EC_ERR_TREE_ARGUMENT;
+}
+
+/// Error: the ref could not be read or written.
+#[derive(Grouped)]
+pub struct ErrorTreeRefsFailed {
+    /// What happened.
+    cause: String,
+}
+
+impl ErrorTreeRefsFailed {
+    /// The failure of an operation on a ref, for `cause`.
+    pub(crate) fn new(cause: impl Into<String>) -> Self {
+        Self {
+            cause: cause.into(),
+        }
+    }
+}
+
+impl Failure for ErrorTreeRefsFailed {
+    fn name(&self) -> &'static str {
+        "error_tree_refs_failed"
+    }
+
+    fn reason(&self) -> String {
+        t!("tree.refs.err_failed", cause = self.cause)
+            .trim()
+            .to_string()
+    }
+}
+
+failure!(ErrorTreeRefsFailed);
+
+#[renderer(buffer)]
+pub fn render_error_tree_refs_failed(error: ErrorTreeRefsFailed, ec: &mut ResExitCode) {
+    r_eprintln!("{}", err_line!(error.reason()));
+    r_eprintln!("{}", help_line!(t!("tree.refs.err_failed_help").trim()));
+    ec.exit_code = EC_ERR_TREE_FAILED;
+}

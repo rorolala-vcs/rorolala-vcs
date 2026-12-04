@@ -410,6 +410,7 @@ fn done(plan: Option<&sync::Plan>, layout: String, vault: String, carried: Carri
         layout_read: plan.is_some(),
         index_objects: carried.index_objects,
         storage_objects: carried.storage_objects,
+        refs: carried.refs,
     }
     .into()
 }
@@ -528,6 +529,8 @@ struct Carried {
     index_objects: usize,
     /// How many units of stored content the run sent.
     storage_objects: usize,
+    /// The refs the run wrote for root trees the Vault took.
+    refs: Vec<librorolala::write::sync_apply::RefCreated>,
 }
 
 /// Writes what a plan names, and moves the content that gives it meaning.
@@ -563,6 +566,8 @@ fn carry_with(
         written: t!("sync.write_written").trim().to_owned(),
         exists: t!("sync.write_exists").trim().to_owned(),
         taken: t!("sync.write_taken").trim().to_owned(),
+        no_name: t!("sync.write_no_name").trim().to_owned(),
+        ref_not_written: t!("sync.write_ref_not_written").trim().to_owned(),
     };
     let primary = fetch::primary(carry.remote, Some(vault_name));
     let candidates = fetch::candidates(carry.remote, primary);
@@ -619,6 +624,7 @@ fn carry_with(
         failed: applied.failed,
         index_objects: applied.index_objects,
         storage_objects: applied.storage_objects,
+        refs: applied.refs,
     })
 }
 enum PlanRefusal {
@@ -807,6 +813,7 @@ pub fn render_result_sync_plan(result: ResultSyncPlan) {
             .as_deref()
             .or(entry.remote_path.as_deref())
             .unwrap_or("-");
+        let path = if path.is_empty() { "." } else { path };
         let remote = entry
             .remote_path
             .as_deref()
@@ -848,6 +855,16 @@ pub fn render_result_sync_plan(result: ResultSyncPlan) {
     {
         r_eprintln!("{}", err_line!(t!("sync.warn_blocked").trim()));
         r_eprintln!("{}", help_line!(t!("sync.warn_blocked_help").trim()));
+    }
+
+    // A root tree is created under the name its first sync was given. One without a name has
+    // nothing to be created under, and the plan says which command gives it one.
+    if result.entries.iter().any(|entry| {
+        entry.kind == Kind::Create
+            && entry.item_kind == Some("tree")
+            && entry.planned_path.is_none()
+    }) {
+        r_eprintln!("{}", warn_line!(t!("sync.hint_root_name").trim()));
     }
 }
 
@@ -895,6 +912,9 @@ pub struct ResultSyncDone {
     /// How many units of stored content the run sent.
     #[serde(default)]
     storage_objects: usize,
+    /// The refs the run wrote for root trees the Vault took.
+    #[serde(default)]
+    refs: Vec<librorolala::write::sync_apply::RefCreated>,
 }
 
 #[renderer(buffer)]
@@ -923,6 +943,19 @@ pub fn render_result_sync_done(result: ResultSyncDone, ec: &mut ResExitCode) {
                 index = result.index_objects,
                 storage = result.storage_objects,
                 failed = result.failed.len()
+            )
+            .trim()
+        );
+    }
+
+    for created in &result.refs {
+        r_println!(
+            "{}",
+            t!(
+                "sync.result_ref_created",
+                name = created.name,
+                uuid = created.uuid,
+                version = created.version
             )
             .trim()
         );

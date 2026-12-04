@@ -1,11 +1,11 @@
 //! What a collecting run keeps: the closure the roots name.
 //!
-//! A collecting run's roots are a Layout's entries, and what they keep is everything the versions
-//! they name reach: the version chain back to the root version, the variants it walks through and
-//! the ones joined into it, the creator and message each variant carries, and the content those
-//! variants store, a manifest and its chunks included. A tree version's content is the nodes it is
-//! made of, so the roots reach the nodes too, and through them the description and every file's
-//! content.
+//! A collecting run's roots are a Layout's entries and the Workspace's local names, and what they
+//! keep is everything the versions they name reach: the version chain back to the root version, the
+//! variants it walks through and the ones joined into it, the creator and message each variant
+//! carries, and the content those variants store, a manifest and its chunks included. A tree
+//! version's content is the nodes it is made of, so the roots reach the nodes too, and through them
+//! the description and every file's content.
 //!
 //! Everything the roots do not reach is what a collecting run takes away; this module answers only
 //! what they do reach, and says why it could not answer at all when an object the roots name is
@@ -20,9 +20,11 @@ use rola_define_format::{Lock, MaterialKind};
 use rorolala_errors::Failure as _;
 use rorolala_layout::{EntryKind, Layout};
 use rorolala_storage::{Blake3Hash, Key, StorageSet};
-use rorolala_tree::{NodeEntryKind, TreeNode};
+use rorolala_tree::{NodeEntryKind, TreeNode, read_structure};
 use rorolala_utils_progress::Progress;
 use rorolala_vcs::{Hash, VCSIndex, VCSIndexObject};
+
+use crate::tree_refs::TreeRef;
 
 /// How long an entry nothing references is kept after it was written, when neither the
 /// configuration nor the run says otherwise.
@@ -124,6 +126,16 @@ pub enum CollectFailure {
         /// Why the store could not answer.
         reason: String,
     },
+    /// A local name does not point at a tree this build can read.
+    ///
+    /// A ref is a root, and a root whose version names no readable structure is a closure that
+    /// cannot be finished: the run takes nothing away rather than guessing what the name meant.
+    Ref {
+        /// The name that does not read.
+        name: String,
+        /// Why it could not be followed.
+        reason: String,
+    },
 }
 
 impl std::fmt::Display for CollectFailure {
@@ -158,17 +170,25 @@ impl std::fmt::Display for CollectFailure {
                     path.display()
                 )
             }
+            Self::Ref { name, reason } => {
+                write!(f, "the local ref `{name}` could not be read: {reason}")
+            }
         }
     }
 }
 
-/// Works out what the entries of `layout` keep, from the index and the content store they name.
+/// Works out what the entries of `layout` and the local names `refs` keep, from the index and the
+/// content store they name.
 ///
-/// The seeds are the entries' versions. Each one is read, and every object it names is read after
-/// it: a version names its variant, a variant names the version it is based on, the variant it
-/// joins when it merges one, its creator and its message, and the content it stores. Walking stops
-/// at the root version, whose variant field is zeros and names no object; every chain ends there,
-/// so the root version is among what the roots keep.
+/// The seeds are the entries' versions and the version each name points at. Each one is read, and
+/// every object it names is read after it: a version names its variant, a variant names the version
+/// it is based on, the variant it joins when it merges one, its creator and its message, and the
+/// content it stores. Walking stops at the root version, whose variant field is zeros and names no
+/// object; every chain ends there, so the root version is among what the roots keep.
+///
+/// A name points at a tree, and a version whose structure cannot be read stops the run before
+/// anything is taken away: a name whose object is gone is not a root that keeps nothing, it is a
+/// question the run cannot answer.
 ///
 /// The content a variant stores is expanded by the kind of the entry the chain belongs to: a file
 /// entry's storage key is the content, and a manifest under it names the chunks to keep with it; a
@@ -185,6 +205,7 @@ impl std::fmt::Display for CollectFailure {
 /// so nothing may be taken away.
 pub async fn live_of(
     layout: &Layout,
+    refs: &[TreeRef],
     index: &VCSIndex,
     stores: &StorageSet,
     progress: &Progress,
@@ -203,6 +224,16 @@ pub async fn live_of(
 
     for (_, data) in layout.entries() {
         queue.push((Key::new(data.version()), data.kind()));
+    }
+
+    for tree_ref in refs {
+        read_structure(index, stores, &tree_ref.cached)
+            .await
+            .map_err(|error| CollectFailure::Ref {
+                name: tree_ref.name.to_string(),
+                reason: error.to_string(),
+            })?;
+        queue.push((Key::new(tree_ref.cached), EntryKind::Tree));
     }
 
     // The length of the walk is only known once it is over, so the task has no total to show and
@@ -406,6 +437,7 @@ mod tests {
     use uuid::Uuid;
 
     use super::{CollectFailure, EntryKind, Key, Progress, live_of};
+    use crate::tree_refs::{RefName, TreeRef};
 
     /// A directory of its own, emptied first so a rerun starts clean.
     fn scratch(label: &str) -> PathBuf {
@@ -508,6 +540,7 @@ mod tests {
 
         let live = live_of(
             &layout,
+            &[],
             &index,
             &StorageSet::sole(store.clone()),
             &Progress::silent(),
@@ -566,6 +599,7 @@ mod tests {
 
         let live = live_of(
             &layout,
+            &[],
             &index,
             &StorageSet::sole(store.clone()),
             &Progress::silent(),
@@ -619,6 +653,7 @@ mod tests {
 
         let live = live_of(
             &layout,
+            &[],
             &index,
             &StorageSet::sole(store.clone()),
             &Progress::silent(),
@@ -634,6 +669,73 @@ mod tests {
             BTreeSet::from([description, file_a, file_b])
         );
         assert_eq!(*live.manifests(), BTreeSet::new());
+
+        let _ = fs::remove_dir_all(&parent);
+    }
+
+    /// A tree only a local name points at is kept, and a name that cannot be followed stops the run.
+    #[tokio::test]
+    async fn a_local_name_keeps_the_tree_it_points_at() {
+        let (parent, layout, index, store) = sides("ref");
+        let (who, what) = words(&index).await;
+        let file = whole(&store, b"inside the named tree").await;
+        let structure =
+            TreeStructure::build(None, [TreeEntry::file("a", FileMode::Regular, file)]).unwrap();
+        let nodes = TreeNodes::from_structure(&structure).unwrap();
+        let mut node_keys: BTreeSet<Key> = BTreeSet::new();
+        for (key, bytes) in nodes.encoded() {
+            store.write_tree(&bytes).await.unwrap();
+            node_keys.insert(key);
+        }
+
+        let root = root_version();
+        let variant = variant_storing(&nodes.root(), &root, &who, &what);
+        let version = variant.new_version();
+        index.write(root).await.unwrap();
+        index.write(variant).await.unwrap();
+        index.write(version.clone()).await.unwrap();
+
+        let tree_ref = TreeRef {
+            name: RefName::new("keep").unwrap(),
+            id: Uuid::new_v4(),
+            cached: *version.hash().digest(),
+        };
+        let set = StorageSet::sole(store.clone());
+        let live = live_of(
+            &layout,
+            std::slice::from_ref(&tree_ref),
+            &index,
+            &set,
+            &Progress::silent(),
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(*live.trees(), node_keys);
+        assert_eq!(*live.objects(), BTreeSet::from([file]));
+
+        // Nothing else names the tree, so without the name the closure keeps none of it.
+        let without = live_of(&layout, &[], &index, &set, &Progress::silent())
+            .await
+            .unwrap();
+        assert!(without.trees().is_empty());
+        assert!(without.objects().is_empty());
+
+        let unreadable = TreeRef {
+            name: RefName::new("bad").unwrap(),
+            id: Uuid::new_v4(),
+            cached: [9_u8; 32],
+        };
+        let failure = live_of(
+            &layout,
+            std::slice::from_ref(&unreadable),
+            &index,
+            &set,
+            &Progress::silent(),
+        )
+        .await
+        .unwrap_err();
+        assert!(matches!(failure, CollectFailure::Ref { .. }));
 
         let _ = fs::remove_dir_all(&parent);
     }
@@ -671,6 +773,7 @@ mod tests {
 
         let live = live_of(
             &layout,
+            &[],
             &index,
             &StorageSet::sole(store.clone()),
             &Progress::silent(),
@@ -703,6 +806,7 @@ mod tests {
 
         let failure = live_of(
             &layout,
+            &[],
             &index,
             &StorageSet::sole(store.clone()),
             &Progress::silent(),

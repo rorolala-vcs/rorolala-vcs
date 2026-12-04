@@ -20,6 +20,7 @@ use rorolala_tree::{
     EntryKind as TreeKind, Staging, Tree, TreeReader, TreeStructure, conflict_copy, merge,
     read_structure,
 };
+use rorolala_utils_constants::WORKSPACE_TWEAKING_DIR;
 use rorolala_utils_lazyffi::{StrSpan, lazyffi};
 use rorolala_utils_location::{Locate as _, normalize};
 use rorolala_utils_progress::Progress;
@@ -33,12 +34,14 @@ use crate::daemon::{
     action_sync_index_all_async,
 };
 use crate::fetch::Sources;
+use crate::tree_refs::{self, RefName, TreeRef};
 use crate::write::checkout::Checkout;
 use crate::write::layout::cached_copy;
 use crate::write::progress::{WriteProgress, watching};
 use crate::write::request::{Common, WriteCommon};
 use crate::write::storage::extract_file;
 use crate::write::sync::{chain_store_keys, store_of};
+use crate::write::tree_init;
 use crate::write::{Cancellation, WriteError};
 
 /// The mark the Vault puts in front of a path that is not placed: `@/new/a.fbx` is an entry the
@@ -59,6 +62,15 @@ pub enum Destination {
     /// Every reference lands under this directory, joined with the name the Vault gives it; `""`
     /// names the Workspace root, the one directory with no name of its own.
     Under(String),
+}
+
+/// How a bring writes what it brought.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BringMode {
+    /// Each entry lands at the path it was resolved to.
+    Landing,
+    /// The one tree becomes the Workspace root, replacing everything under it.
+    RootTree,
 }
 
 /// One reference read: the `Uuid`, what the Vault says about it, and where it lands here.
@@ -85,6 +97,15 @@ pub enum Refusal {
     Taken(String),
     /// This Layout already holds the `Uuid` the reference names.
     Known(String),
+    /// The reference names an entry that is not a tree.
+    RootNotTree,
+    /// The reference names more than one entry, and a root takes one tree.
+    RootMany,
+    /// The Workspace root already records a tree.
+    RootOccupied {
+        /// The `Uuid` the root records.
+        uuid: String,
+    },
 }
 
 /// The words a bring says a per-entry failure in.
@@ -191,6 +212,10 @@ impl BringRequest {
     /// `cancellation` was set before the run or between two of its entries. What the write itself
     /// fails with is whatever [`bring_in`] names, and a reference that is refused is a
     /// [`WriteError::NotFound`] or a [`WriteError::Precondition`].
+    #[allow(
+        clippy::too_many_lines,
+        reason = "the run resolves the Vault, its copy, the index, the references and the content in one order, and the root mode adds the name and the ref to it"
+    )]
     pub fn run(
         &self,
         progress: &Progress,
@@ -277,10 +302,37 @@ impl BringRequest {
             &self.refs,
             to.as_deref(),
             self.by_name,
-        )
-        .map_err(refused)?;
+        );
 
-        bring_in(
+        let (wanted, mode) = if to
+            .as_deref()
+            .is_some_and(|to| normalize(Path::new(to)) == normalize(workspace.get_root()))
+        {
+            if self.refs.len() != 1 || self.by_name {
+                return Err(WriteError::Precondition {
+                    what: "the root tree".to_owned(),
+                    reason: "one tree is brought in at a time, and not by name".to_owned(),
+                });
+            }
+            let root = resolve_root_tree(&remote, &layout, &self.refs[0]).map_err(refused)?;
+
+            // A local name is what a root tree is asked for by afterwards, and the only name this
+            // request has is the Vault's path. A tree the Vault records at no path has none, so a
+            // caller without a name to give is refused before the root is taken over.
+            if remote.path_of(root.id).is_none() {
+                return Err(WriteError::Precondition {
+                    what: "the root tree".to_owned(),
+                    reason: "the Vault names it by no path, so a name is needed".to_owned(),
+                });
+            }
+
+            (vec![root], BringMode::RootTree)
+        } else {
+            (wanted.map_err(refused)?, BringMode::Landing)
+        };
+
+        let root_wanted = (mode == BringMode::RootTree).then(|| wanted[0].clone());
+        let outcome = bring_in(
             &workspace,
             &layout,
             &remote,
@@ -290,8 +342,30 @@ impl BringRequest {
             wanted,
             &sources,
             &Messages::default(),
+            mode,
+            self.common.force,
             cancellation,
-        )
+        )?;
+
+        if let Some(root) = root_wanted
+            && let Some(name) = remote
+                .path_of(root.id)
+                .and_then(|path| RefName::new(path.as_str()).ok())
+        {
+            tree_refs::write_ref(
+                workspace.get_root(),
+                &TreeRef {
+                    name,
+                    id: root.id,
+                    cached: root.data.version(),
+                },
+            )
+            .map_err(|error| WriteError::Tree {
+                reason: error.to_string(),
+            })?;
+        }
+
+        Ok(outcome)
     }
 }
 
@@ -828,6 +902,18 @@ fn refused(refusal: Refusal) -> WriteError {
         Refusal::Known(uuid) => WriteError::Precondition {
             what: format!("the entry `{uuid}`"),
             reason: "this Layout already holds it".to_owned(),
+        },
+        Refusal::RootNotTree => WriteError::Precondition {
+            what: "the reference".to_owned(),
+            reason: "it names no tree".to_owned(),
+        },
+        Refusal::RootMany => WriteError::Precondition {
+            what: "the references".to_owned(),
+            reason: "a root tree is brought in one at a time".to_owned(),
+        },
+        Refusal::RootOccupied { uuid } => WriteError::Precondition {
+            what: format!("the Workspace root, which records `{uuid}`"),
+            reason: "a root that records a tree takes no other one".to_owned(),
         },
     }
 }
@@ -1427,6 +1513,127 @@ pub fn resolve(
     Ok(wanted)
 }
 
+/// The one tree a run that takes over the Workspace root brings in, resolved from `reference`.
+///
+/// A reference is a `Uuid`, `.` for the tree the Vault's Layout records at no path, or a path or
+/// glob of the Vault's Layout. It names one tree, since a root is one directory, and the tree lands
+/// at the root path. A root that already records a tree is refused here rather than overwritten:
+/// switching roots is `retrack`'s to do, with the entry it is switching to named.
+///
+/// # Errors
+///
+/// Returns [`Refusal::RootOccupied`] when this Layout records a tree at the root,
+/// [`Refusal::RootNotTree`] when the reference names an entry that is not a tree, and
+/// [`Refusal::RootMany`] when it names more than one. Returns [`Refusal::Unknown`] when it names
+/// nothing, [`Refusal::Argument`] when it does not read, and [`Refusal::Known`] when this Layout
+/// already holds the `Uuid` the reference names.
+pub fn resolve_root_tree(
+    remote: &Layout,
+    layout: &Layout,
+    reference: &str,
+) -> Result<Wanted, Refusal> {
+    let mut named: Vec<Uuid> = Vec::new();
+
+    if reference == "." {
+        for (id, data) in remote.entries() {
+            if data.kind() == EntryKind::Tree && remote.path_of(id).is_none() {
+                named.push(id);
+            }
+        }
+        if let Some(id) = remote.id_of(&LayoutPath::root()) {
+            named.push(id);
+        }
+    } else if let Ok(id) = Uuid::from_str(reference) {
+        named.push(id);
+    } else {
+        let paths: Vec<LayoutPath> = remote.paths().into_iter().map(|(path, _)| path).collect();
+
+        if reference.contains(['*', '?', '[']) {
+            named = matching(reference, &paths)?
+                .into_iter()
+                .filter_map(|path| remote.id_of(&path))
+                .collect();
+        } else {
+            let path = LayoutPath::new(reference).map_err(|_| Refusal::Argument)?;
+
+            if let Some(id) = remote.id_of(&path) {
+                named.push(id);
+            }
+        }
+    }
+
+    named.sort_unstable();
+    named.dedup();
+
+    if named.len() > 1 {
+        return Err(Refusal::RootMany);
+    }
+    let Some(id) = named.first().copied() else {
+        return Err(Refusal::Unknown(reference.to_owned()));
+    };
+    let Some(data) = remote.entry(id) else {
+        return Err(Refusal::Unknown(reference.to_owned()));
+    };
+    if data.kind() != EntryKind::Tree {
+        return Err(Refusal::RootNotTree);
+    }
+    if let Some(root) = layout.id_of(&LayoutPath::root()) {
+        return Err(Refusal::RootOccupied {
+            uuid: root.to_string(),
+        });
+    }
+    if layout.entry(id).is_some() {
+        return Err(Refusal::Known(id.to_string()));
+    }
+
+    Ok(Wanted {
+        id,
+        data,
+        path: LayoutPath::root(),
+    })
+}
+
+/// Whether the Workspace root holds anything a takeover would delete.
+///
+/// The Layout, a merge in progress, an adjustment waiting, and anything under the root besides the
+/// Workspace's own data and the tree mark are all work: a root takeover deletes every one of them,
+/// and `.git` is no exception, since this is a Rola Workspace rather than a git worktree.
+///
+/// # Errors
+///
+/// Returns [`WriteError::Io`] when the root cannot be read.
+pub fn root_dirty(workspace: &Workspace, layout: &Layout) -> Result<bool, WriteError> {
+    if !layout.entries().is_empty() || !Merging::read(workspace.get_root()).is_empty() {
+        return Ok(true);
+    }
+
+    let tweaking = workspace.get_root().join(WORKSPACE_TWEAKING_DIR);
+    if std::fs::read_dir(&tweaking).is_ok_and(|mut entries| entries.next().is_some()) {
+        return Ok(true);
+    }
+
+    let root = workspace.get_root();
+    let entries = std::fs::read_dir(root).map_err(|error| WriteError::Io {
+        path: root.display().to_string(),
+        reason: error.to_string(),
+    })?;
+
+    for entry in entries {
+        let entry = entry.map_err(|error| WriteError::Io {
+            path: root.display().to_string(),
+            reason: error.to_string(),
+        })?;
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+
+        if name != ".rola" && name != ".rola-tree" {
+            return Ok(true);
+        }
+    }
+
+    Ok(false)
+}
+
 /// Everything the references name, each entry once and in the order the references name them, with
 /// where each of them lands.
 ///
@@ -1784,6 +1991,8 @@ pub fn bring_in(
     wanted: Vec<Wanted>,
     sources: &Sources<'_>,
     messages: &Messages,
+    mode: BringMode,
+    force: bool,
     cancellation: &Cancellation,
 ) -> Result<Outcome, WriteError> {
     if cancellation.is_cancelled() {
@@ -1792,12 +2001,6 @@ pub fn bring_in(
 
     let mut entries = Vec::new();
     let mut failed = Vec::new();
-
-    // The readings are gathered in one cache and the Layout changes in one batch, so a bring of
-    // many files reads what others wrote once, writes the Layout once per shard, and writes the
-    // cache once, rather than doing each of those for every file.
-    let mut checkout = Checkout::open(layout, workspace.get_root());
-    let mut batch = layout.batch();
 
     // Every version's content is named before anything is written, so what is missing is asked of
     // the Vaults in one go rather than one file at a time.
@@ -1843,6 +2046,36 @@ pub fn bring_in(
 
         sources.bring(store, &keys);
     }
+
+    // A root takeover deletes every path it does not bring, so it is refused over work the caller
+    // did not agree to lose, and the Layout is cleared before the batch below is read: a batch
+    // opened on entries the clear takes away would write over a state that is no longer there.
+    if mode == BringMode::RootTree {
+        if !force && root_dirty(workspace, layout)? {
+            return Err(WriteError::Precondition {
+                what: "the Workspace root".to_owned(),
+                reason: "it holds work that a takeover would delete".to_owned(),
+            });
+        }
+        tree_init::clear_root(workspace, layout)?;
+    }
+
+    let reopened;
+    let layout = if mode == BringMode::RootTree {
+        reopened = Layout::open(layout.dir()).map_err(|error| WriteError::Layout {
+            reason: error.to_string(),
+        })?;
+
+        &reopened
+    } else {
+        layout
+    };
+
+    // The readings are gathered in one cache and the Layout changes in one batch, so a bring of
+    // many files reads what others wrote once, writes the Layout once per shard, and writes the
+    // cache once, rather than doing each of those for every file.
+    let mut checkout = Checkout::open(layout, workspace.get_root());
+    let mut batch = layout.batch();
 
     for (wanted, stored) in resolved {
         if cancellation.is_cancelled() {
@@ -2683,6 +2916,8 @@ mod tests {
             wanted,
             &sources,
             &Messages::default(),
+            super::BringMode::Landing,
+            false,
             &Cancellation::new(),
         )
         .expect("the entry comes in");

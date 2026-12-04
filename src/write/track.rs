@@ -508,10 +508,10 @@ pub mod batch {
     use rorolala_ignore::IgnoreRuleSet;
     use rorolala_layout::{Batch, EntryKind, Layout, LayoutPath, MutableData};
     use rorolala_storage::{
-        Chunking, Key, Lockable as _, StorageBackend as _, StorageSet, key_of_file,
+        Blake3Hash, Chunking, Key, Lockable as _, StorageBackend as _, StorageSet, key_of_file,
     };
     use rorolala_tree::{Staging, Tree, TreeNodes};
-    use rorolala_utils_constants::WORKSPACE_IGNORE_RULES_DIR;
+    use rorolala_utils_constants::{WORKSPACE_IGNORE_RULES_DIR, WORKSPACE_LAYOUT_DIR};
     use rorolala_utils_lazyffi::{StrSpan, lazyffi};
     use rorolala_utils_location::{Locate as _, normalize};
     use rorolala_utils_progress::Progress;
@@ -525,6 +525,7 @@ pub mod batch {
 
     use super::{WriteTrackApply, WriteTrackPlan};
 
+    use crate::tree_refs;
     use crate::write::request::{Common, WriteCommon};
     use crate::write::{Cancellation, WriteError};
 
@@ -2356,6 +2357,31 @@ pub mod batch {
             .into());
         }
 
+        // A local name for the root tree follows the entry's version, and only the Workspace's own
+        // Layout has names to follow: a Vault's read-only copy is not written to here.
+        let align_refs = |id: Option<Uuid>, version: Blake3Hash| -> Result<(), WriteError> {
+            if !path.is_root() {
+                return Ok(());
+            }
+            let Some(id) = id else {
+                return Ok(());
+            };
+            let workspace_root = tree.workspace_root();
+            let own =
+                normalize(layout.dir()) == normalize(&workspace_root.join(WORKSPACE_LAYOUT_DIR));
+            if !own {
+                return Ok(());
+            }
+
+            tree_refs::update_cached_version(workspace_root, id, version).map_err(|error| {
+                WriteError::Tree {
+                    reason: error.to_string(),
+                }
+            })?;
+
+            Ok(())
+        };
+
         let recorded = runtime
             .block_on(tree.recorded(layout, index, store))
             .map_err(|error| WriteError::Tree {
@@ -2397,6 +2423,7 @@ pub mod batch {
                     staging.clear().map_err(|error| WriteError::Tree {
                         reason: error.to_string(),
                     })?;
+                    align_refs(entry_id, recorded.version)?;
 
                     return Ok((shown, false));
                 }
@@ -2423,6 +2450,7 @@ pub mod batch {
             staging.clear().map_err(|error| WriteError::Tree {
                 reason: error.to_string(),
             })?;
+            align_refs(entry_id, recorded.version)?;
 
             return Ok((shown, false));
         }
@@ -2512,14 +2540,14 @@ pub mod batch {
         .with_kind(EntryKind::Tree);
 
         let mut batch = layout.batch();
-        let entry_id = entry_id.unwrap_or_else(Uuid::new_v4);
+        let write_id = entry_id.unwrap_or_else(Uuid::new_v4);
         if let Some(id) = layout.id_of(&path) {
             batch
                 .update_entry(id, data)
                 .map_err(|error| Stop::Refused(layout_refusal(error)))?;
         } else {
             batch
-                .create_file(entry_id, data, &path)
+                .create_file(write_id, data, &path)
                 .map_err(|error| Stop::Refused(layout_refusal(error)))?;
         }
         batch
@@ -2537,7 +2565,7 @@ pub mod batch {
             .map_err(|error| WriteError::Tree {
                 reason: error.to_string(),
             })?;
-        tree.write_local_id(entry_id)
+        tree.write_local_id(write_id)
             .map_err(|error| WriteError::Tree {
                 reason: error.to_string(),
             })?;
@@ -2545,6 +2573,7 @@ pub mod batch {
         staging.clear().map_err(|error| WriteError::Tree {
             reason: error.to_string(),
         })?;
+        align_refs(Some(write_id), *version_key.digest())?;
 
         Ok((shown, recorded.is_none()))
     }

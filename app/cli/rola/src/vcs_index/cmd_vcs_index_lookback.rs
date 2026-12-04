@@ -361,6 +361,7 @@ pub fn from_object(
         standing: None,
         local: None,
         sources: Vec::new(),
+        refs: Vec::new(),
     })
 }
 
@@ -448,6 +449,20 @@ pub struct ResultVcsIndexLookback {
     /// The entries the graph window names, which are the sources a row's capsule shows.
     #[serde(skip)]
     pub(crate) sources: Vec<SourceEntry>,
+    /// The local names that point at the tree this chain is drawn for, by the version shown.
+    #[serde(default)]
+    pub(crate) refs: Vec<StatusRef>,
+}
+
+/// A local name pointing at the tree a chain is drawn for.
+#[derive(Debug, Clone, Serialize)]
+pub struct StatusRef {
+    /// The name.
+    pub(crate) name: String,
+    /// The version the name stands at, as hex.
+    pub(crate) version: String,
+    /// Whether it is the pending `current` name rather than a ref.
+    pub(crate) current: bool,
 }
 
 /// One Layout entry that names a variant, as a row's source capsule reads it.
@@ -739,6 +754,7 @@ pub fn probe_status_file(kind: usize) -> ResultVcsIndexLookback {
             distance: None,
             merging: None,
         }),
+        refs: Vec::new(),
     };
 
     match kind {

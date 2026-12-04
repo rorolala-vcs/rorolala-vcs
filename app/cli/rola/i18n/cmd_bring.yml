@@ -3,25 +3,31 @@ _version: 2
 bring:
   help:
     en: |
-        "# Bring the entries of an upstream Layout into the local Layout"
-        {bring} <REF> [TO]
-        {bring} <VARIANT_HASH> --join <FILE>
-        :FLAGS
-        (--join <FILE>) "Name the file a brought-in variant is to be merged into"
-        (--by-name) "Land each reference under the destination by its own name"
-        (--offline) "Build the file only from content already stored locally"
-        (--force) "Skip the shared-history check for a variant bring"
-        (--concurrency <N>) "Carry the content N units at a time (default 4)"
+      "# Bring the entries of an upstream Layout into the local Layout"
+      {bring} <REF> [TO]
+      {bring} <VARIANT_HASH> --join <FILE>
+      {bring} <TREE> <TO> [--set-name <NAME>] "Make the tree the Workspace root, replacing the work and the Layout"
+      :FLAGS
+      (--join <FILE>) "Name the file a brought-in variant is to be merged into"
+      (--by-name) "Land each reference under the destination by its own name"
+      (--set-name <NAME>) "Name the local ref; the remote Layout path is used when it is not given"
+      (--offline) "Build the file only from content already stored locally"
+      (--force) "Go ahead when the Workspace root holds work, and skip the shared-history check for a variant bring"
+      (--concurrency <N>) "Carry the content N units at a time (default 4)"
+      "`rola bring <TREE> .` deletes the work under the Workspace root and clears its Layout; it cannot be undone"
     zh-CN: |
-        "# 将上游布局的条目带入本地布局中"
-        {bring} <上游条目> [本地路径]
-        {bring} <变体HASH> --join <本地文件>
-        :FLAGS
-        (--join <本地文件>) "为带入的变体指定待合入的文件"
-        (--by-name) "每条参考按自己的名字落在目标目录下"
-        (--offline) "仅使用本地已存储的内容来构建文件"
-        (--force) "跳过变体带入的共享版本检查"
-        (--concurrency <N>) "每次同时搬运 N 份内容（默认 4）"
+      "# 将上游布局的条目带入本地布局中"
+      {bring} <上游条目> [本地路径]
+      {bring} <变体HASH> --join <本地文件>
+      {bring} <树> <目标> [--set-name <名称>] "把这棵树变成工作区根，替换现有工作与布局"
+      :FLAGS
+      (--join <本地文件>) "为带入的变体指定待合入的文件"
+      (--by-name) "每条参考按自己的名字落在目标目录下"
+      (--set-name <名称>) "给本地引用起名；不给时用远程布局的路径"
+      (--offline) "仅使用本地已存储的内容来构建文件"
+      (--force) "工作区根有工作时仍然继续，并跳过变体带入的共享版本检查"
+      (--concurrency <N>) "每次同时搬运 N 份内容（默认 4）"
+      "`rola bring <树> .` 会删除工作区根下的工作并清空布局，这一步不可撤销"
   description:
     en: Bring the entries of an upstream Layout into the local Layout
     zh-CN: 将上游布局的条目带入本地布局中
@@ -128,9 +134,9 @@ bring:
 
   err_unknown_help:
     en: |
-        Use `rola entries --remote` to see the entries recorded in the Vault
+      Use `rola entries --remote` to see the entries recorded in the Vault
     zh-CN: |
-        使用 `rola entries --remote` 查看保险库中记录的条目
+      使用 `rola entries --remote` 查看保险库中记录的条目
 
   err_unnamed:
     en: "The Vault's Layout gives `%{uuid}` no path, so there is no name to land it under"
@@ -138,9 +144,9 @@ bring:
 
   err_unnamed_help:
     en: |
-        Please give the local position this UUID is to be brought in to
+      Please give the local position this UUID is to be brought in to
     zh-CN: |
-        请指定该 UUID 需要带入到的本地的位置
+      请指定该 UUID 需要带入到的本地的位置
 
   err_taken:
     en: "Something is already at `%{path}` here"
@@ -148,9 +154,9 @@ bring:
 
   err_taken_help:
     en: |
-        Please name another available path
+      Please name another available path
     zh-CN: |
-        请重新指定其他可用路径
+      请重新指定其他可用路径
 
   err_known:
     en: "The current Layout already holds this entry: `%{uuid}`"
@@ -158,9 +164,9 @@ bring:
 
   err_known_help:
     en: |
-        A Layout cannot record multiple entries pointing at the same UUID
+      A Layout cannot record multiple entries pointing at the same UUID
     zh-CN: |
-        布局内无法记录多个指向同一 UUID 的条目
+      布局内无法记录多个指向同一 UUID 的条目
 
   err_failed:
     en: "The bring could not go on: %{cause}"
@@ -168,9 +174,9 @@ bring:
 
   err_failed_help:
     en: |
-        Please check the Vault is reachable and the account is bound, then try again
+      Please check the Vault is reachable and the account is bound, then try again
     zh-CN: |
-        请检查保险库是否可达、账户是否已绑定，然后重试
+      请检查保险库是否可达、账户是否已绑定，然后重试
 
   no_content:
     en: the content this version names is not here
@@ -188,3 +194,58 @@ bring:
     en: The variant is a tree, and a tree is joined by `--tree-merge` rather than as a file
     zh-CN: 这个变体是一棵树，树要用 `--tree-merge` 合并，不能当作文件处理
 
+  root:
+    confirm_intro:
+      en: "Bring `%{reference}` in as the Workspace root."
+      zh-CN: "要把 `%{reference}` 带入为工作区根。"
+    result:
+      en: "The Workspace root now records tree `%{uuid}` at `%{version}`"
+      zh-CN: "工作区根现在记录树 `%{uuid}`，版本 `%{version}`"
+    result_ref:
+      en: "Ref `%{name}` now names it"
+      zh-CN: "引用 `%{name}` 现在指向它"
+    result_use:
+      en: "Use `.` for it: `rola status .`, `rola retrack .`, `rola track .`"
+      zh-CN: "用 `.` 指代它：`rola status .`、`rola retrack .`、`rola track .`"
+    err_name:
+      en: "`%{name}` cannot be a ref name"
+      zh-CN: "`%{name}` 不能作为引用名"
+    err_name_help:
+      en: "Give a name with at least one component, no `..`, and no leading `@`"
+      zh-CN: "请给出至少一个组成部分、不含 `..` 且不以 `@` 开头的名字"
+    err_name_required:
+      en: "A tree at the Vault's root has no path, so give `--set-name`"
+      zh-CN: "保险库根上的树没有路径，请给出 `--set-name`"
+    err_name_required_help:
+      en: "Name the local ref with `--set-name <NAME>`"
+      zh-CN: "请用 `--set-name <名称>` 给本地引用起名"
+    err_ref:
+      en: "The root was taken over, but the ref could not be written: %{cause}"
+      zh-CN: "根已接管，但引用没有写入：%{cause}"
+    err_ref_help:
+      en: "Check that `.rola/info/tree/` is writable"
+      zh-CN: "请检查 `.rola/info/tree/` 是否可写"
+    err_one:
+      en: "A root tree is brought in one at a time"
+      zh-CN: "根树一次只能带入一棵"
+    err_one_help:
+      en: "Name one tree and `.` as the destination"
+      zh-CN: "请只指定一棵树，并把 `.` 作为目标"
+    err_not_tree:
+      en: "`%{reference}` does not name a tree"
+      zh-CN: "`%{reference}` 没有指向一棵树"
+    err_not_tree_help:
+      en: "Name one tree of the Vault's Layout, by path or Uuid"
+      zh-CN: "请用路径或 Uuid 指定保险库布局中的一棵树"
+    err_occupied:
+      en: "The Workspace root already records tree `%{uuid}`"
+      zh-CN: "工作区根已经记录了树 `%{uuid}`"
+    err_occupied_help:
+      en: "Use `rola retrack . <UUID>` or `rola retrack . <REF>` to switch the root to another tree"
+      zh-CN: "请用 `rola retrack . <UUID>` 或 `rola retrack . <引用>` 把根切换到另一棵树"
+    err_cancelled:
+      en: "The tree was not brought in"
+      zh-CN: "没有带入树"
+    err_cancelled_help:
+      en: "Run it on a terminal to answer the confirmation, or give `--force` to answer yes"
+      zh-CN: "请在终端中运行以回答确认，或用 `--force` 回答是"

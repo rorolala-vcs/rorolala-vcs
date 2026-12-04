@@ -35,6 +35,9 @@ pub enum PathRefusal {
 /// be a path: what is refused is the Vault-side marker and the one name a Vault's Layout is kept
 /// under.
 ///
+/// The Workspace root is the Layout's root path rather than a path outside it, so a run that names
+/// the directory it works in names the entry a tree covering the whole Workspace is recorded at.
+///
 /// # Errors
 ///
 /// Returns [`PathRefusal`] when the word names another kind of thing, or a path outside the
@@ -50,8 +53,13 @@ pub fn local_path(root: &Path, cwd: &Path, given: &str) -> Result<LayoutPath, Pa
     let Ok(relative) = disk.strip_prefix(&root) else {
         return Err(PathRefusal::OutsideWorkspace);
     };
-    let Ok(path) = LayoutPath::from_relative(relative) else {
-        return Err(PathRefusal::OutsideWorkspace);
+    let path = if relative.as_os_str().is_empty() {
+        LayoutPath::root()
+    } else {
+        let Ok(path) = LayoutPath::from_relative(relative) else {
+            return Err(PathRefusal::OutsideWorkspace);
+        };
+        path
     };
 
     if path.as_str().split('/').any(|part| part == ".rola") {
@@ -132,6 +140,9 @@ mod tests {
         let absolute = root.join("at.psd");
         let absolute = local_path(&root, &cwd, &absolute.to_string_lossy()).unwrap();
         assert_eq!(absolute.as_str(), "at.psd");
+
+        let here = local_path(&root, &root, ".").unwrap();
+        assert!(here.is_root());
     }
 
     /// A path that walks out of the Workspace is refused, and so is one in its own data.

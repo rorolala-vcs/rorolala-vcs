@@ -1,5 +1,6 @@
 //! Making a directory a tree, and taking the files it held into its first staged structure.
 
+use std::fs;
 use std::path::{Path, PathBuf};
 
 use rorolala_layout::{EntryKind, Layout, LayoutPath};
@@ -273,6 +274,75 @@ pub fn init(
         collapsed: removed.len(),
         is_root: plan.is_root,
     })
+}
+
+/// Deletes everything under the Workspace root except the Workspace's data and the tree marker,
+/// and clears the Layout.
+///
+/// It is the first half of taking a Workspace root over as a tree: what is left is an empty
+/// directory with a fresh staging area, and every record of the work that was there is gone with
+/// the files. Nothing here is reversible, since an unrecorded file has no content in the store to
+/// put back.
+///
+/// Returns how many entries under the root were deleted, one for each top-level path.
+///
+/// # Errors
+///
+/// Returns [`WriteError::Io`] when an entry cannot be read or deleted, and [`WriteError::Layout`]
+/// when the Layout cannot be cleared.
+pub fn clear_root(workspace: &Workspace, layout: &Layout) -> Result<usize, WriteError> {
+    let root = normalize(workspace.get_root());
+    let mut cleared = 0;
+
+    let entries = fs::read_dir(&root).map_err(|error| WriteError::Io {
+        path: root.display().to_string(),
+        reason: error.to_string(),
+    })?;
+
+    for entry in entries {
+        let entry = entry.map_err(|error| WriteError::Io {
+            path: root.display().to_string(),
+            reason: error.to_string(),
+        })?;
+        let path = entry.path();
+        let kept = path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .is_some_and(|name| name == ".rola" || name == ".rola-tree");
+        if kept {
+            continue;
+        }
+
+        let metadata = fs::symlink_metadata(&path).map_err(|error| WriteError::Io {
+            path: path.display().to_string(),
+            reason: error.to_string(),
+        })?;
+        let removed = if metadata.is_dir() {
+            fs::remove_dir_all(&path)
+        } else {
+            fs::remove_file(&path)
+        };
+        removed.map_err(|error| WriteError::Io {
+            path: path.display().to_string(),
+            reason: error.to_string(),
+        })?;
+        cleared += 1;
+    }
+
+    let ids: Vec<Uuid> = layout.entries().into_iter().map(|(id, _)| id).collect();
+    if !ids.is_empty() {
+        let mut batch = layout.batch();
+        for id in ids {
+            batch.remove_entry(id).map_err(|error| WriteError::Layout {
+                reason: error.to_string(),
+            })?;
+        }
+        batch.commit().map_err(|error| WriteError::Layout {
+            reason: error.to_string(),
+        })?;
+    }
+
+    Ok(cleared)
 }
 
 /// Makes the tree a directory is in.

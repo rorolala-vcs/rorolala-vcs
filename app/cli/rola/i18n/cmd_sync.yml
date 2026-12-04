@@ -25,33 +25,33 @@ sync:
       zh-CN: 不动保险库的布局，只双向交换索引并上传存储
   help:
     en: |
-        "# Bring the local Layout and the Vault it tracks into agreement"
-        {sync}
-        :FLAGS
-        (--up-only) "Only what the local Layout holds goes up; cannot be used with --no-layout"
-        (--down-only) "Only what the Vault holds comes down; cannot be used with --no-layout"
-        (--both) "Sync in both directions, the default when no direction is given"
-        ""
-        (--dry-run) "Show the plan and change nothing"
-        (--no-index) "Leave the index alone; only the Layout and the store move"
-        (--no-storage) "Leave the store alone; only the Layout and the index move"
-        (--no-layout) "Do not read or write the Vault's Layout; exchange the index both ways and upload storage"
-        (--force) "Go on uploading when the version chain has moved apart"
-        (--concurrency <N>) "Carry the content N units at a time (default 4)"
+      "# Bring the local Layout and the Vault it tracks into agreement"
+      {sync}
+      :FLAGS
+      (--up-only) "Only what the local Layout holds goes up; cannot be used with --no-layout"
+      (--down-only) "Only what the Vault holds comes down; cannot be used with --no-layout"
+      (--both) "Sync in both directions, the default when no direction is given"
+      ""
+      (--dry-run) "Show the plan and change nothing"
+      (--no-index) "Leave the index alone; only the Layout and the store move"
+      (--no-storage) "Leave the store alone; only the Layout and the index move"
+      (--no-layout) "Do not read or write the Vault's Layout; exchange the index both ways and upload storage"
+      (--force) "Go on uploading when the version chain has moved apart"
+      (--concurrency <N>) "Carry the content N units at a time (default 4)"
     zh-CN: |
-        "# 让本地布局与它所追踪的保险库保持一致"
-        {sync}
-        :FLAGS
-        (--up-only) "只上传本地布局持有的内容；与 --no-layout 互斥"
-        (--down-only) "只下拉保险库持有的内容；与 --no-layout 互斥"
-        (--both) "双向同步，未指定方向时即此"
-        ""
-        (--dry-run) "只显示计划，不做任何改动"
-        (--no-index) "不动索引，只移动布局和仓库"
-        (--no-storage) "不动仓库，只移动布局和索引"
-        (--no-layout) "不读写保险库布局；索引双向交换，存储只上传"
-        (--force) "版本链已分叉时仍然上传"
-        (--concurrency <N>) "每次同时搬运 N 份内容（默认 4）"
+      "# 让本地布局与它所追踪的保险库保持一致"
+      {sync}
+      :FLAGS
+      (--up-only) "只上传本地布局持有的内容；与 --no-layout 互斥"
+      (--down-only) "只下拉保险库持有的内容；与 --no-layout 互斥"
+      (--both) "双向同步，未指定方向时即此"
+      ""
+      (--dry-run) "只显示计划，不做任何改动"
+      (--no-index) "不动索引，只移动布局和仓库"
+      (--no-storage) "不动仓库，只移动布局和索引"
+      (--no-layout) "不读写保险库布局；索引双向交换，存储只上传"
+      (--force) "版本链已分叉时仍然上传"
+      (--concurrency <N>) "每次同时搬运 N 份内容（默认 4）"
   description:
     en: Bring the local Layout and the Vault it tracks into agreement
     zh-CN: 让本地布局与追踪的保险库保持一致
@@ -78,9 +78,9 @@ sync:
 
   err_failed_help:
     en: |
-        Please check the Vault is reachable and the account is bound, then try again
+      Please check the Vault is reachable and the account is bound, then try again
     zh-CN: |
-        请检查保险库是否可达、账户是否已绑定，然后重试
+      请检查保险库是否可达、账户是否已绑定，然后重试
 
   err_argument:
     en: "`rola sync` was given arguments it cannot use"
@@ -88,9 +88,9 @@ sync:
 
   err_argument_help:
     en: |
-        Name at most one of `--up-only`, `--down-only`, and `--both`
+      Name at most one of `--up-only`, `--down-only`, and `--both`
     zh-CN: |
-        请只给出 `--up-only`、`--down-only`、`--both` 中的一个
+      请只给出 `--up-only`、`--down-only`、`--both` 中的一个
 
   err_no_layout_direction:
     en: "`--no-layout` cannot be used with `--up-only` or `--down-only`"
@@ -111,6 +111,18 @@ sync:
   write_taken:
     en: the path already names something
     zh-CN: 该路径已被占用
+
+  write_no_name:
+    en: the root tree has no current name to go to the Vault by
+    zh-CN: 根树没有同步到保险库时使用的当前名字
+
+  write_ref_not_written:
+    en: "the tree was created, but the ref could not be written: %{cause}"
+    zh-CN: "树已创建，但引用没有写入：%{cause}"
+
+  result_ref_created:
+    en: "Ref `%{name}` now names tree `%{uuid}` at `%{version}`"
+    zh-CN: "引用 `%{name}` 现在指向树 `%{uuid}`，版本 `%{version}`"
 
   write_missing:
     en: the Vault holds no entry by that uuid
@@ -170,11 +182,14 @@ sync:
 
   warn_blocked_help:
     en: |
-        Please record the change with `rola track`, or set it aside, then try again
-        Merging semantics are not implemented yet
+      Please record the change with `rola track`, or set it aside, then try again
     zh-CN: |
-        请用 `rola track` 记录该改动，或将其放到一边，然后重试
-        合并语义尚未实现
+      请用 `rola track` 记录这次改动，或将其搁置，然后重试
+      合并语义尚未实现
+
+  hint_root_name:
+    en: "This root tree has no current name; name it with `rola retrack . --fork --set-name <NAME>` before syncing"
+    zh-CN: "这棵根树还没有当前名字；请先用 `rola retrack . --fork --set-name <名字>` 给它一个名字再同步"
 
   kind_mismatch:
     en: the two Layouts name it as different things, a file and a tree

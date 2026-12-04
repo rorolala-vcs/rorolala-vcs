@@ -60,7 +60,8 @@ use serde::Serialize;
 use crate::Next;
 use crate::account::ResCurrentAccount;
 use crate::complete::{
-    IndexObject, index_keys, offer, positional, strip_written, target_words, typing_flag,
+    IndexObject, filling_flag, index_keys, offer, positional, strip_written, target_words,
+    typing_flag,
 };
 use crate::error::ErrorOffline;
 use crate::exit_codes::{EC_ERR_RETRACK, EC_ERR_RETRACK_ARGUMENT, EC_ERR_RETRACK_DIRTY, EC_HELP};
@@ -78,6 +79,9 @@ const ARG_DENY_JUMP: PickerArg<'static, Flag> = arg![deny_jump: Flag];
 
 /// Record a fresh `Uuid` for the file, with what it records now.
 const ARG_FORK: PickerArg<'static, Flag> = arg![fork: Flag];
+
+/// Name the root tree `--fork` makes, for its first sync.
+const ARG_SET_NAME: PickerArg<'static, Option<String>> = arg![set_name: Option<String>];
 
 /// The number of words a run may name beside its flags: the file, and the target.
 const WORDS: usize = 2;
@@ -116,8 +120,13 @@ pub fn complete_retrack(
                 ARG_ONLY_INDEX: t!("retrack.complete.only_index"),
                 ARG_DENY_JUMP: t!("retrack.complete.deny_jump"),
                 ARG_FORK: t!("retrack.complete.fork"),
+                ARG_SET_NAME: t!("retrack.complete.set_name"),
             },
         );
+    }
+
+    if filling_flag(&ctx, &ARG_SET_NAME) {
+        return suggest!();
     }
 
     match positional(&ctx, "retrack") {
@@ -191,10 +200,11 @@ pub fn retrack(args: EntryRetrack, force: &ResForce) -> Next {
         .pick(ARG_ONLY_INDEX)
         .pick(ARG_DENY_JUMP)
         .pick(ARG_FORK)
+        .pick(ARG_SET_NAME)
         .pick_or_route(arg![Vec<String>], || ErrorRetrackNoFile.to_chain())
         .pick(&UNMATCHED)
         .to_result();
-    let (only_index, deny_jump, fork, words, unmatched) = match picked {
+    let (only_index, deny_jump, fork, set_name, words, unmatched) = match picked {
         Ok(picked) => picked,
         Err(next) => return next,
     };
@@ -248,6 +258,7 @@ pub fn retrack(args: EntryRetrack, force: &ResForce) -> Next {
         only_index,
         deny_jump: matches!(deny_jump, Flag::Active),
         force: **force,
+        set_name,
     }
     .into()
 }
@@ -271,6 +282,8 @@ pub struct StateRetrack {
     deny_jump: bool,
     /// Whether changes that were never recorded, and a merge in progress, are gone past anyway.
     force: bool,
+    /// The name the new root tree first goes to a Vault by.
+    set_name: Option<String>,
 }
 
 /// The number a word written `-N` names, when it is one.
@@ -318,7 +331,41 @@ pub fn handle_retrack(
         only_index,
         deny_jump,
         force,
+        set_name,
     } = state;
+
+    // A name is the root tree's, and a root tree is what `--fork` makes: a run that gives one
+    // without the other says neither, and is told so before anything is read.
+    let set_name = match set_name {
+        Some(_) if !fork => return ErrorRetrackSetName.into(),
+        Some(given) => match librorolala::tree_refs::RefName::new(&given) {
+            Ok(name) => Some(name),
+            Err(_) => return ErrorRetrackName::new(given).into(),
+        },
+        None => None,
+    };
+
+    let refs = if let Some(held) = workspace.get_ref().as_ref() {
+        match librorolala::tree_refs::refs(held.get_root()) {
+            Ok(refs) => refs,
+            Err(librorolala::tree_refs::RefError::Malformed { path }) => {
+                return ErrorRetrackRef {
+                    name: path,
+                    kind: RetrackRefError::Malformed,
+                }
+                .into();
+            }
+            Err(error) => {
+                return ErrorRetrackRef {
+                    name: error.to_string(),
+                    kind: RetrackRefError::Malformed,
+                }
+                .into();
+            }
+        }
+    } else {
+        return ErrorLayoutShouldInWorkspace.into();
+    };
 
     // The target is read before anything is looked at, so a run that wrote one the command cannot
     // use is told that rather than a complaint about a file it would have refused for another
@@ -327,7 +374,7 @@ pub fn handle_retrack(
     let recording = if fork {
         Recording::Fork
     } else {
-        match recording_of(target.as_deref(), || {
+        match recording_of(target.as_deref(), &refs, || {
             index_keys(index.get_ref().as_ref(), IndexObject::Version)
         }) {
             Ok(recording) => recording,
@@ -353,6 +400,22 @@ pub fn handle_retrack(
         Err(error) => return failed(error.to_string()),
     };
     let path = locate(&root, &cwd, &file)?;
+
+    // A root tree has no path of its own, so a fork of it must be named before its first sync; a
+    // name under the root describes a tree the root's own path already names.
+    let root_tree = path.is_root() && tree_above(&layout, &path).is_some();
+    if fork && root_tree && set_name.is_none() {
+        return ErrorRetrackRootName.into();
+    }
+    if set_name.is_some() && !root_tree {
+        let shown = if path.is_root() {
+            ".".to_owned()
+        } else {
+            path.as_str().to_owned()
+        };
+
+        return ErrorRetrackNameNotRoot::new(shown).into();
+    }
 
     // What the run changes is what `rola undo` reverses: the entry it moves and the file it writes
     // the old content over.
@@ -423,7 +486,7 @@ pub fn handle_retrack(
                 return failed(error.to_string());
             }
 
-            moved_state(outcome)
+            moved_state(outcome, set_name.as_ref(), &root)
         }
         Err(refusal) => refusal_state(refusal, &file, &written, &mut answered),
     }
@@ -519,6 +582,16 @@ fn refusal_state(refusal: RetrackRefusal, file: &str, written: &str, answered: &
             kind: entry_kind(kind),
         }
         .into(),
+        RetrackRefusal::RefNotTree { name } => ErrorRetrackRef {
+            name,
+            kind: RetrackRefError::NotTree,
+        }
+        .into(),
+        RetrackRefusal::RefMalformed { name } => ErrorRetrackRef {
+            name,
+            kind: RetrackRefError::Malformed,
+        }
+        .into(),
         RetrackRefusal::Action(error) => Routable::to_chain(error),
         RetrackRefusal::Failed(error) => write_error_state(error, answered),
     }
@@ -568,7 +641,11 @@ fn write_error_state(error: WriteError, answered: &mut Held) -> Next {
 }
 
 /// The result a run that moved a record answers with.
-fn moved_state(outcome: RetrackOutcome) -> Next {
+fn moved_state(
+    outcome: RetrackOutcome,
+    name: Option<&librorolala::tree_refs::RefName>,
+    root: &Path,
+) -> Next {
     match outcome.record {
         Recorded::Path(moved) => ResultRetrack {
             path: moved.path,
@@ -581,11 +658,20 @@ fn moved_state(outcome: RetrackOutcome) -> Next {
             forked: moved.forked,
         }
         .into(),
-        Recorded::Tree(tree) => ResultRetrackTree {
-            path: tree.path,
-            version: tree.version,
+        Recorded::Tree(tree) => {
+            if let Some(name) = name
+                && let Err(error) = librorolala::tree_refs::write_current(root, name)
+            {
+                return ErrorRetrackRefWrite::new(error.to_string()).into();
+            }
+
+            ResultRetrackTree {
+                path: tree.path,
+                version: tree.version,
+                name: name.map(|name| name.as_str().to_owned()),
+            }
+            .into()
         }
-        .into(),
     }
 }
 
@@ -1283,6 +1369,8 @@ pub struct ResultRetrackTree {
     path: String,
     /// The version it records now.
     version: String,
+    /// The name the new root tree first goes to a Vault by, when the run gave one.
+    name: Option<String>,
 }
 
 #[renderer(buffer)]
@@ -1296,6 +1384,10 @@ pub fn render_result_retrack_tree(result: ResultRetrackTree, ec: &mut ResExitCod
         )
         .trim()
     );
+
+    if let Some(name) = &result.name {
+        r_println!("{}", t!("retrack.result_tree_name", name = name).trim());
+    }
 
     let _ = ec;
 }
@@ -1326,4 +1418,213 @@ pub fn render_error_retrack_tree_dirty(error: ErrorRetrackTreeDirty, ec: &mut Re
     r_eprintln!("{}", err_line!(error.reason()));
     r_eprintln!("{}", help_line!(t!("retrack.err_tree_dirty_help").trim()));
     ec.exit_code = EC_ERR_RETRACK_DIRTY;
+}
+
+/// Error: `--set-name` was given without `--fork`.
+#[derive(Grouped)]
+pub struct ErrorRetrackSetName;
+
+impl Failure for ErrorRetrackSetName {
+    fn name(&self) -> &'static str {
+        "error_retrack_set_name"
+    }
+
+    fn reason(&self) -> String {
+        t!("retrack.err_set_name_fork").trim().to_string()
+    }
+}
+
+failure!(ErrorRetrackSetName);
+
+#[renderer(buffer)]
+pub fn render_error_retrack_set_name(_: ErrorRetrackSetName, ec: &mut ResExitCode) {
+    r_eprintln!("{}", err_line!(t!("retrack.err_set_name_fork").trim()));
+    r_eprintln!(
+        "{}",
+        help_line!(t!("retrack.err_set_name_fork_help").trim())
+    );
+    ec.exit_code = EC_ERR_RETRACK_ARGUMENT;
+}
+
+/// Error: a fork of the Workspace root tree gave no name.
+#[derive(Grouped)]
+pub struct ErrorRetrackRootName;
+
+impl Failure for ErrorRetrackRootName {
+    fn name(&self) -> &'static str {
+        "error_retrack_root_name"
+    }
+
+    fn reason(&self) -> String {
+        t!("retrack.err_root_name_required").trim().to_string()
+    }
+}
+
+failure!(ErrorRetrackRootName);
+
+#[renderer(buffer)]
+pub fn render_error_retrack_root_name(_: ErrorRetrackRootName, ec: &mut ResExitCode) {
+    r_eprintln!("{}", err_line!(t!("retrack.err_root_name_required").trim()));
+    r_eprintln!(
+        "{}",
+        help_line!(t!("retrack.err_root_name_required_help").trim())
+    );
+    ec.exit_code = EC_ERR_RETRACK_ARGUMENT;
+}
+
+/// Error: `--set-name` was given for a tree the root's path does not name.
+#[derive(Grouped)]
+pub struct ErrorRetrackNameNotRoot {
+    /// The path that already names the tree.
+    path: String,
+}
+
+impl ErrorRetrackNameNotRoot {
+    /// The refusal of a name for the tree at `path`.
+    fn new(path: impl Into<String>) -> Self {
+        Self { path: path.into() }
+    }
+}
+
+impl Failure for ErrorRetrackNameNotRoot {
+    fn name(&self) -> &'static str {
+        "error_retrack_name_not_root"
+    }
+
+    fn reason(&self) -> String {
+        t!("retrack.err_name_not_root", path = self.path)
+            .trim()
+            .to_string()
+    }
+}
+
+failure!(ErrorRetrackNameNotRoot);
+
+#[renderer(buffer)]
+pub fn render_error_retrack_name_not_root(error: ErrorRetrackNameNotRoot, ec: &mut ResExitCode) {
+    r_eprintln!("{}", err_line!(error.reason()));
+    r_eprintln!(
+        "{}",
+        help_line!(t!("retrack.err_name_not_root_help").trim())
+    );
+    ec.exit_code = EC_ERR_RETRACK_ARGUMENT;
+}
+
+/// Error: a name cannot name a root tree.
+#[derive(Grouped)]
+pub struct ErrorRetrackName {
+    /// The name as it was written.
+    name: String,
+}
+
+impl ErrorRetrackName {
+    /// The refusal of `name` as a root tree's name.
+    fn new(name: impl Into<String>) -> Self {
+        Self { name: name.into() }
+    }
+}
+
+impl Failure for ErrorRetrackName {
+    fn name(&self) -> &'static str {
+        "error_retrack_name"
+    }
+
+    fn reason(&self) -> String {
+        t!("retrack.err_name", name = self.name).trim().to_string()
+    }
+}
+
+failure!(ErrorRetrackName);
+
+#[renderer(buffer)]
+pub fn render_error_retrack_name(error: ErrorRetrackName, ec: &mut ResExitCode) {
+    r_eprintln!("{}", err_line!(error.reason()));
+    r_eprintln!("{}", help_line!(t!("retrack.err_name_help").trim()));
+    ec.exit_code = EC_ERR_RETRACK_ARGUMENT;
+}
+
+/// Error: a local ref cannot be read or does not name a tree.
+#[derive(Grouped)]
+pub struct ErrorRetrackRef {
+    /// The name, or the file that does not read.
+    name: String,
+    /// Which way it does not name a tree.
+    kind: RetrackRefError,
+}
+
+/// The ways a local ref does not name a tree the run can record.
+#[derive(Debug, Clone, Copy)]
+pub enum RetrackRefError {
+    /// The name points at a file, or the version it names holds no tree structure.
+    NotTree,
+    /// The ref file does not hold a `Uuid` and a hash.
+    Malformed,
+}
+
+impl Failure for ErrorRetrackRef {
+    fn name(&self) -> &'static str {
+        "error_retrack_ref"
+    }
+
+    fn reason(&self) -> String {
+        match self.kind {
+            RetrackRefError::NotTree => t!("retrack.err_ref_not_tree", name = self.name)
+                .trim()
+                .to_string(),
+            RetrackRefError::Malformed => t!("retrack.err_ref_malformed", name = self.name)
+                .trim()
+                .to_string(),
+        }
+    }
+}
+
+failure!(ErrorRetrackRef);
+
+#[renderer(buffer)]
+pub fn render_error_retrack_ref(error: ErrorRetrackRef, ec: &mut ResExitCode) {
+    let help = match error.kind {
+        RetrackRefError::NotTree => t!("retrack.err_ref_not_tree_help"),
+        RetrackRefError::Malformed => t!("retrack.err_ref_malformed_help"),
+    };
+
+    r_eprintln!("{}", err_line!(error.reason()));
+    r_eprintln!("{}", help_line!(help.trim()));
+    ec.exit_code = EC_ERR_RETRACK_ARGUMENT;
+}
+
+/// Error: the tree moved, but the name of the new root tree could not be written.
+#[derive(Grouped)]
+pub struct ErrorRetrackRefWrite {
+    /// What happened.
+    cause: String,
+}
+
+impl ErrorRetrackRefWrite {
+    /// The failure of writing the name, for `cause`.
+    fn new(cause: impl Into<String>) -> Self {
+        Self {
+            cause: cause.into(),
+        }
+    }
+}
+
+impl Failure for ErrorRetrackRefWrite {
+    fn name(&self) -> &'static str {
+        "error_retrack_ref_write"
+    }
+
+    fn reason(&self) -> String {
+        t!("retrack.err_ref_write", cause = self.cause)
+            .trim()
+            .to_string()
+    }
+}
+
+failure!(ErrorRetrackRefWrite);
+
+#[renderer(buffer)]
+pub fn render_error_retrack_ref_write(error: ErrorRetrackRefWrite, ec: &mut ResExitCode) {
+    r_eprintln!("{}", err_line!(error.reason()));
+    r_eprintln!("{}", help_line!(t!("retrack.err_ref_write_help").trim()));
+    ec.exit_code = EC_ERR_RETRACK;
 }

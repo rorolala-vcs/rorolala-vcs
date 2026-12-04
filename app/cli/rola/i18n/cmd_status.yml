@@ -32,6 +32,7 @@ status:
       (--no-hint) "Suppress the creator and message information"
       (--show-unjoined-variants) "Draw the variants that have not been joined too"
       (--include-ignored) "Include ignored files in the global status drawing"
+      "The pending name is drawn as `(current:NAME)`; local refs are drawn as `(ref:NAME)`"
     zh-CN: |
       "# 查看工作区相对布局的状态，以及相对上游的领先、落后与分叉；也可从其中某一项往回查看"
       {status} [目标]
@@ -43,6 +44,7 @@ status:
       (--no-hint) "抑制创建者和消息信息"
       (--show-unjoined-variants) "同时画出未并入的变体"
       (--include-ignored) "在全局状态绘制中包含被忽略的文件"
+      "待建立上游的名字画成 `(current:名字)`，本地引用画成 `(ref:名字)`"
   description:
     en: Show the state of the working tree relative to the Layout and upstream
     zh-CN: 查看工作区相对布局与上游的状态
@@ -281,6 +283,14 @@ status:
   err_target_names_nothing:
     en: It is neither a path, nor a `Uuid`, nor a hash
     zh-CN: 它既不是路径，也不是 `Uuid`，也不是哈希
+
+  err_ref_malformed:
+    en: "A local tree ref does not read: `%{path}`"
+    zh-CN: "本地树引用无法读取：`%{path}`"
+
+  err_ref_malformed_help:
+    en: "Fix or remove the file under `.rola/info/tree/refs/`"
+    zh-CN: "请修复或删除 `.rola/info/tree/refs/` 下的文件"
 
   err_target_no_version:
     en: No version was ever recorded for it

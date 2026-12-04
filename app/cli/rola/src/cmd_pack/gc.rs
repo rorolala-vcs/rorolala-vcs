@@ -122,6 +122,23 @@ pub fn collect(
 
     let reporting = Reporting::start(progress_setting);
 
+    // A Workspace's local names are roots as much as its Layout is: a tree only a ref names has no
+    // entry anywhere, and collecting without reading the ref would take it away.
+    let own_refs = match workspace.as_ref() {
+        Some(held) => match librorolala::tree_refs::refs(held.get_root()) {
+            Ok(refs) => refs,
+            Err(error) => {
+                reporting.finish();
+
+                return ErrorGcFailed {
+                    cause: error.to_string(),
+                }
+                .into();
+            }
+        },
+        None => Vec::new(),
+    };
+
     let runtime = match tokio::runtime::Runtime::new() {
         Ok(runtime) => runtime,
         Err(error) => {
@@ -145,6 +162,7 @@ pub fn collect(
             Some(index) => runtime
                 .block_on(librorolala::gc::live_of(
                     layout,
+                    &own_refs,
                     index,
                     set,
                     &reporting.progress(),
@@ -355,8 +373,18 @@ fn connected_live(
                             .storage_set()
                             .map_err(|error| ConnectedFailure::Failed(error.to_string()))?
                             .with_read_fallback(store.clone());
+                        let refs = match librorolala::tree_refs::refs(workspace.get_root()) {
+                            Ok(refs) => refs,
+                            Err(error) => {
+                                return Err(ConnectedFailure::Failed(format!(
+                                    "`{written}`: {error}"
+                                )));
+                            }
+                        };
                         let more = runtime
-                            .block_on(librorolala::gc::live_of(&layout, &index, &set, progress))
+                            .block_on(librorolala::gc::live_of(
+                                &layout, &refs, &index, &set, progress,
+                            ))
                             .map_err(|error| ConnectedFailure::Failed(error.to_string()))?;
 
                         live.absorb(more);
@@ -402,7 +430,13 @@ fn connected_live(
                             .map_err(|error| ConnectedFailure::Failed(error.to_string()))?
                             .with_read_fallback(store.clone());
                         let more = runtime
-                            .block_on(librorolala::gc::live_of(&layout, &index, &set, progress))
+                            .block_on(librorolala::gc::live_of(
+                                &layout,
+                                &[],
+                                &index,
+                                &set,
+                                progress,
+                            ))
                             .map_err(|error| ConnectedFailure::Failed(error.to_string()))?;
 
                         live.absorb(more);

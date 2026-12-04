@@ -104,6 +104,21 @@ pub const WORKSPACE_IGNORE_RULES_DIR: &str = "./.rola/info/ignore/";
 /// Like the rules beside it, nothing here is exported to the C ABI.
 pub const WORKSPACE_TWEAKING_DIR: &str = "./.rola/info/tweaking/";
 
+/// Path, inside the Workspace's data directory, where a root tree's first upstream name waits
+///
+/// A tree at the Workspace root has no path of its own to be created at in a Vault, so its first
+/// name is written here before a sync and read by the sync that creates the entry. Once the entry
+/// exists the file is stale and kept as it is; the local refs under
+/// [`WORKSPACE_TREE_REFS_DIR`] are what name the tree afterwards.
+pub const WORKSPACE_TREE_CURRENT_FILE: &str = "./.rola/info/tree/current";
+
+/// Path, inside the Workspace's data directory, where a root tree's local names are kept
+///
+/// One file per name, a name's `/` becoming directories, holding the `Uuid` it points at and the
+/// object that `Uuid` recorded when the name was last aligned. Nothing here goes to a Vault: a ref
+/// names a tree for this Workspace alone, and a collecting run keeps what the refs reach.
+pub const WORKSPACE_TREE_REFS_DIR: &str = "./.rola/info/tree/refs/";
+
 /// The directory, inside a Workspace's ignore rules, that a fetched Vault's rules are kept under
 ///
 /// One directory per Vault, named by the name the Workspace bound it under. Being deeper than the

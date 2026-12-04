@@ -31,6 +31,7 @@ use librorolala::status::{
 };
 use librorolala::storage::{Blake3Hash, Key, StorageSet};
 use librorolala::tree::{Change, ChangeKind, Tree, TreeStatus};
+use librorolala::tree_refs;
 use librorolala::vcs::VCSIndex;
 use librorolala::workspace::{Merging, Pending, Workspace};
 use librorolala::workspace_analyze::tree_diff;
@@ -59,7 +60,7 @@ use crate::account::ResCurrentAccount;
 use crate::complete::{
     IndexObject, filling_flag, index_keys, positional, strip_written, typing_flag,
 };
-use crate::exit_codes::{EC_ERR_LAYOUT_ARGUMENT, EC_HELP};
+use crate::exit_codes::{EC_ERR_LAYOUT, EC_ERR_LAYOUT_ARGUMENT, EC_HELP};
 use crate::failure::failure;
 use crate::format::ResFormat;
 use crate::graph::{self, Options};
@@ -71,7 +72,7 @@ use crate::tree::cmd_tree::shown;
 use crate::tree::cmd_tree_status::lines as tree_lines;
 use crate::vcs_index::cmd_vcs_index_lookback::{
     ARG_SHOW_UNJOINED_VARIANTS, MergeHint, ResLookback, ResultVcsIndexLookback, SourceEntry,
-    Standing, StandingRelation, from_object,
+    Standing, StandingRelation, StatusRef, from_object,
 };
 use crate::vcs_index::{ErrorVcsIndexNoIndex, ErrorVcsIndexRead, runtime};
 
@@ -555,12 +556,20 @@ fn chain_of_target(
     });
     let id = found.id;
     let editing = found.editing;
+    let shown_version = found.key.hex();
 
     let mut result = match from_object(index, &runtime, found.key, origin, unjoined) {
         Ok(result) => result,
         Err(cause) => return Err(ErrorVcsIndexRead::new(cause).into()),
     };
     result.sources = sources_of(held, layout, id);
+    result.refs = local_refs(
+        held,
+        layout,
+        id,
+        &shown_version,
+        remote.as_ref().map(|(_, layout)| layout),
+    )?;
     if editing {
         result.editing();
     }
@@ -581,7 +590,96 @@ fn chain_of_target(
     Ok(result)
 }
 
-/// The entries the graph window names, keyed by the variant their version fixes.
+/// The names this Workspace gives the tree `id`, drawn on the version the chain shows.
+///
+/// A name is read only in a Workspace: a Vault's Layout is a copy of what the Vault holds, and the
+/// names are this side's own. `current` is drawn only while the tree it names has no upstream entry,
+/// since a name that has done its work is stale rather than wrong and is not a name of this chain
+/// any more.
+///
+/// # Errors
+///
+/// Renders [`ErrorStatusRef`] when a name on disk does not read, since a status that guessed past a
+/// broken name would draw a chain with a name it cannot show.
+fn local_refs(
+    held: &Workspace,
+    layout: &Layout,
+    id: Option<Uuid>,
+    version: &str,
+    remote: Option<&Layout>,
+) -> Result<Vec<StatusRef>, Next> {
+    let Some(id) = id else {
+        return Ok(Vec::new());
+    };
+    let mut names: Vec<StatusRef> = Vec::new();
+
+    let refs = tree_refs::refs(held.get_root()).map_err(|error| -> Next {
+        let path = match &error {
+            tree_refs::RefError::Malformed { path } => path.clone(),
+            other => other.to_string(),
+        };
+
+        ErrorStatusRef { path }.into()
+    })?;
+
+    // A ref naming the tree is an upstream name for it, so the pending name has done its work and
+    // is stale: drawing both would say the tree has two names where one is no longer needed.
+    let upstream_named = refs.iter().any(|tree_ref| tree_ref.id == id);
+
+    for tree_ref in refs {
+        if tree_ref.id == id {
+            names.push(StatusRef {
+                name: tree_ref.name.to_string(),
+                version: version.to_owned(),
+                current: false,
+            });
+        }
+    }
+
+    if !upstream_named
+        && layout.id_of(&LayoutPath::root()) == Some(id)
+        && remote.is_none_or(|remote| remote.entry(id).is_none())
+        && let Ok(Some(name)) = tree_refs::current(held.get_root())
+    {
+        names.push(StatusRef {
+            name: name.to_string(),
+            version: version.to_owned(),
+            current: true,
+        });
+    }
+
+    Ok(names)
+}
+
+/// Error: a local tree ref does not read.
+#[derive(Grouped)]
+pub struct ErrorStatusRef {
+    /// The file that does not read, or the name that cannot be one.
+    path: String,
+}
+
+impl Failure for ErrorStatusRef {
+    fn name(&self) -> &'static str {
+        "error_status_ref"
+    }
+
+    fn reason(&self) -> String {
+        t!("status.err_ref_malformed", path = self.path)
+            .trim()
+            .to_string()
+    }
+}
+
+failure!(ErrorStatusRef);
+
+#[renderer(buffer)]
+pub fn render_error_status_ref(error: ErrorStatusRef, ec: &mut ResExitCode) {
+    r_eprintln!("{}", err_line!(error.reason()));
+    r_eprintln!("{}", help_line!(t!("status.err_ref_malformed_help").trim()));
+    ec.exit_code = EC_ERR_LAYOUT;
+}
+
+/// The entries a chain's source capsules are read from.
 ///
 /// The capsules are drawn from the same graph the Desktop draws, so a row names every side that
 /// holds it rather than only the file the lookback was asked from. A graph that cannot be read

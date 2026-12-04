@@ -872,6 +872,27 @@ fn render_row(
         at = write(&mut line, at + 1, &capsule, Ink::source(source.side));
     }
 
+    // The local names of the tree are drawn on the row of the version the chain records: a name is
+    // this Workspace's label for the tree, not a fact about the variant it is drawn beside.
+    if options.source
+        && result
+            .levels
+            .first()
+            .map(|level| level.variant.hash.as_str())
+            .or_else(|| result.first.as_ref().map(|first| first.hash.as_str()))
+            == Some(row.hash.as_str())
+    {
+        for status_ref in &result.refs {
+            let capsule = if status_ref.current {
+                format!("(current:{})", status_ref.name)
+            } else {
+                format!("(ref:{})", status_ref.name)
+            };
+
+            at = write(&mut line, at + 1, &capsule, Ink::source(Side::Local));
+        }
+    }
+
     if !row.creator.is_empty() {
         at = write(&mut line, at + 1, &row.creator, Ink::plain());
         put(&mut line, at, ':', Ink::plain());
@@ -1056,6 +1077,7 @@ mod tests {
             standing: None,
             local: None,
             sources: Vec::new(),
+            refs: Vec::new(),
         }
     }
 

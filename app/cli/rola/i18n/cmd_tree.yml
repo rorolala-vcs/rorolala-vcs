@@ -3,35 +3,41 @@ _version: 2
 tree:
   help:
     en: |
-        "# Version a directory as one file"
-        {tree} <COMMAND>
-        :COMMANDS
-        {init} [DIR] "Make a directory a tree"
-        {add} <PATH>... "Stage paths of the tree"
-        {rm} <PATH>... "Stage their removal"
-        {reset} [<PATH>...] "Put the staging area back to the recorded version"
-        {desc} [TREE] "Write the description of the next version"
-        {write-desc} [TEXT] "Write it without an editor"
-        {diff-stat} [A] [B] "Compare tree structures"
-        {status} [TREE] "Show what is staged, changed and in conflict"
-        {ls-tree} [TARGET] "List the entries of a tree version"
-        {ls-staging-tree} [TREE] "List the entries a commit would record"
-        {cat-desc} [TARGET] "Print the description of a tree version"
+      "# Version a directory as one file"
+      {tree} <COMMAND>
+      :COMMANDS
+      {init} [DIR] "Make a directory a tree"
+      {add} <PATH>... "Stage paths of the tree"
+      {rm} <PATH>... "Stage their removal"
+      {reset} [<PATH>...] "Put the staging area back to the recorded version"
+      {desc} [TREE] "Write the description of the next version"
+      {write-desc} [TEXT] "Write it without an editor"
+      {diff-stat} [A] [B] "Compare tree structures"
+      {status} [TREE] "Show what is staged, changed and in conflict"
+      {ls-tree} [TARGET] "List the entries of a tree version"
+      {ls-staging-tree} [TREE] "List the entries a commit would record"
+      {cat-desc} [TARGET] "Print the description of a tree version"
+      {refs} "List local tree refs"
+      {rm-refs} <NAME> "Remove a local ref"
+      {set-refs} <NAME> <UUID|REMOTE_PATH> "Create or move a local ref"
     zh-CN: |
-        "# 把一个目录当作一个文件来版本控制"
-        {tree} <子命令>
-        :COMMANDS
-        {init} [目录] "把一个目录变成树"
-        {add} <路径>... "暂存树中的路径"
-        {rm} <路径>... "暂存这些路径的删除"
-        {reset} [<路径>...] "把暂存区回到已记录版本"
-        {desc} [树] "写下一个版本的描述"
-        {write-desc} [文本] "不用编辑器直接写描述"
-        {diff-stat} [A] [B] "比较两个树结构"
-        {status} [树] "查看已暂存、已改动与冲突的内容"
-        {ls-tree} [目标] "列出一个树版本的条目"
-        {ls-staging-tree} [树] "列出一次提交会记录的条目"
-        {cat-desc} [目标] "打印一个树版本的描述"
+      "# 把一个目录当作一个文件来版本控制"
+      {tree} <子命令>
+      :COMMANDS
+      {init} [目录] "把一个目录变成树"
+      {add} <路径>... "暂存树中的路径"
+      {rm} <路径>... "暂存这些路径的删除"
+      {reset} [<路径>...] "把暂存区回到已记录版本"
+      {desc} [树] "写下一个版本的描述"
+      {write-desc} [文本] "不用编辑器直接写描述"
+      {diff-stat} [A] [B] "比较两个树结构"
+      {status} [树] "查看已暂存、已改动与冲突的内容"
+      {ls-tree} [目标] "列出一个树版本的条目"
+      {ls-staging-tree} [树] "列出一次提交会记录的条目"
+      {cat-desc} [目标] "打印一个树版本的描述"
+      {refs} "列出本地树引用"
+      {rm-refs} <名字> "删除一个本地引用"
+      {set-refs} <名字> <UUID|远程路径> "创建或移动一个本地引用"
   description:
     en: Version a directory as one file
     zh-CN: 把一个目录当作一个文件来版本控制
@@ -70,11 +76,11 @@ tree:
   status:
     help:
       en: |
-          "# Show how a tree's work stands"
-          {status} [TREE] [--json] [--include-ignored]
+        "# Show how a tree's work stands"
+        {status} [TREE] [--json] [--include-ignored]
       zh-CN: |
-          "# 查看一棵树的工作状态"
-          {status} [树] [--json] [--include-ignored]
+        "# 查看一棵树的工作状态"
+        {status} [树] [--json] [--include-ignored]
     description:
       en: Show how a tree's work stands
       zh-CN: 查看一棵树的工作状态
@@ -128,11 +134,11 @@ tree:
   ls_tree:
     help:
       en: |
-          "# List the entries one tree version holds"
-          {ls-tree} [TARGET] [--json]
+        "# List the entries one tree version holds"
+        {ls-tree} [TARGET] [--json]
       zh-CN: |
-          "# 列出一个树版本持有的条目"
-          {ls-tree} [目标] [--json]
+        "# 列出一个树版本持有的条目"
+        {ls-tree} [目标] [--json]
     description:
       en: List the entries of a tree version
       zh-CN: 列出一个树版本的条目
@@ -150,11 +156,11 @@ tree:
   ls_staging_tree:
     help:
       en: |
-          "# List the entries a commit of the tree would record"
-          {ls-staging-tree} [TREE] [--json]
+        "# List the entries a commit of the tree would record"
+        {ls-staging-tree} [TREE] [--json]
       zh-CN: |
-          "# 列出提交这棵树时会记录的条目"
-          {ls-staging-tree} [树] [--json]
+        "# 列出提交这棵树时会记录的条目"
+        {ls-staging-tree} [树] [--json]
     description:
       en: List the entries a commit would record
       zh-CN: 列出一次提交会记录的条目
@@ -169,11 +175,11 @@ tree:
   cat_desc:
     help:
       en: |
-          "# Print the description of one tree version"
-          {cat-desc} [TARGET]
+        "# Print the description of one tree version"
+        {cat-desc} [TARGET]
       zh-CN: |
-          "# 打印一个树版本的描述"
-          {cat-desc} [目标]
+        "# 打印一个树版本的描述"
+        {cat-desc} [目标]
     description:
       en: Print the description of a tree version
       zh-CN: 打印一个树版本的描述
@@ -187,11 +193,17 @@ tree:
   init:
     help:
       en: |
-          "# Make a directory a tree"
-          {init} [DIR] [--force]
+        "# Make a directory a tree"
+        {init} [DIR] [--force] [--set-name <NAME>]
+        :FLAGS
+        (--set-name <NAME>) "Name the root tree when it first goes to a Vault"
+        "At the Workspace root this clears the Layout and deletes all work; `--set-name` is required"
       zh-CN: |
-          "# 把一个目录变成树"
-          {init} [目录] [--force]
+        "# 把一个目录变成树"
+        {init} [目录] [--force] [--set-name <名称>]
+        :FLAGS
+        (--set-name <名称>) "根树第一次同步到保险库时使用的名字"
+        "在根上会清空布局并删除全部工作；必须给出 `--set-name`"
     description:
       en: Make a directory a tree
       zh-CN: 把一个目录变成树
@@ -199,9 +211,9 @@ tree:
       force:
         en: Answer the confirmation yes
         zh-CN: 对确认回答是
-    confirm_root:
-      en: Make the Workspace root a tree? Recorded files become entries of its first version, and this cannot be undone. [y/N]
-      zh-CN: 要把工作区根变成树吗？已记录的文件会成为它第一个版本的条目，这一步不可撤销。[y/N]
+      set_name:
+        en: Name the root tree for its first sync
+        zh-CN: 给根树第一次同步使用的名字
     confirm_collapse:
       en: Make the directory a tree? Recorded files under it become entries of its first version, and this cannot be undone. [y/N]
       zh-CN: 要把这个目录变成树吗？其下已记录的文件会成为它第一个版本的条目，这一步不可撤销。[y/N]
@@ -209,8 +221,14 @@ tree:
       en: "Tree `%{path}` is ready; its first version is recorded by `rola track`"
       zh-CN: "树 `%{path}` 已就绪，第一个版本由 `rola track` 记录"
     result_root:
-      en: "The Workspace root is a tree now; its first version is recorded by `rola track`"
-      zh-CN: "工作区根现在是一棵树，第一个版本由 `rola track` 记录"
+      en: "The Workspace root is an empty tree now; its first version is recorded by `rola track`"
+      zh-CN: "工作区根现在是一棵空树；第一个版本由 `rola track` 记录"
+    result_root_name:
+      en: "The root tree will go to the Vault as `%{name}`"
+      zh-CN: "根树将以 `%{name}` 这个名字同步到保险库"
+    result_cleared:
+      en: "%{count} paths under the Workspace root were deleted"
+      zh-CN: "工作区根下的 %{count} 个路径已删除"
     result_collapsed:
       en: "%{count} recorded files became entries of the tree"
       zh-CN: "%{count} 个已记录的文件成了树的条目"
@@ -220,6 +238,30 @@ tree:
     err_argument_help:
       en: Give a directory that exists, is inside the Workspace, and is not already a tree
       zh-CN: 请给出一个已存在、在工作区内且还不是树的目录
+    err_name_required:
+      en: "`--set-name` is required when the Workspace root is made a tree"
+      zh-CN: "把工作区根变成树时必须给出 `--set-name`"
+    err_name_required_help:
+      en: The root tree has no path of its own, so name it before its first sync
+      zh-CN: 根树没有自己的路径，请在第一次同步前给它一个名字
+    err_name_not_root:
+      en: "`--set-name` is only for the Workspace root; `%{path}` already names this tree"
+      zh-CN: "`--set-name` 只用于工作区根；`%{path}` 已经是这棵树的名字"
+    err_name_not_root_help:
+      en: Run `rola tree init` without `--set-name` for a tree under the root
+      zh-CN: 根下的树不需要 `--set-name`，直接用 `rola tree init`
+    err_name:
+      en: "`%{name}` cannot be a tree's name"
+      zh-CN: "`%{name}` 不能作为树的名字"
+    err_name_help:
+      en: "Give a name with at least one component, no `..`, and no leading `@`"
+      zh-CN: "请给出至少一个组成部分、不含 `..` 且不以 `@` 开头的名字"
+    err_name_write:
+      en: "The tree was made, but its name could not be written: %{cause}"
+      zh-CN: "树已建好，但名字没有写入：%{cause}"
+    err_name_write_help:
+      en: "Check that `.rola/info/tree/` is writable"
+      zh-CN: "请检查 `.rola/info/tree/` 是否可写"
     err_cancelled:
       en: The tree was not made
       zh-CN: 没有创建树
@@ -236,11 +278,11 @@ tree:
   add:
     help:
       en: |
-          "# Stage work of a tree"
-          {add} <PATH>... [--include-ignored]
+        "# Stage work of a tree"
+        {add} <PATH>... [--include-ignored]
       zh-CN: |
-          "# 暂存一棵树中的工作"
-          {add} <路径>... [--include-ignored]
+        "# 暂存一棵树中的工作"
+        {add} <路径>... [--include-ignored]
     description:
       en: Stage work of a tree
       zh-CN: 暂存一棵树中的工作
@@ -269,11 +311,11 @@ tree:
   rm:
     help:
       en: |
-          "# Stage the removal of work from a tree"
-          {rm} <PATH>... [--cached] [--recursive]
+        "# Stage the removal of work from a tree"
+        {rm} <PATH>... [--cached] [--recursive]
       zh-CN: |
-          "# 暂存树中工作的删除"
-          {rm} <路径>... [--cached] [--recursive]
+        "# 暂存树中工作的删除"
+        {rm} <路径>... [--cached] [--recursive]
     description:
       en: Stage the removal of work from a tree
       zh-CN: 暂存树中工作的删除
@@ -312,11 +354,11 @@ tree:
   reset:
     help:
       en: |
-          "# Reset the staging area of a tree"
-          {reset} [<PATH>...]
+        "# Reset the staging area of a tree"
+        {reset} [<PATH>...]
       zh-CN: |
-          "# 重置一棵树的暂存区"
-          {reset} [<路径>...]
+        "# 重置一棵树的暂存区"
+        {reset} [<路径>...]
     description:
       en: Reset the staging area of a tree
       zh-CN: 重置一棵树的暂存区
@@ -342,11 +384,11 @@ tree:
   desc:
     help:
       en: |
-          "# Write the description of the next version of a tree"
-          {desc} [TREE]
+        "# Write the description of the next version of a tree"
+        {desc} [TREE]
       zh-CN: |
-          "# 写一棵树下一个版本的描述"
-          {desc} [树]
+        "# 写一棵树下一个版本的描述"
+        {desc} [树]
     description:
       en: Write the description of the next version of a tree
       zh-CN: 写一棵树下一个版本的描述
@@ -363,11 +405,11 @@ tree:
   write_desc:
     help:
       en: |
-          "# Write the description of the next version of a tree without an editor"
-          {write-desc} [TEXT]
+        "# Write the description of the next version of a tree without an editor"
+        {write-desc} [TEXT]
       zh-CN: |
-          "# 不用编辑器直接写一棵树下一个版本的描述"
-          {write-desc} [文本]
+        "# 不用编辑器直接写一棵树下一个版本的描述"
+        {write-desc} [文本]
     description:
       en: Write the description of the next version without an editor
       zh-CN: 不用编辑器直接写下一个版本的描述
@@ -393,11 +435,11 @@ tree:
   diff_stat:
     help:
       en: |
-          "# Compare tree structures and say what holds apart"
-          {diff-stat} [A [B]] [--staged] [--json]
+        "# Compare tree structures and say what holds apart"
+        {diff-stat} [A [B]] [--staged] [--json]
       zh-CN: |
-          "# 比较两个树结构并说出差异"
-          {diff-stat} [甲 [乙]] [--staged] [--json]
+        "# 比较两个树结构并说出差异"
+        {diff-stat} [甲 [乙]] [--staged] [--json]
     description:
       en: Compare tree structures
       zh-CN: 比较树结构
@@ -426,3 +468,96 @@ tree:
     err_failed_help:
       en: Check that the versions and the tree's work are readable
       zh-CN: 请检查版本与树的工作是否可读
+
+  refs:
+    help:
+      en: |
+        "# List local tree refs"
+        {refs}
+      zh-CN: |
+        "# 列出本地树引用"
+        {refs}
+    description:
+      en: List local tree refs
+      zh-CN: 列出本地树引用
+    added:
+      en: "Ref `%{name}` now names tree `%{uuid}` at `%{version}`"
+      zh-CN: "引用 `%{name}` 现在指向树 `%{uuid}`，版本 `%{version}`"
+    removed:
+      en: "Ref `%{name}` was removed"
+      zh-CN: "引用 `%{name}` 已删除"
+    err_argument:
+      en: "`rola tree refs` takes no arguments"
+      zh-CN: "`rola tree refs` 不接受参数"
+    err_argument_help:
+      en: Run it with no arguments to list the names
+      zh-CN: 请不带参数运行以列出名字
+    err_not_tree:
+      en: "`%{target}` names a file, not a tree"
+      zh-CN: "`%{target}` 指向的是文件，不是树"
+    err_not_tree_help:
+      en: Point the ref at a tree Uuid or a tree path of the Vault's Layout
+      zh-CN: 请让引用指向树的 Uuid 或保险库布局中的树路径
+    err_not_found:
+      en: "No local ref named `%{name}`"
+      zh-CN: "没有名为 `%{name}` 的本地引用"
+    err_not_found_help:
+      en: "Run `rola tree refs` to see the names there are"
+      zh-CN: "请运行 `rola tree refs` 查看现有的名字"
+    err_not_cached:
+      en: "The tracked Vault's Layout is not cached; run `rola fetch`"
+      zh-CN: "已跟踪保险库的布局没有缓存；请先运行 `rola fetch`"
+    err_not_cached_help:
+      en: Fetch the Layout before naming a tree by its remote path
+      zh-CN: 请先取回布局，再按远程路径给树起名
+    err_failed:
+      en: "The ref could not be read or written: %{cause}"
+      zh-CN: "引用无法读取或写入：%{cause}"
+    err_failed_help:
+      en: "Check that `.rola/info/tree/` is writable"
+      zh-CN: "请检查 `.rola/info/tree/` 是否可写"
+    err_unknown_uuid:
+      en: "Nothing here or in the Vault's cached Layout holds `%{uuid}`"
+      zh-CN: "本地与保险库缓存的布局中都没有 `%{uuid}`"
+    err_unknown_path:
+      en: "The Vault's cached Layout names nothing at `%{path}`"
+      zh-CN: "保险库缓存的布局中没有 `%{path}`"
+  rm_refs:
+    help:
+      en: |
+        "# Remove a local tree ref"
+        {rm-refs} <NAME>
+      zh-CN: |
+        "# 删除一个本地树引用"
+        {rm-refs} <名字>
+    description:
+      en: Remove a local tree ref
+      zh-CN: 删除一个本地树引用
+    err_argument:
+      en: "`rm-refs` needs one name"
+      zh-CN: "`rm-refs` 需要一个名字"
+    err_argument_help:
+      en: "Name the ref to remove, as `rola tree refs` lists it"
+      zh-CN: "请给出要删除的引用名，与 `rola tree refs` 列出的名字一致"
+  set_refs:
+    help:
+      en: |
+        "# Create or move a local tree ref"
+        {set-refs} <NAME> <UUID|REMOTE_PATH>
+      zh-CN: |
+        "# 创建或移动一个本地树引用"
+        {set-refs} <名字> <UUID|远程路径>
+    description:
+      en: Create or move a local tree ref
+      zh-CN: 创建或移动一个本地树引用
+    err_argument:
+      en: "`set-refs` needs a name and one tree target"
+      zh-CN: "`set-refs` 需要一个名字和一个树目标"
+    err_argument_help:
+      en: "Give a name and one tree, by Uuid or by a path of the Vault's Layout"
+      zh-CN: "请给出一个名字和一个树，用 Uuid 或保险库布局中的路径指定"
+
+root_mode:
+  confirm:
+    en: "This deletes everything under the Workspace root, clears the local Layout, and all edits are lost. Only `.rola` and `.rola-tree` are kept. This cannot be undone. [y/N]"
+    zh-CN: "这会删除工作区根下的全部内容，清空本地布局，所有编辑都会丢失。只保留 `.rola` 和 `.rola-tree`。这一步不可撤销。[y/N]"

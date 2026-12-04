@@ -11,27 +11,32 @@ retrack:
     fork:
       en: Give the path's entry a fresh Uuid, holding what it records now
       zh-CN: 给路径的条目换一个新的 Uuid，保持一致所记录的内容
+    set_name:
+      en: Name the new root tree for its first sync
+      zh-CN: 给新的根树第一次同步使用的名字
   help:
     en: |
-        "# Record a version, or another entry, for a path, file or tree"
-        {retrack} <PATH> [TARGET]
-        :FLAGS
-        (--only-index) "Move the record and leave the file on disk as it is"
-        (--deny-jump) "Refuse a version or an entry that is not on the way to what the path records"
-        (--fork) "Give the path's entry a fresh Uuid, holding what it records now"
-        (--force) "Discard unrecorded changes or end a merge, and forcibly switch the content"
-        (--offline) "Do not reach for a Vault: use only what is already here"
-        (--concurrency <N>) "Carry the content N units at a time (default 4)"
+      "# Record a version, or another entry, for a path, file or tree"
+      {retrack} <PATH> [TARGET]
+      :FLAGS
+      (--only-index) "Move the record and leave the file on disk as it is"
+      (--deny-jump) "Refuse a version or an entry that is not on the way to what the path records"
+      (--fork) "Give the path's entry a fresh Uuid, holding what it records now"
+      (--set-name <NAME>) "Name the new root tree when `--fork` makes one"
+      (--force) "Discard unrecorded changes or end a merge, and forcibly switch the content"
+      (--offline) "Do not reach for a Vault: use only what is already here"
+      (--concurrency <N>) "Carry the content N units at a time (default 4)"
     zh-CN: |
-        "# 为文件的路径记录一个版本，或另一个条目"
-        {retrack} <路径> [目标]
-        :FLAGS
-        (--only-index) "只移动记录，磁盘上的文件保持原样"
-        (--deny-jump) "拒绝不在通往当前记录路径上的版本或条目"
-        (--fork) "给路径的条目换一个新的 Uuid，保持一致所记录的内容"
-        (--force) "丢弃未记录的改动或结束合并，强制切换内容"
-        (--offline) "不连接保险库，只使用本地已有的内容与版本"
-        (--concurrency <N>) "每次同时搬运 N 份内容（默认 4）"
+      "# 为文件的路径记录一个版本，或另一个条目"
+      {retrack} <路径> [目标]
+      :FLAGS
+      (--only-index) "只移动记录，磁盘上的文件保持原样"
+      (--deny-jump) "拒绝不在通往当前记录路径上的版本或条目"
+      (--fork) "给路径的条目换一个新的 Uuid，保持一致所记录的内容"
+      (--set-name <名称>) "`--fork` 产生新的根树时给它一个名字"
+      (--force) "丢弃未记录的改动或结束合并，强制切换内容"
+      (--offline) "不连接保险库，只使用本地已有的内容与版本"
+      (--concurrency <N>) "每次同时搬运 N 份内容（默认 4）"
   description:
     en: Record a version, or another entry, for a path, file or tree
     zh-CN: 为路径、文件或树记录一个版本，或另一个条目
@@ -70,9 +75,9 @@ retrack:
 
   err_no_file_help:
     en: |
-        Please name the single file whose record is to be set; see `rola retrack --help` for usage
+      Please name the single file whose record is to be set; see `rola retrack --help` for usage
     zh-CN: |
-        请指定要设置记录的单个文件，用法见 `rola retrack --help`
+      请指定要设置记录的单个文件，用法见 `rola retrack --help`
 
   err_many_words:
     en: "`rola retrack` takes one file and one target, but %{count} were named"
@@ -80,9 +85,9 @@ retrack:
 
   err_many_words_help:
     en: |
-        Please name one file, and the version or entry it is to record when one is to be named
+      Please name one file, and the version or entry it is to record when one is to be named
     zh-CN: |
-        请只指定一个文件，并在需要时给出它要记录的版本或条目
+      请只指定一个文件，并在需要时给出它要记录的版本或条目
 
   err_flags:
     en: "The requirements of `--force` and `--only-index` contradict each other"
@@ -90,9 +95,9 @@ retrack:
 
   err_flags_help:
     en: |
-        Please use `--force` to discard the file's current content and switch, or `--only-index` to only move the record and leave the file as it is
+      Please use `--force` to discard the file's current content and switch, or `--only-index` to only move the record and leave the file as it is
     zh-CN: |
-        请用 `--force` 丢弃文件现有内容并切换，或用 `--only-index` 只移动记录、保持文件不变
+      请用 `--force` 丢弃文件现有内容并切换，或用 `--only-index` 只移动记录、保持文件不变
 
   err_fork_target:
     en: "`--fork` gives the entry a new Uuid, and a target names one it is to record: only one of them may be given"
@@ -108,9 +113,9 @@ retrack:
 
   err_modified_help:
     en: |
-        Please record them with `rola track`, or add `--force` to discard them and switch the content, or add `--only-index` to only move the record and leave them in place
+      Please record them with `rola track`, or add `--force` to discard them and switch the content, or add `--only-index` to only move the record and leave them in place
     zh-CN: |
-        请用 `rola track` 记录它们，或加 `--force` 丢弃它们并切换内容，或加 `--only-index` 只移动记录、把它们留在原处
+      请用 `rola track` 记录它们，或加 `--force` 丢弃它们并切换内容，或加 `--only-index` 只移动记录、把它们留在原处
 
   err_merging:
     en: "`%{path}` has the variant `%{variant}` waiting to be joined into it"
@@ -126,9 +131,9 @@ retrack:
 
   err_not_local_help:
     en: |
-        `Uuid`, hash and remote names are read by other commands, not this one
+      `Uuid`, hash and remote names are read by other commands, not this one
     zh-CN: |
-        `Uuid`、哈希与远程名称由其它命令读取，而不是本命令
+      `Uuid`、哈希与远程名称由其它命令读取，而不是本命令
 
   err_outside_workspace:
     en: "`%{path}` is not inside this Workspace"
@@ -140,9 +145,9 @@ retrack:
 
   err_inside_data_help:
     en: |
-        Please name files that sit inside the Workspace and are not under `.rola`
+      Please name files that sit inside the Workspace and are not under `.rola`
     zh-CN: |
-        请指定位于工作区内、且不在 `.rola` 之下的文件
+      请指定位于工作区内、且不在 `.rola` 之下的文件
 
   err_not_recorded:
     en: "The Layout records no entry at `%{path}`"
@@ -158,9 +163,9 @@ retrack:
 
   err_nothing_help:
     en: |
-        Please record it first with `rola track`
+      Please record it first with `rola track`
     zh-CN: |
-        请先用 `rola track` 记录它
+      请先用 `rola track` 记录它
 
   err_not_a_target:
     en: "`%{target}` is not something a path can record"
@@ -168,9 +173,9 @@ retrack:
 
   err_not_a_target_help:
     en: |
-        A target is a step count `~N`, a version number `N`, a version's hash, a `Uuid`, or a path of the Vault's Layout
+      A target is a step count `~N`, a version number `N`, a version's hash, a `Uuid`, or a path of the Vault's Layout
     zh-CN: |
-        目标可以是步数 `~N`、版本号 `N`、版本的哈希、`Uuid`，或保险库布局中的路径
+      目标可以是步数 `~N`、版本号 `N`、版本的哈希、`Uuid`，或保险库布局中的路径
 
   err_target_dash:
     en: "`%{target}` is a step count written with a dash, which the command line reads as a flag"
@@ -178,9 +183,9 @@ retrack:
 
   err_target_dash_help:
     en: |
-        Please write the step count as `~N`: `~1` is one version back, which is also what naming no target does
+      Please write the step count as `~N`: `~1` is one version back, which is also what naming no target does
     zh-CN: |
-        请把步数写成 `~N`：`~1` 是回退一个版本，与不给目标时相同
+      请把步数写成 `~N`：`~1` 是回退一个版本，与不给目标时相同
 
   err_out_of_chain:
     en: "`%{target}` is outside the range of the version chain `%{path}` is at"
@@ -188,9 +193,9 @@ retrack:
 
   err_out_of_chain_help:
     en: |
-        `rola status <PATH>` can draw the version chain and the number each version carries
+      `rola status <PATH>` can draw the version chain and the number each version carries
     zh-CN: |
-        用 `rola status <路径>` 可以画出该版本链与各版本的编号
+      用 `rola status <路径>` 可以画出该版本链与各版本的编号
 
   err_not_a_version:
     en: "`%{target}` is not a version in this index"
@@ -206,9 +211,9 @@ retrack:
 
   err_not_ancestor_help:
     en: |
-        Please remove `--deny-jump` if the record is to be set to that version
+      Please remove `--deny-jump` if the record is to be set to that version
     zh-CN: |
-        若确需把记录设为该版本，请去掉 `--deny-jump`
+      若确需把记录设为该版本，请去掉 `--deny-jump`
 
   err_entry_no_vault:
     en: "`%{entry}` is a path, and the Layout tracks no Vault, so no Vault's Layout can be read for it"
@@ -216,9 +221,9 @@ retrack:
 
   err_entry_no_vault_help:
     en: |
-        Please name the Vault with `rola layout set-track`, or give the entry's Uuid instead
+      Please name the Vault with `rola layout set-track`, or give the entry's Uuid instead
     zh-CN: |
-        请用 `rola layout set-track` 指定保险库，或改用条目的 Uuid
+      请用 `rola layout set-track` 指定保险库，或改用条目的 Uuid
 
   err_entry_not_upstream:
     en: "The Layout of `%{vault}` names no path `%{entry}`"
@@ -226,9 +231,9 @@ retrack:
 
   err_entry_not_upstream_help:
     en: |
-        Please check the path, and fetch the Vault's Layout again in case it has moved on
+      Please check the path, and fetch the Vault's Layout again in case it has moved on
     zh-CN: |
-        请检查该路径，并重新取回保险库的布局，以防它已更新
+      请检查该路径，并重新取回保险库的布局，以防它已更新
 
   err_entry_unknown_uuid:
     en: "No Layout here or upstream holds the entry `%{uuid}`"
@@ -288,13 +293,58 @@ retrack:
 
   err_failed_help:
     en: |
-        Please check that the store, the index and the Layout are writable, then try again
+      Please check that the store, the index and the Layout are writable, then try again
     zh-CN: |
-        请检查仓库、索引与布局是否可写，然后重试
+      请检查仓库、索引与布局是否可写，然后重试
 
   result_tree:
     en: "Tree `%{path}` records version %{version} now"
     zh-CN: "树 `%{path}` 现在记录的版本是 %{version}"
+  result_tree_name:
+    en: "The root tree will go to the Vault as `%{name}`"
+    zh-CN: "根树将以 `%{name}` 这个名字同步到保险库"
+  err_set_name_fork:
+    en: "`--set-name` needs `--fork`"
+    zh-CN: "`--set-name` 必须与 `--fork` 一起使用"
+  err_set_name_fork_help:
+    en: A name belongs to the new Uuid a fork makes, so the two are given together
+    zh-CN: 名字属于分叉产生的新 Uuid，因此两者要一起给出
+  err_root_name_required:
+    en: "The Workspace root is a tree, so `--fork` must give `--set-name`"
+    zh-CN: "工作区根是一棵树，`--fork` 必须给出 `--set-name`"
+  err_root_name_required_help:
+    en: The new root tree has no path of its own, so name it before its first sync
+    zh-CN: 新的根树没有自己的路径，请在第一次同步前给它一个名字
+  err_name_not_root:
+    en: "`--set-name` is only for the Workspace root; `%{path}` already names this tree"
+    zh-CN: "`--set-name` 只用于工作区根；`%{path}` 已经是这棵树的名字"
+  err_name_not_root_help:
+    en: Give `--set-name` only with `--fork` when the Workspace root is a tree
+    zh-CN: 只有当工作区根是树并与 `--fork` 一起使用时，才给出 `--set-name`
+  err_name:
+    en: "`%{name}` cannot be a tree's name"
+    zh-CN: "`%{name}` 不能作为树的名字"
+  err_name_help:
+    en: "Give a name with at least one component, no `..`, and no leading `@`"
+    zh-CN: "请给出至少一个组成部分、不含 `..` 且不以 `@` 开头的名字"
+  err_ref_not_tree:
+    en: "Ref `%{name}` names a file, not a tree"
+    zh-CN: "引用 `%{name}` 指向的是文件，不是树"
+  err_ref_not_tree_help:
+    en: Point the ref at a tree Uuid and a tree version
+    zh-CN: 请让引用指向树的 Uuid 与树的版本
+  err_ref_malformed:
+    en: "Ref `%{name}` does not read"
+    zh-CN: "引用 `%{name}` 无法读取"
+  err_ref_malformed_help:
+    en: "Write `<UUID> <HASH>` in `.rola/info/tree/refs/<NAME>`"
+    zh-CN: "请在 `.rola/info/tree/refs/<名字>` 中写入 `<UUID> <HASH>`"
+  err_ref_write:
+    en: "The record moved, but the ref could not be written: %{cause}"
+    zh-CN: "记录已移动，但引用没有写入：%{cause}"
+  err_ref_write_help:
+    en: "Check that `.rola/info/tree/` is writable"
+    zh-CN: "请检查 `.rola/info/tree/` 是否可写"
   err_tree_dirty:
     en: "Tree `%{path}` holds work that was never recorded"
     zh-CN: "树 `%{path}` 有从未记录的改动"

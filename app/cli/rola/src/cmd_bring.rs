@@ -29,10 +29,11 @@ use librorolala::daemon::{
 };
 use librorolala::fetch::Sources;
 use librorolala::protocol::ActionError;
+use librorolala::tree_refs::{RefName, TreeRef};
 use librorolala::workspace::Workspace;
 use librorolala::write::bring::{
-    BringVariantRequest, HashMiss as VariantHashMiss, Messages, Refusal, VariantRefusal, bring_in,
-    resolve,
+    BringMode, BringVariantRequest, HashMiss as VariantHashMiss, Messages, Refusal, VariantRefusal,
+    bring_in, resolve, resolve_root_tree,
 };
 use librorolala::write::request::{Common, Target};
 use librorolala::write::{FileStates, Journal, Labels, LayoutSnapshot, WriteError};
@@ -54,9 +55,10 @@ use rorolala_cli_setups::{
 use rorolala_errors::Failure;
 use rorolala_utils_cli_theme::{err_line, help_line, trd, warn_line};
 use rorolala_utils_constants::DEFAULT_LAYOUT_NAME;
-use rorolala_utils_location::Locate as _;
+use rorolala_utils_location::{Locate as _, normalize};
 use rust_i18n::t;
 use serde::Serialize;
+use std::io::IsTerminal as _;
 
 use crate::Next;
 use crate::account::ResCurrentAccount;
@@ -88,6 +90,9 @@ const ARG_BY_NAME: PickerArg<'static, Flag> = arg![by_name: Flag];
 
 /// Merge a tree variant into its tree rather than putting it beside the work.
 const ARG_TREE_MERGE: PickerArg<'static, Flag> = arg![tree_merge: Flag];
+
+/// Name the local ref a root takeover writes.
+const ARG_SET_NAME: PickerArg<'static, Option<String>> = arg![set_name: Option<String>];
 
 #[help(buffer)]
 pub fn help_bring(_: EntryBring, ec: &mut ResExitCode) {
@@ -181,13 +186,15 @@ pub fn bring(args: EntryBring) -> Next {
         .pick(ARG_JOIN)
         .pick(ARG_BY_NAME)
         .pick(ARG_TREE_MERGE)
+        .pick(ARG_SET_NAME)
         .pick(&UNMATCHED)
         .to_result();
-    let (words, join, by_name, tree_merge, unmatched): (
+    let (words, join, by_name, tree_merge, set_name, unmatched): (
         Vec<String>,
         Option<String>,
         Flag,
         Flag,
+        Option<String>,
         _,
     ) = match picked {
         Ok(picked) => picked,
@@ -208,6 +215,7 @@ pub fn bring(args: EntryBring) -> Next {
         join,
         by_name: matches!(by_name, Flag::Active),
         tree_merge: matches!(tree_merge, Flag::Active),
+        set_name,
     }
     .into()
 }
@@ -227,6 +235,8 @@ pub struct StateBring {
     by_name: bool,
     /// Whether a tree variant is merged into its tree rather than put beside the work.
     tree_merge: bool,
+    /// The name the local ref of a root takeover takes, when the run gives one.
+    set_name: Option<String>,
 }
 
 #[chain(routeify)]
@@ -248,6 +258,7 @@ pub fn handle_bring(
         join,
         by_name,
         tree_merge,
+        set_name,
     } = state;
 
     workspace.get_ref().check()?;
@@ -261,6 +272,16 @@ pub fn handle_bring(
         Ok(None) => return ErrorLayoutNoCurrent.into(),
         Err(error) => return failed(&error),
     };
+
+    // A takeover is the one bring that names the Workspace root as its destination. Its name is
+    // the local ref's, so it belongs to that mode alone.
+    let root_destination = join.is_none()
+        && to
+            .as_deref()
+            .is_some_and(|to| normalize(&held.get_root().join(to)) == normalize(held.get_root()));
+    if set_name.is_some() && !root_destination {
+        return ErrorBringArgument.into();
+    }
 
     // A variant is not a `Uuid` the Vault's Layout names, so the mode that brings one in reads its
     // own operands and asks for the Vault only when what it wants is not here: a merge of something
@@ -324,16 +345,52 @@ pub fn handle_bring(
     };
     let store = storage.get_ref().storage();
 
-    let wanted = match resolve(
-        &remote_layout,
-        &layout,
-        held.get_root(),
-        &refs,
-        to.as_deref(),
-        by_name,
-    ) {
-        Ok(wanted) => wanted,
-        Err(refusal) => return refused(refusal),
+    let root_takeover = if root_destination && set_name.is_some() && (refs.len() != 1 || by_name) {
+        return ErrorBringRootOne.into();
+    } else if root_destination && refs.len() == 1 && !by_name {
+        // Naming a tree takes the root over; naming anything else lands it under the root, which
+        // is what a destination of `.` has always meant. `--set-name` is what says a takeover was
+        // meant before the reference is read, so a file named with it is refused rather than
+        // silently landed.
+        match resolve_root_tree(&remote_layout, &layout, &refs[0]) {
+            Ok(root) => Some(root),
+            Err(Refusal::RootNotTree | Refusal::RootMany | Refusal::Unknown(_))
+                if set_name.is_none() =>
+            {
+                None
+            }
+            Err(refusal) => return root_refused(refusal, &refs[0]),
+        }
+    } else {
+        None
+    };
+
+    // A takeover deletes every path under the root, so it is always asked about, even when the
+    // root looks empty: what is there is not the run's to judge as nothing.
+    if root_takeover.is_some() {
+        eprintln!(
+            "{}",
+            t!("bring.root.confirm_intro", reference = refs[0]).trim()
+        );
+        if !**force && !confirmed_root() {
+            return ErrorBringRootCancelled.into();
+        }
+    }
+
+    let wanted = if let Some(root) = root_takeover.clone() {
+        vec![root]
+    } else {
+        match resolve(
+            &remote_layout,
+            &layout,
+            held.get_root(),
+            &refs,
+            to.as_deref(),
+            by_name,
+        ) {
+            Ok(wanted) => wanted,
+            Err(refusal) => return refused(refusal),
+        }
     };
 
     let runtime = match index_runtime() {
@@ -389,10 +446,18 @@ pub fn handle_bring(
     let cancellation = crate::cancel::on_ctrl_c();
 
     // What the run brings in is what `rola undo` reverses: the entries it adds and the files it
-    // writes. A brought path is refused when one is already here, so every file it writes was
-    // absent before, which is what the file states are read as.
-    let mut journal = Journal::open(held, "bring");
+    // writes. A root takeover is not one of them: it deletes work that has no copy to restore, so
+    // it writes no journal.
+    let journal = root_takeover
+        .is_none()
+        .then(|| Journal::open(held, "bring"));
     let before = LayoutSnapshot::of(&layout);
+    let mode = if root_takeover.is_some() {
+        BringMode::RootTree
+    } else {
+        BringMode::Landing
+    };
+    let applied_force = root_takeover.is_some() || **force;
 
     let brought = match bring_in(
         held,
@@ -404,6 +469,8 @@ pub fn handle_bring(
         wanted,
         &sources,
         &messages,
+        mode,
+        applied_force,
         cancellation,
     ) {
         Ok(brought) => brought,
@@ -421,20 +488,64 @@ pub fn handle_bring(
     drop(sources);
     reporting.finish();
 
-    let files = FileStates::absent_before(
-        brought
-            .entries
-            .iter()
-            .map(|item| held.get_root().join(&item.local_path)),
-    );
-    before.record(&LayoutSnapshot::of(&layout), &mut journal);
-    files.record(&mut journal);
+    if let Some(root) = root_takeover {
+        let default = remote_layout
+            .path_of(root.id)
+            .map(|path| path.as_str().to_owned());
+        let name = if let Some(given) = set_name {
+            match RefName::new(&given) {
+                Ok(name) => name,
+                Err(_) => return ErrorBringRootName { name: given }.into(),
+            }
+        } else {
+            let Some(default) = default else {
+                return ErrorBringRootNameRequired.into();
+            };
 
-    if let Err(cause) = journal.finish() {
-        return ErrorBringFailed {
-            cause: cause.to_string(),
+            match RefName::new(&default) {
+                Ok(name) => name,
+                Err(_) => return ErrorBringRootName { name: default }.into(),
+            }
+        };
+
+        let tree_ref = TreeRef {
+            name,
+            id: root.id,
+            cached: root.data.version(),
+        };
+        if let Err(error) = librorolala::tree_refs::write_ref(held.get_root(), &tree_ref) {
+            return ErrorBringRootRef {
+                cause: error.to_string(),
+            }
+            .into();
+        }
+
+        return ResultRootTree {
+            uuid: root.id.to_string(),
+            version: librorolala::storage::Key::new(root.data.version()).hex(),
+            vault: vault_name,
+            reference: refs[0].clone(),
+            ref_name: tree_ref.name.to_string(),
         }
         .into();
+    }
+
+    if let Some(mut journal) = journal {
+        let files = FileStates::absent_before(
+            brought
+                .entries
+                .iter()
+                .map(|item| held.get_root().join(&item.local_path)),
+        );
+        before.record(&LayoutSnapshot::of(&layout), &mut journal);
+        files.record(&mut journal);
+
+        if let Err(cause) = journal.finish() {
+            return ErrorBringFailed {
+                cause: cause.to_string(),
+            }
+            .into();
+        }
     }
 
     ResultBroughtIn {
@@ -663,7 +774,43 @@ fn refused(refusal: Refusal) -> Next {
         .into(),
         Refusal::Taken(path) => ErrorBringTaken { path }.into(),
         Refusal::Known(uuid) => ErrorBringKnown { uuid }.into(),
+        Refusal::RootNotTree => ErrorBringRootNotTree {
+            reference: String::new(),
+        }
+        .into(),
+        Refusal::RootMany => ErrorBringRootOne.into(),
+        Refusal::RootOccupied { uuid } => ErrorBringRootOccupied { uuid }.into(),
     }
+}
+
+/// The failure a root takeover's resolution is told as.
+fn root_refused(refusal: Refusal, reference: &str) -> Next {
+    match refusal {
+        Refusal::RootNotTree | Refusal::Unknown(_) => ErrorBringRootNotTree {
+            reference: reference.to_owned(),
+        }
+        .into(),
+        Refusal::RootMany => ErrorBringRootOne.into(),
+        Refusal::RootOccupied { uuid } => ErrorBringRootOccupied { uuid }.into(),
+        other => refused(other),
+    }
+}
+
+/// Whether the run is to take the root over, asking on a terminal and answering no when there is
+/// none. The intro line is said by the caller, before this one.
+fn confirmed_root() -> bool {
+    eprintln!("{}", t!("root_mode.confirm").trim());
+
+    if !std::io::stdin().is_terminal() {
+        return false;
+    }
+
+    let mut answer = String::new();
+    if std::io::stdin().read_line(&mut answer).is_err() {
+        return false;
+    }
+
+    matches!(answer.trim().to_ascii_lowercase().as_str(), "y" | "yes")
 }
 
 /// Error: the Layout being worked in tracks no Vault.
@@ -953,6 +1100,223 @@ pub fn render_result_bring_join(result: ResultBringJoin) {
         )
         .trim()
     );
+}
+
+/// Result: a tree took the Workspace root over.
+#[derive(StructuralData, Serialize, Grouped)]
+pub struct ResultRootTree {
+    /// The `Uuid` the root records.
+    uuid: String,
+    /// The version it records, as hex.
+    version: String,
+    /// The Vault it came from.
+    vault: String,
+    /// The reference the run named it by.
+    reference: String,
+    /// The local ref the takeover wrote.
+    ref_name: String,
+}
+
+#[renderer(buffer)]
+pub fn render_result_root_tree(result: ResultRootTree) {
+    r_println!(
+        "{}",
+        t!(
+            "bring.root.result",
+            uuid = result.uuid,
+            version = result.version
+        )
+        .trim()
+    );
+    r_println!(
+        "{}",
+        t!("bring.root.result_ref", name = result.ref_name).trim()
+    );
+    r_println!("{}", t!("bring.root.result_use").trim());
+}
+
+/// Error: a root tree is brought in one at a time.
+#[derive(Grouped)]
+pub struct ErrorBringRootOne;
+
+impl Failure for ErrorBringRootOne {
+    fn name(&self) -> &'static str {
+        "error_bring_root_one"
+    }
+
+    fn reason(&self) -> String {
+        t!("bring.root.err_one").trim().to_string()
+    }
+}
+
+failure!(ErrorBringRootOne);
+
+#[renderer(buffer)]
+pub fn render_error_bring_root_one(_: ErrorBringRootOne, ec: &mut ResExitCode) {
+    r_eprintln!("{}", err_line!(t!("bring.root.err_one").trim()));
+    r_eprintln!("{}", help_line!(t!("bring.root.err_one_help").trim()));
+    ec.exit_code = EC_ERR_BRING_ARGUMENT;
+}
+
+/// Error: the reference names nothing the Vault holds as a tree.
+#[derive(Grouped)]
+pub struct ErrorBringRootNotTree {
+    /// The reference as the run wrote it.
+    reference: String,
+}
+
+impl Failure for ErrorBringRootNotTree {
+    fn name(&self) -> &'static str {
+        "error_bring_root_not_tree"
+    }
+
+    fn reason(&self) -> String {
+        t!("bring.root.err_not_tree", reference = self.reference)
+            .trim()
+            .to_string()
+    }
+}
+
+failure!(ErrorBringRootNotTree);
+
+#[renderer(buffer)]
+pub fn render_error_bring_root_not_tree(error: ErrorBringRootNotTree, ec: &mut ResExitCode) {
+    r_eprintln!("{}", err_line!(error.reason()));
+    r_eprintln!("{}", help_line!(t!("bring.root.err_not_tree_help").trim()));
+    ec.exit_code = EC_ERR_BRING_ARGUMENT;
+}
+
+/// Error: the Workspace root already records a tree.
+#[derive(Grouped)]
+pub struct ErrorBringRootOccupied {
+    /// The `Uuid` it records.
+    uuid: String,
+}
+
+impl Failure for ErrorBringRootOccupied {
+    fn name(&self) -> &'static str {
+        "error_bring_root_occupied"
+    }
+
+    fn reason(&self) -> String {
+        t!("bring.root.err_occupied", uuid = self.uuid)
+            .trim()
+            .to_string()
+    }
+}
+
+failure!(ErrorBringRootOccupied);
+
+#[renderer(buffer)]
+pub fn render_error_bring_root_occupied(error: ErrorBringRootOccupied, ec: &mut ResExitCode) {
+    r_eprintln!("{}", err_line!(error.reason()));
+    r_eprintln!("{}", help_line!(t!("bring.root.err_occupied_help").trim()));
+    ec.exit_code = EC_ERR_BRING;
+}
+
+/// Error: the root takeover was not confirmed.
+#[derive(Grouped)]
+pub struct ErrorBringRootCancelled;
+
+impl Failure for ErrorBringRootCancelled {
+    fn name(&self) -> &'static str {
+        "error_bring_root_cancelled"
+    }
+
+    fn reason(&self) -> String {
+        t!("bring.root.err_cancelled").trim().to_string()
+    }
+}
+
+failure!(ErrorBringRootCancelled);
+
+#[renderer(buffer)]
+pub fn render_error_bring_root_cancelled(_: ErrorBringRootCancelled, ec: &mut ResExitCode) {
+    r_eprintln!("{}", err_line!(t!("bring.root.err_cancelled").trim()));
+    r_eprintln!("{}", help_line!(t!("bring.root.err_cancelled_help").trim()));
+    ec.exit_code = EC_ERR_BRING;
+}
+
+/// Error: a root tree the Vault names by no path was brought in without a name.
+#[derive(Grouped)]
+pub struct ErrorBringRootNameRequired;
+
+impl Failure for ErrorBringRootNameRequired {
+    fn name(&self) -> &'static str {
+        "error_bring_root_name_required"
+    }
+
+    fn reason(&self) -> String {
+        t!("bring.root.err_name_required").trim().to_string()
+    }
+}
+
+failure!(ErrorBringRootNameRequired);
+
+#[renderer(buffer)]
+pub fn render_error_bring_root_name_required(_: ErrorBringRootNameRequired, ec: &mut ResExitCode) {
+    r_eprintln!("{}", err_line!(t!("bring.root.err_name_required").trim()));
+    r_eprintln!(
+        "{}",
+        help_line!(t!("bring.root.err_name_required_help").trim())
+    );
+    ec.exit_code = EC_ERR_BRING_ARGUMENT;
+}
+
+/// Error: a name cannot name the root tree's local ref.
+#[derive(Grouped)]
+pub struct ErrorBringRootName {
+    /// The name as it was written.
+    name: String,
+}
+
+impl Failure for ErrorBringRootName {
+    fn name(&self) -> &'static str {
+        "error_bring_root_name"
+    }
+
+    fn reason(&self) -> String {
+        t!("bring.root.err_name", name = self.name)
+            .trim()
+            .to_string()
+    }
+}
+
+failure!(ErrorBringRootName);
+
+#[renderer(buffer)]
+pub fn render_error_bring_root_name(error: ErrorBringRootName, ec: &mut ResExitCode) {
+    r_eprintln!("{}", err_line!(error.reason()));
+    r_eprintln!("{}", help_line!(t!("bring.root.err_name_help").trim()));
+    ec.exit_code = EC_ERR_BRING_ARGUMENT;
+}
+
+/// Error: the root was taken over, but its local ref could not be written.
+#[derive(Grouped)]
+pub struct ErrorBringRootRef {
+    /// What happened.
+    cause: String,
+}
+
+impl Failure for ErrorBringRootRef {
+    fn name(&self) -> &'static str {
+        "error_bring_root_ref"
+    }
+
+    fn reason(&self) -> String {
+        t!("bring.root.err_ref", cause = self.cause)
+            .trim()
+            .to_string()
+    }
+}
+
+failure!(ErrorBringRootRef);
+
+#[renderer(buffer)]
+pub fn render_error_bring_root_ref(error: ErrorBringRootRef, ec: &mut ResExitCode) {
+    r_eprintln!("{}", err_line!(error.reason()));
+    r_eprintln!("{}", help_line!(t!("bring.root.err_ref_help").trim()));
+    ec.exit_code = EC_ERR_BRING;
 }
 
 #[cfg(test)]

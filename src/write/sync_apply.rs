@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::str::FromStr as _;
 
-use rorolala_layout::{Batch, Layout, LayoutPath};
+use rorolala_layout::{Batch, EntryKind as LayoutEntryKind, Layout, LayoutPath};
 use rorolala_protocol::VaultAddress;
 use rorolala_storage::{Key, StorageSet};
 use rorolala_tree::{
@@ -16,6 +16,7 @@ use rorolala_utils_lazyffi::lazyffi;
 use rorolala_utils_progress::{Direction as MoveDirection, Progress};
 use rorolala_vcs::VCSIndex;
 use rorolala_workspace::Workspace;
+use serde::Serialize;
 use uuid::Uuid;
 
 use crate::daemon::{
@@ -23,6 +24,7 @@ use crate::daemon::{
     action_sync_index_all_async, action_write_remote_entries,
 };
 use crate::fetch::Sources;
+use crate::tree_refs::{self, RefName, TreeRef};
 use crate::write::bring::write_worktree;
 use crate::write::checkout::Checkout;
 use crate::write::layout::{add_cached_entry, cached_copy, set_cached_version};
@@ -155,6 +157,10 @@ pub struct Messages {
     pub exists: String,
     /// An entry taken by another account.
     pub taken: String,
+    /// A root tree with no name to be created under.
+    pub no_name: String,
+    /// A created tree whose ref could not be written: `{}` is the cause.
+    pub ref_not_written: String,
 }
 
 impl Default for Messages {
@@ -169,6 +175,9 @@ impl Default for Messages {
             written: "written".to_owned(),
             exists: "already exists".to_owned(),
             taken: "another account holds it".to_owned(),
+            no_name: "the root tree has no current name to go to the Vault by".to_owned(),
+            ref_not_written: "the tree was created, but the ref could not be written: {}"
+                .to_owned(),
         }
     }
 }
@@ -308,6 +317,7 @@ pub fn apply(
     let mut applied = 0;
     let mut received = 0;
     let mut failed = Vec::new();
+    let mut refs = Vec::new();
 
     // Every path a pull writes is remembered in the one reading, which is written once at the end
     // rather than read back and rewritten for each file brought down; the version each pulled
@@ -356,6 +366,7 @@ pub fn apply(
         vault_name,
         account_name,
         &mut applied,
+        &mut refs,
         &mut failed,
     )
     .map_err(internal)?;
@@ -376,6 +387,29 @@ pub fn apply(
         failed.push(error.to_string());
     }
 
+    // A version brought down for the root changes what its local names stand for, so the object
+    // beside each name follows the entry the run just wrote.
+    if received > 0 {
+        match Layout::open(carry.layout.dir()) {
+            Ok(layout) => {
+                let root = layout
+                    .entries()
+                    .into_iter()
+                    .find(|(id, _)| layout.path_of(*id).is_some_and(|path| path.is_root()));
+                if let Some((id, data)) = root
+                    && let Err(error) = tree_refs::update_cached_version(
+                        carry.workspace.get_root(),
+                        id,
+                        data.version(),
+                    )
+                {
+                    failed.push(error.to_string());
+                }
+            }
+            Err(error) => failed.push(error.to_string()),
+        }
+    }
+
     let took = sources.as_ref().map_or_else(Vec::new, Sources::took);
 
     // A run that read no Layout left this side's copy of what the Vault holds exactly as it found
@@ -389,6 +423,7 @@ pub fn apply(
         storage_objects,
         missing_layout: plan.is_none(),
         took,
+        refs,
     })
 }
 
@@ -460,6 +495,19 @@ pub struct Applied {
     pub missing_layout: bool,
     /// What each Vault handed over.
     pub took: Vec<(String, usize)>,
+    /// The refs this run wrote for root trees the Vault took.
+    pub refs: Vec<RefCreated>,
+}
+
+/// A local ref a sync wrote after the Vault took a root tree.
+#[derive(Clone, Debug, Serialize)]
+pub struct RefCreated {
+    /// The name the ref was written under.
+    pub name: String,
+    /// The `Uuid` it names.
+    pub uuid: String,
+    /// The version the tree was created at, as hex.
+    pub version: String,
 }
 
 /// What carrying a plan out came to, in the shape the command line's `--json` writes it.
@@ -896,6 +944,10 @@ fn remove_stale(root: &Path, previous: &TreeStructure, structure: &TreeStructure
 /// # Errors
 ///
 /// Returns the exchange's own failure, or the outcomes that will not read.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the apply answers into the run's counter, the refs it wrote and the failures it gathered, which the caller holds"
+)]
 fn apply_entries(
     ups: &[&Entry],
     forced: bool,
@@ -903,6 +955,7 @@ fn apply_entries(
     vault_name: &str,
     account_name: &str,
     applied: &mut usize,
+    refs: &mut Vec<RefCreated>,
     failed: &mut Vec<String>,
 ) -> Result<(), String> {
     // What is asked for, paired with the entry it is asked for, so an answer can be put back to it.
@@ -914,10 +967,12 @@ fn apply_entries(
     for entry in ups {
         match entry.kind {
             Kind::Create => {
-                let (Some(path), Some(version)) = (
-                    entry.planned_path.as_deref(),
-                    entry.local_version.as_deref(),
-                ) else {
+                let Some(path) = entry.planned_path.as_deref() else {
+                    failed.push(format!("{}: {}", entry.uuid, carry.messages.no_name));
+
+                    continue;
+                };
+                let Some(version) = entry.local_version.as_deref() else {
                     continue;
                 };
 
@@ -1004,6 +1059,7 @@ fn apply_entries(
     }
 
     write_fetched_copy(&written, carry, vault_name, account_name, failed);
+    write_root_ref(&written, carry, carry.messages, refs, failed);
 
     Ok(())
 }
@@ -1063,6 +1119,68 @@ fn write_fetched_copy(
     }
 }
 
+/// Writes the local ref a root tree was created under once the Vault took it.
+///
+/// The name is the one the plan created the entry by, which is what the ref has to answer to the
+/// next time a run names it. A tree the Vault did not take has no ref, and one whose ref cannot be
+/// written is said beside the entry rather than ending the run.
+fn write_root_ref(
+    entries: &[&Entry],
+    carry: &Carry<'_>,
+    messages: &Messages,
+    refs: &mut Vec<RefCreated>,
+    failed: &mut Vec<String>,
+) {
+    for entry in entries {
+        let root_tree = entry.kind == Kind::Create
+            && entry.item_kind == Some("tree")
+            && entry.local_path.as_deref() == Some("");
+        if !root_tree {
+            continue;
+        }
+        let Some(name) = entry.planned_path.as_deref() else {
+            continue;
+        };
+        let Ok(id) = Uuid::from_str(&entry.uuid) else {
+            failed.push(format!("{}: {}", entry.uuid, messages.malformed));
+
+            continue;
+        };
+        let Some(version) = entry
+            .local_version
+            .as_deref()
+            .and_then(|text| Key::from_str(text).ok())
+        else {
+            failed.push(format!("{}: {}", entry.uuid, messages.malformed));
+
+            continue;
+        };
+        let Ok(name) = RefName::new(name) else {
+            failed.push(format!("{}: {}", entry.uuid, messages.malformed));
+
+            continue;
+        };
+
+        let tree_ref = TreeRef {
+            name,
+            id,
+            cached: *version.digest(),
+        };
+        if let Err(error) = tree_refs::write_ref(carry.workspace.get_root(), &tree_ref) {
+            let cause = messages.ref_not_written.replace("{}", &error.to_string());
+            failed.push(format!("{}: {cause}", entry.uuid));
+
+            continue;
+        }
+
+        refs.push(RefCreated {
+            name: tree_ref.name.to_string(),
+            uuid: entry.uuid.clone(),
+            version: entry.local_version.clone().unwrap_or_default(),
+        });
+    }
+}
+
 /// Writes down in the fetched copy what the Vault just took.
 ///
 /// A new `Uuid` is added at the name it was made under, held by this account; one the Vault was
@@ -1103,6 +1221,11 @@ fn remember_written(
                 &path,
                 *version.digest(),
                 Some(account_name.to_owned()),
+                if entry.item_kind == Some("tree") {
+                    LayoutEntryKind::Tree
+                } else {
+                    LayoutEntryKind::File
+                },
             )
             .map_err(|error| error.to_string())
         }
@@ -1802,8 +1925,8 @@ mod tests {
 #[cfg(test)]
 mod cross_tests {
     use super::{
-        Applied, Kind, Messages, Report, SyncAgreed, WriteError, WriteSync, WriteSyncApply,
-        WriteSyncTook, none_if_empty,
+        Applied, Kind, Messages, RefCreated, Report, SyncAgreed, WriteError, WriteSync,
+        WriteSyncApply, WriteSyncTook, none_if_empty,
     };
 
     #[test]
@@ -1848,6 +1971,11 @@ mod cross_tests {
             storage_objects: 4,
             missing_layout: true,
             took: vec![("alpha".to_owned(), 5)],
+            refs: vec![RefCreated {
+                name: "main".to_owned(),
+                uuid: "3f2504e0-4f89-11d3-9a0c-0305e82c3301".to_owned(),
+                version: "0f".repeat(32),
+            }],
         };
 
         let answer = WriteSync::of(&applied);
