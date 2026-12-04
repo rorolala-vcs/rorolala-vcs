@@ -124,6 +124,8 @@ pub enum Broken {
         target: String,
         /// The path the variant file lies at.
         path: String,
+        /// The variant waiting, as the hex it is named by.
+        variant: String,
     },
     /// This reading has no index to read the variant from.
     NoIndex {
@@ -131,6 +133,8 @@ pub enum Broken {
         target: String,
         /// The path the variant file lies at.
         path: String,
+        /// The variant waiting, as the hex it is named by.
+        variant: String,
     },
     /// The index does not hold that variant.
     NoVariant {
@@ -145,6 +149,8 @@ pub enum Broken {
         target: String,
         /// The path the variant file lies at.
         path: String,
+        /// The variant waiting, as the hex it is named by.
+        variant: String,
     },
     /// The variant file no longer holds the variant's content.
     Changed {
@@ -152,6 +158,8 @@ pub enum Broken {
         target: String,
         /// The path the variant file lies at.
         path: String,
+        /// The variant waiting, as the hex it is named by.
+        variant: String,
     },
 }
 
@@ -767,21 +775,37 @@ fn merging_item(
 
     let disk = root.join(named.to_path_buf());
     if !disk.is_file() {
-        return Err(Broken::FileGone { target, path });
+        return Err(Broken::FileGone {
+            target,
+            path,
+            variant,
+        });
     }
 
     let Some(index) = index else {
-        return Err(Broken::NoIndex { target, path });
+        return Err(Broken::NoIndex {
+            target,
+            path,
+            variant,
+        });
     };
     let Some(joined) = base::read_variant(index, runtime, pending.variant()) else {
         return Err(Broken::NoVariant { variant, target });
     };
 
     let Ok(entry) = entry_of(&disk) else {
-        return Err(Broken::Unreadable { target, path });
+        return Err(Broken::Unreadable {
+            target,
+            path,
+            variant,
+        });
     };
     if entry.digest() != *joined.storage_hash() {
-        return Err(Broken::Changed { target, path });
+        return Err(Broken::Changed {
+            target,
+            path,
+            variant,
+        });
     }
 
     Ok(Merge {

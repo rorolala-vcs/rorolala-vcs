@@ -27,7 +27,7 @@ use librorolala::ignore::IgnoreRuleSet;
 use librorolala::layout::{Layout, LayoutPath};
 use librorolala::status::{Broken, Relation, Status, compare, every};
 use librorolala::storage::{Blake3Hash, Key, StorageSet};
-use librorolala::tree::{Tree, TreeStatus};
+use librorolala::tree::{Change, ChangeKind, Tree, TreeStatus};
 use librorolala::vcs::VCSIndex;
 use librorolala::workspace::{Merging, Pending, Workspace};
 use librorolala::workspace_analyze::tree_diff;
@@ -356,6 +356,7 @@ pub fn handle_status(
             })
             .collect(),
         broken: status.broken.iter().map(broken_said).collect(),
+        broken_items: status.broken.iter().map(BrokenItem::of).collect(),
         vault,
     };
 
@@ -376,12 +377,66 @@ pub fn handle_status(
 fn broken_said(broken: &Broken) -> String {
     let said = match broken {
         Broken::NoTarget { variant } => t!("status.merge_no_target", variant = variant),
-        Broken::NoPlace { variant, .. } => t!("status.merge_no_place", variant = variant),
-        Broken::FileGone { path, .. } => t!("status.merge_file_gone", path = path),
-        Broken::NoIndex { path, .. } => t!("status.merge_no_index", path = path),
-        Broken::NoVariant { variant, .. } => t!("status.merge_no_variant", variant = variant),
-        Broken::Unreadable { path, .. } => t!("status.merge_unreadable", path = path),
-        Broken::Changed { path, .. } => t!("status.merge_changed", path = path),
+        Broken::NoPlace { variant, target } => {
+            t!("status.merge_no_place", variant = variant, target = target)
+        }
+        Broken::FileGone { target, path, .. } => {
+            t!("status.merge_file_gone", target = target, path = path)
+        }
+        Broken::NoIndex { target, path, .. } => {
+            t!("status.merge_no_index", target = target, path = path)
+        }
+        Broken::NoVariant { variant, target } => {
+            t!(
+                "status.merge_no_variant",
+                variant = variant,
+                target = target
+            )
+        }
+        Broken::Unreadable { target, path, .. } => {
+            t!("status.merge_unreadable", target = target, path = path)
+        }
+        Broken::Changed { target, path, .. } => {
+            t!("status.merge_changed", target = target, path = path)
+        }
+    };
+
+    said.trim().to_owned()
+}
+
+/// The yellow line one merge in progress is drawn as.
+///
+/// The target and the variant file are the two names the line is read by; the hash is in
+/// parentheses because it is the same variant whichever file it lies in.
+fn merge_line(item: &MergingItem) -> String {
+    format!(
+        "  [[YELLOW]]& {} <- {} ({})[[/]]",
+        item.target,
+        item.path,
+        short(&item.variant)
+    )
+}
+
+/// The red line one merge that cannot go on is drawn as.
+fn broken_line(item: &BrokenItem) -> String {
+    let target = item.target.as_deref().unwrap_or("?");
+    let path = item.path.as_deref().unwrap_or("?");
+    let variant = short(&item.variant);
+    let reason = broken_reason(item.reason);
+
+    format!("  [[RED]]& {target} <- {path} ({variant}) ({reason})[[/]]")
+}
+
+/// The shortest phrase a broken merge line appends.
+fn broken_reason(reason: BrokenReason) -> String {
+    let said = match reason {
+        BrokenReason::NoTarget => t!("status.merge_short_no_target"),
+        BrokenReason::NoPlace => t!("status.merge_short_no_place"),
+        BrokenReason::FileGone => t!("status.merge_short_file_gone"),
+        BrokenReason::NoIndex => t!("status.merge_short_no_index"),
+        BrokenReason::NoVariant => t!("status.merge_short_no_variant"),
+        BrokenReason::Unreadable => t!("status.merge_short_unreadable"),
+        BrokenReason::Changed => t!("status.merge_short_changed"),
     };
 
     said.trim().to_owned()
@@ -1178,6 +1233,7 @@ fn tree_reading(
             unstaged: status.unstaged.len(),
             untracked: status.untracked.len(),
             conflicts: status.conflicts.len(),
+            unstaged_change: summarize_unstaged(&status.unstaged),
         });
     }
 
@@ -1287,6 +1343,74 @@ pub struct TreeContentLine {
     untracked: usize,
     /// How many paths a merge left in conflict.
     conflicts: usize,
+    /// The kind of the unstaged changes, as the line's leading mark reads it.
+    #[serde(skip)]
+    unstaged_change: TreeChange,
+}
+
+/// The kind of change a tree's unstaged work is made of.
+#[derive(Clone, Copy)]
+enum TreeChange {
+    /// Nothing is unstaged.
+    None,
+    /// Every unstaged path was added.
+    Added,
+    /// Every unstaged path was deleted.
+    Deleted,
+    /// Every unstaged path was modified in place.
+    Modified,
+    /// More than one kind is unstaged.
+    Mixed,
+}
+
+/// Summarizes a tree's unstaged changes as the one kind its leading mark can show.
+fn summarize_unstaged(changes: &[Change]) -> TreeChange {
+    let mut added = false;
+    let mut deleted = false;
+    let mut modified = false;
+
+    for change in changes {
+        match change.change {
+            ChangeKind::Added => added = true,
+            ChangeKind::Deleted => deleted = true,
+            ChangeKind::Modified
+            | ChangeKind::Metadata
+            | ChangeKind::TypeChanged
+            | ChangeKind::Renamed => modified = true,
+        }
+    }
+
+    match (added, deleted, modified) {
+        (false, false, false) => TreeChange::None,
+        (true, false, false) => TreeChange::Added,
+        (false, true, false) => TreeChange::Deleted,
+        (false, false, true) => TreeChange::Modified,
+        _ => TreeChange::Mixed,
+    }
+}
+
+/// The leading mark a tree's content line is drawn with: a bright colour and one symbol.
+fn tree_mark(tree: &TreeContentLine) -> (&'static str, char) {
+    if tree.staged > 0 {
+        return if tree.unstaged == 0 && tree.untracked == 0 && tree.conflicts == 0 {
+            ("GREEN", '*')
+        } else {
+            ("YELLOW", '-')
+        };
+    }
+
+    match tree.unstaged_change {
+        TreeChange::Added => ("GREEN", '?'),
+        TreeChange::Deleted => ("RED", '?'),
+        TreeChange::Modified | TreeChange::Mixed => ("YELLOW", '?'),
+        TreeChange::None => {
+            if tree.untracked > 0 {
+                ("GREEN", '?')
+            } else {
+                ("YELLOW", '?')
+            }
+        }
+    }
 }
 
 /// Result: how the tree stood beside the Layout.
@@ -1318,6 +1442,9 @@ pub struct ResultStatus {
     merging: Vec<MergingItem>,
     /// Merges that cannot go on, one line each.
     broken: Vec<String>,
+    /// Merges that cannot go on, with the parts their lines can still name.
+    #[serde(skip)]
+    broken_items: Vec<BrokenItem>,
     /// How the entries stand beside the Vault's copy, when its copy is here.
     vault: Option<VaultRelation>,
 }
@@ -1587,6 +1714,103 @@ pub struct MergingItem {
     moved: Option<String>,
 }
 
+/// One merge that cannot go on, with the parts its line can still name.
+pub struct BrokenItem {
+    /// The file the variant is for, when the Layout still names it.
+    target: Option<String>,
+    /// The path the variant file lies at, when the reading found it.
+    path: Option<String>,
+    /// The variant waiting, as the hex it is named by.
+    variant: String,
+    /// The shortest reason the merge cannot go on.
+    reason: BrokenReason,
+}
+
+/// Why a merge cannot go on, as the short phrase a broken merge line appends.
+#[derive(Clone, Copy)]
+pub enum BrokenReason {
+    /// The target file is no longer named by the Layout.
+    NoTarget,
+    /// There is nowhere to hold the variant file.
+    NoPlace,
+    /// The variant file is gone.
+    FileGone,
+    /// The reading has no index.
+    NoIndex,
+    /// The index does not hold the variant.
+    NoVariant,
+    /// The variant file cannot be read.
+    Unreadable,
+    /// The variant file no longer holds the variant's content.
+    Changed,
+}
+
+impl BrokenItem {
+    /// The parts of a broken merge its line can still name.
+    fn of(broken: &Broken) -> Self {
+        match broken {
+            Broken::NoTarget { variant } => Self {
+                target: None,
+                path: None,
+                variant: variant.clone(),
+                reason: BrokenReason::NoTarget,
+            },
+            Broken::NoPlace { variant, target } => Self {
+                target: Some(target.clone()),
+                path: None,
+                variant: variant.clone(),
+                reason: BrokenReason::NoPlace,
+            },
+            Broken::FileGone {
+                target,
+                path,
+                variant,
+            } => Self {
+                target: Some(target.clone()),
+                path: Some(path.clone()),
+                variant: variant.clone(),
+                reason: BrokenReason::FileGone,
+            },
+            Broken::NoIndex {
+                target,
+                path,
+                variant,
+            } => Self {
+                target: Some(target.clone()),
+                path: Some(path.clone()),
+                variant: variant.clone(),
+                reason: BrokenReason::NoIndex,
+            },
+            Broken::NoVariant { variant, target } => Self {
+                target: Some(target.clone()),
+                path: None,
+                variant: variant.clone(),
+                reason: BrokenReason::NoVariant,
+            },
+            Broken::Unreadable {
+                target,
+                path,
+                variant,
+            } => Self {
+                target: Some(target.clone()),
+                path: Some(path.clone()),
+                variant: variant.clone(),
+                reason: BrokenReason::Unreadable,
+            },
+            Broken::Changed {
+                target,
+                path,
+                variant,
+            } => Self {
+                target: Some(target.clone()),
+                path: Some(path.clone()),
+                variant: variant.clone(),
+                reason: BrokenReason::Changed,
+            },
+        }
+    }
+}
+
 /// Result: one thing a variant is waiting to be joined into.
 ///
 /// A variant file is no path the Layout names, so there is no chain to draw for it: what is said is
@@ -1692,7 +1916,7 @@ pub fn render_result_status(result: ResultStatus) {
         || !result.unowned.is_empty()
         || !result.unclaimed.is_empty()
         || !result.merging.is_empty()
-        || !result.broken.is_empty();
+        || !result.broken_items.is_empty();
 
     if !local && result.vault.is_none() {
         r_println!("{}", trd!(t!("status.clean")).trim());
@@ -1700,63 +1924,39 @@ pub fn render_result_status(result: ResultStatus) {
         if !local {
             r_println!("{}", trd!(t!("status.clean")).trim());
         }
-        let mark = t!("status.mark_modified");
         let unowned = !result.unowned.is_empty();
         let unclaimed = !result.unclaimed.is_empty();
-        let merging = !result.merging.is_empty() || !result.broken.is_empty();
+        let merging = !result.merging.is_empty() || !result.broken_items.is_empty();
 
         // What is being merged is said first: it is work already under way, and what the next
         // `rola track` of the file would record.
         if merging {
             r_println!(
                 "{}",
-                trd!(t!("status.header_merging", count = result.merging.len())).trim()
+                trd!(t!(
+                    "status.header_merging",
+                    count = result.merging.len() + result.broken_items.len()
+                ))
+                .trim()
             );
             r_println!("{}", trd!(t!("status.body_merging")).trim());
             r_println!("");
 
             for item in &result.merging {
-                match &item.moved {
-                    // Where the file moved from and to is said on a line of its own, quoted: `<-`
-                    // and `->` on one line would be read as the theme's flag markers, and a marker
-                    // that is never closed takes the rest of the line with it.
-                    Some(to) => {
-                        r_println!(
-                            "{}",
-                            trd!(t!(
-                                "status.merging_line_moved",
-                                target = item.target,
-                                variant = short(&item.variant)
-                            ))
-                            .trim()
-                        );
-                        r_println!(
-                            "{}",
-                            trd!(t!(
-                                "status.merging_line_moved_to",
-                                from = item.path,
-                                to = to
-                            ))
-                            .trim()
-                        );
-                    }
-                    None => {
-                        r_println!(
-                            "{}",
-                            trd!(t!(
-                                "status.merging_line",
-                                target = item.target,
-                                variant = short(&item.variant),
-                                path = item.path
-                            ))
-                            .trim()
-                        );
-                    }
+                r_println!("{}", trd!(merge_line(item)));
+
+                // Where the file moved from and to is said on a line of its own: the merge line
+                // already names the variant file, and this says where the tree holds it now.
+                if let Some(to) = &item.moved {
+                    r_println!(
+                        "{}",
+                        trd!(format!("  [[BLUE]]>[[/]] {} -> {}", item.path, to))
+                    );
                 }
             }
 
-            for cause in &result.broken {
-                r_println!("{}", err_line!(cause));
+            for item in &result.broken_items {
+                r_println!("{}", trd!(broken_line(item)));
             }
         }
 
@@ -1775,7 +1975,7 @@ pub fn render_result_status(result: ResultStatus) {
             r_println!("");
 
             for path in &result.unowned {
-                r_println!("{}", trd!(format!("  {path} {mark}")));
+                r_println!("{}", trd!(format!("  [[RED]]*[[/]] [[RED]]{path}[[/]]")));
             }
         }
 
@@ -1798,7 +1998,7 @@ pub fn render_result_status(result: ResultStatus) {
             r_println!("");
 
             for path in &result.unclaimed {
-                r_println!("{}", trd!(format!("  {path} {mark}")));
+                r_println!("{}", trd!(format!("  [[YELLOW]]! {path}[[/]]")));
             }
         }
 
@@ -1824,29 +2024,38 @@ pub fn render_result_status(result: ResultStatus) {
             let object = t!("status.tree_object");
             for tree in &result.trees_structural {
                 let (color, symbol) = if tree.change == "lost" {
-                    ("red", "-")
+                    ("RED", "-")
                 } else {
-                    ("green", "+")
+                    ("GREEN", "+")
                 };
-                let line = format!("[[{color}]]{symbol}[[/]] {} ({object})", tree.path);
-
-                r_println!("{}", trd!(line));
+                r_println!(
+                    "{}",
+                    trd!(format!(
+                        "  [[{color}]]{symbol}[[/]] {} ({object})",
+                        tree.path
+                    ))
+                );
             }
             for rename in &result.renamed {
-                let mark = if rename.modified {
-                    t!("status.mark_modified").to_string()
+                let (color, symbol) = if rename.modified {
+                    ("YELLOW", '*')
                 } else {
-                    String::new()
+                    ("BLUE", '>')
                 };
 
-                let line = format!("[[cyan]]>[[/]] {} -> {}{}", rename.from, rename.to, mark);
-                r_println!("{}", trd!(line));
+                r_println!(
+                    "{}",
+                    trd!(format!(
+                        "  [[{color}]]{symbol}[[/]] {} -> {}",
+                        rename.from, rename.to
+                    ))
+                );
             }
             for path in &result.lost {
-                r_println!("{}", trd!(format!("[[red]]-[[/]] {path}")));
+                r_println!("{}", trd!(format!("  [[RED]]-[[/]] {path}")));
             }
             for path in &result.untagged {
-                r_println!("{}", trd!(format!("[[green]]+[[/]] {path}")));
+                r_println!("{}", trd!(format!("  [[GREEN]]+[[/]] {path}")));
             }
         }
 
@@ -1904,14 +2113,19 @@ pub fn render_result_status(result: ResultStatus) {
                     );
                 }
 
+                let (color, symbol) = tree_mark(tree);
                 r_println!(
                     "{}",
-                    trd!(format!("  {} ({})", tree.path, parts.join(", ")))
+                    trd!(format!(
+                        "  [[{color}]]{symbol}[[/]] {} ({})",
+                        tree.path,
+                        parts.join(", ")
+                    ))
                 );
             }
 
             for path in &changed {
-                r_println!("{}", trd!(format!("  {path} {mark}")));
+                r_println!("{}", trd!(format!("  [[GREEN]]*[[/]] {path}")));
             }
         }
 
@@ -2031,7 +2245,14 @@ pub fn probe_status_workspace(kind: usize) -> ResultStatus {
         trees_content: Vec::new(),
         merging: Vec::new(),
         broken: Vec::new(),
+        broken_items: Vec::new(),
         vault,
+    };
+
+    let broken = Broken::FileGone {
+        target: "Assets/logo.psd".to_owned(),
+        path: "Assets/logo.psd.variant".to_owned(),
+        variant: "1b7c9d2e4f08".to_owned(),
     };
 
     match kind {
@@ -2066,6 +2287,7 @@ pub fn probe_status_workspace(kind: usize) -> ResultStatus {
                 unstaged: 1,
                 untracked: 3,
                 conflicts: 1,
+                unstaged_change: TreeChange::Modified,
             }],
             merging: vec![MergingItem {
                 target: "Assets/hero.psd".to_owned(),
@@ -2073,7 +2295,8 @@ pub fn probe_status_workspace(kind: usize) -> ResultStatus {
                 path: "Assets/hero.psd.variant".to_owned(),
                 moved: None,
             }],
-            broken: vec!["The merge has no target file".to_owned()],
+            broken: vec![broken_said(&broken)],
+            broken_items: vec![BrokenItem::of(&broken)],
             vault: Some(VaultRelation {
                 ahead: vec![RelationItem {
                     path: "Assets/ahead.psd".to_owned(),
@@ -2112,7 +2335,7 @@ pub fn probe_status_workspace(kind: usize) -> ResultStatus {
 /// Number 0 is a clean tree and 1 holds one path of every kind a reading can report.
 #[must_use]
 pub fn probe_status_tree(kind: usize) -> ResultStatusTree {
-    use librorolala::tree::{Change, ChangeKind, Conflict, EntryKind, TreeStatus, Untracked};
+    use librorolala::tree::{Conflict, EntryKind, TreeStatus, Untracked};
 
     let status = if kind == 0 {
         TreeStatus::default()
@@ -2171,7 +2394,7 @@ mod tests {
     use librorolala::layout::LayoutPath;
     use librorolala::status::{Relation, Standing};
 
-    use super::{targets, vault_relation_of};
+    use super::{TreeChange, TreeContentLine, targets, tree_mark, vault_relation_of};
 
     /// The paths a run in `cwd` makes of `target`, in the order they would be tried.
     fn candidates(target: &str, cwd: &str) -> Vec<String> {
@@ -2179,6 +2402,37 @@ mod tests {
             .into_iter()
             .map(|path| path.as_str().to_owned())
             .collect()
+    }
+
+    #[test]
+    fn a_tree_line_is_marked_by_how_much_of_it_is_staged() {
+        let mut tree = TreeContentLine {
+            path: "Renders".to_owned(),
+            staged: 0,
+            unstaged: 1,
+            untracked: 0,
+            conflicts: 0,
+            unstaged_change: TreeChange::Added,
+        };
+
+        assert_eq!(tree_mark(&tree), ("GREEN", '?'));
+
+        tree.unstaged_change = TreeChange::Deleted;
+        assert_eq!(tree_mark(&tree), ("RED", '?'));
+
+        tree.unstaged_change = TreeChange::Modified;
+        assert_eq!(tree_mark(&tree), ("YELLOW", '?'));
+
+        // Half of it is staged, so the line says so above what kind the work is.
+        tree.staged = 1;
+        assert_eq!(tree_mark(&tree), ("YELLOW", '-'));
+
+        tree.unstaged = 0;
+        assert_eq!(tree_mark(&tree), ("GREEN", '*'));
+
+        // A conflict is still work the tree has not staged, even when the rest is.
+        tree.conflicts = 1;
+        assert_eq!(tree_mark(&tree), ("YELLOW", '-'));
     }
 
     #[test]
