@@ -24,6 +24,9 @@ use rust_i18n::t;
 
 use crate::Next;
 use crate::exit_codes::{EC_HELP, EC_UNKNOWN_COMMAND};
+use crate::vcs_index::cmd_vcs_index_lookback::{
+    ARG_MAX_MESSAGE_LENGTH, ARG_NO_CREATOR, ARG_NO_MESSAGE, ARG_NO_SOURCE, ResLookback,
+};
 
 /// The first word every renderer probe is reached by.
 pub const NODE: &str = "renderer-probe";
@@ -197,13 +200,23 @@ pub fn complete_renderer_probe_status_file() -> Suggest {
 ///
 /// `TYPE` picks the canned case. A number the cases do not name draws case 0.
 #[command(node = "renderer-probe.status-file", entry = EntryRendererProbeStatusFile)]
-pub fn renderer_probe_status_file(args: EntryRendererProbeStatusFile) -> Next {
+pub fn renderer_probe_status_file(
+    args: EntryRendererProbeStatusFile,
+    lookback: &mut ResLookback,
+) -> Next {
     if !cfg!(feature = "develop") {
         return ResultRendererProbeUnavailable.into();
     }
 
-    let picked = args.pick(arg![Option<String>]).pick(&UNMATCHED).to_result();
-    let (kind, unmatched) = match picked {
+    let picked = args
+        .pick(ARG_NO_SOURCE)
+        .pick(ARG_NO_MESSAGE)
+        .pick(ARG_NO_CREATOR)
+        .pick(ARG_MAX_MESSAGE_LENGTH)
+        .pick(arg![Option<String>])
+        .pick(&UNMATCHED)
+        .to_result();
+    let (no_source, no_message, no_creator, max_message_length, kind, unmatched) = match picked {
         Ok(picked) => picked,
         Err(next) => return next,
     };
@@ -211,6 +224,8 @@ pub fn renderer_probe_status_file(args: EntryRendererProbeStatusFile) -> Next {
     if let Some(next) = crate::unmatched::refused(&unmatched, "renderer-probe status-file") {
         return next;
     }
+
+    lookback.asked(no_source, no_message, no_creator, max_message_length);
 
     StateRendererProbeStatusFile {
         kind: kind.and_then(|kind| kind.parse().ok()).unwrap_or(0),

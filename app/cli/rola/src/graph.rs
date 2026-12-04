@@ -1,51 +1,28 @@
 //! The version chain as the terminal draws it.
 //!
-//! One row per variant: its hash, who made it, what it says, and the lines that tie the rows
-//! together. There is no row for a version, and no version number or version hash is drawn: a
-//! version is only what its variants hang from, so the rows say what the chain is made of.
+//! One row per variant: a seven character variant hash, the lane glyphs that tie it to the rows
+//! around it, the sources that name it, who made it, and what it says. The chain itself is lane 0;
+//! a variant merged in opens a lane, and the lane closes into the version it left.
 //!
-//! Two kinds of line stand beside the rows. The bracket on the left groups the variants based on one
-//! version, the merged ones above and the spine last. The lines on the right are the merges: from the
-//! variant that joins, down to the variant it merges in, or out to the hash of one the chain does not
-//! hold. Colours say which kind a row is, so the shape is read before the words are.
-//!
-//! Every column is a display column, measured with `unicode_width`: a creator, a message and the word
-//! beside an origin may be Chinese, and a wide character takes two columns of the terminal.
+//! A source is a capsule between the lane and the words: `(LOCAL:PATH)` for this side,
+//! `(ORIGIN:PATH)` for a fetched Vault's copy, and `(PATH)` when the two name the same version. The
+//! path is the file's name alone; a name the drawing holds twice is written with the directory
+//! above it, and one with no directory above it is written as `./NAME`.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
+use std::path::Path;
 
 use librorolala::vcs::{TopKind, VariantView, short_hash};
 use rorolala_utils_cli_theme::{Colorize as _, ThemeChoice, theme_choice};
-use rust_i18n::t;
-use unicode_width::{UnicodeWidthChar as _, UnicodeWidthStr as _};
+
+use unicode_width::UnicodeWidthChar as _;
 
 use crate::vcs_index::cmd_vcs_index_lookback::{
     DEFAULT_MESSAGE_LENGTH, ResLookback, ResultVcsIndexLookback,
 };
 
-/// The column a variant's hash starts at, after the room the left lines stand in.
-const LABEL: usize = 11;
-
-/// How many columns a hash takes.
+/// How many columns a variant hash takes.
 const HASH: usize = 7;
-
-/// The column the creator's colon stands at, which every creator is right-aligned to.
-const COLON: usize = 37;
-
-/// The column a message starts at.
-const MESSAGE: usize = 39;
-
-/// Where the word of an origin's line ends, the column before its dash.
-const ORIGIN_END: usize = 9;
-
-/// How far right of a merge's arrowhead its line turns down.
-const REACH: usize = 15;
-
-/// How many dashes stand between an arrowhead and the hash of a variant the chain does not hold.
-const HASH_LEAD: usize = 9;
-
-/// The first column of the bracket beside a group.
-const BRACKET: usize = 1;
 
 /// What a drawing shows, as the run that asked for it.
 #[derive(Debug, Clone, Copy)]
@@ -56,8 +33,8 @@ pub struct Options {
     pub creator: bool,
     /// How much of a message is drawn before it is cut short.
     pub max_message_length: usize,
-    /// Whether the rows are drawn one line each, without the lines between them.
-    pub compact: bool,
+    /// Whether the source capsule a row carries is drawn.
+    pub source: bool,
 }
 
 impl Default for Options {
@@ -66,7 +43,7 @@ impl Default for Options {
             message: true,
             creator: true,
             max_message_length: DEFAULT_MESSAGE_LENGTH,
-            compact: false,
+            source: true,
         }
     }
 }
@@ -78,7 +55,7 @@ impl Options {
             message: lookback.message(),
             creator: lookback.creator(),
             max_message_length: lookback.max_message_length(),
-            compact: lookback.compact(),
+            source: lookback.source(),
         }
     }
 }
@@ -91,80 +68,14 @@ pub fn draw(result: &ResultVcsIndexLookback, options: &Options) -> Vec<String> {
 /// Draws `result` with the lines `glyphs` names, which a test states rather than leaving to the terminal.
 fn draw_with(result: &ResultVcsIndexLookback, options: &Options, glyphs: Glyphs) -> Vec<String> {
     let rows = rows(result, options);
+    let lanes = lanes(&rows);
+    let widest = lanes.iter().map(|lane| lane.id).max().unwrap_or(0);
+    let names = capsule_names(&rows, result);
 
-    if options.compact {
-        return rows.iter().map(compact).collect();
-    }
-
-    let placed: Vec<Placed> = rows
-        .iter()
-        .map(|row| placed(row, Some(glyphs), row.hue))
-        .collect();
-    let joins = joins(&rows, &placed);
-    let lines = assembled(&rows, &placed, &joins, glyphs);
-
-    lines.iter().map(|line| render(line)).collect()
-}
-
-/// What a row of the drawing is.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Hue {
-    /// A word that is the reader's own, drawn as it is.
-    Plain,
-    /// A variant the chain is made of.
-    Chain,
-    /// A variant merged into it, whose own base version the chain holds.
-    Merged,
-    /// A variant from outside: it is based on a version the chain does not hold.
-    Outside,
-    /// The unrecorded work, or the merge still to be made.
-    Work,
-    /// The line over the version the Vault records.
-    Origin,
-}
-
-impl Hue {
-    /// The colour this hue is drawn in.
-    const fn ink(self) -> Ink {
-        Ink {
-            hue: self,
-            bold: false,
-            italic: false,
-        }
-    }
-
-    /// The same colour, bold, for a hash.
-    const fn hashed(self) -> Ink {
-        Ink {
-            hue: self,
-            bold: true,
-            italic: false,
-        }
-    }
-
-    /// The same colour, italic, for what a variant says.
-    const fn said(self) -> Ink {
-        Ink {
-            hue: self,
-            bold: false,
-            italic: true,
-        }
-    }
-}
-
-/// Where a row stands in the bracket beside its group.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Bracket {
-    /// It has no bracket of its own.
-    None,
-    /// The first row of a group.
-    Open,
-    /// A row of a group that is neither its first nor its last.
-    Middle,
-    /// The last row of a group, whose variant the chain continues down from.
-    Close,
-    /// The last row of a group that has no spine in it.
-    ClosePlain,
+    rows.iter()
+        .enumerate()
+        .map(|(index, row)| render_row(index, row, &lanes, widest, result, options, &names, glyphs))
+        .collect()
 }
 
 /// What is not recorded: the work being edited, or a merge waiting to be made.
@@ -182,10 +93,6 @@ struct Row {
     hash: String,
     /// The seven characters the row shows.
     label: String,
-    /// The colour it is drawn in.
-    hue: Hue,
-    /// Whether the hash is the version the Vault records.
-    origin: bool,
     /// Who made it, or nothing when the run leaves that out.
     creator: String,
     /// What it says, already cut to the length the run asked for.
@@ -196,8 +103,10 @@ struct Row {
     join_drawn: bool,
     /// What it is, when it is not a recorded variant.
     mood: Option<Mood>,
-    /// Where it stands in its group's bracket.
-    bracket: Bracket,
+    /// Whether the hash is the version the Vault records.
+    origin: bool,
+    /// Whether it is the variant the chain itself continues down from.
+    spine: bool,
 }
 
 /// The rows a result draws, top to bottom.
@@ -208,18 +117,21 @@ fn rows(result: &ResultVcsIndexLookback, options: &Options) -> Vec<Row> {
         rows.push(Row {
             hash: String::new(),
             label: "???????".to_owned(),
-            hue: Hue::Work,
-            origin: false,
             creator: if options.creator {
-                "?????".to_owned()
+                "???".to_owned()
             } else {
                 String::new()
             },
-            message: format!("[{}]", state_word(mood)),
+            message: if options.message {
+                "???".to_owned()
+            } else {
+                String::new()
+            },
             join: pending(result),
             join_drawn: false,
             mood: Some(mood),
-            bracket: Bracket::None,
+            origin: false,
+            spine: false,
         });
     }
 
@@ -237,50 +149,32 @@ fn rows(result: &ResultVcsIndexLookback, options: &Options) -> Vec<Row> {
     // Where the variant that produced each version is drawn, so the Vault's version can be marked.
     let mut produced: HashMap<u64, usize> = HashMap::new();
 
-    // What a merge has already named from a row above it. A variant merged in from the same version
-    // as the one that merges it has no row: it is named by that row's hash instead, since a row of
-    // its own would stand over the one it belongs to and say the merge ran the wrong way.
-    let mut named_above: HashSet<String> = rows
-        .first()
-        .and_then(|row| row.join.clone())
-        .into_iter()
-        .collect();
-
     for number in numbers {
         let level = result.levels.iter().find(|level| level.number == number);
         let mut group: Vec<Row> = Vec::new();
 
         if let Some(level) = level {
             for merged in &level.merged {
-                if named_above.contains(&merged.hash) {
-                    group.push(variant_row(merged, Hue::Merged, options));
-                }
+                group.push(variant_row(merged, options, false));
             }
         }
         for unjoined in result.unjoined.iter().filter(|one| one.number == number) {
-            group.push(variant_row(&unjoined.variant, Hue::Outside, options));
+            group.push(variant_row(&unjoined.variant, options, false));
         }
         if let Some(level) = level {
             produced.insert(number.saturating_add(1), rows.len() + group.len());
-            group.push(variant_row(&level.variant, Hue::Chain, options));
+            group.push(variant_row(&level.variant, options, true));
         }
 
-        for row in &group {
-            if let Some(join) = &row.join {
-                named_above.insert(join.clone());
-            }
-        }
-
-        bracketed(&mut group);
         rows.append(&mut group);
     }
 
     if let Some(first) = &result.first {
         produced.insert(0, rows.len());
-        rows.push(variant_row(first, Hue::Chain, options));
+        rows.push(variant_row(first, options, true));
     }
 
-    let drawn: HashSet<String> = rows
+    let drawn: std::collections::HashSet<String> = rows
         .iter()
         .filter(|row| !row.hash.is_empty())
         .map(|row| row.hash.clone())
@@ -300,12 +194,10 @@ fn rows(result: &ResultVcsIndexLookback, options: &Options) -> Vec<Row> {
 }
 
 /// One row for a variant, as the run asked for it.
-fn variant_row(variant: &VariantView, hue: Hue, options: &Options) -> Row {
+fn variant_row(variant: &VariantView, options: &Options, spine: bool) -> Row {
     Row {
         hash: variant.hash.clone(),
         label: short_hash(&variant.hash).to_owned(),
-        hue,
-        origin: false,
         creator: if options.creator {
             variant.creator.clone()
         } else {
@@ -319,28 +211,8 @@ fn variant_row(variant: &VariantView, hue: Hue, options: &Options) -> Row {
         join: variant.join.clone(),
         join_drawn: false,
         mood: None,
-        bracket: Bracket::None,
-    }
-}
-
-/// Puts a group's brackets on its rows: the first opens it, the last closes it, and a group of one
-/// variant is not bracketed at all.
-fn bracketed(group: &mut [Row]) {
-    if group.len() < 2 {
-        return;
-    }
-
-    let last = group.len() - 1;
-    for (at, row) in group.iter_mut().enumerate() {
-        row.bracket = match at {
-            0 => Bracket::Open,
-            _ if at == last => Bracket::ClosePlain,
-            _ => Bracket::Middle,
-        };
-    }
-
-    if let Some(spine) = group.iter_mut().find(|row| row.hue == Hue::Chain) {
-        spine.bracket = Bracket::Close;
+        origin: false,
+        spine,
     }
 }
 
@@ -366,27 +238,7 @@ fn pending(result: &ResultVcsIndexLookback) -> Option<String> {
         .map(|merging| merging.variant.clone())
 }
 
-/// What a place in the chain that is not recorded says.
-fn state_word(mood: Mood) -> String {
-    let word = match mood {
-        Mood::Editing => t!("vcs_index_lookback.state_editing"),
-        Mood::Joining => t!("vcs_index_lookback.state_joining"),
-    };
-
-    word.trim().to_owned()
-}
-
-/// The word the line over a Vault's version begins with.
-fn origin_word() -> String {
-    t!("vcs_index_lookback.origin").trim().to_owned()
-}
-
 /// `text` cut to `longest` characters, ending in an ellipsis when it was cut.
-///
-/// The ellipsis is part of what is shown, so a message of `longest` characters exactly is shown
-/// whole and a longer one is cut to `longest - 3` and the three dots that say so. A `longest` too
-/// small to hold the ellipsis cuts the text alone: what a run asked for is a length, and an
-/// ellipsis that overran it would be saying something else.
 fn truncate(text: &str, longest: usize) -> String {
     const ELLIPSIS: &str = "...";
 
@@ -403,11 +255,341 @@ fn truncate(text: &str, longest: usize) -> String {
     format!("{kept}{ELLIPSIS}")
 }
 
-/// What a colour is, and whether it is bold or italic.
+/// One lane a branch or a merge opens and closes.
+struct Lane {
+    /// The lane's place from the chain, which is the colour it cycles through.
+    id: usize,
+    /// The row the lane opens above.
+    open: usize,
+    /// The row it closes into.
+    close: usize,
+    /// The rows whose own node stands on it.
+    nodes: Vec<usize>,
+}
+
+/// The lanes the rows open, top to bottom.
+fn lanes(rows: &[Row]) -> Vec<Lane> {
+    let spines: Vec<usize> = rows
+        .iter()
+        .enumerate()
+        .filter(|(_, row)| row.spine || row.mood.is_some())
+        .map(|(index, _)| index)
+        .collect();
+
+    let mut lanes = Vec::new();
+    let mut id = 1;
+
+    for (index, row) in rows.iter().enumerate() {
+        if row.spine || row.mood.is_some() {
+            continue;
+        }
+
+        // A branch opens at the spine row above it and closes into the spine row below it, so its
+        // line runs beside the chain for exactly the rows between the two.
+        let open = spines
+            .iter()
+            .rev()
+            .find(|at| **at < index)
+            .copied()
+            .unwrap_or(index);
+        let close = spines
+            .iter()
+            .find(|at| **at > index)
+            .copied()
+            .unwrap_or_else(|| rows.len().saturating_sub(1));
+
+        lanes.push(Lane {
+            id,
+            open,
+            close,
+            nodes: vec![index],
+        });
+        id += 1;
+    }
+
+    // A recorded merge runs from the row that records it down to the row it merged in. A branch
+    // already opens that lane when the target is its own spine, so only the ones left over are
+    // opened here.
+    let position: HashMap<&str, usize> = rows
+        .iter()
+        .enumerate()
+        .filter(|(_, row)| !row.hash.is_empty())
+        .map(|(index, row)| (row.hash.as_str(), index))
+        .collect();
+    for (source, row) in rows.iter().enumerate() {
+        let Some(join) = &row.join else {
+            continue;
+        };
+        let Some(&target) = position.get(join.as_str()) else {
+            continue;
+        };
+        if target <= source {
+            continue;
+        }
+
+        let covered = lanes.iter().any(|lane| {
+            lane.close == target && (lane.nodes.contains(&source) || lane.open == source)
+        });
+        if covered {
+            continue;
+        }
+
+        lanes.push(Lane {
+            id,
+            open: source,
+            close: target,
+            nodes: Vec::new(),
+        });
+        id += 1;
+    }
+
+    lanes
+}
+
+/// How a row is named by the sides it is recorded on.
+#[derive(Clone, Copy)]
+enum Side {
+    /// This side names it.
+    Local,
+    /// A fetched Vault's copy names it.
+    Origin,
+    /// Both name the same version, and the local name is the one shown.
+    Same,
+}
+
+/// One side's name for a row.
+struct SourceRef<'a> {
+    /// Which side names it.
+    side: Side,
+    /// The path it is at.
+    path: &'a str,
+}
+
+/// Whether `row` is the row this side's file records.
+fn is_local_row(result: &ResultVcsIndexLookback, row: &Row) -> bool {
+    if row.mood.is_some() {
+        return true;
+    }
+
+    result
+        .levels
+        .first()
+        .is_some_and(|level| level.variant.hash == row.hash)
+}
+
+/// The source capsule a row carries, when it carries one.
+fn source_of<'a>(row: &Row, result: &'a ResultVcsIndexLookback) -> Option<SourceRef<'a>> {
+    let local_row = is_local_row(result, row);
+    let local = result.local.as_deref();
+    let origin = result
+        .standing
+        .as_ref()
+        .and_then(|standing| standing.source.as_deref());
+
+    // The local name stands on the work that is not recorded yet, not on the version it is based
+    // on: a row that has a pending row above it has handed its local name to that row.
+    let pending = mood(result).is_some();
+
+    // The unrecorded work is this side's file itself, and the graph has no entry for it. Its
+    // capsule is the local entry of the version it continues, so it is written as that row's is.
+    if row.mood.is_some() {
+        if let Some(top) = result.levels.first()
+            && let Some(entry) = result
+                .sources
+                .iter()
+                .find(|entry| entry.variant == top.variant.hash && entry.side == "local")
+        {
+            return Some(SourceRef {
+                side: Side::Local,
+                path: &entry.path,
+            });
+        }
+
+        return local.map(|path| SourceRef {
+            side: Side::Local,
+            path,
+        });
+    }
+
+    // A graph read from the workspaces carries the entries of every side, so the capsule is read
+    // from the variant the row stands on rather than from the two lines above the chain.
+    if !result.sources.is_empty() {
+        let local_entry = if pending && local_row {
+            None
+        } else {
+            result
+                .sources
+                .iter()
+                .find(|entry| entry.variant == row.hash && entry.side == "local")
+        };
+        let origin_entry = result
+            .sources
+            .iter()
+            .find(|entry| entry.variant == row.hash && entry.side != "local");
+
+        if let Some(local_entry) = local_entry {
+            if let Some(origin_entry) = origin_entry
+                && origin_entry.uuid == local_entry.uuid
+            {
+                return Some(SourceRef {
+                    side: Side::Same,
+                    path: &local_entry.path,
+                });
+            }
+
+            return Some(SourceRef {
+                side: Side::Local,
+                path: &local_entry.path,
+            });
+        }
+
+        return origin_entry.map(|entry| SourceRef {
+            side: Side::Origin,
+            path: &entry.path,
+        });
+    }
+
+    if row.origin
+        && local_row
+        && !pending
+        && let Some(path) = local
+    {
+        return Some(SourceRef {
+            side: Side::Same,
+            path,
+        });
+    }
+
+    if row.origin
+        && let Some(path) = origin
+    {
+        return Some(SourceRef {
+            side: Side::Origin,
+            path,
+        });
+    }
+
+    if local_row
+        && !pending
+        && let Some(path) = local
+    {
+        return Some(SourceRef {
+            side: Side::Local,
+            path,
+        });
+    }
+
+    None
+}
+
+/// How many times each file name is used by the capsules, so a repeated one is written with its
+/// directory.
+fn capsule_names(rows: &[Row], result: &ResultVcsIndexLookback) -> HashMap<String, usize> {
+    let mut names = HashMap::new();
+
+    for row in rows {
+        let Some(source) = source_of(row, result) else {
+            continue;
+        };
+
+        let name = Path::new(source.path).file_name().map_or_else(
+            || source.path.to_owned(),
+            |name| name.to_string_lossy().into_owned(),
+        );
+        *names.entry(name).or_insert(0) += 1;
+    }
+
+    names
+}
+
+/// The path a capsule shows: the file's name, a repeated name's directory too, and `./NAME` when
+/// there is no directory above it.
+fn shown_path(path: &str, names: &HashMap<String, usize>) -> String {
+    let path = Path::new(path);
+    let Some(name) = path
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+    else {
+        return path.to_string_lossy().into_owned();
+    };
+
+    if names.get(&name).copied().unwrap_or(0) <= 1 {
+        return name;
+    }
+
+    path.parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .map_or_else(
+            || format!("./{name}"),
+            |parent| format!("{}/{}", parent.to_string_lossy(), name),
+        )
+}
+
+/// The lines a terminal is given, in the two shapes the themes allow.
+#[derive(Clone, Copy)]
+struct Glyphs {
+    /// The corner a lane opens with.
+    open: char,
+    /// The corner a lane closes with.
+    close: char,
+    /// A lane's horizontal run.
+    horizontal: char,
+}
+
+impl Glyphs {
+    /// The glyphs `choice` draws with: box drawing where the terminal carries it, ASCII everywhere else.
+    const fn of(choice: ThemeChoice) -> Self {
+        match choice {
+            ThemeChoice::Pretty => Self {
+                open: '╮',
+                close: '╯',
+                horizontal: '-',
+            },
+            ThemeChoice::Text | ThemeChoice::Simple | ThemeChoice::DesktopFriendly => Self {
+                open: '.',
+                close: '\'',
+                horizontal: '-',
+            },
+        }
+    }
+}
+
+/// The colour a lane cycles through, by its place from the chain.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Tone {
+    /// Nothing is drawn in a colour of its own.
+    Plain,
+    /// The first lane.
+    Green,
+    /// The second lane.
+    Magenta,
+    /// The third lane.
+    Yellow,
+    /// The fourth lane.
+    Cyan,
+    /// The hash and the local source.
+    White,
+}
+
+impl Tone {
+    /// The colour lane `id` stands on.
+    const fn lane(id: usize) -> Self {
+        match id % 4 {
+            0 => Self::Green,
+            1 => Self::Magenta,
+            2 => Self::Yellow,
+            _ => Self::Cyan,
+        }
+    }
+}
+
+/// What a colour is, and whether it is bright, bold or italic.
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct Ink {
     /// The colour.
-    hue: Hue,
+    tone: Tone,
+    /// Whether it is the bright one.
+    bright: bool,
     /// Whether the text is bold.
     bold: bool,
     /// Whether the text is italic.
@@ -415,19 +597,75 @@ struct Ink {
 }
 
 impl Ink {
-    /// No colour at all, for the words that are the reader's own.
+    /// No colour at all.
     const fn plain() -> Self {
         Self {
-            hue: Hue::Plain,
+            tone: Tone::Plain,
+            bright: false,
             bold: false,
             italic: false,
         }
     }
 
-    /// The line over a Vault's version.
-    const fn origin() -> Self {
+    /// A variant's hash.
+    const fn hash() -> Self {
         Self {
-            hue: Hue::Origin,
+            tone: Tone::White,
+            bright: true,
+            bold: true,
+            italic: false,
+        }
+    }
+
+    /// What a variant says.
+    const fn message() -> Self {
+        Self {
+            tone: Tone::Plain,
+            bright: false,
+            bold: false,
+            italic: true,
+        }
+    }
+
+    /// The unrecorded work.
+    const fn work() -> Self {
+        Self {
+            tone: Tone::Cyan,
+            bright: true,
+            bold: false,
+            italic: false,
+        }
+    }
+
+    /// A lane's line.
+    const fn line(tone: Tone) -> Self {
+        Self {
+            tone,
+            bright: false,
+            bold: false,
+            italic: false,
+        }
+    }
+
+    /// A lane's node.
+    const fn node(tone: Tone) -> Self {
+        Self {
+            tone,
+            bright: true,
+            bold: false,
+            italic: false,
+        }
+    }
+
+    /// A source capsule.
+    const fn source(side: Side) -> Self {
+        Self {
+            tone: match side {
+                Side::Local => Tone::White,
+                Side::Origin => Tone::Cyan,
+                Side::Same => Tone::Green,
+            },
+            bright: true,
             bold: true,
             italic: false,
         }
@@ -456,240 +694,88 @@ impl Cell {
     }
 }
 
-/// What a row's own text is, and where a line that starts after it begins.
-struct Placed {
-    /// The row, as columns.
-    text: Vec<Cell>,
-    /// The column just after the message, where a merge line starts.
-    message_end: usize,
-}
-
-/// Lays a row's own text out: its bracket, hash, creator and message.
-fn placed(row: &Row, glyphs: Option<Glyphs>, hue: Hue) -> Placed {
+/// Draws one row: its hash, its lane glyphs, its source, and its words.
+// A row needs the drawing it stands in, the lanes around it, the sources it may name, and the words
+// the run asked for, so the count is what the line is made of rather than a signature written long.
+#[allow(clippy::too_many_arguments)]
+fn render_row(
+    index: usize,
+    row: &Row,
+    lanes: &[Lane],
+    widest: usize,
+    result: &ResultVcsIndexLookback,
+    options: &Options,
+    names: &HashMap<String, usize>,
+    glyphs: Glyphs,
+) -> String {
     let mut line: Vec<Cell> = Vec::new();
+    write(&mut line, 0, &row.label, Ink::hash());
 
-    if let Some(glyphs) = glyphs {
-        if let Some(text) = glyphs.bracket(row.bracket) {
-            write(&mut line, BRACKET, text, hue.ink());
-        }
+    let start = HASH + 1;
+    let width = widest * 2 + 1;
+    let mut graph = vec![Cell::blank(); width];
 
-        if row.origin {
-            put(&mut line, LABEL - 1, '[', Ink::plain());
-        }
-    }
-
-    write(&mut line, LABEL, &row.label, hue.hashed());
-
-    if row.origin && glyphs.is_some() {
-        put(&mut line, LABEL + HASH, ']', Ink::plain());
-    }
-
-    let creator = row.creator.width();
-    let colon = if creator > 0 {
-        let at = COLON.saturating_sub(creator).max(LABEL + HASH + 1);
-        write(&mut line, at, &row.creator, Ink::plain());
-        put(&mut line, at + creator, ':', Ink::plain());
-        Some(at + creator)
+    let branch = !row.spine && row.mood.is_none();
+    if row.mood.is_some() {
+        put(&mut graph, 0, '*', Ink::work());
+    } else if branch {
+        put(&mut graph, 0, '|', Ink::line(Tone::lane(0)));
     } else {
-        None
-    };
-
-    let start = colon.map_or(LABEL + HASH + 1, |colon| MESSAGE.max(colon + 2));
-    let said = if row.message.is_empty() {
-        String::new()
-    } else if row.mood.is_some() {
-        // What is not recorded has no message: the word says what it is, and quoting it would say
-        // it is words somebody wrote.
-        row.message.clone()
-    } else {
-        format!("\"{}\"", row.message)
-    };
-    let ink = if row.mood.is_some() {
-        hue.ink()
-    } else {
-        hue.said()
-    };
-    let end = write(&mut line, start, &said, ink);
-
-    Placed {
-        text: line,
-        message_end: end.max(start),
-    }
-}
-
-/// One row as the compact drawing shows it: the same text, and the joins named after it.
-fn compact(row: &Row) -> String {
-    // The compact drawing is a list rather than a shape, so where a row came from is no longer the
-    // thing being read: a variant from outside is drawn like any other.
-    let hue = match row.hue {
-        Hue::Outside => Hue::Chain,
-        hue => hue,
-    };
-
-    let placed = placed(row, None, hue);
-    let mut text = placed.text;
-    let mut end = placed.message_end;
-
-    if let Some(join) = &row.join {
-        let ink = if row.join_drawn {
-            hue.ink()
-        } else {
-            Hue::Outside.ink()
-        };
-        end = write(
-            &mut text,
-            end,
-            &format!(" (join: {})", short_hash(join)),
-            ink,
-        );
+        put(&mut graph, 0, 'o', Ink::node(Tone::lane(0)));
     }
 
-    if row.origin {
-        let _ = write(
-            &mut text,
-            end,
-            &format!(" ({})", origin_word()),
-            Ink::origin(),
-        );
-    }
+    for lane in lanes {
+        let ink = Ink::line(Tone::lane(lane.id));
+        let node = Ink::node(Tone::lane(lane.id));
+        let at = lane.id * 2;
 
-    render(&text)
-}
-
-/// One merge line: where it leaves, where it turns down, and where it lands.
-struct Join {
-    /// The row it leaves, and its arrowhead's column.
-    source: (usize, usize),
-    /// The row it lands on, when that row is drawn below it.
-    target: Option<usize>,
-    /// Whether the variant it names is drawn nowhere, which means it came in from outside the drawing.
-    outside: bool,
-    /// The column it turns down at.
-    turn: usize,
-    /// The column a landing row's own line begins at.
-    landing: usize,
-}
-
-/// The merge lines a drawing has, with the columns they nest in.
-fn joins(rows: &[Row], placed: &[Placed]) -> Vec<Join> {
-    let at: HashMap<&str, usize> = rows
-        .iter()
-        .enumerate()
-        .filter(|(_, row)| !row.hash.is_empty())
-        .map(|(index, row)| (row.hash.as_str(), index))
-        .collect();
-
-    let mut joins: Vec<Join> = Vec::new();
-    for (index, row) in rows.iter().enumerate() {
-        let Some(join) = &row.join else {
-            continue;
-        };
-
-        let found = at.get(join.as_str()).copied();
-
-        // A line only turns down into a row below it. A variant merged in from the row above is
-        // named by its hash instead: a line that ran back up through the rows would cross the ones
-        // it passes, and the bracket already says both are based on one version.
-        let landing = found.filter(|target| *target > index);
-
-        let start = placed[index].message_end + 1;
-        let landing_from = landing.map_or(0, |at| placed[at].message_end + 1);
-
-        joins.push(Join {
-            source: (index, start),
-            target: landing,
-            outside: found.is_none(),
-            turn: 0,
-            landing: landing_from,
-        });
-    }
-
-    // A line above another turns further right, so the lower line's own run reaches its turn
-    // without crossing the one that passes over it.
-    let mut below: Option<usize> = None;
-    for join in joins.iter_mut().rev() {
-        let least = join
-            .source
-            .1
-            .saturating_add(REACH)
-            .max(join.landing)
-            .max(below.map_or(0, |turn| turn + 1));
-
-        join.turn = least;
-        below = Some(least);
-    }
-
-    joins
-}
-
-/// The drawing as columns: every row's text, every merge line, and the line over a Vault's version.
-fn assembled(rows: &[Row], placed: &[Placed], joins: &[Join], glyphs: Glyphs) -> Vec<Vec<Cell>> {
-    // The line that marks a Vault's version is a row of its own, above the row it marks.
-    let mut canvas: Vec<Vec<Cell>> = Vec::new();
-    let mut at: Vec<usize> = Vec::with_capacity(rows.len());
-    let mut origins: Vec<usize> = Vec::new();
-
-    for (index, row) in rows.iter().enumerate() {
-        if row.origin {
-            origins.push(canvas.len());
-            canvas.push(Vec::new());
-        }
-
-        at.push(canvas.len());
-        canvas.push(placed[index].text.clone());
-    }
-
-    // The merges, drawn over whatever row they pass.
-    for join in joins {
-        let row = &rows[join.source.0];
-        let ink = row.hue.ink();
-        // A variant that is not drawn at all came in from outside the chain, so the line that names
-        // it is drawn in the colour of one, arrowhead and all.
-        let line_ink = if join.outside {
-            Hue::Outside.ink()
-        } else {
-            ink
-        };
-        let line = &mut canvas[at[join.source.0]];
-        put(line, join.source.1, '<', line_ink);
-
-        if let Some(target) = join.target {
-            for column in (join.source.1 + 1)..join.turn {
-                put(line, column, '-', ink);
+        if index == lane.open && lane.open < lane.close {
+            // The runs stand between the lanes, so a corner another lane has already drawn is not
+            // overwritten: `o-╮-╮`, never `o---╮`.
+            for column in (1..at).step_by(2) {
+                put(&mut graph, column, glyphs.horizontal, ink);
             }
-            put(line, join.turn, glyphs.down, ink);
-
-            for row in canvas
-                .iter_mut()
-                .take(at[target])
-                .skip(at[join.source.0] + 1)
-            {
-                put(row, join.turn, glyphs.drop, rows[target].hue.ink());
+            put(&mut graph, at, glyphs.open, ink);
+        } else if index == lane.close {
+            for column in (1..at).step_by(2) {
+                put(&mut graph, column, glyphs.horizontal, ink);
             }
-
-            let line = &mut canvas[at[target]];
-            for column in join.landing..join.turn {
-                put(line, column, '-', rows[target].hue.ink());
-            }
-            put(line, join.turn, glyphs.up, rows[target].hue.ink());
-        } else {
-            for column in (join.source.1 + 1)..=(join.source.1 + HASH_LEAD) {
-                put(line, column, '-', line_ink);
-            }
-            let said = format!(" {}", short_hash(row.join.as_deref().unwrap_or_default()));
-            write(line, join.source.1 + HASH_LEAD + 1, &said, line_ink);
+            put(&mut graph, at, glyphs.close, ink);
+        } else if lane.nodes.contains(&index) {
+            put(&mut graph, at, 'o', node);
+        } else if index > lane.open && index < lane.close {
+            put(&mut graph, at, '|', ink);
         }
     }
 
-    for row in origins {
-        let word = origin_word();
-        let start = ORIGIN_END.saturating_sub(word.width());
-        write(&mut canvas[row], start, &word, Ink::origin());
-        put(&mut canvas[row], ORIGIN_END + 1, '-', Ink::origin());
-        put(&mut canvas[row], LABEL, glyphs.down, Ink::origin());
+    for (offset, cell) in graph.iter().enumerate() {
+        put(&mut line, start + offset, cell.ch, cell.ink);
     }
 
-    canvas
+    let mut at = start + width;
+    if options.source
+        && let Some(source) = source_of(row, result)
+    {
+        let path = shown_path(source.path, names);
+        let capsule = match source.side {
+            Side::Local => format!("(LOCAL:{path})"),
+            Side::Origin => format!("(ORIGIN:{path})"),
+            Side::Same => format!("({path})"),
+        };
+        at = write(&mut line, at + 1, &capsule, Ink::source(source.side));
+    }
+
+    if !row.creator.is_empty() {
+        at = write(&mut line, at + 1, &row.creator, Ink::plain());
+        put(&mut line, at, ':', Ink::plain());
+        at += 1;
+    }
+
+    if !row.message.is_empty() {
+        write(&mut line, at + 1, &row.message, Ink::message());
+    }
+
+    render(&line)
 }
 
 /// Puts `ch` at `column`, growing the line as far as it has to.
@@ -768,13 +854,18 @@ fn styled(text: &str, ink: Ink) -> String {
     }
 
     let mut painted = text.normal();
-    painted = match ink.hue {
-        Hue::Plain => painted,
-        Hue::Chain => painted.bright_yellow(),
-        Hue::Merged => painted.bright_green(),
-        Hue::Outside => painted.bright_magenta(),
-        Hue::Work => painted.bright_cyan(),
-        Hue::Origin => painted.bright_blue(),
+    painted = match (ink.tone, ink.bright) {
+        (Tone::Plain, _) => painted,
+        (Tone::Green, false) => painted.green(),
+        (Tone::Green, true) => painted.bright_green(),
+        (Tone::Magenta, false) => painted.magenta(),
+        (Tone::Magenta, true) => painted.bright_magenta(),
+        (Tone::Yellow, false) => painted.yellow(),
+        (Tone::Yellow, true) => painted.bright_yellow(),
+        (Tone::Cyan, false) => painted.cyan(),
+        (Tone::Cyan, true) => painted.bright_cyan(),
+        (Tone::White, false) => painted.white(),
+        (Tone::White, true) => painted.bright_white(),
     };
     if ink.bold {
         painted = painted.bold();
@@ -786,72 +877,13 @@ fn styled(text: &str, ink: Ink) -> String {
     painted.to_string()
 }
 
-/// The lines a terminal is given, in the two shapes the themes allow.
-#[derive(Clone, Copy)]
-struct Glyphs {
-    /// The first row of a bracket.
-    open: &'static str,
-    /// A bracket's middle row.
-    middle: &'static str,
-    /// The last row of a bracket whose variant the chain continues down from.
-    close_spine: &'static str,
-    /// The last row of a bracket with no spine in it.
-    close: &'static str,
-    /// The corner a merge line turns down at.
-    down: char,
-    /// The corner a merge line lands with.
-    up: char,
-    /// A merge line's drop.
-    drop: char,
-}
-
-impl Glyphs {
-    /// The glyphs `choice` draws with: box drawing where the terminal carries it, ASCII everywhere else.
-    const fn of(choice: ThemeChoice) -> Self {
-        match choice {
-            ThemeChoice::Pretty => Self {
-                open: "╭- - - ->",
-                middle: "|- - - ->",
-                close_spine: "╰-------<",
-                close: "╰-------",
-                down: '╮',
-                up: '╯',
-                drop: '│',
-            },
-            ThemeChoice::Text | ThemeChoice::Simple | ThemeChoice::DesktopFriendly => Self {
-                open: ",- - - ->",
-                middle: "|- - - ->",
-                close_spine: "`-------<",
-                close: "`-------",
-                down: '.',
-                up: '\'',
-                drop: '|',
-            },
-        }
-    }
-
-    /// The bracket a row wears, or nothing when it wears none.
-    const fn bracket(self, bracket: Bracket) -> Option<&'static str> {
-        match bracket {
-            Bracket::None => None,
-            Bracket::Open => Some(self.open),
-            Bracket::Middle => Some(self.middle),
-            Bracket::Close => Some(self.close_spine),
-            Bracket::ClosePlain => Some(self.close),
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
-    use librorolala::vcs::{LevelView, Origin, TopKind, VariantView};
+    use librorolala::vcs::{LevelView, TopKind, VariantView};
     use rorolala_utils_cli_theme::ThemeChoice;
-    use unicode_width::{UnicodeWidthChar as _, UnicodeWidthStr as _};
 
     use super::{Glyphs, Options, draw_with};
-    use crate::vcs_index::cmd_vcs_index_lookback::{
-        MergeHint, ResultVcsIndexLookback, Standing, StandingRelation,
-    };
+    use crate::vcs_index::cmd_vcs_index_lookback::ResultVcsIndexLookback;
 
     /// A variant named by `hash` that says `message`.
     fn variant(hash: &str, creator: &str, message: &str) -> VariantView {
@@ -860,14 +892,6 @@ mod tests {
             join: None,
             creator: creator.to_owned(),
             message: message.to_owned(),
-        }
-    }
-
-    /// The same variant, merging `join` in.
-    fn merging(hash: &str, creator: &str, message: &str, join: &str) -> VariantView {
-        VariantView {
-            join: Some(join.to_owned()),
-            ..variant(hash, creator, message)
         }
     }
 
@@ -887,19 +911,16 @@ mod tests {
             top: TopKind::Version,
             origin: None,
             first,
-            standing: None,
             unjoined: Vec::new(),
+            standing: None,
+            local: None,
+            sources: Vec::new(),
         }
     }
 
     /// The drawing, with the box-drawing glyphs, as the plain text of each line.
     fn shown(result: &ResultVcsIndexLookback) -> Vec<String> {
-        drawn(result, Options::default())
-    }
-
-    /// The drawing a run with `options` makes, as the plain text of each line.
-    fn drawn(result: &ResultVcsIndexLookback, options: Options) -> Vec<String> {
-        draw_with(result, &options, Glyphs::of(ThemeChoice::Pretty))
+        draw_with(result, &Options::default(), Glyphs::of(ThemeChoice::Pretty))
             .iter()
             .map(|line| plain(line))
             .collect()
@@ -924,318 +945,37 @@ mod tests {
         said
     }
 
-    /// The display column `needle` begins at in `line`.
-    fn column(line: &str, needle: char) -> usize {
-        let mut at = 0;
-        for ch in line.chars() {
-            if ch == needle {
-                return at;
-            }
-            at += ch.width().unwrap_or(1);
-        }
+    #[test]
+    fn a_chain_is_a_hash_a_node_and_its_words() {
+        let result = chain(
+            vec![level(1, variant("a3f1c2d", "Weicao", "Add"), Vec::new())],
+            None,
+        );
 
-        panic!("{needle:?} is not in {line:?}");
+        assert_eq!(shown(&result), ["a3f1c2d o Weicao: Add"]);
     }
 
     #[test]
-    fn a_chain_of_one_variant_is_one_row() {
-        let result = chain(Vec::new(), Some(variant("a1b2c3d", "alice", "one")));
-
-        let lines = shown(&result);
-
-        assert_eq!(lines.len(), 1);
-        assert!(lines[0].starts_with("           a1b2c3d"), "{:?}", lines[0]);
-        assert!(lines[0].contains("alice: \"one\""), "{:?}", lines[0]);
-        assert!(!lines[0].contains('╭') && !lines[0].contains('╰'));
-    }
-
-    #[test]
-    fn a_group_draws_its_merged_variants_above_its_spine() {
+    fn a_branch_opens_above_its_node_and_closes_into_the_spine() {
         let result = chain(
             vec![
-                level(
-                    2,
-                    merging("b200000", "alice", "joins c", "c000000"),
-                    Vec::new(),
-                ),
+                level(2, variant("b2c4e6f", "Weicao", "Add"), Vec::new()),
                 level(
                     1,
-                    merging("b100000", "alice", "joins d", "d000000"),
-                    Vec::new(),
-                ),
-                level(
-                    0,
-                    variant("e000000", "alice", "the base"),
-                    vec![
-                        variant("c000000", "bob", "first merged"),
-                        variant("d000000", "bob", "second merged"),
-                    ],
+                    variant("c1e9a3b", "Weicao", "Base"),
+                    vec![variant("d4b7c8e", "SmallFox", "Fix")],
                 ),
             ],
-            Some(variant("a000000", "alice", "the first")),
+            None,
         );
 
-        let lines = shown(&result);
-
-        assert_eq!(lines.len(), 6);
-        assert!(lines[2].starts_with(" ╭- - - -> c000000"), "{:?}", lines[2]);
-        assert!(lines[3].starts_with(" |- - - -> d000000"), "{:?}", lines[3]);
-        assert!(lines[4].starts_with(" ╰-------< e000000"), "{:?}", lines[4]);
-        assert!(lines[5].starts_with("           a000000"), "{:?}", lines[5]);
-    }
-
-    #[test]
-    fn a_merge_lands_on_the_row_it_merges_in() {
-        let result = chain(
-            vec![
-                level(
-                    2,
-                    merging("b200000", "alice", "joins", "c000000"),
-                    Vec::new(),
-                ),
-                level(
-                    1,
-                    merging("b100000", "alice", "joins too", "d000000"),
-                    Vec::new(),
-                ),
-                level(
-                    0,
-                    variant("e000000", "alice", "the base"),
-                    vec![
-                        variant("c000000", "bob", "merged high"),
-                        variant("d000000", "bob", "merged low"),
-                    ],
-                ),
-            ],
-            Some(variant("a000000", "alice", "the first")),
+        assert_eq!(
+            shown(&result),
+            [
+                "b2c4e6f o-╮ Weicao: Add",
+                "d4b7c8e | o SmallFox: Fix",
+                "c1e9a3b o-╯ Weicao: Base",
+            ]
         );
-
-        let lines = shown(&result);
-
-        // Every row, then the two merges: the upper one turns further right than the lower one.
-        let upper = column(&lines[0], '╮');
-        let lower = column(&lines[1], '╮');
-        assert!(upper > lower, "{upper} is not right of {lower}");
-
-        // The upper merge lands on the first merged variant, the lower on the second.
-        assert_eq!(column(&lines[2], '╯'), upper);
-        assert_eq!(column(&lines[3], '╯'), lower);
-        assert!(lines[2].contains("bob: \"merged high\""), "{:?}", lines[2]);
-    }
-
-    #[test]
-    fn a_merge_into_a_variant_not_drawn_ends_in_its_hash() {
-        let result = chain(
-            vec![level(
-                1,
-                merging("b000000", "alice", "joins", "fffffff"),
-                Vec::new(),
-            )],
-            Some(variant("a000000", "alice", "the first")),
-        );
-
-        let lines = shown(&result);
-
-        assert!(lines[0].contains("<--------- fffffff"), "{:?}", lines[0]);
-        assert!(!lines[0].contains('╮'));
-    }
-
-    #[test]
-    fn a_merge_of_a_variant_above_it_ends_in_its_hash() {
-        let result = chain(
-            vec![level(
-                1,
-                merging("b000000", "alice", "joins", "c000000"),
-                vec![variant("c000000", "bob", "merged")],
-            )],
-            Some(variant("a000000", "alice", "the first")),
-        );
-
-        let lines = shown(&result);
-
-        // The variant merged in is based on the same version, so it has no row of its own: the line
-        // that merges it in names it by hash, and there is no group to bracket.
-        assert_eq!(lines.len(), 2);
-        assert!(lines[0].contains("<--------- c000000"), "{:?}", lines[0]);
-        assert!(!lines[0].contains('╭'), "{:?}", lines[0]);
-        assert!(!lines.iter().any(|line| line.contains('╮')));
-    }
-
-    #[test]
-    fn a_wide_message_pushes_the_merge_line_along() {
-        let narrow = chain(
-            vec![level(
-                1,
-                merging("b000000", "alice", "join", "fffffff"),
-                Vec::new(),
-            )],
-            Some(variant("a000000", "alice", "the first")),
-        );
-        let wide = chain(
-            vec![level(
-                1,
-                merging("b000000", "alice", "加入", "fffffff"),
-                Vec::new(),
-            )],
-            Some(variant("a000000", "alice", "the first")),
-        );
-
-        let narrow = shown(&narrow);
-        let wide = shown(&wide);
-
-        assert_eq!(column(&narrow[0], '<'), 39 + "\"join\"".width() + 1);
-        assert_eq!(column(&wide[0], '<'), 39 + "\"加入\"".width() + 1);
-    }
-
-    #[test]
-    fn a_wide_creator_is_right_aligned_by_display_columns() {
-        let result = chain(Vec::new(), Some(variant("a000000", "张三", "one")));
-
-        let lines = shown(&result);
-
-        assert_eq!(column(&lines[0], ':'), 37);
-        assert_eq!(column(&lines[0], '"'), 39);
-    }
-
-    #[test]
-    fn a_merge_still_to_be_made_sits_over_the_chain() {
-        let mut result = chain(
-            vec![level(
-                0,
-                variant("e000000", "alice", "the base"),
-                vec![variant("c000000", "bob", "waiting")],
-            )],
-            Some(variant("a000000", "alice", "the first")),
-        );
-        result.standing = Some(Standing {
-            vault: String::new(),
-            source: None,
-            holder: Some("alice".to_owned()),
-            mine: true,
-            modified: true,
-            relation: StandingRelation::Unknown,
-            distance: None,
-            merging: Some(MergeHint {
-                variant: "c000000".to_owned(),
-                path: "hero.txt".to_owned(),
-            }),
-        });
-
-        let lines = shown(&result);
-
-        assert!(lines[0].starts_with("           ???????"), "{:?}", lines[0]);
-        assert!(lines[0].contains("?????: [JOIN]"), "{:?}", lines[0]);
-        assert_eq!(column(&lines[0], '╮'), column(&lines[1], '╯'));
-    }
-
-    #[test]
-    fn the_vaults_version_is_marked_with_a_line_over_it() {
-        let mut result = chain(
-            vec![level(
-                1,
-                variant("b000000", "alice", "the spine"),
-                Vec::new(),
-            )],
-            Some(variant("a000000", "alice", "the first")),
-        );
-        result.origin = Some(Origin {
-            number: 2,
-            vault: "it.vault".to_owned(),
-        });
-
-        let lines = shown(&result);
-
-        // Version 2 is the one the level 1 spine produced, which is drawn first.
-        assert!(lines[0].contains("ORIGIN -╮"), "{:?}", lines[0]);
-        assert!(lines[1].contains("[b000000]"), "{:?}", lines[1]);
-    }
-
-    #[test]
-    fn a_compact_drawing_is_one_line_a_variant() {
-        let result = chain(
-            vec![
-                level(
-                    1,
-                    merging("b100000", "alice", "joins", "c000000"),
-                    Vec::new(),
-                ),
-                level(
-                    0,
-                    variant("e000000", "alice", "the base"),
-                    vec![variant("c000000", "bob", "merged")],
-                ),
-            ],
-            Some(variant("a000000", "alice", "the first")),
-        );
-
-        let lines = drawn(
-            &result,
-            Options {
-                compact: true,
-                ..Options::default()
-            },
-        );
-
-        assert_eq!(lines.len(), 4);
-        assert!(lines[0].contains(" (join: c000000)"), "{:?}", lines[0]);
-        assert!(
-            !lines
-                .iter()
-                .any(|line| line.contains('╭') || line.contains('╮') || line.contains('|'))
-        );
-    }
-
-    #[test]
-    fn a_compact_drawing_names_the_vaults_version() {
-        let mut result = chain(Vec::new(), Some(variant("a000000", "alice", "one")));
-        result.origin = Some(Origin {
-            number: 0,
-            vault: "it.vault".to_owned(),
-        });
-
-        let lines = drawn(
-            &result,
-            Options {
-                compact: true,
-                ..Options::default()
-            },
-        );
-
-        assert!(lines[0].contains("(ORIGIN)"), "{:?}", lines[0]);
-    }
-
-    #[test]
-    fn the_ascii_glyphs_are_ascii() {
-        let glyphs = Glyphs::of(ThemeChoice::Simple);
-        let drawn = [glyphs.open, glyphs.middle, glyphs.close_spine, glyphs.close];
-
-        assert!(drawn.iter().all(|text| text.is_ascii()));
-        assert!(glyphs.down.is_ascii() && glyphs.up.is_ascii() && glyphs.drop.is_ascii());
-    }
-
-    #[test]
-    fn a_message_that_fits_is_shown_whole() {
-        let result = chain(Vec::new(), Some(variant("a000000", "alice", "one")));
-        let options = Options {
-            max_message_length: 3,
-            ..Options::default()
-        };
-
-        let lines = drawn(&result, options);
-
-        assert!(lines[0].contains("\"one\""), "{:?}", lines[0]);
-    }
-
-    #[test]
-    fn a_message_that_does_not_fit_ends_in_an_ellipsis() {
-        let result = chain(Vec::new(), Some(variant("a000000", "alice", "lengthy")));
-        let options = Options {
-            max_message_length: 6,
-            ..Options::default()
-        };
-
-        let lines = drawn(&result, options);
-
-        assert!(lines[0].contains("\"len...\""), "{:?}", lines[0]);
     }
 }

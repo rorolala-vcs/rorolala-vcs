@@ -48,8 +48,8 @@ use crate::vcs_index::{
 /// How much of a message a drawing shows before it is cut short, when the run names no length.
 pub const DEFAULT_MESSAGE_LENGTH: usize = 64;
 
-/// Draw one line per variant, without the lines between them.
-pub const ARG_COMPACT: PickerArg<'static, Flag> = arg![compact: Flag];
+/// Hide the source capsule a row carries.
+pub const ARG_NO_SOURCE: PickerArg<'static, Flag> = arg![no_source: Flag];
 
 /// Leave out what each version says.
 pub const ARG_NO_MESSAGE: PickerArg<'static, Flag> = arg![no_message: Flag];
@@ -75,16 +75,14 @@ pub const ARG_SHOW_UNJOINED_VARIANTS: PickerArg<'static, Flag> = arg![show_unjoi
 #[allow(clippy::struct_excessive_bools)]
 #[derive(Debug, Clone)]
 pub struct ResLookback {
-    /// Whether the variants between the versions are left out.
-    compact: bool,
     /// Whether what each version says is shown.
     message: bool,
     /// Whether who made each version is shown.
     creator: bool,
     /// How much of a message is shown before it is cut short.
     max_message_length: usize,
-    /// Whether the chain itself is drawn.
-    graph: bool,
+    /// Whether the source capsule a row carries is drawn.
+    source: bool,
     /// Whether the lines that say where the file comes from and how it stands are drawn.
     hint: bool,
     /// Whether the variants that have not been joined are drawn too.
@@ -94,11 +92,10 @@ pub struct ResLookback {
 impl Default for ResLookback {
     fn default() -> Self {
         Self {
-            compact: false,
             message: true,
             creator: true,
             max_message_length: DEFAULT_MESSAGE_LENGTH,
-            graph: true,
+            source: true,
             hint: true,
             unjoined: false,
         }
@@ -106,12 +103,6 @@ impl Default for ResLookback {
 }
 
 impl ResLookback {
-    /// Whether the variants between the versions are left out.
-    #[must_use]
-    pub const fn compact(&self) -> bool {
-        self.compact
-    }
-
     /// Whether what each version says is shown.
     #[must_use]
     pub const fn message(&self) -> bool {
@@ -130,10 +121,10 @@ impl ResLookback {
         self.max_message_length
     }
 
-    /// Whether the chain itself is drawn.
+    /// Whether the source capsule a row carries is drawn.
     #[must_use]
-    pub const fn graph(&self) -> bool {
-        self.graph
+    pub const fn source(&self) -> bool {
+        self.source
     }
 
     /// Whether the lines that say where the file comes from and how it stands are drawn.
@@ -157,8 +148,7 @@ impl ResLookback {
     ///
     /// A chain drawn by a hash has no file to say anything about, so neither line is ever drawn for
     /// one however these are set.
-    pub const fn asked_status(&mut self, no_graph: Flag, no_hint: Flag) {
-        self.graph = !matches!(no_graph, Flag::Active);
+    pub const fn asked_status(&mut self, no_hint: Flag) {
         self.hint = !matches!(no_hint, Flag::Active);
     }
 
@@ -168,12 +158,12 @@ impl ResLookback {
     /// the run named, whichever of the two commands that draw a lookback it was.
     pub fn asked(
         &mut self,
-        compact: Flag,
+        no_source: Flag,
         no_message: Flag,
         no_creator: Flag,
         max_message_length: Option<usize>,
     ) {
-        self.compact = matches!(compact, Flag::Active);
+        self.source = !matches!(no_source, Flag::Active);
         self.message = !matches!(no_message, Flag::Active);
         self.creator = !matches!(no_creator, Flag::Active);
 
@@ -224,7 +214,7 @@ pub fn complete_vcs_index_lookback(ctx: ShellContext, index: &mut LazyRes<ResVCS
         return strip_written(
             &ctx,
             suggest! {
-                ARG_COMPACT: t!("vcs_index_lookback.complete.compact"),
+                ARG_NO_SOURCE: t!("vcs_index_lookback.complete.no_source"),
                 ARG_NO_MESSAGE: t!("vcs_index_lookback.complete.no_message"),
                 ARG_NO_CREATOR: t!("vcs_index_lookback.complete.no_creator"),
                 ARG_MAX_MESSAGE_LENGTH: t!("vcs_index_lookback.complete.max_message_length"),
@@ -250,9 +240,9 @@ pub fn complete_vcs_index_lookback(ctx: ShellContext, index: &mut LazyRes<ResVCS
 /// last one. A Variant names the same chain from the other side, and is drawn as its top row.
 ///
 /// Each row carries who made the variant and what it says. `--no-creator` and `--no-message` leave
-/// one of them out, `--max-message-length` cuts a message short, `--compact` draws one line per
-/// variant without the lines between them, and `--show-unjoined-variants` adds the variants based on
-/// a version of the chain that no link reaches.
+/// one of them out, `--max-message-length` cuts a message short, `--no-source` hides the source
+/// capsule, and `--show-unjoined-variants` adds the variants based on a version of the chain that no
+/// link reaches.
 ///
 /// # Errors
 ///
@@ -262,7 +252,7 @@ pub fn complete_vcs_index_lookback(ctx: ShellContext, index: &mut LazyRes<ResVCS
 #[command(node = "vcs-index.lookback", entry = EntryVcsIndexLookback)]
 pub fn vcs_index_lookback(args: EntryVcsIndexLookback, lookback: &mut ResLookback) -> Next {
     let picked = args
-        .pick(ARG_COMPACT)
+        .pick(ARG_NO_SOURCE)
         .pick(ARG_NO_MESSAGE)
         .pick(ARG_NO_CREATOR)
         .pick(ARG_MAX_MESSAGE_LENGTH)
@@ -275,7 +265,7 @@ pub fn vcs_index_lookback(args: EntryVcsIndexLookback, lookback: &mut ResLookbac
         })
         .pick(&UNMATCHED)
         .to_result();
-    let (compact, no_message, no_creator, max_message_length, unjoined, hash, unmatched) =
+    let (no_source, no_message, no_creator, max_message_length, unjoined, hash, unmatched) =
         match picked {
             Ok(picked) => picked,
             Err(next) => return next,
@@ -285,7 +275,7 @@ pub fn vcs_index_lookback(args: EntryVcsIndexLookback, lookback: &mut ResLookbac
         return next;
     }
 
-    lookback.asked(compact, no_message, no_creator, max_message_length);
+    lookback.asked(no_source, no_message, no_creator, max_message_length);
     lookback.asked_unjoined(unjoined);
 
     StateVcsIndexLookback { hash }.into()
@@ -369,6 +359,8 @@ pub fn from_object(
         first: chain.first,
         unjoined,
         standing: None,
+        local: None,
+        sources: Vec::new(),
     })
 }
 
@@ -450,6 +442,24 @@ pub struct ResultVcsIndexLookback {
     pub(crate) unjoined: Vec<BasedVariant>,
     /// How the file the chain was drawn for stands, when it was drawn for one.
     pub(crate) standing: Option<Standing>,
+    /// The path this side names the file by, when the chain was drawn for an entry.
+    #[serde(skip)]
+    pub(crate) local: Option<String>,
+    /// The entries the graph window names, which are the sources a row's capsule shows.
+    #[serde(skip)]
+    pub(crate) sources: Vec<SourceEntry>,
+}
+
+/// One Layout entry that names a variant, as a row's source capsule reads it.
+pub struct SourceEntry {
+    /// The variant the entry's version fixes, as hex.
+    pub(crate) variant: String,
+    /// The side it is named on: `local` or the Vault's own name.
+    pub(crate) side: String,
+    /// The path it is at, as the Layout names it.
+    pub(crate) path: String,
+    /// The `Uuid` it is held by, so the two sides can be told to be the same entry.
+    pub(crate) uuid: String,
 }
 
 impl ResultVcsIndexLookback {
@@ -486,14 +496,12 @@ pub fn render_result_vcs_index_lookback(result: ResultVcsIndexLookback, lookback
         r_println!("{hint}");
     }
 
-    if lookback.graph() {
-        if !hints.is_empty() {
-            r_println!("");
-        }
+    if !hints.is_empty() {
+        r_println!("");
+    }
 
-        for line in graph::draw(&result, &Options::of(lookback)) {
-            r_println!("{line}");
-        }
+    for line in graph::draw(&result, &Options::of(lookback)) {
+        r_println!("{line}");
     }
 }
 
@@ -678,17 +686,17 @@ pub fn probe_status_file(kind: usize) -> ResultVcsIndexLookback {
         levels: vec![
             LevelView {
                 number: 3,
-                variant: variant("a3f1", "Weicao", "Add the shadow pass"),
+                variant: variant("a3f1c2d", "Weicao", "Add the shadow pass"),
                 merged: Vec::new(),
             },
             LevelView {
                 number: 2,
-                variant: variant("b2c4", "SmallFox", "Round the edge"),
-                merged: vec![variant("m2d8", "wzc35418", "Tune the edge")],
+                variant: variant("b2c4e6f", "SmallFox", "Round the edge"),
+                merged: vec![variant("m2d8b1a", "wzc35418", "Tune the edge")],
             },
             LevelView {
                 number: 1,
-                variant: variant("c1e9", "Weicao", "Import the first render"),
+                variant: variant("c1e9a3b", "Weicao", "Import the first render"),
                 merged: Vec::new(),
             },
         ],
@@ -697,8 +705,29 @@ pub fn probe_status_file(kind: usize) -> ResultVcsIndexLookback {
             number: 2,
             vault: "localhost".to_owned(),
         }),
-        first: Some(variant("f0a2", "Weicao", "Start the chain")),
+        first: Some(variant("f0a2d4c", "Weicao", "Start the chain")),
         unjoined: Vec::new(),
+        local: Some("Assets/hero.psd".to_owned()),
+        sources: vec![
+            SourceEntry {
+                variant: "a3f1c2d".to_owned(),
+                side: "local".to_owned(),
+                path: "Assets/hero.psd".to_owned(),
+                uuid: "u1".to_owned(),
+            },
+            SourceEntry {
+                variant: "b2c4e6f".to_owned(),
+                side: "localhost".to_owned(),
+                path: "Assets/old-hero.psd".to_owned(),
+                uuid: "u1".to_owned(),
+            },
+            SourceEntry {
+                variant: "u9c1e7b".to_owned(),
+                side: "localhost".to_owned(),
+                path: "Assets/unjoined.psd".to_owned(),
+                uuid: "u2".to_owned(),
+            },
+        ],
         standing: Some(Standing {
             vault: "localhost".to_owned(),
             source: Some("Assets/hero.psd".to_owned()),
@@ -719,7 +748,7 @@ pub fn probe_status_file(kind: usize) -> ResultVcsIndexLookback {
                 standing.relation = StandingRelation::Ahead;
                 standing.distance = Some(2);
                 standing.merging = Some(MergeHint {
-                    variant: "d4b7".to_owned(),
+                    variant: "d4b7c8e".to_owned(),
                     path: "Assets/hero.psd.variant".to_owned(),
                 });
             }
@@ -727,8 +756,8 @@ pub fn probe_status_file(kind: usize) -> ResultVcsIndexLookback {
         2 => {
             result.unjoined = vec![BasedVariant {
                 number: 2,
-                version: "b2c4".to_owned(),
-                variant: variant("u9c1", "wzc35418", "Unjoined experiment"),
+                version: "b2c4e6f".to_owned(),
+                variant: variant("u9c1e7b", "wzc35418", "Unjoined experiment"),
             }];
         }
         _ => {}

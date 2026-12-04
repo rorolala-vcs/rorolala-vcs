@@ -2,9 +2,9 @@ _version: 2
 
 status:
   complete:
-    compact:
-      en: One line per variant, without the lines between them
-      zh-CN: 每个变体一行，不画中间的连线
+    no_source:
+      en: Hide the source capsule of each row
+      zh-CN: 隐藏每一行的来源胶囊
     no_message:
       en: Do not show each version's message
       zh-CN: 不显示每个版本的说明
@@ -14,9 +14,6 @@ status:
     max_message_length:
       en: The number of characters shown before the message is cut short
       zh-CN: 说明截断前显示的字符数
-    no_graph:
-      en: Do not draw that version chain
-      zh-CN: 不画出那条版本链
     no_hint:
       en: Do not show the two lines for origin and state
       zh-CN: 不显示来源与状态两行
@@ -28,11 +25,10 @@ status:
       "# Show the state of the working tree relative to the Layout, how it stands beside upstream, or look back from one item in it"
       {status} [TARGET]
       :FLAGS
-      (--compact) "One line per variant, without the lines between them"
+      (--no-source) "Hide the source capsule of each row"
       (--no-creator) "Hide the creator signature"
       (--no-message) "Hide the version message"
       (--max-message-length <N>) "Set the maximum message character length"
-      (--no-graph) "Suppress drawing the graph"
       (--no-hint) "Suppress the creator and message information"
       (--show-unjoined-variants) "Draw the variants that have not been joined too"
       (--include-ignored) "Include ignored files in the global status drawing"
@@ -40,11 +36,10 @@ status:
       "# 查看工作区相对布局的状态，以及相对上游的领先、落后与分叉；也可从其中某一项往回查看"
       {status} [目标]
       :FLAGS
-      (--compact) "每个变体一行，不画中间的连线"
+      (--no-source) "隐藏每一行的来源胶囊"
       (--no-creator) "隐藏创建者签名"
       (--no-message) "隐藏版本说明"
       (--max-message-length <N>) "设置最大消息字符长度"
-      (--no-graph) "抑制图表绘制"
       (--no-hint) "抑制创建者和消息信息"
       (--show-unjoined-variants) "同时画出未并入的变体"
       (--include-ignored) "在全局状态绘制中包含被忽略的文件"

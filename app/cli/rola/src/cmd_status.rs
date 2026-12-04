@@ -18,14 +18,17 @@
 // both, so its length is the questions a run can ask rather than one step written long.
 #![allow(clippy::too_many_lines)]
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 
 use std::path::{Component, Path, PathBuf};
 use std::str::FromStr as _;
 
 use librorolala::ignore::IgnoreRuleSet;
 use librorolala::layout::{Layout, LayoutPath};
-use librorolala::status::{Broken, Relation, Status, compare, every};
+use librorolala::status::{
+    Broken, Relation, Status, VariantGraphFocus, VariantGraphSide, VariantGraphWindow, compare,
+    every, locate_variant_graph,
+};
 use librorolala::storage::{Blake3Hash, Key, StorageSet};
 use librorolala::tree::{Change, ChangeKind, Tree, TreeStatus};
 use librorolala::vcs::VCSIndex;
@@ -67,16 +70,13 @@ use crate::layout::{
 use crate::tree::cmd_tree::shown;
 use crate::tree::cmd_tree_status::lines as tree_lines;
 use crate::vcs_index::cmd_vcs_index_lookback::{
-    ARG_SHOW_UNJOINED_VARIANTS, MergeHint, ResLookback, ResultVcsIndexLookback, Standing,
-    StandingRelation, from_object,
+    ARG_SHOW_UNJOINED_VARIANTS, MergeHint, ResLookback, ResultVcsIndexLookback, SourceEntry,
+    Standing, StandingRelation, from_object,
 };
 use crate::vcs_index::{ErrorVcsIndexNoIndex, ErrorVcsIndexRead, runtime};
 
 /// How alike two text files have to be to count as the same file moved, when nothing is said.
 const DEFAULT_ALIKE: f32 = 0.6;
-
-/// Draw the lines above the chain without the chain itself.
-const ARG_NO_GRAPH: PickerArg<'static, Flag> = arg![no_graph: Flag];
 
 /// Draw the chain without the lines that say where the file comes from and how it stands.
 const ARG_NO_HINT: PickerArg<'static, Flag> = arg![no_hint: Flag];
@@ -106,11 +106,10 @@ pub fn complete_status(ctx: ShellContext) -> Suggest {
         return strip_written(
             &ctx,
             suggest! {
-                crate::vcs_index::cmd_vcs_index_lookback::ARG_COMPACT: t!("status.complete.compact"),
+                crate::vcs_index::cmd_vcs_index_lookback::ARG_NO_SOURCE: t!("status.complete.no_source"),
                 crate::vcs_index::cmd_vcs_index_lookback::ARG_NO_MESSAGE: t!("status.complete.no_message"),
                 crate::vcs_index::cmd_vcs_index_lookback::ARG_NO_CREATOR: t!("status.complete.no_creator"),
                 crate::vcs_index::cmd_vcs_index_lookback::ARG_MAX_MESSAGE_LENGTH: t!("status.complete.max_message_length"),
-                ARG_NO_GRAPH: t!("status.complete.no_graph"),
                 ARG_NO_HINT: t!("status.complete.no_hint"),
                 ARG_SHOW_UNJOINED_VARIANTS: t!("status.complete.show_unjoined_variants"),
                 crate::ignore::ARG_INCLUDE_IGNORED: t!("ignore.complete.include_ignored"),
@@ -136,8 +135,8 @@ pub fn complete_status(ctx: ShellContext) -> Suggest {
 ///
 /// What moved is shown first, then what the Layout names and the tree does not hold, then what the
 /// tree holds and the Layout does not name; a line with none of the marks is content that changed
-/// where it was. A `(*)` marks a line that is also a content change, which for a move is a move
-/// whose file was edited as well.
+/// where it was. A move whose file was edited as well is marked with `*` in place of the move's
+/// arrow.
 ///
 /// What is lost is what `rola align` settles and what changed is what `rola track` records; a move
 /// is confirmed by `rola align` or, by naming the file where it is now, by `rola track`.
@@ -150,11 +149,10 @@ pub fn complete_status(ctx: ShellContext) -> Suggest {
 #[command(node = "status", entry = EntryStatus)]
 pub fn status(args: EntryStatus, lookback: &mut ResLookback) -> Next {
     let picked = args
-        .pick(crate::vcs_index::cmd_vcs_index_lookback::ARG_COMPACT)
+        .pick(crate::vcs_index::cmd_vcs_index_lookback::ARG_NO_SOURCE)
         .pick(crate::vcs_index::cmd_vcs_index_lookback::ARG_NO_MESSAGE)
         .pick(crate::vcs_index::cmd_vcs_index_lookback::ARG_NO_CREATOR)
         .pick(crate::vcs_index::cmd_vcs_index_lookback::ARG_MAX_MESSAGE_LENGTH)
-        .pick(ARG_NO_GRAPH)
         .pick(ARG_NO_HINT)
         .pick(ARG_SHOW_UNJOINED_VARIANTS)
         .pick(crate::ignore::ARG_INCLUDE_IGNORED)
@@ -162,11 +160,10 @@ pub fn status(args: EntryStatus, lookback: &mut ResLookback) -> Next {
         .pick(&UNMATCHED)
         .to_result();
     let (
-        compact,
+        no_source,
         no_message,
         no_creator,
         max_message_length,
-        no_graph,
         no_hint,
         show_unjoined_variants,
         include_ignored,
@@ -181,8 +178,8 @@ pub fn status(args: EntryStatus, lookback: &mut ResLookback) -> Next {
         return next;
     }
 
-    lookback.asked(compact, no_message, no_creator, max_message_length);
-    lookback.asked_status(no_graph, no_hint);
+    lookback.asked(no_source, no_message, no_creator, max_message_length);
+    lookback.asked_status(no_hint);
     lookback.asked_unjoined(show_unjoined_variants);
 
     StateStatus {
@@ -563,10 +560,12 @@ fn chain_of_target(
         Ok(result) => result,
         Err(cause) => return Err(ErrorVcsIndexRead::new(cause).into()),
     };
+    result.sources = sources_of(held, layout, id);
     if editing {
         result.editing();
     }
     if let Some(id) = id {
+        result.local = layout.path_of(id).map(|path| path.as_str().to_owned());
         result.standing(standing(
             id,
             editing,
@@ -580,6 +579,62 @@ fn chain_of_target(
     }
 
     Ok(result)
+}
+
+/// The entries the graph window names, keyed by the variant their version fixes.
+///
+/// The capsules are drawn from the same graph the Desktop draws, so a row names every side that
+/// holds it rather than only the file the lookback was asked from. A graph that cannot be read
+/// leaves the capsules out rather than failing the status, since the chain itself is still right.
+fn sources_of(held: &Workspace, layout: &Layout, id: Option<Uuid>) -> Vec<SourceEntry> {
+    let Some(id) = id else {
+        return Vec::new();
+    };
+    let Some(path) = layout.path_of(id) else {
+        return Vec::new();
+    };
+
+    let focus = [VariantGraphFocus {
+        side: VariantGraphSide::Local,
+        path: path.as_str().to_owned(),
+    }];
+    let window = VariantGraphWindow {
+        back: 64,
+        forward: 0,
+        joins: true,
+        branches: true,
+        max_nodes: 400,
+    };
+
+    let Ok(graph) = locate_variant_graph(held.get_root(), &window, &focus) else {
+        return Vec::new();
+    };
+
+    let mut versions = HashMap::new();
+    for index in 0..graph.version_count() {
+        if let Some(version) = graph.version_at(index) {
+            versions.insert(version.hash(), version.variant());
+        }
+    }
+
+    let mut sources = Vec::new();
+    for index in 0..graph.entry_count() {
+        let Some(entry) = graph.entry_at(index) else {
+            continue;
+        };
+        let Some(variant) = versions.get(&entry.version()) else {
+            continue;
+        };
+
+        sources.push(SourceEntry {
+            variant: variant.clone(),
+            side: entry.side(),
+            path: entry.path(),
+            uuid: entry.uuid(),
+        });
+    }
+
+    sources
 }
 
 /// Draws the chain the target names with the variants no link reaches added to it.
