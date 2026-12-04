@@ -678,6 +678,7 @@ pub fn probe_status_file(kind: usize) -> ResultVcsIndexLookback {
     let variant = |hash: &str, creator: &str, message: &str| VariantView {
         hash: hash.to_owned(),
         join: None,
+        base: None,
         creator: creator.to_owned(),
         message: message.to_owned(),
     };

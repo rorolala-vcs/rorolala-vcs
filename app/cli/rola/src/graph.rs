@@ -72,9 +72,16 @@ fn draw_with(result: &ResultVcsIndexLookback, options: &Options, glyphs: Glyphs)
     let widest = lanes.iter().map(|lane| lane.id).max().unwrap_or(0);
     let names = capsule_names(&rows, result);
 
+    let mut under = false;
     rows.iter()
         .enumerate()
-        .map(|(index, row)| render_row(index, row, &lanes, widest, result, options, &names, glyphs))
+        .map(|(index, row)| {
+            let drawn = render_row(
+                index, row, &lanes, widest, under, result, options, &names, glyphs,
+            );
+            under = under || row.spine || row.mood.is_some();
+            drawn
+        })
         .collect()
 }
 
@@ -101,6 +108,8 @@ struct Row {
     join: Option<String>,
     /// Whether the variant it merges in is drawn as a row of its own.
     join_drawn: bool,
+    /// The variant its base version points at, as a hash, when that version is not the root.
+    base: Option<String>,
     /// What it is, when it is not a recorded variant.
     mood: Option<Mood>,
     /// Whether the hash is the version the Vault records.
@@ -129,6 +138,7 @@ fn rows(result: &ResultVcsIndexLookback, options: &Options) -> Vec<Row> {
             },
             join: pending(result),
             join_drawn: false,
+            base: None,
             mood: Some(mood),
             origin: false,
             spine: false,
@@ -210,6 +220,7 @@ fn variant_row(variant: &VariantView, options: &Options, spine: bool) -> Row {
         },
         join: variant.join.clone(),
         join_drawn: false,
+        base: variant.base.clone(),
         mood: None,
         origin: false,
         spine,
@@ -265,58 +276,65 @@ struct Lane {
     close: usize,
     /// The rows whose own node stands on it.
     nodes: Vec<usize>,
+    /// The rows whose merge reaches a node of this lane, so the line runs through them rather than
+    /// another line opening beside it.
+    joins: Vec<usize>,
+}
+
+/// Whether a row is the chain itself rather than a branch beside it.
+fn is_spine(rows: &[Row], at: usize) -> bool {
+    rows[at].spine || rows[at].mood.is_some()
 }
 
 /// The lanes the rows open, top to bottom.
 fn lanes(rows: &[Row]) -> Vec<Lane> {
-    let spines: Vec<usize> = rows
-        .iter()
-        .enumerate()
-        .filter(|(_, row)| row.spine || row.mood.is_some())
-        .map(|(index, _)| index)
-        .collect();
-
-    let mut lanes = Vec::new();
-    let mut id = 1;
-
-    for (index, row) in rows.iter().enumerate() {
-        if row.spine || row.mood.is_some() {
-            continue;
-        }
-
-        // A branch opens at the spine row above it and closes into the spine row below it, so its
-        // line runs beside the chain for exactly the rows between the two.
-        let open = spines
-            .iter()
-            .rev()
-            .find(|at| **at < index)
-            .copied()
-            .unwrap_or(index);
-        let close = spines
-            .iter()
-            .find(|at| **at > index)
-            .copied()
-            .unwrap_or_else(|| rows.len().saturating_sub(1));
-
-        lanes.push(Lane {
-            id,
-            open,
-            close,
-            nodes: vec![index],
-        });
-        id += 1;
-    }
-
-    // A recorded merge runs from the row that records it down to the row it merged in. A branch
-    // already opens that lane when the target is its own spine, so only the ones left over are
-    // opened here.
     let position: HashMap<&str, usize> = rows
         .iter()
         .enumerate()
         .filter(|(_, row)| !row.hash.is_empty())
         .map(|(index, row)| (row.hash.as_str(), index))
         .collect();
+
+    let base: Vec<Option<usize>> = rows
+        .iter()
+        .map(|row| {
+            row.base
+                .as_deref()
+                .and_then(|hash| position.get(hash).copied())
+        })
+        .collect();
+
+    let mut pending = Vec::new();
+    let mut on = HashMap::new();
+    merge_lanes(rows, &position, &base, &mut pending, &mut on);
+    unreached_lanes(rows, &base, &mut pending, &mut on);
+
+    pending.sort_by_key(|lane| (lane.open, lane.close));
+    for (id, lane) in pending.iter_mut().enumerate() {
+        lane.id = id + 1;
+    }
+
+    pending
+}
+
+/// The lanes recorded merges open: one per branch a chain row merges in, running down the versions
+/// the branch is based on to the row the chain holds.
+///
+/// A merge into a variant the lane already carries joins it at its own row: the lane is kept from
+/// the merge row down, so the line runs into that node rather than a second line opening beside it.
+fn merge_lanes(
+    rows: &[Row],
+    position: &HashMap<&str, usize>,
+    base: &[Option<usize>],
+    pending: &mut Vec<Lane>,
+    on: &mut HashMap<usize, usize>,
+) {
     for (source, row) in rows.iter().enumerate() {
+        // Only the chain's own rows record merges into it: a variant drawn beside the chain that
+        // nothing reaches merges nothing in as far as this drawing says.
+        if !row.spine && row.mood.is_none() {
+            continue;
+        }
         let Some(join) = &row.join else {
             continue;
         };
@@ -327,23 +345,107 @@ fn lanes(rows: &[Row]) -> Vec<Lane> {
             continue;
         }
 
-        let covered = lanes.iter().any(|lane| {
-            lane.close == target && (lane.nodes.contains(&source) || lane.open == source)
-        });
-        if covered {
+        if let Some(&lane) = on.get(&target) {
+            pending[lane].joins.push(source);
             continue;
         }
 
-        lanes.push(Lane {
-            id,
-            open: source,
-            close: target,
-            nodes: Vec::new(),
-        });
-        id += 1;
-    }
+        // The tip of the branch is where the lane runs from: a row further up that grows into the
+        // one the merge names is the tip, and the merge may have named a node below it.
+        let mut top = target;
+        while let Some(above) = (0..top).find(|at| !is_spine(rows, *at) && base[*at] == Some(top)) {
+            top = above;
+        }
 
-    lanes
+        let mut nodes = Vec::new();
+        let close;
+        let mut at = top;
+        loop {
+            if is_spine(rows, at) {
+                close = at;
+                break;
+            }
+            nodes.push(at);
+            if let Some(next) = base[at].filter(|next| *next > at) {
+                at = next;
+            } else {
+                close = (at + 1..rows.len())
+                    .find(|next| is_spine(rows, *next))
+                    .unwrap_or(at);
+                break;
+            }
+        }
+
+        let lane = pending.len();
+        for &node in &nodes {
+            on.insert(node, lane);
+        }
+        pending.push(Lane {
+            id: 0,
+            open: source,
+            close,
+            nodes,
+            joins: Vec::new(),
+        });
+    }
+}
+
+/// The lanes of branches no merge reaches.
+///
+/// Each follows the variants that grow straight out of each other, so a variant merely ahead of
+/// another stays on the same column, and closes into the row of the variant its oldest node is
+/// based on. The next spine row stands in when that row is not drawn.
+fn unreached_lanes(
+    rows: &[Row],
+    base: &[Option<usize>],
+    pending: &mut Vec<Lane>,
+    on: &mut HashMap<usize, usize>,
+) {
+    for index in 0..rows.len() {
+        if is_spine(rows, index) || on.contains_key(&index) {
+            continue;
+        }
+
+        let mut nodes = vec![index];
+        let mut at = index;
+        let close = loop {
+            let Some(next) = base[at].filter(|next| *next > at) else {
+                break (at + 1..rows.len())
+                    .find(|next| is_spine(rows, *next))
+                    .unwrap_or(at);
+            };
+            if is_spine(rows, next) {
+                break next;
+            }
+            if on.contains_key(&next) {
+                break (at + 1..rows.len())
+                    .find(|next| is_spine(rows, *next))
+                    .unwrap_or(at);
+            }
+            nodes.push(next);
+            at = next;
+        };
+
+        // A branch below the chain's first row opens above its own node, so its line runs beside
+        // the chain the whole way. One above every spine row has no row to open from, and its line
+        // starts at the node itself.
+        let open = (0..index)
+            .rev()
+            .find(|at| is_spine(rows, *at))
+            .unwrap_or(index);
+
+        let lane = pending.len();
+        for &node in &nodes {
+            on.insert(node, lane);
+        }
+        pending.push(Lane {
+            id: 0,
+            open,
+            close,
+            nodes,
+            joins: Vec::new(),
+        });
+    }
 }
 
 /// How a row is named by the sides it is recorded on.
@@ -532,6 +634,8 @@ struct Glyphs {
     open: char,
     /// The corner a lane closes with.
     close: char,
+    /// The crossing a row's merge makes where its line runs on down the lane.
+    join: char,
     /// A lane's horizontal run.
     horizontal: char,
 }
@@ -543,11 +647,13 @@ impl Glyphs {
             ThemeChoice::Pretty => Self {
                 open: '╮',
                 close: '╯',
+                join: '┤',
                 horizontal: '-',
             },
             ThemeChoice::Text | ThemeChoice::Simple | ThemeChoice::DesktopFriendly => Self {
                 open: '.',
                 close: '\'',
+                join: '+',
                 horizontal: '-',
             },
         }
@@ -703,6 +809,7 @@ fn render_row(
     row: &Row,
     lanes: &[Lane],
     widest: usize,
+    under: bool,
     result: &ResultVcsIndexLookback,
     options: &Options,
     names: &HashMap<String, usize>,
@@ -719,7 +826,10 @@ fn render_row(
     if row.mood.is_some() {
         put(&mut graph, 0, '*', Ink::work());
     } else if branch {
-        put(&mut graph, 0, '|', Ink::line(Tone::lane(0)));
+        // A branch above the chain's first row has no spine to draw through it.
+        if under {
+            put(&mut graph, 0, '|', Ink::line(Tone::lane(0)));
+        }
     } else {
         put(&mut graph, 0, 'o', Ink::node(Tone::lane(0)));
     }
@@ -729,18 +839,15 @@ fn render_row(
         let node = Ink::node(Tone::lane(lane.id));
         let at = lane.id * 2;
 
-        if index == lane.open && lane.open < lane.close {
-            // The runs stand between the lanes, so a corner another lane has already drawn is not
-            // overwritten: `o-╮-╮`, never `o---╮`.
-            for column in (1..at).step_by(2) {
-                put(&mut graph, column, glyphs.horizontal, ink);
-            }
+        if index == lane.open && lane.open < lane.close && !lane.nodes.contains(&index) {
+            run(&mut graph, at, glyphs.horizontal, ink);
             put(&mut graph, at, glyphs.open, ink);
         } else if index == lane.close {
-            for column in (1..at).step_by(2) {
-                put(&mut graph, column, glyphs.horizontal, ink);
-            }
+            run(&mut graph, at, glyphs.horizontal, ink);
             put(&mut graph, at, glyphs.close, ink);
+        } else if lane.joins.contains(&index) {
+            run(&mut graph, at, glyphs.horizontal, ink);
+            put(&mut graph, at, glyphs.join, ink);
         } else if lane.nodes.contains(&index) {
             put(&mut graph, at, 'o', node);
         } else if index > lane.open && index < lane.close {
@@ -776,6 +883,22 @@ fn render_row(
     }
 
     render(&line)
+}
+
+/// Fills the run from the spine to the lane at `at`, leaving what another lane has already drawn.
+///
+/// A corner or a line another lane stands on is kept, so runs meet at `o-╮-╮` rather than being
+/// painted over, and a column a closed lane left empty is filled rather than left as a gap.
+fn run(graph: &mut [Cell], at: usize, ch: char, ink: Ink) {
+    for cell in graph.iter_mut().take(at).skip(1) {
+        if cell.ch == ' ' && !cell.covered {
+            *cell = Cell {
+                ch,
+                ink,
+                covered: false,
+            };
+        }
+    }
 }
 
 /// Puts `ch` at `column`, growing the line as far as it has to.
@@ -890,6 +1013,24 @@ mod tests {
         VariantView {
             hash: hash.to_owned(),
             join: None,
+            base: None,
+            creator: creator.to_owned(),
+            message: message.to_owned(),
+        }
+    }
+
+    /// A variant named by `hash`, over `base`, merging in `join` when one is named.
+    fn based(
+        hash: &str,
+        base: &str,
+        join: Option<&str>,
+        creator: &str,
+        message: &str,
+    ) -> VariantView {
+        VariantView {
+            hash: hash.to_owned(),
+            join: join.map(str::to_owned),
+            base: Some(base.to_owned()),
             creator: creator.to_owned(),
             message: message.to_owned(),
         }
@@ -975,6 +1116,66 @@ mod tests {
                 "b2c4e6f o-╮ Weicao: Add",
                 "d4b7c8e | o SmallFox: Fix",
                 "c1e9a3b o-╯ Weicao: Base",
+            ]
+        );
+    }
+
+    #[test]
+    fn a_merge_into_a_branch_runs_down_that_branch_to_where_it_grew_from() {
+        let result = chain(
+            vec![
+                level(
+                    2,
+                    based(
+                        "79ccb06",
+                        "7ef67b8",
+                        Some("63d7af8"),
+                        "Weicao",
+                        "Merge the appended text",
+                    ),
+                    Vec::new(),
+                ),
+                level(
+                    1,
+                    based("7ef67b8", "cd03996", Some("15055f4"), "Weicao", "Merge"),
+                    vec![based(
+                        "63d7af8",
+                        "15055f4",
+                        None,
+                        "SmallFox",
+                        "Check the new build",
+                    )],
+                ),
+                level(
+                    0,
+                    based(
+                        "cd03996",
+                        "c19ea80",
+                        None,
+                        "SmallFox",
+                        "Derive from the read-only copy",
+                    ),
+                    vec![based(
+                        "15055f4",
+                        "c19ea80",
+                        None,
+                        "SmallFox",
+                        "Branch from the first version",
+                    )],
+                ),
+            ],
+            Some(variant("c19ea80", "Weicao", "Add the first README")),
+        );
+
+        assert_eq!(
+            shown(&result),
+            [
+                "79ccb06 o-╮ Weicao: Merge the appended text",
+                "63d7af8 | o SmallFox: Check the new build",
+                "7ef67b8 o-┤ Weicao: Merge",
+                "15055f4 | o SmallFox: Branch from the first version",
+                "cd03996 o | SmallFox: Derive from the read-only copy",
+                "c19ea80 o-╯ Weicao: Add the first README",
             ]
         );
     }

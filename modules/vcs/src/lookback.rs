@@ -23,6 +23,14 @@ pub struct VariantView {
     pub hash: String,
     /// The hash of the variant it merges in, as hex, when it is a merge.
     pub join: Option<String>,
+    /// The hash of the variant the version it is based on points at, as hex, when that version is
+    /// not the root.
+    ///
+    /// A lane runs from a branch down the versions it grows from to the row the chain carries, and
+    /// this is the link it follows. It is not part of what a `--json` run prints: the chain itself
+    /// is what that run shows, and this is only what a row needs to place its line.
+    #[serde(skip)]
+    pub base: Option<String>,
     /// Who made it, as text; empty when the index does not hold it.
     pub creator: String,
     /// What it says, as text; empty when the index does not hold it.
@@ -82,6 +90,25 @@ pub struct Lookback {
     /// The drawing is by variant, but a caller that shows where a version itself stands, the
     /// Desktop's Version Graph does, needs the hash the index names that version by.
     pub version_hashes: HashMap<u64, String>,
+    /// The change each drawn variant records, by its base version, its stored entry and its join.
+    ///
+    /// A variant recording a change the chain already draws is that change written down again,
+    /// with another message, rather than a second line to draw: the scan for unjoined variants
+    /// leaves it out so a change is drawn once.
+    drawn: HashSet<Change>,
+}
+
+/// What makes two variant records one change: the version they are based on, the entry they point
+/// at, and the variant they merge in.
+type Change = ([u8; 32], [u8; 32], Option<[u8; 32]>);
+
+/// The change `variant` records.
+const fn change_of(variant: &Variant) -> Change {
+    (
+        *variant.base_version(),
+        *variant.storage_hash(),
+        variant.join().copied(),
+    )
 }
 
 /// One unjoined variant with the version it is based on, as a flat listing names it.
@@ -101,7 +128,8 @@ impl Lookback {
     /// The index is scanned rather than walked: a variant the chain draws nowhere is reached from no
     /// link in the chain. What the chain draws is its spine and the variants merged in beside it, so a
     /// variant is unjoined when it is neither, and it belongs to this file when the version it is
-    /// based on is one the chain holds.
+    /// based on is one the chain holds. One recording a change the chain already draws is that
+    /// change written down again rather than a second variant, and is left out.
     ///
     /// # Errors
     ///
@@ -142,6 +170,10 @@ impl Lookback {
             let hash = key.hex();
 
             if drawn.contains(hash.as_str()) {
+                continue;
+            }
+
+            if self.drawn.contains(&change_of(&variant)) {
                 continue;
             }
 
@@ -302,11 +334,13 @@ fn gather(
 ) -> Result<Lookback, LookbackError> {
     let mut versions = Vec::new();
     let mut variants = Vec::new();
+    let mut drawn = HashSet::new();
     let mut current = start;
 
     while !current.is_root() {
         let variant = read_variant(index, runtime, current.variant())?;
         let base = read_version(index, runtime, variant.base_version())?;
+        drawn.insert(change_of(&variant));
         variants.push(variant);
         versions.push(current);
         current = base;
@@ -353,6 +387,7 @@ fn gather(
     // it is the variant of the level above the spine.
     let mut queue = spine.clone();
     if let Some(head) = head {
+        drawn.insert(change_of(head));
         level_of.insert(head.compute_blake3(), top);
         queue.push((head.clone(), top));
     }
@@ -379,11 +414,19 @@ fn gather(
             continue;
         };
         // Its place is the level of its base version. A variant based on the root has no version
-        // above it to sit under, so it has no level and is left out, the root is never drawn.
-        let Some(&at) = number_of.get(merged.base_version()) else {
-            continue;
+        // above it to sit under, so it has no level and is left out, the root is never drawn. A base
+        // version this walk does not number is one a branch made off the spine: the index still
+        // numbers its chain, and that number is the level the variant sits at, beside the spine
+        // version carrying the same number.
+        let at = match number_of.get(merged.base_version()) {
+            Some(&at) => at,
+            None => match runtime.block_on(index.variant_num(&merged)) {
+                Ok(at) if at <= top => at,
+                _ => continue,
+            },
         };
         level_of.insert(merged.compute_blake3(), at);
+        drawn.insert(change_of(&merged));
         merged_at.entry(at).or_default().push(merged.clone());
         queue.push((merged, at));
     }
@@ -424,6 +467,7 @@ fn gather(
         origin,
         first,
         version_hashes,
+        drawn,
     })
 }
 
@@ -498,9 +542,15 @@ fn read_text(index: &VCSIndex, runtime: &tokio::runtime::Runtime, hash: &[u8; 32
 
 /// A variant as the graph draws it: the hashes it is named by, and the words that go with it.
 fn view(index: &VCSIndex, runtime: &tokio::runtime::Runtime, variant: &Variant) -> VariantView {
+    let base = read_version(index, runtime, variant.base_version())
+        .ok()
+        .filter(|version| !version.is_root())
+        .map(|version| Key::new(*version.variant()).hex());
+
     VariantView {
         hash: Key::new(variant.compute_blake3()).hex(),
         join: variant.join().map(|hash| Key::new(*hash).hex()),
+        base,
         creator: read_text(index, runtime, variant.creator()),
         message: read_text(index, runtime, variant.message()),
     }
@@ -509,6 +559,8 @@ fn view(index: &VCSIndex, runtime: &tokio::runtime::Runtime, variant: &Variant) 
 #[cfg(test)]
 mod tests {
     use std::path::PathBuf;
+
+    use rorolala_storage::Key;
 
     use super::{LevelView, LookbackError, TopKind, VariantView, chain_of, read_chain, short_hash};
     use crate::{ComputeBlake3, Creator, Hash, Message, VCSIndex, Variant, Version};
@@ -588,6 +640,7 @@ mod tests {
         VariantView {
             hash: hash.to_owned(),
             join: join.map(str::to_owned),
+            base: None,
             creator: String::new(),
             message: String::new(),
         }
@@ -715,6 +768,120 @@ mod tests {
         assert_eq!(lookback.levels[0].variant.hash.len(), 64);
         assert!(lookback.first.is_none());
         assert_eq!(lookback.version_hashes.len(), 1);
+
+        let _ = std::fs::remove_dir_all(held.dir);
+    }
+
+    #[test]
+    fn a_variant_merged_in_from_a_branch_is_placed_over_the_version_it_grows_from() {
+        let held = held("branch-merge");
+
+        // The second variant of the chain, rebuilt from the same parts as the helper wrote.
+        let second = held.first_version.new_variant(
+            [2_u8; 32],
+            held.creator.compute_blake3(),
+            held.message.compute_blake3(),
+        );
+        let second_version = second.new_version();
+
+        // A branch off the first version, with a version of its own, and a variant over that
+        // version: the variant's base is numbered by the branch, not by the spine.
+        let branch = held.first_version.new_variant(
+            [3_u8; 32],
+            held.creator.compute_blake3(),
+            held.message.compute_blake3(),
+        );
+        held.runtime
+            .block_on(held.index.write(branch.clone()))
+            .unwrap();
+        let branch_version = branch.new_version();
+        held.runtime
+            .block_on(held.index.write(branch_version.clone()))
+            .unwrap();
+
+        let tip = branch_version.new_variant(
+            [4_u8; 32],
+            held.creator.compute_blake3(),
+            held.message.compute_blake3(),
+        );
+        held.runtime
+            .block_on(held.index.write(tip.clone()))
+            .unwrap();
+        let tip_hash = tip.compute_blake3();
+
+        // A variant over the second version that merges the tip in.
+        let merged = Variant::new_bare_variant(
+            [5_u8; 32],
+            second_version.compute_blake3(),
+            Some(tip_hash),
+            held.creator.compute_blake3(),
+            held.message.compute_blake3(),
+            second_version.version_num(),
+        );
+        held.runtime
+            .block_on(held.index.write(merged.clone()))
+            .unwrap();
+        let top_key = held
+            .runtime
+            .block_on(held.index.write(merged.new_version()))
+            .unwrap();
+
+        let lookback = read_chain(&held.index, &held.runtime, top_key, None).unwrap();
+
+        // The tip sits at the level its branch version carries, beside the spine version with the
+        // same number, rather than being left out of the drawing.
+        assert_eq!(
+            lookback.levels[0].variant.hash,
+            Key::new(merged.compute_blake3()).hex()
+        );
+        assert_eq!(lookback.levels[0].number, 1);
+        assert_eq!(lookback.levels[0].merged.len(), 1);
+        assert_eq!(lookback.levels[0].merged[0].hash, Key::new(tip_hash).hex());
+        assert_eq!(
+            lookback.levels[0].merged[0].base.as_deref(),
+            Some(Key::new(branch.compute_blake3()).hex().as_str())
+        );
+
+        let _ = std::fs::remove_dir_all(held.dir);
+    }
+
+    #[test]
+    fn a_change_the_chain_draws_is_not_reported_again_as_unjoined() {
+        let held = held("again");
+
+        // The second variant's change, recorded again with other words: the same base version, the
+        // same stored entry, and no join.
+        let again = Variant::new_bare_variant(
+            [2_u8; 32],
+            held.first_version.compute_blake3(),
+            None,
+            [8_u8; 32],
+            [9_u8; 32],
+            0,
+        );
+        held.runtime.block_on(held.index.write(again)).unwrap();
+
+        // A variant based on a version of the chain that records a change of its own.
+        let stray = held.first_version.new_variant(
+            [7_u8; 32],
+            held.creator.compute_blake3(),
+            held.message.compute_blake3(),
+        );
+        held.runtime
+            .block_on(held.index.write(stray.clone()))
+            .unwrap();
+
+        let lookback =
+            read_chain(&held.index, &held.runtime, held.second_version_key, None).unwrap();
+        let found = lookback
+            .unjoined_variants(&held.index, &held.runtime)
+            .unwrap();
+
+        assert_eq!(found.len(), 1);
+        assert_eq!(
+            found[0].variant.hash,
+            Key::new(stray.compute_blake3()).hex()
+        );
 
         let _ = std::fs::remove_dir_all(held.dir);
     }
