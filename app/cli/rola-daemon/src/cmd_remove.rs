@@ -31,7 +31,10 @@ use crate::{
 
 #[help(buffer)]
 pub fn help_remove(_: EntryRemove, ec: &mut ResExitCode) {
-    r_eprintln!("{}", trd!(t!("remove.help")).trim());
+    r_eprintln!(
+        "{}",
+        trd!(crate::help::render(&t!("remove.help"), "rola-daemon")).trim()
+    );
     ec.exit_code = EC_HELP;
 }
 

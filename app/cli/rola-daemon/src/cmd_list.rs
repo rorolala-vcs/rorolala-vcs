@@ -32,7 +32,10 @@ const DEFAULT_LIST_FORMAT: &str = "{{ namespaces.namespace }}";
 
 #[help(buffer)]
 pub fn help_list(_: EntryList, ec: &mut ResExitCode) {
-    r_eprintln!("{}", trd!(t!("list.help")).trim());
+    r_eprintln!(
+        "{}",
+        trd!(crate::help::render(&t!("list.help"), "rola-daemon")).trim()
+    );
     ec.exit_code = EC_HELP;
 }
 

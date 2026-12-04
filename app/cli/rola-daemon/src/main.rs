@@ -46,6 +46,7 @@ mod cmd_start;
 mod errors;
 mod exit_codes;
 mod failure;
+mod help;
 mod port;
 mod web;
 mod web_options;
@@ -89,7 +90,10 @@ pub fn handle_fallback(args: EntryFallback) -> Next {
 /// Prints the help a run asks for.
 #[help(buffer)]
 pub fn help_daemon(_: EntryFallback, ec: &mut ResExitCode) {
-    r_eprintln!("{}", trd!(t!("daemon.help")).trim());
+    r_eprintln!(
+        "{}",
+        trd!(crate::help::render(&t!("daemon.help"), "")).trim()
+    );
     ec.exit_code = EC_HELP;
 }
 

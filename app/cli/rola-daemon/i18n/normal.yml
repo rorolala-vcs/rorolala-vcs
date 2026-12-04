@@ -3,45 +3,43 @@ _version: 2
 daemon:
   help:
     en: |
-      # Serve every Vault registered for this user
-      **Usage**: rola-daemon [--port <PORT>] [--concurrency <N>] [--disable-auto-creation] [--web|--no-web] [--css <FILE>] [COMMAND]
-      **Commands**:
-          list                           List the namespaces this machine serves
-          register <NAMESPACE> [PATH]    Serve the Vault at PATH, or the one here, under NAMESPACE
-          remove <NAMESPACE>             Stop serving a namespace
-          check                          Check that every namespace reaches a Vault
-          cfg [KEY] [VALUE]              Read or change this machine's preferences
-          serve <PATH>                   Serve the Vault at PATH over this process's standard
-                                         input and output, for `rola` to reach over SSH
-      **Flags**:
-           __--port__ <PORT>                 Listen on PORT
-           __--concurrency__ <N>             Carry at most N transfers at once
-           __--disable-auto-creation__       Start without creating the default Vault
-           __--web__                         Start the read-only web view
-           __--no-web__                      Do not start the web view for this run
-           __--css__ <FILE>                  Serve FILE as the web style override
-           __--json__                        Write the result as data
-           __--format__="..."                Draw the result through a template
+      "# Serve every Vault registered for this user"
+      {rola-daemon} [--port <PORT>] [--concurrency <N>] [--disable-auto-creation] [--web | --no-web] [--css <FILE>] [COMMAND]
+      :COMMANDS
+      {list} "List the namespaces this machine serves"
+      {register} <NAMESPACE> [PATH] "Serve the Vault at PATH, or the one here, under NAMESPACE"
+      {remove} <NAMESPACE> "Stop serving a namespace"
+      {check} "Check that every namespace reaches a Vault"
+      {cfg} [KEY] [VALUE] "Read or change this machine's preferences"
+      {serve} <PATH> "Serve the Vault at PATH over this process's standard input and output, for `rola` to reach over SSH"
+      :FLAGS
+      (--port <PORT>) "Listen on PORT"
+      (--concurrency <N>) "Carry at most N transfers at once"
+      (--disable-auto-creation) "Start without creating the default Vault"
+      (--web) "Start the read-only web view"
+      (--no-web) "Do not start the web view for this run"
+      (--css <FILE>) "Serve FILE as the web style override"
+      (--json) "Write the result as data"
+      (--format <TEMPLATE>) "Draw the result through a template"
     zh-CN: |
-      # 为本用户注册的每一个保险库服务
-      **用法**：rola-daemon [--port <端口>] [--concurrency <N>] [--disable-auto-creation] [--web|--no-web] [--css <文件>] [命令]
-      **命令**：
-          list                          列出本机服务的所有命名空间
-          register <命名空间> [路径]    将位于路径的保险库以该命名空间注册
-          remove <命名空间>             停止服务某个命名空间
-          check                         检查每个命名空间是否仍指向保险库
-          cfg [键] [值]                 读取或修改本机的偏好设置
-          serve <路径>                  通过本进程的标准输入输出服务位于路径的保险库，
-                                        供 `rola` 经 SSH 访问
-      **标识**：
-           __--port__ <端口>                监听该端口
-           __--concurrency__ <N>            同时最多承载 N 个传输
-           __--disable-auto-creation__      启动时不创建默认保险库
-           __--web__                        启动只读 web 视图
-           __--no-web__                     本次运行不启动 web 视图
-           __--css__ <文件>                 将文件作为 web 样式覆盖表
-           __--json__                       以数据形式输出结果
-           __--format__="..."               通过模板绘制结果
+      "# 为本用户注册的每一个保险库服务"
+      {rola-daemon} [--port <端口>] [--concurrency <N>] [--disable-auto-creation] [--web | --no-web] [--css <文件>] [命令]
+      :COMMANDS
+      {list} "列出本机服务的所有命名空间"
+      {register} <命名空间> [路径] "将位于路径的保险库以该命名空间注册"
+      {remove} <命名空间> "停止服务某个命名空间"
+      {check} "检查每个命名空间是否仍指向保险库"
+      {cfg} [键] [值] "读取或修改本机的偏好设置"
+      {serve} <路径> "通过本进程的标准输入输出服务位于路径的保险库，供 `rola` 经 SSH 访问"
+      :FLAGS
+      (--port <端口>) "监听该端口"
+      (--concurrency <N>) "同时最多承载 N 个传输"
+      (--disable-auto-creation) "启动时不创建默认保险库"
+      (--web) "启动只读 web 视图"
+      (--no-web) "本次运行不启动 web 视图"
+      (--css <文件>) "将文件作为 web 样式覆盖表"
+      (--json) "以数据形式输出结果"
+      (--format <模板>) "通过模板绘制结果"
 
   err_unknown_command:
     en: "`%{command}` is not a command this program has"
@@ -111,11 +109,11 @@ start:
 list:
   help:
     en: |
-      # List the namespaces this machine serves
-      **Usage**: rola-daemon [[GREEN]]__list__[[/]]
+      "# List the namespaces this machine serves"
+      {list}
     zh-CN: |
-      # 列出本机服务的所有命名空间
-      **用法**：rola-daemon [[GREEN]]__list__[[/]]
+      "# 列出本机服务的所有命名空间"
+      {list}
 
   description:
     en: List the namespaces this machine serves
@@ -124,11 +122,11 @@ list:
 register:
   help:
     en: |
-      # Serve the Vault at PATH under NAMESPACE
-      **Usage**: rola-daemon [[GREEN]]__register__[[/]] <NAMESPACE> [PATH]
+      "# Serve the Vault at PATH under NAMESPACE"
+      {register} <NAMESPACE> [PATH]
     zh-CN: |
-      # 将位于路径的保险库以该命名空间提供服务
-      **用法**：rola-daemon [[GREEN]]__register__[[/]] <命名空间> [路径]
+      "# 将位于路径的保险库以该命名空间提供服务"
+      {register} <命名空间> [路径]
 
   description:
     en: Serve a Vault under a namespace
@@ -141,16 +139,15 @@ register:
 remove:
   help:
     en: |
-      # Stop serving a namespace
-      **Usage**: rola-daemon [[GREEN]]__remove__[[/]] <NAMESPACE>
-
-      Only the row is removed: the Vault stays where it is, and registering it again is all
-      it takes to have it served once more.
+      "# Stop serving a namespace"
+      {remove} <NAMESPACE>
+      ""
+      "Only the row is removed: the Vault stays where it is, and registering it again is all it takes to have it served once more."
     zh-CN: |
-      # 停止服务某个命名空间
-      **用法**：rola-daemon [[GREEN]]__remove__[[/]] <命名空间>
-
-      只移除表中的一行：保险库仍留在原处，再次注册即可重新服务。
+      "# 停止服务某个命名空间"
+      {remove} <命名空间>
+      ""
+      "只移除表中的一行：保险库仍留在原处，再次注册即可重新服务。"
 
   description:
     en: Stop serving a namespace
@@ -163,11 +160,11 @@ remove:
 check:
   help:
     en: |
-      # Check that every namespace still reaches a Vault
-      **Usage**: rola-daemon [[GREEN]]__check__[[/]]
+      "# Check that every namespace still reaches a Vault"
+      {check}
     zh-CN: |
-      # 检查每个命名空间是否仍指向保险库
-      **用法**：rola-daemon [[GREEN]]__check__[[/]]
+      "# 检查每个命名空间是否仍指向保险库"
+      {check}
 
   description:
     en: Check that every namespace reaches a Vault
@@ -176,18 +173,15 @@ check:
 serve:
   help:
     en: |
-      # Serve the Vault at PATH over this process's standard input and output
-      **Usage**: rola-daemon [[GREEN]]__serve__[[/]] <PATH>
-
-      It is what a Vault reached over SSH is: one connection, carried by the two standard
-      streams, and the process ends when it does. No port is bound, and the standard output
-      carries the protocol rather than anything a person reads.
+      "# Serve the Vault at PATH over this process's standard input and output"
+      {serve} <PATH>
+      ""
+      "It is what a Vault reached over SSH is: one connection, carried by the two standard streams, and the process ends when it does. No port is bound, and the standard output carries the protocol rather than anything a person reads."
     zh-CN: |
-      # 通过本进程的标准输入输出服务位于路径的保险库
-      **用法**：rola-daemon [[GREEN]]__serve__[[/]] <路径>
-
-      这就是经 SSH 访问的保险库：一个连接，由两个标准流承载，连接结束即进程结束。
-      它不绑定任何端口；标准输出承载的是协议，而不是给人看的文字。
+      "# 通过本进程的标准输入输出服务位于路径的保险库"
+      {serve} <路径>
+      ""
+      "这就是经 SSH 访问的保险库：一个连接，由两个标准流承载，连接结束即进程结束。它不绑定任何端口；标准输出承载的是协议，而不是给人看的文字。"
 
   description:
     en: Serve one Vault over this process's standard streams
@@ -220,18 +214,21 @@ serve:
 cfg:
   help:
     en: |
-      # Read or change this machine's preferences
-      **Usage**: rola-daemon [[GREEN]]__cfg__[[/]] [KEY] [VALUE] [--value] [--check]
-
-      Without a key, every preference is listed as `key = value`. A key shows its value, and a
-      key with a value writes it. `--value` shows only the value of the named key, and `--check`
-      checks the file against the schema without changing it.
+      "# Read or change this machine's preferences"
+      {cfg} [KEY] [VALUE] [--value] [--check]
+      :FLAGS
+      (--value) "Show only the value of the named key"
+      (--check) "Check the file against the schema without changing it"
+      ""
+      "Without a key, every preference is listed as `key = value`. A key shows its value, and a key with a value writes it."
     zh-CN: |
-      # 读取或修改本机的偏好设置
-      **用法**：rola-daemon [[GREEN]]__cfg__[[/]] [键] [值] [--value] [--check]
-
-      不给出键时，逐行列出每项偏好，写作 `键 = 值`。给出键则显示它的值，再给出值则写入它。
-      `--value` 只输出所给键的值，`--check` 按 schema 检查文件且不作修改。
+      "# 读取或修改本机的偏好设置"
+      {cfg} [键] [值] [--value] [--check]
+      :FLAGS
+      (--value) "只输出所给键的值"
+      (--check) "按 schema 检查文件且不作修改"
+      ""
+      "不给出键时，逐行列出每项偏好，写作 `键 = 值`。给出键则显示它的值，再给出值则写入它。"
 
   description:
     en: Read or change this machine's preferences

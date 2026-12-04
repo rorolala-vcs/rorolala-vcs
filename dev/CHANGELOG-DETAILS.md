@@ -213,11 +213,22 @@ projects are `Utilities/DesktopI18n`, `Utilities/DesktopMenu`, `Utilities/Deskto
 
 Every `rola` command's help is now written as a usage language document and drawn from its parsed
 form. The document states the usage shapes, flags, commands and notes once, in both languages, and a
-renderer in `rola` lays the result out for the terminal: descriptions wrap to the width the terminal
-has, flags and listed commands line up in a column, and command and flag names keep the theme's
-emphasis. The `experimental` and `usage_lang` features of `mingling` are enabled for this.
+renderer in `rorolala-utils-cli-theme` lays the result out for the terminal: descriptions wrap to the
+width the terminal has, flags and listed commands line up in a column, and command and flag names
+keep the theme's emphasis. The words the layout inserts, the headings, the colon after one and the
+gap before a usage shape, are handed in by the program, so the theme draws the page without owning
+its wording. The `experimental` and `usage_lang` features of `mingling` are enabled for this.
 
-### 5. [`app`] [`ROLALauncher`] [`interface`] Draw the launcher in the Desktop's dock furniture
+### 5. [`app`] [`rola-daemon`] [`help`] Draw rola-daemon's command help from usage language documents
+
+The help `rola-daemon` prints for itself and for `list`, `register`, `remove`, `check`,
+`serve` and `cfg` is now written as usage language documents and drawn from their parsed
+form, as `rola`'s help is. Each document states the usage shape, flags, commands and
+notes once, in both languages, and the renderer wraps descriptions to the width the
+terminal has, lines up flags and listed commands in a column, and keeps the theme's
+emphasis on command and flag names.
+
+### 6. [`app`] [`ROLALauncher`] [`interface`] Draw the launcher in the Desktop's dock furniture
 
 The launcher's window is now drawn from the same furniture as the Desktop's rola-vcs docks: a 32px dark strip, square corners and 1px splitters, 36px pane heads, 35px status bars, 24px square buttons with 14px marks in the panes, menus and dialogs, uppercase 11px labels and 11px muteds. The window frame keeps the previous version's flat settings, minimize and close zones. The Vaults dock is headed by the Phosphor plug and the Workspaces by the case; a Workspace row carries no mark of its own. The rows, menus, dialogs and picker carry the same measurements.
 

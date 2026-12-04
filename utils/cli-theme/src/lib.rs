@@ -6,6 +6,7 @@
 #![deny(clippy::nursery)]
 
 mod colorize;
+pub mod help;
 mod rendering;
 mod style;
 #[cfg(test)]

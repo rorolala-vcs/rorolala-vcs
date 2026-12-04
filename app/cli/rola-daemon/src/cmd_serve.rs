@@ -33,7 +33,10 @@ use crate::{Next, errors::ErrorArgument, exit_codes::EC_HELP, failure::failure};
 
 #[help(buffer)]
 pub fn help_serve(_: EntryServe, ec: &mut ResExitCode) {
-    r_eprintln!("{}", trd!(t!("serve.help")).trim());
+    r_eprintln!(
+        "{}",
+        trd!(crate::help::render(&t!("serve.help"), "rola-daemon")).trim()
+    );
     ec.exit_code = EC_HELP;
 }
 

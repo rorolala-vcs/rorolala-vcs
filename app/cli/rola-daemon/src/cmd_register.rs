@@ -35,7 +35,10 @@ use crate::{
 
 #[help(buffer)]
 pub fn help_register(_: EntryRegister, ec: &mut ResExitCode) {
-    r_eprintln!("{}", trd!(t!("register.help")).trim());
+    r_eprintln!(
+        "{}",
+        trd!(crate::help::render(&t!("register.help"), "rola-daemon")).trim()
+    );
     ec.exit_code = EC_HELP;
 }
 

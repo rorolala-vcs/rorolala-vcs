@@ -34,7 +34,10 @@ const DEFAULT_CHECK_FORMAT: &str = "{% if checks.ok %}[OK]{% else %}[FAIL]{% end
 
 #[help(buffer)]
 pub fn help_check(_: EntryCheck, ec: &mut ResExitCode) {
-    r_eprintln!("{}", trd!(t!("check.help")).trim());
+    r_eprintln!(
+        "{}",
+        trd!(crate::help::render(&t!("check.help"), "rola-daemon")).trim()
+    );
     ec.exit_code = EC_HELP;
 }
 
