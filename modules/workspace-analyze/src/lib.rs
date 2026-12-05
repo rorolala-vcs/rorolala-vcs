@@ -9,9 +9,11 @@ mod cache;
 mod error;
 pub mod fingerprint;
 mod scan;
+mod stamp;
 mod tree_diff;
 
 pub use cache::{Cache, Entry};
 pub use error::*;
 pub use scan::{Found, walk};
+pub use stamp::{Identity, Stamp, Time};
 pub use tree_diff::*;

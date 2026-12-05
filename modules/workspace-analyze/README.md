@@ -2,7 +2,7 @@
 
 ## Introduction
 
-The reading of a Workspace's tree against the Layout it works from: the paths lost, untagged, renamed and modified, with a cache so an unchanged file is not read again.
+The reading of a Workspace's tree against the Layout it works from: the paths lost, untagged, renamed and modified, with a cache keyed by each file's times, length and filesystem identity, so an unchanged file is not read again.
 
 ## Boundary
 

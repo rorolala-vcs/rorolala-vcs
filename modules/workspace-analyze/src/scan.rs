@@ -2,10 +2,10 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::time::UNIX_EPOCH;
 
 use rorolala_layout::{EntryKind, LayoutPath};
 
+use crate::stamp::Stamp;
 use crate::tree_diff::FailedPath;
 
 /// The directory a Workspace keeps for itself, which is not part of the work it holds.
@@ -31,14 +31,8 @@ pub struct Found {
     /// Whether this is a file or a directory that is a tree.
     pub kind: EntryKind,
 
-    /// How long it is, as bytes; a tree directory is a directory and not a file.
-    pub size: u64,
-
-    /// When it was last changed, in whole seconds since the epoch.
-    pub seconds: u64,
-
-    /// When it was last changed, the part of a second after them.
-    pub nanos: u32,
+    /// What the filesystem said about it when it was read.
+    pub stamp: Stamp,
 }
 
 /// Every file under `root`, every directory that is a tree, and every path that could not be read.
@@ -269,24 +263,19 @@ fn found_beside(root: &Path, disk: &Path, kind: EntryKind) -> Option<Found> {
 
 /// The entry at `path`, with the metadata of the file or directory it names.
 fn found_at(path: LayoutPath, disk: PathBuf, kind: EntryKind, meta: &fs::Metadata) -> Found {
-    let (seconds, nanos) = stamp(meta);
+    let stamp = stamp(&disk, meta);
 
     Found {
         path,
         disk,
         kind,
-        size: meta.len(),
-        seconds,
-        nanos,
+        stamp,
     }
 }
 
-/// When a file was last changed, as whole seconds since the epoch and the part of a second after.
-pub fn stamp(meta: &fs::Metadata) -> (u64, u32) {
-    meta.modified()
-        .ok()
-        .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
-        .map_or((0, 0), |since| (since.as_secs(), since.subsec_nanos()))
+/// What `meta` says about the file at `disk`, as the cache records it.
+pub fn stamp(disk: &Path, meta: &fs::Metadata) -> Stamp {
+    Stamp::of(disk, meta)
 }
 
 #[cfg(test)]

@@ -10,7 +10,8 @@ This document records all Changelog entries for Rorolala VCS starting from 0.1.0
 2. [`app`] [`rola`] [`track`] Refuse to open the editor in a run that is not at a terminal. [See details](dev/CHANGELOG-DETAILS.md#2-app-rola-track-refuse-to-open-the-editor-in-a-run-that-is-not-at-a-terminal)
 3. [`app`] [`RorolalaDesktop`] [`plugins`] [`rorolala-vcs`] [`version-graph`] Keep a branch merged more than once on one lane in the Compat view. [See details](dev/CHANGELOG-DETAILS.md#3-app-rorolaladesktop-plugins-rorolala-vcs-version-graph-keep-a-branch-merged-more-than-once-on-one-lane-in-the-compat-view)
 4. [`modules`] [`plinth-host`] [`plugins`] Skip a plugin the file names that discovery does not find. [See details](dev/CHANGELOG-DETAILS.md#4-modules-plinth-host-plugins-skip-a-plugin-the-file-names-that-discovery-does-not-find)
-5. [`utils`] [`cli-theme`] [`palette`] Draw named colors in the Pretty theme from the terminal palette. [See details](dev/CHANGELOG-DETAILS.md#5-utils-cli-theme-palette-draw-named-colors-in-the-pretty-theme-from-the-terminal-palette)
+5. [`modules`] [`workspace-analyze`] [`cache`] Tell a changed file by its change time and identity in the digest cache. [See details](dev/CHANGELOG-DETAILS.md#5-modules-workspace-analyze-cache-tell-a-changed-file-by-its-change-time-and-identity-in-the-digest-cache)
+6. [`utils`] [`cli-theme`] [`palette`] Draw named colors in the Pretty theme from the terminal palette. [See details](dev/CHANGELOG-DETAILS.md#6-utils-cli-theme-palette-draw-named-colors-in-the-pretty-theme-from-the-terminal-palette)
 
 ## Optimized
 

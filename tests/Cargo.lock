@@ -2289,6 +2289,7 @@ dependencies = [
  "rorolala-utils-mapped",
  "rorolala-workspace",
  "uuid",
+ "windows-sys",
 ]
 
 [[package]]

@@ -159,9 +159,10 @@ impl Tree {
 
     /// The recorded version and structure of the tree, when the Layout records one.
     ///
-    /// The baseline is read first: when it is the copy of the version the Layout names, the store is
-    /// not opened at all. What is not here is read from the version the Layout names, through the
-    /// variant it holds.
+    /// The baseline record is read first: when it holds the version the Layout names, its structure
+    /// answers without the store being opened. What is not there is read from the version the Layout
+    /// names, through the variant it holds, and the reading is written into the record for the next
+    /// time.
     ///
     /// # Errors
     ///
@@ -218,6 +219,10 @@ impl Tree {
         }
 
         let structure = read_structure(index, store, &version).await?;
+
+        // A record that could not be written is one the next reading makes again, which costs a
+        // store read rather than changing the answer.
+        let _ = baseline.write_structure(&structure, &version);
 
         Ok(Some(Recorded { version, structure }))
     }
@@ -352,7 +357,9 @@ impl Tree {
 
         // The digest cache is the reading's memory rather than a record of the work, so a cache
         // that cannot be written leaves the reading it came from standing.
-        let _ = self.baseline().write_entries(&scanned.cache);
+        if scanned.cache_changed {
+            let _ = self.baseline().write_entries(&scanned.cache);
+        }
 
         Ok(compare(&recorded, &staged, &scanned.structure, &conflicts))
     }

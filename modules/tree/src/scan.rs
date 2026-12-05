@@ -2,11 +2,10 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::time::UNIX_EPOCH;
 
 use rorolala_layout::LayoutPath;
 use rorolala_storage::Key;
-use rorolala_workspace_analyze::{Cache, Entry, FailedPath, fingerprint};
+use rorolala_workspace_analyze::{Cache, Entry, FailedPath, Stamp, fingerprint};
 
 use crate::TreeError;
 use crate::consts::{CONFLICT_MARK, DATA, MARK};
@@ -20,6 +19,9 @@ pub struct Scanned {
 
     /// What each file looked like, to be kept for the next reading and for a move to be told.
     pub cache: Cache,
+
+    /// Whether `cache` holds anything the cache this reading started from did not.
+    pub cache_changed: bool,
 
     /// Paths the reading could not look at.
     pub failed: Vec<FailedPath>,
@@ -172,18 +174,20 @@ pub fn scan(
     // The reading is sorted and its directories are made entries of their own by the structure
     // itself, so what comes back is one shape however the filesystem handed the paths over.
     let structure = TreeStructure::build(None, entries)?;
+    let cache_changed = !cache.same_entries(previous);
 
     Ok(Scanned {
         structure,
         cache,
+        cache_changed,
         failed,
     })
 }
 
 /// What one file holds: its mode, and the digest of its content.
 ///
-/// A file whose time and length are what `previous` wrote down is not read again. What is read is
-/// recorded in `cache`, with the spans a move of it may be guessed from.
+/// A file whose stamp is what `previous` wrote down, and that is older than the cache itself, is not
+/// read again. What is read is recorded in `cache`, with the spans a move of it may be guessed from.
 fn read_file(
     disk: &Path,
     path: &str,
@@ -191,14 +195,15 @@ fn read_file(
     cache: &mut Cache,
 ) -> Result<(FileMode, [u8; 32]), String> {
     let meta = fs::metadata(disk).map_err(|error| error.to_string())?;
-    let (seconds, nanos) = stamp(&meta);
+    let stamp = Stamp::of(disk, &meta);
 
     let layout_path = LayoutPath::new(path).map_err(|error| error.to_string())?;
-    let size = meta.len();
 
-    let reused = previous
-        .get(&layout_path)
-        .filter(|entry| entry.same_stamp(seconds, nanos, size));
+    let reused = if previous.reusable(&layout_path, &stamp) {
+        previous.get(&layout_path)
+    } else {
+        None
+    };
 
     let (digest, spans) = if let Some(entry) = reused {
         (entry.digest(), entry.spans().map(<[(u32, u32)]>::to_vec))
@@ -207,7 +212,7 @@ fn read_file(
         (found.digest(), found.into_spans())
     };
 
-    cache.insert(layout_path, Entry::new(seconds, nanos, size, digest, spans));
+    cache.insert(layout_path, Entry::from_stamp(stamp, digest, spans));
 
     Ok((mode_of(&meta), digest))
 }
@@ -231,14 +236,6 @@ pub fn mode_of(meta: &fs::Metadata) -> FileMode {
 #[cfg(not(unix))]
 pub const fn mode_of(_: &fs::Metadata) -> FileMode {
     FileMode::Regular
-}
-
-/// When a file was last changed, as whole seconds since the epoch and the part of a second after.
-fn stamp(meta: &fs::Metadata) -> (u64, u32) {
-    meta.modified()
-        .ok()
-        .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
-        .map_or((0, 0), |since| (since.as_secs(), since.subsec_nanos()))
 }
 
 /// The cache path a tree keeps what its reading found under.

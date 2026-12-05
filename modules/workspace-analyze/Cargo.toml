@@ -13,6 +13,9 @@ rorolala-utils-mapped.workspace = true
 rorolala-workspace.workspace = true
 uuid.workspace = true
 
+[target.'cfg(windows)'.dependencies]
+windows-sys.workspace = true
+
 [features]
 # Enabled by a development build, and forwarded so the switch reaches the whole graph.
 develop = [

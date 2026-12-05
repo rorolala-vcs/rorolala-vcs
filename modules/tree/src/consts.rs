@@ -28,6 +28,9 @@ pub const BASELINE: &str = "base";
 /// there for them.
 pub const BASELINE_ROOT: &str = "tree";
 
+/// The record that keeps the version, the root key and the recorded structure, inside the baseline.
+pub const BASELINE_RECORD: &str = "record";
+
 /// The Layout version the baseline copy belongs to, inside the baseline.
 pub const BASELINE_VERSION: &str = "version";
 

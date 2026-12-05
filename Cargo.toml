@@ -246,6 +246,11 @@ portable-pty = "0.9.0"
 # C library, which Rust does not expose on its own.
 libc = "0.2.189"
 
+# Windows API. The file identity and change time the cache needs are not exposed by `std` in a
+# stable form, so the Windows build asks Win32 for them directly. Only the file information calls
+# are named, so this stays a table of constants and functions rather than a second runtime.
+windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Storage_FileSystem"] }
+
 # Proc macro
 annotate-snippets = "0.12.16"
 just_fmt = "0.2.1"

@@ -50,7 +50,16 @@ through the row runs straight into it.
 is removed and the file is rewritten, and the plugin manager reports which name was dropped. Removing
 a plugin's assembly is enough; the file no longer has to be edited by hand.
 
-### 5. [`utils`] [`cli-theme`] [`palette`] Draw named colors in the Pretty theme from the terminal palette
+### 5. [`modules`] [`workspace-analyze`] [`cache`] Tell a changed file by its change time and identity in the digest cache
+
+The digest cache now records a file's change time and the identity the filesystem gives it, and a
+file whose stamp is not older than the cache itself is read again. A write that keeps the file's
+length and modification time no longer answers with the digest the cache held, which could report
+the path clean and leave the change out of a commit. On Windows the change time and identity are
+read through Win32. The first run after this version writes the cache again, because the format
+changed.
+
+### 6. [`utils`] [`cli-theme`] [`palette`] Draw named colors in the Pretty theme from the terminal palette
 
 In the `Pretty` theme, a color named by the palette, `cyan`, `RED` and the rest, is now written as
 the terminal's own sixteen-color entry, so it follows the terminal's theme. A color written as an
@@ -258,9 +267,11 @@ an earlier version reports those versions as unreadable and has to record its wo
 objects are kept by the collecting grace window and then taken away. There is no migration path,
 and `rola` does not read a tree written before this version.
 
-Staged trees and baselines are written in the new shape as well: the baseline keeps the version and
-the root key rather than a copy of the whole structure, so a reading of the recorded tree goes to
-the store it names. Status and diff compare node keys, so a directory both sides hold under one key
+Staged trees and baselines are written in the new shape as well. A tree's baseline keeps one record
+of the version, the root key and the encoded structure, so a reading of the recorded tree does not
+open the store for it; a record that is missing, cut short or from another format is read from the
+store and written again. `rola tree status` writes the digest cache only when an entry in it
+changed. Status and diff compare node keys, so a directory both sides hold under one key
 is skipped whole, while a merge still names its paths and the subtrees neither side touched project
 back to the keys they had. A sync of a tree descends from its root a node at a time, and the FFI
 entry that took a flat structure as hex is gone: `rola_tree_structure` reads a tree by the directory

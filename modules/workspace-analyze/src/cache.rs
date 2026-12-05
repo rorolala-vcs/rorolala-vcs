@@ -1,10 +1,12 @@
 //! What the last analysis found, kept so the next one can skip what has not changed.
 //!
 //! A reading of a tree costs what reading its files costs, so what was read is written down: each
-//! file's time, its length, the digest of its content, and, for a text file the Layout names,
-//! the spans its content was cut into, which is what a move is recognised by when the file that
-//! moved is no longer there to be read. A file whose time and length are what they were is not
-//! read again; its digest is the one already written down.
+//! file's stamp, its digest, and, for a text file the Layout names, the spans its content was cut
+//! into, which is what a move is recognised by when the file that moved is no longer there to be
+//! read. The stamp is the time the file changed, its length, and, where the platform tells them, the
+//! time its metadata changed and the identity the filesystem gives it. A file whose stamp is what it
+//! was, and that is older than the cache itself, is not read again; its digest is the one already
+//! written down.
 //!
 //! Two digests are kept, not one. The first is what the file holds now, which is what tells a move
 //! from a loss and a gain; the second is what it held when the Layout was last known to agree with
@@ -26,22 +28,19 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use rorolala_layout::LayoutPath;
 
 use crate::error::TreeDiffError;
+use crate::stamp::{Identity, Stamp, Time};
 
 /// The magic every cache starts with.
 const MAGIC: &[u8; 4] = b"RLTA";
 
 /// The version of the cache format this build writes.
-const VERSION: u8 = 2;
+const VERSION: u8 = 3;
 
 /// What one file looked like when it was last read.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Entry {
-    /// When it was last changed, in whole seconds since the epoch.
-    seconds: u64,
-    /// When it was last changed, the part of a second after them.
-    nanos: u32,
-    /// How long it was.
-    size: u64,
+    /// What the file looked like when it was read.
+    stamp: Stamp,
     /// The digest of its content.
     digest: [u8; 32],
     /// The digest it held when the Layout was last known to agree with it, or nothing when the two
@@ -57,6 +56,8 @@ impl Entry {
     ///
     /// A file just read is one the Layout agrees with until something says otherwise: what the
     /// reading found is what is there, and nothing has yet been recorded that says the two differ.
+    /// The stamp carries no change time and no identity, which is what a test or a caller naming a
+    /// file by its time and length alone has.
     #[must_use]
     pub const fn new(
         seconds: u64,
@@ -65,10 +66,18 @@ impl Entry {
         digest: [u8; 32],
         spans: Option<Vec<(u32, u32)>>,
     ) -> Self {
+        Self::from_stamp(Stamp::new(Time::new(seconds, nanos), size), digest, spans)
+    }
+
+    /// What a file read at `stamp` looked like, with its digest and spans.
+    #[must_use]
+    pub const fn from_stamp(
+        stamp: Stamp,
+        digest: [u8; 32],
+        spans: Option<Vec<(u32, u32)>>,
+    ) -> Self {
         Self {
-            seconds,
-            nanos,
-            size,
+            stamp,
             digest,
             agree: Some(digest),
             spans,
@@ -90,7 +99,7 @@ impl Entry {
     /// How long the file is.
     #[must_use]
     pub const fn size(&self) -> u64 {
-        self.size
+        self.stamp.size
     }
 
     /// The spans the file's content was cut into, when it read as text.
@@ -99,10 +108,10 @@ impl Entry {
         self.spans.as_deref()
     }
 
-    /// Whether a file changed at `seconds`/`nanos` and this long is the one this describes.
+    /// Whether `stamp` describes the file this entry was made from.
     #[must_use]
-    pub const fn same_stamp(&self, seconds: u64, nanos: u32, size: u64) -> bool {
-        self.seconds == seconds && self.nanos == nanos && self.size == size
+    pub fn same_stamp(&self, stamp: &Stamp) -> bool {
+        self.stamp == *stamp
     }
 
     /// The same file, with the spans its content was cut into forgotten.
@@ -114,9 +123,7 @@ impl Entry {
     #[must_use]
     pub const fn without_spans(&self) -> Self {
         Self {
-            seconds: self.seconds,
-            nanos: self.nanos,
-            size: self.size,
+            stamp: self.stamp,
             digest: self.digest,
             agree: self.agree,
             spans: None,
@@ -130,9 +137,7 @@ impl Entry {
     #[must_use]
     pub fn disagreed(&self) -> Self {
         Self {
-            seconds: self.seconds,
-            nanos: self.nanos,
-            size: self.size,
+            stamp: self.stamp,
             digest: self.digest,
             agree: None,
             spans: self.spans.clone(),
@@ -151,6 +156,11 @@ impl Entry {
 pub struct Cache {
     /// What each file looked like, in path order.
     entries: BTreeMap<LayoutPath, Entry>,
+    /// When the cache file this was read from was written, where the filesystem tells it.
+    ///
+    /// It is not encoded: the file's own mtime is the answer, and it is what tells a file stamped in
+    /// the same tick as the cache from one that is older than it.
+    written: Option<Time>,
 }
 
 impl Cache {
@@ -179,10 +189,46 @@ impl Cache {
     /// The cache kept at `path`, or an empty one when there is none that reads.
     #[must_use]
     pub fn read(path: &Path) -> Self {
+        let written = fs::metadata(path)
+            .ok()
+            .and_then(|meta| meta.modified().ok())
+            .map(Time::of);
+
         fs::read(path)
             .ok()
             .and_then(|bytes| Self::decode(&bytes))
-            .unwrap_or_default()
+            .map_or_else(
+                || Self {
+                    entries: BTreeMap::new(),
+                    written,
+                },
+                |mut cache| {
+                    cache.written = written;
+                    cache
+                },
+            )
+    }
+
+    /// Whether `other` holds the same entries as this, whatever file each was read from.
+    #[must_use]
+    pub fn same_entries(&self, other: &Self) -> bool {
+        self.entries == other.entries
+    }
+
+    /// Whether the entry at `path` describes a file stamped `stamp`.
+    ///
+    /// It is reusable only when the file is older than the cache file itself: a file whose stamp is
+    /// not older could have changed in the same tick the cache was written, and a cache that cannot
+    /// name the file's write time has no way to tell, so it reads the file again.
+    #[must_use]
+    pub fn reusable(&self, path: &LayoutPath, stamp: &Stamp) -> bool {
+        let Some(written) = self.written else {
+            return false;
+        };
+
+        self.entries
+            .get(path)
+            .is_some_and(|entry| entry.same_stamp(stamp) && stamp.modified() < written)
     }
 
     /// Writes the cache to `path`, making the directory it sits in.
@@ -237,16 +283,32 @@ impl Cache {
             if entry.agree.is_some() {
                 flags |= 2;
             }
+            if entry.stamp.change.is_some() {
+                flags |= 4;
+            }
+            if entry.stamp.identity.is_some() {
+                flags |= 8;
+            }
 
             body.push(flags);
             put_str(&mut body, path.as_str());
-            put_u64(&mut body, entry.seconds);
-            put_u32(&mut body, entry.nanos);
-            put_u64(&mut body, entry.size);
+            put_u64(&mut body, entry.stamp.modified.seconds);
+            put_u32(&mut body, entry.stamp.modified.nanos);
+            put_u64(&mut body, entry.stamp.size);
             body.extend_from_slice(&entry.digest);
 
             if let Some(agree) = &entry.agree {
                 body.extend_from_slice(agree);
+            }
+
+            if let Some(change) = entry.stamp.change {
+                put_u64(&mut body, change.seconds);
+                put_u32(&mut body, change.nanos);
+            }
+
+            if let Some(identity) = entry.stamp.identity {
+                put_u64(&mut body, identity.first);
+                put_u64(&mut body, identity.second);
             }
 
             if let Some(spans) = &entry.spans {
@@ -307,6 +369,26 @@ impl Cache {
                 None
             };
 
+            let change = if flags & 4 != 0 {
+                let (seconds, after) = take_u64(rest)?;
+                let (nanos, after) = take_u32(after)?;
+                rest = after;
+
+                Some(Time::new(seconds, nanos))
+            } else {
+                None
+            };
+
+            let identity = if flags & 8 != 0 {
+                let (first, after) = take_u64(rest)?;
+                let (second, after) = take_u64(after)?;
+                rest = after;
+
+                Some(Identity::new(first, second))
+            } else {
+                None
+            };
+
             let spans = if flags & 1 != 0 {
                 let (held, after) = take_u64(rest)?;
                 let held = usize::try_from(held).ok()?;
@@ -327,9 +409,12 @@ impl Cache {
             entries.insert(
                 path,
                 Entry {
-                    seconds,
-                    nanos,
-                    size,
+                    stamp: Stamp {
+                        modified: Time::new(seconds, nanos),
+                        size,
+                        change,
+                        identity,
+                    },
                     digest,
                     agree,
                     spans,
@@ -337,7 +422,10 @@ impl Cache {
             );
         }
 
-        rest.is_empty().then_some(Self { entries })
+        rest.is_empty().then_some(Self {
+            entries,
+            written: None,
+        })
     }
 }
 
@@ -427,6 +515,7 @@ mod tests {
     use rorolala_layout::LayoutPath;
 
     use super::{Cache, Entry};
+    use crate::stamp::{Stamp, Time};
 
     /// A path, from text a test can read.
     fn path(text: &str) -> LayoutPath {
@@ -534,5 +623,39 @@ mod tests {
         let mut extra = bytes;
         extra.push(0);
         assert!(Cache::decode(&extra).is_none());
+    }
+
+    #[test]
+    fn an_older_file_reuses_its_digest() {
+        let mut cache = Cache::empty();
+        let path = path("old.txt");
+        let stamp = Stamp::new(Time::new(10, 0), 3);
+        cache.insert(path.clone(), Entry::from_stamp(stamp, [7; 32], None));
+        cache.written = Some(Time::new(11, 0));
+
+        assert!(cache.reusable(&path, &stamp));
+        assert!(!cache.reusable(&path, &Stamp::new(Time::new(11, 0), 3)));
+        assert!(!cache.reusable(&path, &Stamp::new(Time::new(12, 0), 3)));
+
+        cache.written = None;
+        assert!(!cache.reusable(&path, &stamp));
+    }
+
+    #[test]
+    fn an_unchanged_cache_compares_equal() {
+        let entry_path = path("a.txt");
+        let entry = Entry::new(1, 2, 3, [7; 32], None);
+        let mut one = Cache::empty();
+        one.insert(entry_path.clone(), entry.clone());
+        one.written = Some(Time::new(1, 0));
+
+        let mut other = Cache::empty();
+        other.insert(entry_path, entry);
+        other.written = Some(Time::new(2, 0));
+
+        assert!(one.same_entries(&other));
+
+        other.insert(path("b.txt"), Entry::new(4, 5, 6, [8; 32], None));
+        assert!(!one.same_entries(&other));
     }
 }

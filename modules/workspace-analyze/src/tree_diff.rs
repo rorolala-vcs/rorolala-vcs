@@ -241,7 +241,7 @@ fn tree_diff_with(
     let mut unread: Vec<(&LayoutPath, &scan::Found)> = Vec::new();
     for (path, file) in &disk {
         match previous.get(path) {
-            Some(was) if was.same_stamp(file.seconds, file.nanos, file.size) => {
+            Some(was) if was.same_stamp(&file.stamp) => {
                 current.insert(path.clone(), was.clone());
             }
             _ => unread.push((path, file)),
@@ -519,10 +519,8 @@ fn read_together<'a>(
 fn read_entry(file: &scan::Found) -> Result<Entry, std::io::Error> {
     let found = fingerprint::read(&file.disk)?;
 
-    Ok(Entry::new(
-        file.seconds,
-        file.nanos,
-        file.size,
+    Ok(Entry::from_stamp(
+        file.stamp,
         found.digest(),
         found.into_spans(),
     ))
@@ -765,16 +763,10 @@ pub fn remember_copied(
 /// Returns what the file could not be read or looked at with.
 pub fn entry_of(disk: &Path) -> Result<Entry, std::io::Error> {
     let meta = fs::metadata(disk)?;
-    let (seconds, nanos) = crate::scan::stamp(&meta);
+    let stamp = crate::scan::stamp(disk, &meta);
     let found = fingerprint::read(disk)?;
 
-    Ok(Entry::new(
-        seconds,
-        nanos,
-        found.len(),
-        found.digest(),
-        found.into_spans(),
-    ))
+    Ok(Entry::from_stamp(stamp, found.digest(), found.into_spans()))
 }
 
 #[cfg(test)]
