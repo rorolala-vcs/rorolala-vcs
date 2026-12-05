@@ -8,7 +8,7 @@ renderer_probe:
       :COMMANDS
       {status-workspace} [TYPE] "Workspace status: 0 clean, 1 all findings, 2 vault only"
       {status-file} [TYPE] "File chain: 0 settled, 1 editing, 2 unjoined variants"
-      {status-tree} [TYPE] "Tree status: 0 clean, 1 everything"
+      {status-tree} [TYPE] "Tree status: 0 clean, 1 everything, 2 not recordable"
       {opslog} [TYPE] "Operation log: 0 empty, 1 listed"
     zh-CN: |
       "# 用命令行渲染器绘制虚拟数据"
@@ -16,7 +16,7 @@ renderer_probe:
       :COMMANDS
       {status-workspace} [类型] "工作区状态：0 干净，1 全部发现，2 只显示保险库关系"
       {status-file} [类型] "文件版本链：0 稳定，1 正在编辑，2 含未并入变体"
-      {status-tree} [类型] "树状态：0 干净，1 全部情形"
+      {status-tree} [类型] "树状态：0 干净，1 全部情形，2 无法记录"
       {opslog} [类型] "操作日志：0 空，1 有列表"
   description:
     en: Draw fabricated data through the CLI renderers

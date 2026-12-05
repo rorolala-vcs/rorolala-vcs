@@ -22,7 +22,7 @@ use mingling::{
 };
 use rorolala_cli_setups::{ResStorageSet, ResVCSIndex, ResVault, ResWorkspace};
 use rorolala_errors::Failure;
-use rorolala_utils_cli_theme::{err_line, help_line, trd};
+use rorolala_utils_cli_theme::{err_line, help_line, trd, warn_line};
 use rust_i18n::t;
 
 use crate::Next;
@@ -192,6 +192,17 @@ const fn letter(kind: ChangeKind) -> &'static str {
     }
 }
 
+/// The colour the letter of one kind of change is drawn in, in the same language
+/// `rola tree status` marks the same kind with.
+const fn letter_colour(kind: ChangeKind) -> &'static str {
+    match kind {
+        ChangeKind::Added => "GREEN",
+        ChangeKind::Deleted => "RED",
+        ChangeKind::Modified | ChangeKind::Metadata | ChangeKind::TypeChanged => "YELLOW",
+        ChangeKind::Renamed => "BLUE",
+    }
+}
+
 /// The two structures a run asked to compare, and what holds apart.
 // What a comparison is asked is a reading rather than a value it takes apart, so it is passed as the
 // small record it is.
@@ -334,17 +345,17 @@ pub fn render_result_tree_diff_stat(
         }
     } else {
         if result.wrong {
-            r_println!("{}", t!("tree.diff_stat.wrong").trim());
+            r_println!("{}", warn_line!(t!("tree.diff_stat.wrong").trim()));
         }
 
         r_println!(
             "{}",
-            t!(
+            trd!(t!(
                 "tree.diff_stat.header",
                 before = result.before,
                 after = result.after,
                 count = result.changes.len().to_string()
-            )
+            ))
             .trim()
         );
 
@@ -366,19 +377,27 @@ pub fn render_result_tree_diff_stat(
 
         r_println!(
             "{}",
-            t!(
+            trd!(t!(
                 "tree.diff_stat.counts",
                 added = added.to_string(),
                 modified = modified.to_string(),
                 deleted = deleted.to_string(),
                 metadata = metadata.to_string(),
                 type_changed = changed_type.to_string()
-            )
+            ))
             .trim()
         );
 
         for change in &result.changes {
-            r_println!("  {} {}", letter(change.change), change.path);
+            r_println!(
+                "{}",
+                trd!(format!(
+                    "  [[{}]]{}[[/]] {}",
+                    letter_colour(change.change),
+                    letter(change.change),
+                    change.path
+                ))
+            );
         }
     }
 }

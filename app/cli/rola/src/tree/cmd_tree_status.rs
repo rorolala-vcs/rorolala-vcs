@@ -7,7 +7,7 @@
 use librorolala::layout::Layout;
 use librorolala::status::tree_is_wrong;
 use librorolala::storage::StorageSet;
-use librorolala::tree::{ChangeKind, Tree, TreeStatus};
+use librorolala::tree::{Change, ChangeKind, Conflict, Tree, TreeStatus};
 use librorolala::vcs::VCSIndex;
 use librorolala::workspace::Workspace;
 use mingling::{
@@ -22,7 +22,7 @@ use mingling::{
     res::ResExitCode,
 };
 use rorolala_cli_setups::{ResStorageSet, ResVCSIndex, ResVault, ResWorkspace};
-use rorolala_utils_cli_theme::trd;
+use rorolala_utils_cli_theme::{help_line, trd, warn_line};
 use rust_i18n::t;
 
 use crate::Next;
@@ -196,79 +196,157 @@ pub struct ResultTreeStatus {
 
 #[renderer(buffer)]
 pub fn render_result_tree_status(result: ResultTreeStatus, ec: &mut ResExitCode) {
-    if result.status.is_clean() {
-        r_println!("{}", t!("tree.status.clean", path = result.path).trim());
-    } else {
-        r_println!("{}", t!("tree.status.header", path = result.path).trim());
-
-        for line in lines(&result.status) {
-            r_println!("{line}");
-        }
+    for line in drawing(&result.path, &result.status) {
+        r_println!("{line}");
     }
 
     let _ = ec;
 }
 
-/// The lines one reading is drawn as.
-pub fn lines(status: &TreeStatus) -> Vec<String> {
+/// The mark and colour one kind of change is drawn with.
+const fn mark(change: ChangeKind) -> (&'static str, char) {
+    match change {
+        ChangeKind::Added => ("GREEN", '+'),
+        ChangeKind::Deleted => ("RED", '-'),
+        ChangeKind::Modified => ("YELLOW", '*'),
+        ChangeKind::Metadata => ("YELLOW", 'X'),
+        ChangeKind::TypeChanged => ("YELLOW", 'T'),
+        ChangeKind::Renamed => ("BLUE", '>'),
+    }
+}
+
+/// One change of a tree, as a line of the reading.
+fn change_line(change: &Change) -> String {
+    let (colour, symbol) = mark(change.change);
+
+    change.old_path.as_ref().map_or_else(
+        || format!("  [[{colour}]]{symbol}[[/]] {}", change.path),
+        |old| format!("  [[{colour}]]{symbol}[[/]] {old} -> {}", change.path),
+    )
+}
+
+/// One conflict, as a line of the reading.
+fn conflict_line(conflict: &Conflict) -> String {
+    format!(
+        "  [[RED]]![[/]] [[RED]]{}[[/]]{}",
+        conflict.path,
+        t!("tree.status.conflict_theirs", theirs = conflict.theirs)
+    )
+}
+
+/// The lines one tree's reading is drawn as, in the theme's colours.
+///
+/// The drawing is shared by `rola tree status` and by `rola status` when the run stands inside a
+/// tree, so the two never say the same work two ways.
+pub fn drawing(path: &str, status: &TreeStatus) -> Vec<String> {
     let mut lines = Vec::new();
 
+    if status.is_clean() {
+        lines.push(
+            trd!(t!("tree.status.clean", path = path))
+                .trim()
+                .to_string(),
+        );
+
+        return lines;
+    }
+
+    lines.push(
+        trd!(t!("tree.status.header", path = path))
+            .trim()
+            .to_string(),
+    );
+
+    // A tree that must not be recorded says so before anything else: the work below is read as
+    // this account's, and recording it would be the one thing not to do.
     if status.wrong {
-        lines.push(t!("tree.status.wrong").trim().to_string());
+        lines.push(String::new());
+        lines.push(warn_line!(t!("tree.status.wrong").trim()));
     }
 
     if !status.conflicts.is_empty() {
         lines.push(String::new());
-        lines.push(t!("tree.status.conflicts_header").trim().to_string());
+        lines.push(
+            trd!(t!(
+                "tree.status.conflicts_header",
+                count = status.conflicts.len().to_string()
+            ))
+            .trim()
+            .to_string(),
+        );
 
         for conflict in &status.conflicts {
-            lines.push(
-                t!(
-                    "tree.status.conflict",
-                    path = conflict.path,
-                    theirs = conflict.theirs
-                )
-                .trim()
-                .to_string(),
-            );
+            lines.push(trd!(conflict_line(conflict)));
         }
     }
 
     for (header, changes) in [
-        (t!("tree.status.staged_header"), &status.staged),
-        (t!("tree.status.unstaged_header"), &status.unstaged),
+        (
+            t!(
+                "tree.status.staged_header",
+                count = status.staged.len().to_string()
+            ),
+            &status.staged,
+        ),
+        (
+            t!(
+                "tree.status.unstaged_header",
+                count = status.unstaged.len().to_string()
+            ),
+            &status.unstaged,
+        ),
     ] {
         if changes.is_empty() {
             continue;
         }
 
         lines.push(String::new());
-        lines.push(header.trim().to_string());
+        lines.push(trd!(&header).trim().to_string());
 
         for change in changes {
-            let said = match change.change {
-                ChangeKind::Added => t!("tree.status.added"),
-                ChangeKind::Modified => t!("tree.status.modified"),
-                ChangeKind::Metadata => t!("tree.status.metadata"),
-                ChangeKind::Deleted => t!("tree.status.deleted"),
-                ChangeKind::TypeChanged => t!("tree.status.type_changed"),
-                ChangeKind::Renamed => t!("tree.status.renamed"),
-            };
-
-            lines.push(change.old_path.as_ref().map_or_else(
-                || format!("  {} {}", said.trim(), change.path),
-                |old| format!("  {} {old} -> {}", said.trim(), change.path),
-            ));
+            lines.push(trd!(change_line(change)));
         }
     }
 
     if !status.untracked.is_empty() {
         lines.push(String::new());
-        lines.push(t!("tree.status.untracked_header").trim().to_string());
+        lines.push(
+            trd!(t!(
+                "tree.status.untracked_header",
+                count = status.untracked.len().to_string()
+            ))
+            .trim()
+            .to_string(),
+        );
 
         for path in &status.untracked {
-            lines.push(format!("  {}", path.path));
+            lines.push(trd!(format!("  [[GREEN]]?[[/]] {}", path.path)));
         }
+    }
+
+    // The hints all come last, under one blank line: a hint in the middle of the readings reads as
+    // though it belonged to the block above it.
+    let mut hints = Vec::new();
+
+    if !status.conflicts.is_empty() {
+        hints.push(help_line!(t!("tree.status.help_conflict").trim()));
+    }
+
+    if !status.staged.is_empty() {
+        // A tree that must not be recorded is not told to record: the warning above is the answer,
+        // and the two together would say opposite things.
+        if !status.wrong {
+            hints.push(help_line!(t!("tree.status.help_record").trim()));
+        }
+    }
+
+    if !status.unstaged.is_empty() || !status.untracked.is_empty() {
+        hints.push(help_line!(t!("tree.status.help_stage").trim()));
+    }
+
+    if !hints.is_empty() {
+        lines.push(String::new());
+        lines.extend(hints);
     }
 
     lines

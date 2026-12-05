@@ -69,7 +69,7 @@ use crate::layout::{
     ErrorLayoutFailed, ErrorLayoutShouldInWorkspace, chosen, readonly_layout_copy,
 };
 use crate::tree::cmd_tree::shown;
-use crate::tree::cmd_tree_status::lines as tree_lines;
+use crate::tree::cmd_tree_status::drawing as tree_drawing;
 use crate::vcs_index::cmd_vcs_index_lookback::{
     ARG_SHOW_UNJOINED_VARIANTS, MergeHint, ResLookback, ResultVcsIndexLookback, SourceEntry,
     Standing, StandingRelation, StatusRef, from_object,
@@ -1460,14 +1460,8 @@ pub struct ResultStatusTree {
 
 #[renderer(buffer)]
 pub fn render_result_status_tree(result: ResultStatusTree, ec: &mut ResExitCode) {
-    if result.status.is_clean() {
-        r_println!("{}", t!("tree.status.clean", path = result.path).trim());
-    } else {
-        r_println!("{}", t!("tree.status.header", path = result.path).trim());
-
-        for line in tree_lines(&result.status) {
-            r_println!("{line}");
-        }
+    for line in tree_drawing(&result.path, &result.status) {
+        r_println!("{line}");
     }
 
     let _ = ec;
@@ -2485,7 +2479,8 @@ pub fn probe_status_workspace(kind: usize) -> ResultStatus {
 
 /// A fabricated tree reading for `rola renderer-probe status-tree`.
 ///
-/// Number 0 is a clean tree and 1 holds one path of every kind a reading can report.
+/// Number 0 is a clean tree, 1 holds one path of every kind a reading can report, and 2 adds a
+/// tree that must not be recorded.
 #[must_use]
 pub fn probe_status_tree(kind: usize) -> ResultStatusTree {
     use librorolala::tree::{Conflict, EntryKind, TreeStatus, Untracked};
@@ -2530,7 +2525,7 @@ pub fn probe_status_tree(kind: usize) -> ResultStatusTree {
                 path: "Assets/hero.psd".to_owned(),
                 theirs: "Assets/hero.conflict.psd".to_owned(),
             }],
-            wrong: true,
+            wrong: kind > 1,
         }
     };
 

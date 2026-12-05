@@ -139,7 +139,17 @@ colour.
 
 A version above this build ends the run with the status an incompatible version takes and a hint to update `rola`, and `--json` answers the same reading as data. It reads no daemon: what the build is comes from the build, and what the place states comes from the place.
 
-### 7. [`app`] [`rola-daemon`] [`cfg`] Add `rola-daemon cfg` to read and change the machine's preferences
+### 7. [`app`] [`rola`] [`tree`] Draw `rola tree status` with the symbols, counts and hints of `rola status`
+
+`rola tree status` now draws its reading the way `rola status` draws a workspace: a bright symbol
+for each kind of change, a block header that counts what the block holds, a `Warning:` line when
+the tree cannot be recorded, and `Help:` lines that name the command to run next. `rola status`
+inside a tree draws the same lines, because the two share the drawing.
+
+`rola tree diff-stat` colors its change letters in the same language and marks a tree that cannot
+be recorded with a `Warning:` line.
+
+### 8. [`app`] [`rola-daemon`] [`cfg`] Add `rola-daemon cfg` to read and change the machine's preferences
 
 `rola-daemon cfg` lists every preference as `key = value`, one a line. `cfg <KEY>` shows one key,
 `--value` shows only its value, `cfg <KEY> <VALUE>` writes it, and `--check` checks the file
@@ -150,7 +160,7 @@ also drawn through `--format` and `--json`.
 `--disable-auto-creation` is a run flag: a daemon started with it makes neither the default
 Vault's directory nor the Vault.
 
-### 8. [`app`] [`rola-daemon`] [`web`] Serve a read-only web view of the registered Vaults
+### 9. [`app`] [`rola-daemon`] [`web`] Serve a read-only web view of the registered Vaults
 
 `rola-daemon --web` starts an HTTP listener on `127.0.0.1` beside the daemon and serves a
 read-only view of every registered namespace. `--no-web` keeps it off for one run, and
@@ -167,14 +177,14 @@ The embedded styles are `default`, `drafting` and `retro`. The preference schema
 integers, decimals and strings, so both windows edit the port and the style names, and the
 override has a file picker.
 
-### 9. [`app`] [`rola-daemon-gui`] [`preferences`] Add a Preferences page to the window over the daemon
+### 10. [`app`] [`rola-daemon-gui`] [`preferences`] Add a Preferences page to the window over the daemon
 
 Both windows, the Win32 one and the GTK 4 one, gain a Preferences tab. It lists every key under
 its section, shows the sentence the daemon's schema holds for it, and checks or clears a switch by
 calling `rola-daemon cfg`. The keys, kinds and sentences are compiled in from a header generated
 by `cargo dev daemon-gui` from the schema, so the page cannot list a key the daemon does not have.
 
-### 10. [`app`] [`rola-migrate`] Add `rola-migrate`, the program a migration tool ships as
+### 11. [`app`] [`rola-migrate`] Add `rola-migrate`, the program a migration tool ships as
 
 `rola migrate <tool>` is handed to `rola-migrate` beside the program, the way `rola daemon` reaches `rola-daemon`, and every word after `migrate` is passed on as it was written. The program carries a table of tools, lists what it carries when asked for nothing or for `--help`, and ends a run with the tool's own code: 0 when it finished, 1 when it did not, and 2 when the word named no tool this build carries.
 
@@ -184,7 +194,7 @@ The first tool is `tree-bumper`. It rebuilds a tree recorded as one flat `RLTR` 
 
 The program is laid out by `cargo dev export-cli` beside the others, and its README states what a tool is and what a machine needs to check one.
 
-### 11. [`modules`] [`chunking`] [`policies`] Add the maya-binary-basic chunking policy
+### 12. [`modules`] [`chunking`] [`policies`] Add the maya-binary-basic chunking policy
 
 `maya-binary-basic` cuts a Maya binary document at its scene nodes, at content-defined runs inside
 the groups large enough to split, at runs of connection records inside the connection list, and at
@@ -196,7 +206,7 @@ The corpus of ten patterns is captured from Maya 2023, over a Steve character ch
 chain. Over it the policy scores 0.697 against 0.589 for `cdc-1k`, the best general cut, and the
 score is recorded in `modules/chunking/corpus/maya-binary-basic/SCORE.md`.
 
-### 12. [`modules`] [`daemon`] [`preference`] Give the daemon a preference schema, a default localhost Vault and automatic creation
+### 13. [`modules`] [`daemon`] [`preference`] Give the daemon a preference schema, a default localhost Vault and automatic creation
 
 The daemon's `preference.toml` now has `[auto-create]` (`directories`, `vaults`) and `[registry]`
 (`register-default-vault`) beside `[security]`. Every key is declared once as a field, and the

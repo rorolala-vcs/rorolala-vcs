@@ -95,41 +95,32 @@ tree:
       en: "Tree `%{path}`"
       zh-CN: "树 `%{path}`"
     conflicts_header:
-      en: "Conflicts:"
-      zh-CN: 冲突：
-    conflict:
-      en: "`%{path}` (theirs: `%{theirs}`)"
-      zh-CN: "`%{path}`（外来版本：`%{theirs}`）"
+      en: "Conflicts (%{count}):"
+      zh-CN: "冲突（%{count} 项）："
+    conflict_theirs:
+      en: " (theirs: %{theirs})"
+      zh-CN: "（外来版本：%{theirs}）"
     staged_header:
-      en: "Staged:"
-      zh-CN: 已暂存：
+      en: "Staged, to be recorded (%{count}):"
+      zh-CN: "已暂存，待记录（%{count} 项）："
     wrong:
-      en: "This tree is a wrong change: another account holds it, or the version it is based on is behind upstream."
-      zh-CN: 该树是错误的修改：它由其他账户持有，或其基准版本落后于上游。
+      en: "This tree cannot be recorded: another account holds it, or the version it is based on is behind upstream."
+      zh-CN: 这棵树无法记录：它由其他账户持有，或其基准版本落后于上游。
     unstaged_header:
-      en: "Not staged:"
-      zh-CN: 未暂存：
+      en: "Not staged (%{count}):"
+      zh-CN: "未暂存（%{count} 项）："
     untracked_header:
-      en: "Untracked:"
-      zh-CN: 未跟踪：
-    added:
-      en: added
-      zh-CN: 新增
-    modified:
-      en: modified
-      zh-CN: 修改
-    metadata:
-      en: metadata
-      zh-CN: 元数据
-    deleted:
-      en: deleted
-      zh-CN: 删除
-    type_changed:
-      en: type changed
-      zh-CN: 类型变化
-    renamed:
-      en: renamed
-      zh-CN: 重命名
+      en: "Untracked (%{count}):"
+      zh-CN: "未跟踪（%{count} 项）："
+    help_conflict:
+      en: "Settle the conflicts with `rola tree add` or `rola tree rm` first"
+      zh-CN: "请先用 `rola tree add` 或 `rola tree rm` 解决冲突"
+    help_record:
+      en: "Use `rola track <TREE>` to record the staged changes"
+      zh-CN: "使用 `rola track <树>` 记录已暂存的更改"
+    help_stage:
+      en: "Use `rola tree add <PATH>` to stage the remaining changes"
+      zh-CN: "使用 `rola tree add <路径>` 暂存其余更改"
 
   ls_tree:
     help:
@@ -451,8 +442,8 @@ tree:
       en: "%{before} -> %{after}: %{count} changes"
       zh-CN: "%{before} -> %{after}：%{count} 项变化"
     wrong:
-      en: "This tree is a wrong change: another account holds it, or the version it is based on is behind upstream."
-      zh-CN: 该树是错误的修改：它由其他账户持有，或其基准版本落后于上游。
+      en: "This tree cannot be recorded: another account holds it, or the version it is based on is behind upstream."
+      zh-CN: 这棵树无法记录：它由其他账户持有，或其基准版本落后于上游。
     counts:
       en: "  added %{added}, modified %{modified}, deleted %{deleted}, metadata %{metadata}, type changed %{type_changed}"
       zh-CN: "  新增 %{added}，内容 %{modified}，删除 %{deleted}，元数据 %{metadata}，类型 %{type_changed}"

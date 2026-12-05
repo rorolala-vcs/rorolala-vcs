@@ -115,7 +115,11 @@ fn creation(rola: &Rola, ws: &Path, checked: &mut Checked) {
 
     let ran = rola.run(ws, &["tree", "status", "main"]);
     checked.exits("the tree's work is read", &ran, 0);
-    checked.stdout_has("what is staged is a part of the reading", &ran, "Staged:");
+    checked.stdout_has(
+        "what is staged is a part of the reading",
+        &ran,
+        "Staged, to be recorded (",
+    );
     checked.stdout_has("the directory is staged as an entry", &ran, "sub");
 }
 
@@ -159,9 +163,9 @@ fn lifecycle(rola: &Rola, ws: &Path, checked: &mut Checked) {
     checked.stdout_has(
         "what is not staged is a part of the reading",
         &ran,
-        "Not staged:",
+        "Not staged (",
     );
-    checked.stdout_has("the change is a modification", &ran, "modified");
+    checked.stdout_has("the change is a modification", &ran, "* a.psd");
 
     let ran = rola.run(ws.join("main").as_path(), &["tree", "diff-stat"]);
     checked.exits("the recorded version is compared with the work", &ran, 0);
@@ -193,7 +197,7 @@ fn lifecycle(rola: &Rola, ws: &Path, checked: &mut Checked) {
     );
     checked.wants(
         "a named tree is not read as the tree's own status",
-        !ran.stdout.contains("Not staged:"),
+        !ran.stdout.contains("Not staged ("),
         "the named tree drew the tree's own reading",
     );
 
@@ -430,7 +434,7 @@ fn conflicts(rola: &Rola, ws: &Path, checked: &mut Checked) {
 
     let ran = rola.run(ws, &["tree", "status", "main"]);
     checked.exits("the tree is read with a conflict", &ran, 0);
-    checked.stdout_has("the conflict is a part of the reading", &ran, "Conflicts:");
+    checked.stdout_has("the conflict is a part of the reading", &ran, "Conflicts (");
     checked.stdout_has("the conflict names its copy", &ran, "a~theirs.psd");
 
     let ran = rola.run(ws, &["tree", "add", "main/a.psd"]);
@@ -445,7 +449,7 @@ fn conflicts(rola: &Rola, ws: &Path, checked: &mut Checked) {
     checked.exits("the tree is read after settling", &ran, 0);
     checked.wants(
         "the conflict is no longer read",
-        !ran.stdout.contains("Conflicts:"),
+        !ran.stdout.contains("Conflicts ("),
         "the conflict is still listed",
     );
 }
@@ -807,8 +811,8 @@ fn reset_staging(rola: &Rola, ws: &Path, checked: &mut Checked) {
 
     let ran = rola.run(ws, &["tree", "status", "main"]);
     checked.exits("the tree is read after the whole reset", &ran, 0);
-    checked.stdout_has("the reset work is not staged", &ran, "Not staged:");
-    checked.stdout_has("the unrecorded file is untracked", &ran, "Untracked:");
+    checked.stdout_has("the reset work is not staged", &ran, "Not staged (");
+    checked.stdout_has("the unrecorded file is untracked", &ran, "Untracked (");
 
     let ran = rola.run(&tree, &["tree", "add", "."]);
     checked.exits("the work is staged again", &ran, 0);
@@ -1496,7 +1500,7 @@ fn tweaking(rola: &Rola, ws: &Path, checked: &mut Checked) {
 
     let ran = rola.run(ws, &["tree", "status", "adjust"]);
     checked.exits("the changed tree is read after the tweak", &ran, 0);
-    checked.stdout_has("the change is still the owner's", &ran, "modified");
+    checked.stdout_has("the change is still the owner's", &ran, "* a.psd");
 }
 
 /// A command that runs `rola`, working in `dir` and keeping the user's files in the sandbox.
