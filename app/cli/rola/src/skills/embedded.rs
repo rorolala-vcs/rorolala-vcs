@@ -22,13 +22,13 @@ pub struct Skill {
 #[rustfmt::skip]
 pub const SKILLS: &[Skill] = &[
     Skill {
-        name: "rola-vcs",
+        name: "rola-about",
         files: &[
             File {
                 path: "SKILL.md",
                 contents: include_bytes!(concat!(
                     env!("CARGO_MANIFEST_DIR"),
-                    "/../../../res/skills/rola-vcs/SKILL.md",
+                    "/../../../res/skills/rola-about/SKILL.md",
                 )),
             },
         ],
