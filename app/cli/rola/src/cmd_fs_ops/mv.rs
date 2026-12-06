@@ -17,7 +17,7 @@ use mingling::{
         arg, buffer, chain, command, completion, help, metadata, r_eprintln, routeify, suggest,
     },
     metadata::Description,
-    picker::EntryPicker,
+    picker::{EntryPicker, value::Flag},
     res::ResExitCode,
 };
 use rorolala_utils_cli_theme::trd;
@@ -28,9 +28,10 @@ use uuid::Uuid;
 
 use crate::Next;
 use crate::cmd_fs_ops::{
-    self, ErrorFsOpsArguments, ErrorFsOpsBlocked, ErrorFsOpsFailed, FsOpsBlock, ResultFsOps,
+    self, ARG_ALLOW_DESTROY_WORKSPACE, ErrorFsOpsArguments, ErrorFsOpsBlocked, ErrorFsOpsFailed,
+    FsOpsBlock, ResultFsOps,
 };
-use crate::complete::typing_flag;
+use crate::complete::{strip_written, typing_flag};
 use crate::exit_codes::EC_HELP;
 
 #[help(buffer)]
@@ -54,7 +55,12 @@ pub fn desc_fs_ops_mv() -> Description {
 #[completion(EntryFsOpsMv)]
 pub fn complete_fs_ops_mv(ctx: ShellContext) -> Suggest {
     if typing_flag(&ctx) {
-        return suggest!();
+        return strip_written(
+            &ctx,
+            suggest! {
+                ARG_ALLOW_DESTROY_WORKSPACE: t!("fs_ops.complete.allow_destroy_workspace"),
+            },
+        );
     }
 
     Suggest::file_comp()
@@ -75,7 +81,8 @@ pub fn complete_fs_ops_mv(ctx: ShellContext) -> Suggest {
 /// Renders [`ErrorFsOpsArguments`] when both paths were not named, [`ErrorFsOpsBlocked`] when the
 /// destination is the source or lies inside it, when it already names something in the Layout being
 /// worked in, or when a variant file would be moved to a place no merge can record, and
-/// [`ErrorFsOpsFailed`] when the filesystem refused the move.
+/// [`ErrorFsOpsFailed`] when the filesystem refused the move. A Workspace's `.rola` data stays where
+/// it is unless `--allow-destroy-workspace` says to take it.
 #[command(node = "fs-ops.mv")]
 pub fn fs_ops_mv(args: EntryFsOpsMv) -> Next {
     let picked = args
@@ -93,9 +100,10 @@ pub fn fs_ops_mv(args: EntryFsOpsMv) -> Next {
             }
             .to_chain()
         })
+        .pick(ARG_ALLOW_DESTROY_WORKSPACE)
         .pick(&UNMATCHED)
         .to_result();
-    let (from, to, unmatched) = match picked {
+    let (from, to, allow_destroy_workspace, unmatched) = match picked {
         Ok(picked) => picked,
         Err(next) => return next,
     };
@@ -104,7 +112,12 @@ pub fn fs_ops_mv(args: EntryFsOpsMv) -> Next {
         return next;
     }
 
-    StateFsOpsMv { from, to }.into()
+    StateFsOpsMv {
+        from,
+        to,
+        allow_destroy_workspace: matches!(allow_destroy_workspace, Flag::Active),
+    }
+    .into()
 }
 
 /// The state of moving one path to another.
@@ -114,6 +127,8 @@ pub struct StateFsOpsMv {
     from: PathBuf,
     /// Where it is being put.
     to: PathBuf,
+    /// Whether a Workspace's `.rola` data may be taken with the move.
+    allow_destroy_workspace: bool,
 }
 
 #[chain(routeify)]
@@ -121,7 +136,11 @@ pub fn handle_fs_ops_mv(state: StateFsOpsMv) -> Next {
     // Taken apart rather than borrowed from, so that the state is consumed rather than only read: what the
     // operation needs is the two paths, and keeping the whole of a state alive for them would be keeping
     // more than it is used.
-    let StateFsOpsMv { from, to } = state;
+    let StateFsOpsMv {
+        from,
+        to,
+        allow_destroy_workspace,
+    } = state;
 
     let cwd = match std::env::current_dir() {
         Ok(cwd) => cwd,
@@ -185,7 +204,7 @@ pub fn handle_fs_ops_mv(state: StateFsOpsMv) -> Next {
             Err(failed) => return cmd_fs_ops::failed_record("mv", &failed),
         };
 
-        if let Err(error) = cmd_fs_ops::move_to(&from, &to) {
+        if let Err(error) = cmd_fs_ops::move_to(&from, &to, allow_destroy_workspace) {
             return ErrorFsOpsFailed {
                 verb: "mv",
                 cause: error.to_string(),
@@ -267,7 +286,7 @@ pub fn handle_fs_ops_mv(state: StateFsOpsMv) -> Next {
     // The filesystem first, since that is what was asked for, and the Layout follows it. A Layout that
     // could not be written leaves the two disagreeing, which is what `rola align` settles rather than
     // something this run can put back.
-    if let Err(error) = cmd_fs_ops::move_to(&from, &to) {
+    if let Err(error) = cmd_fs_ops::move_to(&from, &to, allow_destroy_workspace) {
         return ErrorFsOpsFailed {
             verb: "mv",
             cause: error.to_string(),

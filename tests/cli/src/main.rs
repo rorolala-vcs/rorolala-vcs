@@ -1412,6 +1412,71 @@ fn movement(rola: &Rola, plain: &Path, files: &Path, checked: &mut Checked) {
 
     let ran = rola.run(plain, &["fs-ops", "cp"]);
     checked.exits("a copy without its paths is refused", &ran, 110);
+
+    // A Workspace's `.rola` data is left out of every operation unless the run says it may destroy
+    // the Workspace it belongs to.
+    let data = files.join("data");
+    fs::create_dir_all(data.join(".rola/storage")).expect("a workspace data directory");
+    fs::write(data.join(".rola/storage/one"), b"one\n").expect("its content");
+    fs::write(data.join("work.txt"), b"work\n").expect("work beside it");
+
+    let copied = files.join("data-copy");
+    let ran = rola.run(plain, &["fs-ops", "cp", &text(&data), &text(&copied)]);
+    checked.exits("a copy leaves the workspace data out", &ran, 0);
+    checked.wants(
+        "the copy holds the work and not the data",
+        copied.join("work.txt").is_file() && !copied.join(".rola").exists(),
+        &said(&ran),
+    );
+
+    let whole = files.join("data-whole");
+    let ran = rola.run(
+        plain,
+        &[
+            "fs-ops",
+            "cp",
+            &text(&data),
+            &text(&whole),
+            "--allow-destroy-workspace",
+        ],
+    );
+    checked.exits("a copy may take the workspace data", &ran, 0);
+    checked.wants(
+        "the whole copy holds the data",
+        whole.join(".rola/storage/one").is_file(),
+        &said(&ran),
+    );
+
+    let moved = files.join("data-moved");
+    let ran = rola.run(plain, &["fs-ops", "mv", &text(&data), &text(&moved)]);
+    checked.exits("a move leaves the workspace data where it was", &ran, 0);
+    checked.wants(
+        "the work moved and the data stayed",
+        moved.join("work.txt").is_file()
+            && !moved.join(".rola").exists()
+            && data.join(".rola/storage/one").is_file()
+            && !data.join("work.txt").exists(),
+        &said(&ran),
+    );
+
+    let ran = rola.run(plain, &["fs-ops", "rm", &text(&data)]);
+    checked.exits("a removal leaves the workspace data", &ran, 0);
+    checked.wants(
+        "the data survives a removal without the flag",
+        data.join(".rola/storage/one").is_file(),
+        &said(&ran),
+    );
+
+    let ran = rola.run(
+        plain,
+        &["fs-ops", "rm", &text(&data), "--allow-destroy-workspace"],
+    );
+    checked.exits("a removal may take the workspace data", &ran, 0);
+    checked.wants(
+        "the data is gone with the flag",
+        !data.join(".rola").exists(),
+        &said(&ran),
+    );
 }
 
 /// Separate stores: making one, binding it, and writing through it.

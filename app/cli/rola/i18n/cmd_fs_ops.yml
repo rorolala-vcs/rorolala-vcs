@@ -25,15 +25,24 @@ fs_ops:
     en: Move, copy or remove a path
     zh-CN: 移动、复制或删除路径
 
+  complete:
+    allow_destroy_workspace:
+      en: Take a Workspace's `.rola` data with the operation
+      zh-CN: 连工作区的 `.rola` 数据一并操作
+
   mv_help:
     en: |
       "# Put a path at another position"
-      {mv} <FROM> <TO>
+      {mv} <FROM> <TO> [--allow-destroy-workspace]
+      :FLAGS
+      (--allow-destroy-workspace) "Take a Workspace's `.rola` data with the move, destroying the Workspace"
       ""
       "A destination that names a directory receives the path under the name it already has."
     zh-CN: |
       "# 把路径放到另一个位置"
-      {mv} <源路径> <目标路径>
+      {mv} <源路径> <目标路径> [--allow-destroy-workspace]
+      :FLAGS
+      (--allow-destroy-workspace) "连工作区的 `.rola` 数据一并移动，这会破坏该工作区"
       ""
       "目标为已存在的目录时，路径会被放入其中，并保留原来的名字。"
 
@@ -44,12 +53,16 @@ fs_ops:
   cp_help:
     en: |
       "# Put a copy of a path at another position"
-      {cp} <FROM> <TO>
+      {cp} <FROM> <TO> [--allow-destroy-workspace]
+      :FLAGS
+      (--allow-destroy-workspace) "Take a Workspace's `.rola` data with the copy, destroying the Workspace"
       ""
       "A destination that names a directory receives the copy under the name the source already has."
     zh-CN: |
       "# 把路径的副本放到另一个位置"
-      {cp} <源路径> <目标路径>
+      {cp} <源路径> <目标路径> [--allow-destroy-workspace]
+      :FLAGS
+      (--allow-destroy-workspace) "连工作区的 `.rola` 数据一并复制，这会破坏该工作区"
       ""
       "目标为已存在的目录时，副本会被放入其中，并沿用源路径的名字。"
 
@@ -60,10 +73,14 @@ fs_ops:
   rm_help:
     en: |
       "# Take a path away"
-      {rm} <PATH>
+      {rm} <PATH> [--allow-destroy-workspace]
+      :FLAGS
+      (--allow-destroy-workspace) "Take a Workspace's `.rola` data with the removal, destroying the Workspace"
     zh-CN: |
       "# 把路径移除"
-      {rm} <路径>
+      {rm} <路径> [--allow-destroy-workspace]
+      :FLAGS
+      (--allow-destroy-workspace) "连工作区的 `.rola` 数据一并删除，这会破坏该工作区"
 
   rm_description:
     en: Take a path away

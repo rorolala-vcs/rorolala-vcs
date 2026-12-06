@@ -21,18 +21,19 @@ This document records all Changelog entries for Rorolala VCS starting from 0.1.0
 ## Feature
 
 1. **\[BREAKING!\]** [`app`] [`rola`] Draw version chains as compact lanes with source capsules. [See details](dev/CHANGELOG-DETAILS.md#1-breaking-app-rola-draw-version-chains-as-compact-lanes-with-source-capsules)
-2. **\[BREAKING!\]** [`modules`] [`protocol`] Negotiate action versions and state the model version of a store and a Layout. [See details](dev/CHANGELOG-DETAILS.md#2-breaking-modules-protocol-negotiate-action-versions-and-state-the-model-version-of-a-store-and-a-layout)
-3. [`app`] [`rola`] Make the Workspace root a tree with local refs. [See details](dev/CHANGELOG-DETAILS.md#3-app-rola-make-the-workspace-root-a-tree-with-local-refs)
-4. [`app`] [`rola`] [`skills`] Add `rola skills` to install and remove the bundled skills. [See details](dev/CHANGELOG-DETAILS.md#4-app-rola-skills-add-rola-skills-to-install-and-remove-the-bundled-skills)
-5. [`app`] [`rola`] [`status`] Draw `rola status` findings with bright symbols and whole-line merge errors. [See details](dev/CHANGELOG-DETAILS.md#5-app-rola-status-draw-rola-status-findings-with-bright-symbols-and-whole-line-merge-errors)
-6. [`app`] [`rola`] [`support`] Add `rola support` to print what this build reads and what the place states. [See details](dev/CHANGELOG-DETAILS.md#6-app-rola-support-add-rola-support-to-print-what-this-build-reads-and-what-the-place-states)
-7. [`app`] [`rola`] [`tree`] Draw `rola tree status` with the symbols, counts and hints of `rola status`. [See details](dev/CHANGELOG-DETAILS.md#7-app-rola-tree-draw-rola-tree-status-with-the-symbols-counts-and-hints-of-rola-status)
-8. [`app`] [`rola-daemon`] [`cfg`] Add `rola-daemon cfg` to read and change the machine's preferences. [See details](dev/CHANGELOG-DETAILS.md#8-app-rola-daemon-cfg-add-rola-daemon-cfg-to-read-and-change-the-machines-preferences)
-9. [`app`] [`rola-daemon`] [`web`] Serve a read-only web view of the registered Vaults. [See details](dev/CHANGELOG-DETAILS.md#9-app-rola-daemon-web-serve-a-read-only-web-view-of-the-registered-vaults)
-10. [`app`] [`rola-daemon-gui`] [`preferences`] Add a Preferences page to the window over the daemon. [See details](dev/CHANGELOG-DETAILS.md#10-app-rola-daemon-gui-preferences-add-a-preferences-page-to-the-window-over-the-daemon)
-11. [`app`] [`rola-migrate`] Add `rola-migrate`, the program a migration tool ships as. [See details](dev/CHANGELOG-DETAILS.md#11-app-rola-migrate-add-rola-migrate-the-program-a-migration-tool-ships-as)
-12. [`modules`] [`chunking`] [`policies`] Add the maya-binary-basic chunking policy. [See details](dev/CHANGELOG-DETAILS.md#12-modules-chunking-policies-add-the-maya-binary-basic-chunking-policy)
-13. [`modules`] [`daemon`] [`preference`] Give the daemon a preference schema, a default localhost Vault and automatic creation. [See details](dev/CHANGELOG-DETAILS.md#13-modules-daemon-preference-give-the-daemon-a-preference-schema-a-default-localhost-vault-and-automatic-creation)
+2. **\[BREAKING!\]** [`app`] [`rola`] [`fs-ops`] Leave a Workspace's `.rola` data out of fs-ops. [See details](dev/CHANGELOG-DETAILS.md#2-breaking-app-rola-fs-ops-leave-a-workspaces-rola-data-out-of-fs-ops)
+3. **\[BREAKING!\]** [`modules`] [`protocol`] Negotiate action versions and state the model version of a store and a Layout. [See details](dev/CHANGELOG-DETAILS.md#3-breaking-modules-protocol-negotiate-action-versions-and-state-the-model-version-of-a-store-and-a-layout)
+4. [`app`] [`rola`] Make the Workspace root a tree with local refs. [See details](dev/CHANGELOG-DETAILS.md#4-app-rola-make-the-workspace-root-a-tree-with-local-refs)
+5. [`app`] [`rola`] [`skills`] Add `rola skills` to install and remove the bundled skills. [See details](dev/CHANGELOG-DETAILS.md#5-app-rola-skills-add-rola-skills-to-install-and-remove-the-bundled-skills)
+6. [`app`] [`rola`] [`status`] Draw `rola status` findings with bright symbols and whole-line merge errors. [See details](dev/CHANGELOG-DETAILS.md#6-app-rola-status-draw-rola-status-findings-with-bright-symbols-and-whole-line-merge-errors)
+7. [`app`] [`rola`] [`support`] Add `rola support` to print what this build reads and what the place states. [See details](dev/CHANGELOG-DETAILS.md#7-app-rola-support-add-rola-support-to-print-what-this-build-reads-and-what-the-place-states)
+8. [`app`] [`rola`] [`tree`] Draw `rola tree status` with the symbols, counts and hints of `rola status`. [See details](dev/CHANGELOG-DETAILS.md#8-app-rola-tree-draw-rola-tree-status-with-the-symbols-counts-and-hints-of-rola-status)
+9. [`app`] [`rola-daemon`] [`cfg`] Add `rola-daemon cfg` to read and change the machine's preferences. [See details](dev/CHANGELOG-DETAILS.md#9-app-rola-daemon-cfg-add-rola-daemon-cfg-to-read-and-change-the-machines-preferences)
+10. [`app`] [`rola-daemon`] [`web`] Serve a read-only web view of the registered Vaults. [See details](dev/CHANGELOG-DETAILS.md#10-app-rola-daemon-web-serve-a-read-only-web-view-of-the-registered-vaults)
+11. [`app`] [`rola-daemon-gui`] [`preferences`] Add a Preferences page to the window over the daemon. [See details](dev/CHANGELOG-DETAILS.md#11-app-rola-daemon-gui-preferences-add-a-preferences-page-to-the-window-over-the-daemon)
+12. [`app`] [`rola-migrate`] Add `rola-migrate`, the program a migration tool ships as. [See details](dev/CHANGELOG-DETAILS.md#12-app-rola-migrate-add-rola-migrate-the-program-a-migration-tool-ships-as)
+13. [`modules`] [`chunking`] [`policies`] Add the maya-binary-basic chunking policy. [See details](dev/CHANGELOG-DETAILS.md#13-modules-chunking-policies-add-the-maya-binary-basic-chunking-policy)
+14. [`modules`] [`daemon`] [`preference`] Give the daemon a preference schema, a default localhost Vault and automatic creation. [See details](dev/CHANGELOG-DETAILS.md#14-modules-daemon-preference-give-the-daemon-a-preference-schema-a-default-localhost-vault-and-automatic-creation)
 
 ## Refactor
 

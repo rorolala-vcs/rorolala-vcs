@@ -23,15 +23,18 @@
 //! of its commands, so it is answered with what the namespace holds, see [`handle_fs_ops`], and the
 //! same words answer `rola fs-ops -h`.
 
+use std::ffi::OsStr;
 use std::io;
 use std::path::{Path, PathBuf};
 
 use librorolala::layout::{Layout, LayoutPath};
+use librorolala::tree::consts::DATA;
 use librorolala::workspace::{Workspace, locate_workspace};
 use mingling::{
     Grouped,
-    macros::{buffer, chain, dispatcher, help, metadata, r_eprintln, r_println, renderer},
+    macros::{arg, buffer, chain, dispatcher, help, metadata, r_eprintln, r_println, renderer},
     metadata::Description,
+    picker::{PickerArg, value::Flag},
     res::ResExitCode,
 };
 use rorolala_errors::Failure;
@@ -51,6 +54,10 @@ pub mod mv;
 pub mod rm;
 
 dispatcher!("fs-ops", EntryFsOps);
+
+/// Take a Workspace's `.rola` data with the operation, which destroys the Workspace it belongs to.
+pub const ARG_ALLOW_DESTROY_WORKSPACE: PickerArg<'static, Flag> =
+    arg![allow_destroy_workspace: Flag];
 
 #[help(buffer)]
 pub fn help_fs_ops(_: EntryFsOps, ec: &mut ResExitCode) {
@@ -236,28 +243,43 @@ pub fn against_itself(from: &Path, to: &Path) -> Option<FsOpsBlock> {
 /// nothing is confirmed: a name already taken at the destination is what the destination being there
 /// means, and whether it should have been replaced was settled before this was called.
 ///
+/// A Workspace's `.rola` data is left where it is unless `destroy_workspace` says to take it. A
+/// rename takes the whole directory with it, so a source holding one is moved the long way: copied
+/// without the data and then removed without it, which leaves the data at the path it had.
+///
 /// # Errors
 ///
 /// The error the filesystem gave, when the path could not be read, copied, written or removed.
-pub fn move_to(from: &Path, to: &Path) -> io::Result<()> {
-    if std::fs::rename(from, to).is_ok() {
+pub fn move_to(from: &Path, to: &Path, destroy_workspace: bool) -> io::Result<()> {
+    if !destroy_workspace && (inside_workspace_data(from) || inside_workspace_data(to)) {
         return Ok(());
     }
 
-    copy_to(from, to)?;
-    remove_at(from)
+    if (destroy_workspace || !contains_workspace_data(from)) && std::fs::rename(from, to).is_ok() {
+        return Ok(());
+    }
+
+    copy_to(from, to, destroy_workspace)?;
+    remove_at(from, destroy_workspace)
 }
 
 /// Copies a path to another, `to` being the path the copy is to have, a directory and everything
 /// under it included.
 ///
+/// A Workspace's `.rola` data is left out unless `destroy_workspace` says to take it, and a source
+/// or destination inside one is left alone entirely.
+///
 /// # Errors
 ///
 /// The error the filesystem gave, when the path could not be read, or a directory under it could not
 /// be made or a file under it could not be written.
-pub fn copy_to(from: &Path, to: &Path) -> io::Result<()> {
+pub fn copy_to(from: &Path, to: &Path, destroy_workspace: bool) -> io::Result<()> {
+    if !destroy_workspace && (inside_workspace_data(from) || inside_workspace_data(to)) {
+        return Ok(());
+    }
+
     if std::fs::metadata(from)?.is_dir() {
-        copy_tree(from, to)
+        copy_tree(from, to, destroy_workspace)
     } else {
         std::fs::copy(from, to).map(|_| ())
     }
@@ -269,33 +291,124 @@ pub fn copy_to(from: &Path, to: &Path) -> io::Result<()> {
 /// symbolic link is unlinked and not followed: removing a link is removing the link, and walking
 /// through it would remove whatever it names.
 ///
+/// A Workspace's `.rola` data is left where it is unless `destroy_workspace` says to take it, and a
+/// path inside one is left alone entirely. A directory left holding only data stays, since removing
+/// it would leave the data with no directory to be in.
+///
 /// # Errors
 ///
 /// The error the filesystem gave, when the path could not be read or removed.
-pub fn remove_at(path: &Path) -> io::Result<()> {
+pub fn remove_at(path: &Path, destroy_workspace: bool) -> io::Result<()> {
+    if !destroy_workspace && inside_workspace_data(path) {
+        return Ok(());
+    }
+
     if std::fs::symlink_metadata(path)?.is_dir() {
-        std::fs::remove_dir_all(path)
+        remove_tree(path, destroy_workspace).map(|_| ())
     } else {
         std::fs::remove_file(path)
     }
 }
 
-/// Copies a directory and everything under it.
-fn copy_tree(from: &Path, to: &Path) -> io::Result<()> {
+/// Copies a directory and everything under it, leaving each Workspace's `.rola` data behind.
+fn copy_tree(from: &Path, to: &Path, destroy_workspace: bool) -> io::Result<()> {
     std::fs::create_dir_all(to)?;
 
     for entry in std::fs::read_dir(from)? {
         let entry = entry?;
+        let kind = entry.file_type()?;
+
+        if !destroy_workspace && kind.is_dir() && is_workspace_data_name(&entry.file_name()) {
+            continue;
+        }
+
         let under = to.join(entry.file_name());
 
-        if entry.file_type()?.is_dir() {
-            copy_tree(&entry.path(), &under)?;
+        if kind.is_dir() {
+            copy_tree(&entry.path(), &under, destroy_workspace)?;
         } else {
             std::fs::copy(entry.path(), under)?;
         }
     }
 
     Ok(())
+}
+
+/// Removes a directory and everything under it, leaving each Workspace's `.rola` data behind, and
+/// answers whether anything was left.
+fn remove_tree(path: &Path, destroy_workspace: bool) -> io::Result<bool> {
+    let mut left = false;
+
+    for entry in std::fs::read_dir(path)? {
+        let entry = entry?;
+        let kind = entry.file_type()?;
+
+        if !destroy_workspace && kind.is_dir() && is_workspace_data_name(&entry.file_name()) {
+            left = true;
+            continue;
+        }
+
+        if kind.is_dir() {
+            left |= remove_tree(&entry.path(), destroy_workspace)?;
+        } else {
+            std::fs::remove_file(entry.path())?;
+        }
+    }
+
+    if left {
+        return Ok(true);
+    }
+
+    std::fs::remove_dir(path)?;
+    Ok(false)
+}
+
+/// Whether `name` is the name of a Workspace's data directory.
+fn is_workspace_data_name(name: &OsStr) -> bool {
+    name == OsStr::new(DATA)
+}
+
+/// Whether `path` is a Workspace's data directory of its own.
+fn is_workspace_data(path: &Path) -> bool {
+    path.file_name().is_some_and(is_workspace_data_name)
+        && std::fs::symlink_metadata(path).is_ok_and(|meta| meta.file_type().is_dir())
+}
+
+/// Whether `path` is a Workspace's data directory or sits inside one.
+fn inside_workspace_data(path: &Path) -> bool {
+    path.ancestors().any(is_workspace_data)
+}
+
+/// Whether the directory at `path` holds a Workspace's data directory anywhere under it.
+///
+/// A directory that cannot be read answers yes: a move that cannot tell is made the long way, where
+/// the reading fails and says why, rather than renamed with data it was to leave behind.
+fn contains_workspace_data(path: &Path) -> bool {
+    let Ok(meta) = std::fs::symlink_metadata(path) else {
+        return false;
+    };
+    if !meta.file_type().is_dir() {
+        return false;
+    }
+
+    let Ok(entries) = std::fs::read_dir(path) else {
+        return true;
+    };
+
+    for entry in entries.flatten() {
+        let Ok(kind) = entry.file_type() else {
+            continue;
+        };
+        if !kind.is_dir() {
+            continue;
+        }
+
+        if is_workspace_data_name(&entry.file_name()) || contains_workspace_data(&entry.path()) {
+            return true;
+        }
+    }
+
+    false
 }
 
 /// The Layout a run in a Workspace works in, when it is in one.
@@ -527,7 +640,7 @@ mod tests {
         let to = dir.join("two.txt");
         fs::write(&from, b"hello").expect("a file");
 
-        move_to(&from, &to).expect("the move");
+        move_to(&from, &to, false).expect("the move");
 
         assert!(!from.exists());
         assert_eq!(fs::read(&to).expect("the moved file"), b"hello");
@@ -540,7 +653,7 @@ mod tests {
         fs::create_dir_all(from.join("b")).expect("a tree");
         fs::write(from.join("b/c.txt"), b"deep").expect("a file");
 
-        copy_to(&from, &dir.join("copy")).expect("the copy");
+        copy_to(&from, &dir.join("copy"), false).expect("the copy");
 
         assert_eq!(
             fs::read(dir.join("copy/b/c.txt")).expect("the copied file"),
@@ -555,9 +668,85 @@ mod tests {
         fs::create_dir_all(dir.join("a/b")).expect("a tree");
         fs::write(dir.join("a/b/c.txt"), b"deep").expect("a file");
 
-        remove_at(&dir.join("a")).expect("the removal");
+        remove_at(&dir.join("a"), false).expect("the removal");
 
         assert!(!dir.join("a").exists());
+    }
+
+    /// A Workspace's data directory is left out of a copy unless the run says to take it.
+    #[test]
+    fn a_workspace_data_directory_is_left_out_of_a_copy() {
+        let dir = scratch("copy-data");
+        let from = dir.join("a");
+        fs::create_dir_all(from.join(".rola/storage")).expect("a data directory");
+        fs::write(from.join(".rola/storage/data"), b"kept").expect("its content");
+        fs::write(from.join("work.txt"), b"work").expect("work beside it");
+
+        copy_to(&from, &dir.join("copy"), false).expect("the copy");
+        assert!(dir.join("copy/work.txt").is_file());
+        assert!(!dir.join("copy/.rola").exists());
+
+        copy_to(&from, &dir.join("whole"), true).expect("the whole copy");
+        assert_eq!(
+            fs::read(dir.join("whole/.rola/storage/data")).expect("the data"),
+            b"kept"
+        );
+    }
+
+    /// A Workspace's data directory stays where it was when the rest of its tree moves away.
+    #[test]
+    fn a_workspace_data_directory_survives_a_move() {
+        let dir = scratch("move-data");
+        let from = dir.join("a");
+        fs::create_dir_all(from.join(".rola")).expect("a data directory");
+        fs::write(from.join(".rola/data"), b"kept").expect("its content");
+        fs::write(from.join("work.txt"), b"work").expect("work beside it");
+
+        move_to(&from, &dir.join("moved"), false).expect("the move");
+
+        assert!(dir.join("moved/work.txt").is_file());
+        assert!(!dir.join("moved/.rola").exists());
+        assert_eq!(
+            fs::read(from.join(".rola/data")).expect("the data"),
+            b"kept"
+        );
+        assert!(!from.join("work.txt").exists());
+    }
+
+    /// A Workspace's data directory survives a removal, and only the run that allows it takes it.
+    #[test]
+    fn a_workspace_data_directory_survives_a_removal() {
+        let dir = scratch("remove-data");
+        let path = dir.join("a");
+        fs::create_dir_all(path.join(".rola")).expect("a data directory");
+        fs::write(path.join(".rola/data"), b"kept").expect("its content");
+        fs::write(path.join("work.txt"), b"work").expect("work beside it");
+
+        remove_at(&path, false).expect("the removal");
+        assert!(path.join(".rola/data").is_file());
+        assert!(!path.join("work.txt").exists());
+
+        remove_at(&path.join(".rola"), false).expect("the ignored removal");
+        assert!(path.join(".rola/data").is_file());
+
+        remove_at(&path.join(".rola"), true).expect("the allowed removal");
+        assert!(!path.join(".rola").exists());
+    }
+
+    /// A data directory named as the source is not a path a copy or move acts on.
+    #[test]
+    fn a_workspace_data_directory_is_ignored_as_a_source() {
+        let dir = scratch("source-data");
+        let data = dir.join(".rola");
+        fs::create_dir_all(&data).expect("a data directory");
+        fs::write(data.join("one"), b"one").expect("its content");
+
+        copy_to(&data, &dir.join("copy"), false).expect("the copy");
+        assert!(!dir.join("copy").exists());
+
+        move_to(&data, &dir.join("moved"), false).expect("the move");
+        assert!(data.join("one").is_file());
+        assert!(!dir.join("moved").exists());
     }
 
     #[test]
@@ -610,8 +799,8 @@ mod tests {
     fn an_operation_on_a_path_that_is_not_there_says_so() {
         let dir = scratch("missing");
 
-        assert!(move_to(&dir.join("nothing"), &dir.join("elsewhere")).is_err());
-        assert!(copy_to(&dir.join("nothing"), &dir.join("elsewhere")).is_err());
-        assert!(remove_at(&dir.join("nothing")).is_err());
+        assert!(move_to(&dir.join("nothing"), &dir.join("elsewhere"), false).is_err());
+        assert!(copy_to(&dir.join("nothing"), &dir.join("elsewhere"), false).is_err());
+        assert!(remove_at(&dir.join("nothing"), false).is_err());
     }
 }

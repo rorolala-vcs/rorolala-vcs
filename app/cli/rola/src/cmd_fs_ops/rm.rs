@@ -1,5 +1,9 @@
 //! The `rola fs-ops rm` command: take a path away.
 
+// The removal reads the git-rola record and the Workspace's Layout in one pass, so that what the
+// filesystem is told and what is written down cannot drift apart.
+#![allow(clippy::too_many_lines)]
+
 use std::path::{Path, PathBuf};
 
 use librorolala::layout::{Layout, LayoutPath};
@@ -12,7 +16,7 @@ use mingling::{
         arg, buffer, chain, command, completion, help, metadata, r_eprintln, routeify, suggest,
     },
     metadata::Description,
-    picker::EntryPicker,
+    picker::{EntryPicker, value::Flag},
     res::ResExitCode,
 };
 use rorolala_utils_cli_theme::trd;
@@ -22,8 +26,10 @@ use rust_i18n::t;
 use uuid::Uuid;
 
 use crate::Next;
-use crate::cmd_fs_ops::{self, ErrorFsOpsArguments, ErrorFsOpsFailed, ResultFsOps};
-use crate::complete::typing_flag;
+use crate::cmd_fs_ops::{
+    self, ARG_ALLOW_DESTROY_WORKSPACE, ErrorFsOpsArguments, ErrorFsOpsFailed, ResultFsOps,
+};
+use crate::complete::{strip_written, typing_flag};
 use crate::exit_codes::EC_HELP;
 
 #[help(buffer)]
@@ -46,7 +52,12 @@ pub fn desc_fs_ops_rm() -> Description {
 #[completion(EntryFsOpsRm)]
 pub fn complete_fs_ops_rm(ctx: ShellContext) -> Suggest {
     if typing_flag(&ctx) {
-        return suggest!();
+        return strip_written(
+            &ctx,
+            suggest! {
+                ARG_ALLOW_DESTROY_WORKSPACE: t!("fs_ops.complete.allow_destroy_workspace"),
+            },
+        );
     }
 
     Suggest::file_comp()
@@ -67,7 +78,8 @@ pub fn complete_fs_ops_rm(ctx: ShellContext) -> Suggest {
 /// # Errors
 ///
 /// Renders [`ErrorFsOpsArguments`] when no path was named, and [`ErrorFsOpsFailed`] when the
-/// filesystem refused the removal.
+/// filesystem refused the removal. A Workspace's `.rola` data is left where it is unless
+/// `--allow-destroy-workspace` says to take it.
 #[command(node = "fs-ops.rm")]
 pub fn fs_ops_rm(args: EntryFsOpsRm) -> Next {
     let picked = args
@@ -78,10 +90,11 @@ pub fn fs_ops_rm(args: EntryFsOpsRm) -> Next {
             }
             .to_chain()
         })
+        .pick(ARG_ALLOW_DESTROY_WORKSPACE)
         .pick(&UNMATCHED)
         .to_result();
-    let (path, unmatched) = match picked {
-        Ok(path) => path,
+    let (path, allow_destroy_workspace, unmatched) = match picked {
+        Ok(picked) => picked,
         Err(next) => return next,
     };
 
@@ -89,7 +102,11 @@ pub fn fs_ops_rm(args: EntryFsOpsRm) -> Next {
         return next;
     }
 
-    StateFsOpsRm { path }.into()
+    StateFsOpsRm {
+        path,
+        allow_destroy_workspace: matches!(allow_destroy_workspace, Flag::Active),
+    }
+    .into()
 }
 
 /// The state of removing one path.
@@ -97,12 +114,17 @@ pub fn fs_ops_rm(args: EntryFsOpsRm) -> Next {
 pub struct StateFsOpsRm {
     /// What is being removed.
     path: PathBuf,
+    /// Whether a Workspace's `.rola` data may be taken with the removal.
+    allow_destroy_workspace: bool,
 }
 
 #[chain(routeify)]
 pub fn handle_fs_ops_rm(state: StateFsOpsRm) -> Next {
     // Taken apart rather than borrowed from, so that the state is consumed rather than only read.
-    let StateFsOpsRm { path } = state;
+    let StateFsOpsRm {
+        path,
+        allow_destroy_workspace,
+    } = state;
 
     let cwd = match std::env::current_dir() {
         Ok(cwd) => cwd,
@@ -135,7 +157,7 @@ pub fn handle_fs_ops_rm(state: StateFsOpsRm) -> Next {
             Err(failed) => return cmd_fs_ops::failed_record("rm", &failed),
         };
 
-        if let Err(error) = cmd_fs_ops::remove_at(&path) {
+        if let Err(error) = cmd_fs_ops::remove_at(&path, allow_destroy_workspace) {
             return ErrorFsOpsFailed {
                 verb: "rm",
                 cause: error.to_string(),
@@ -180,7 +202,7 @@ pub fn handle_fs_ops_rm(state: StateFsOpsRm) -> Next {
     // The filesystem first, since that is what was asked for, and the Layout follows it. A removal
     // that could not be written leaves the path the Layout names unheld, which is what `rola align`
     // settles rather than something this run can put back.
-    if let Err(error) = cmd_fs_ops::remove_at(&path) {
+    if let Err(error) = cmd_fs_ops::remove_at(&path, allow_destroy_workspace) {
         return ErrorFsOpsFailed {
             verb: "rm",
             cause: error.to_string(),
