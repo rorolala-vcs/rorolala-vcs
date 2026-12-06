@@ -327,8 +327,14 @@ pub fn handle_tweak(
         return ErrorTweakFile { file: state.file }.into();
     };
     // A path inside a tree names the tree's record, the same way `rola retrack` takes one: the
-    // Layout holds the tree as one entry, and the files under it are the tree's own.
-    let path = tree_above(&layout, &path).unwrap_or(path);
+    // Layout holds the tree as one entry, and the files under it are the tree's own. The Workspace
+    // root is where a tree covering the whole Workspace is recorded, so a root with no such tree
+    // names no file this command takes, rather than a file the Layout forgot.
+    let path = match tree_above(&layout, &path) {
+        Some(tree) => tree,
+        None if path.is_root() => return ErrorTweakFile { file: state.file }.into(),
+        None => path,
+    };
 
     let Some(index) = index.get_ref().as_ref() else {
         return failed(&state.file, t!("tweak.err_no_index").trim().to_owned());
