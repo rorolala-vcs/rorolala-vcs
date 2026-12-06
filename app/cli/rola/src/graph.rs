@@ -477,8 +477,13 @@ fn is_local_row(result: &ResultVcsIndexLookback, row: &Row) -> bool {
         .is_some_and(|level| level.variant.hash == row.hash)
 }
 
-/// The source capsule a row carries, when it carries one.
-fn source_of<'a>(row: &Row, result: &'a ResultVcsIndexLookback) -> Option<SourceRef<'a>> {
+/// The source capsules a row carries, in the order they are drawn.
+///
+/// A row names both sides when each has its own entry for the variant: the local name first, the
+/// remote's `ORIGIN` name beside it. When both sides name the same entry, the remote's name is
+/// drawn once, since the local name of the Workspace root is the empty path while the remote names
+/// it by the path it is known by there.
+fn sources_of_row<'a>(row: &Row, result: &'a ResultVcsIndexLookback) -> Vec<SourceRef<'a>> {
     let local_row = is_local_row(result, row);
     let local = result.local.as_deref();
     let origin = result
@@ -493,21 +498,23 @@ fn source_of<'a>(row: &Row, result: &'a ResultVcsIndexLookback) -> Option<Source
     // The unrecorded work is this side's file itself, and the graph has no entry for it. Its
     // capsule is the local entry of the version it continues, so it is written as that row's is.
     if row.mood.is_some() {
-        if let Some(top) = result.levels.first()
-            && let Some(entry) = result
-                .sources
-                .iter()
-                .find(|entry| entry.variant == top.variant.hash && entry.side == "local")
-        {
-            return Some(SourceRef {
-                side: Side::Local,
-                path: &entry.path,
-            });
-        }
+        let path = result
+            .levels
+            .first()
+            .and_then(|top| {
+                result
+                    .sources
+                    .iter()
+                    .find(|entry| entry.variant == top.variant.hash && entry.side == "local")
+            })
+            .map(|entry| entry.path.as_str())
+            .or(local);
 
-        return local.map(|path| SourceRef {
-            side: Side::Local,
-            path,
+        return path.map_or_default(|path| {
+            vec![SourceRef {
+                side: Side::Local,
+                path,
+            }]
         });
     }
 
@@ -527,59 +534,68 @@ fn source_of<'a>(row: &Row, result: &'a ResultVcsIndexLookback) -> Option<Source
             .iter()
             .find(|entry| entry.variant == row.hash && entry.side != "local");
 
-        if let Some(local_entry) = local_entry {
-            if let Some(origin_entry) = origin_entry
-                && origin_entry.uuid == local_entry.uuid
-            {
-                return Some(SourceRef {
+        return match (local_entry, origin_entry) {
+            // Both sides name the same entry: one name, the remote's.
+            (Some(local), Some(remote)) if local.uuid == remote.uuid => {
+                vec![SourceRef {
                     side: Side::Same,
-                    path: &local_entry.path,
-                });
+                    path: &remote.path,
+                }]
             }
-
-            return Some(SourceRef {
+            // Each side has an entry of its own: both names are drawn, the local one first.
+            (Some(local), Some(remote)) => vec![
+                SourceRef {
+                    side: Side::Local,
+                    path: &local.path,
+                },
+                SourceRef {
+                    side: Side::Origin,
+                    path: &remote.path,
+                },
+            ],
+            (Some(local), None) => vec![SourceRef {
                 side: Side::Local,
-                path: &local_entry.path,
-            });
-        }
-
-        return origin_entry.map(|entry| SourceRef {
-            side: Side::Origin,
-            path: &entry.path,
-        });
+                path: &local.path,
+            }],
+            (None, Some(remote)) => vec![SourceRef {
+                side: Side::Origin,
+                path: &remote.path,
+            }],
+            (None, None) => Vec::new(),
+        };
     }
 
     if row.origin
         && local_row
         && !pending
-        && let Some(path) = local
+        && let Some(path) = origin.or(local)
     {
-        return Some(SourceRef {
+        return vec![SourceRef {
             side: Side::Same,
             path,
-        });
+        }];
     }
 
     if row.origin
         && let Some(path) = origin
     {
-        return Some(SourceRef {
+        return vec![SourceRef {
             side: Side::Origin,
             path,
-        });
+        }];
     }
 
     if local_row
         && !pending
         && let Some(path) = local
     {
-        return Some(SourceRef {
+        return vec![SourceRef {
             side: Side::Local,
             path,
-        });
+        }];
     }
 
-    None
+    Vec::new()
 }
 
 /// How many times each file name is used by the capsules, so a repeated one is written with its
@@ -588,23 +604,25 @@ fn capsule_names(rows: &[Row], result: &ResultVcsIndexLookback) -> HashMap<Strin
     let mut names = HashMap::new();
 
     for row in rows {
-        let Some(source) = source_of(row, result) else {
-            continue;
-        };
-
-        let name = Path::new(source.path).file_name().map_or_else(
-            || source.path.to_owned(),
-            |name| name.to_string_lossy().into_owned(),
-        );
-        *names.entry(name).or_insert(0) += 1;
+        for source in sources_of_row(row, result) {
+            let name = Path::new(source.path).file_name().map_or_else(
+                || source.path.to_owned(),
+                |name| name.to_string_lossy().into_owned(),
+            );
+            *names.entry(name).or_insert(0) += 1;
+        }
     }
 
     names
 }
 
-/// The path a capsule shows: the file's name, a repeated name's directory too, and `./NAME` when
-/// there is no directory above it.
+/// The path a capsule shows: the file's name, a repeated name's directory too, `./NAME` when there
+/// is no directory above it, and `.` for the Workspace root, which names no component.
 fn shown_path(path: &str, names: &HashMap<String, usize>) -> String {
+    if path.is_empty() {
+        return ".".to_owned();
+    }
+
     let path = Path::new(path);
     let Some(name) = path
         .file_name()
@@ -858,16 +876,18 @@ fn render_row(
     }
 
     let mut at = start + width;
-    if options.source
-        && let Some(source) = source_of(row, result)
-    {
-        let path = shown_path(source.path, names);
-        let capsule = match source.side {
-            Side::Local => format!("(LOCAL:{path})"),
-            Side::Origin => format!("(ORIGIN:{path})"),
-            Side::Same => format!("({path})"),
-        };
-        at = write(&mut line, at + 1, &capsule, Ink::source(source.side));
+    if options.source {
+        for source in sources_of_row(row, result) {
+            let path = shown_path(source.path, names);
+            let capsule = match (source.side, path.as_str()) {
+                (Side::Local, ".") => "(LOCAL)".to_owned(),
+                (Side::Local, _) => format!("(LOCAL:{path})"),
+                (Side::Origin, ".") => "(ORIGIN)".to_owned(),
+                (Side::Origin, _) => format!("(ORIGIN:{path})"),
+                (Side::Same, _) => format!("({path})"),
+            };
+            at = write(&mut line, at + 1, &capsule, Ink::source(source.side));
+        }
     }
 
     // The local names of the tree are drawn on the row of the version the chain records: a name is
@@ -884,7 +904,7 @@ fn render_row(
             let capsule = if status_ref.current {
                 format!("(current:{})", status_ref.name)
             } else {
-                format!("(ref:{})", status_ref.name)
+                format!("(REF:{})", status_ref.name)
             };
 
             at = write(&mut line, at + 1, &capsule, Ink::source(Side::Local));
@@ -1025,7 +1045,7 @@ mod tests {
     use rorolala_utils_cli_theme::ThemeChoice;
 
     use super::{Glyphs, Options, draw_with};
-    use crate::vcs_index::cmd_vcs_index_lookback::ResultVcsIndexLookback;
+    use crate::vcs_index::cmd_vcs_index_lookback::{ResultVcsIndexLookback, SourceEntry};
 
     /// A variant named by `hash` that says `message`.
     fn variant(hash: &str, creator: &str, message: &str) -> VariantView {
@@ -1114,6 +1134,77 @@ mod tests {
         );
 
         assert_eq!(shown(&result), ["a3f1c2d o Weicao: Add"]);
+    }
+
+    /// A row both sides name takes the remote's path, since the local name of a root is empty.
+    #[test]
+    fn a_row_both_sides_name_takes_the_remote_name() {
+        let mut result = chain(
+            vec![level(1, variant("a3f1c2d", "Weicao", "Add"), Vec::new())],
+            None,
+        );
+        result.local = Some(String::new());
+        result.sources = vec![
+            SourceEntry {
+                variant: "a3f1c2d".to_owned(),
+                side: "local".to_owned(),
+                path: String::new(),
+                uuid: "one".to_owned(),
+            },
+            SourceEntry {
+                variant: "a3f1c2d".to_owned(),
+                side: "origin".to_owned(),
+                path: "dev".to_owned(),
+                uuid: "one".to_owned(),
+            },
+        ];
+
+        assert_eq!(shown(&result), ["a3f1c2d o (dev) Weicao: Add"]);
+    }
+
+    /// Two entries with different identities are both named, the local one first.
+    #[test]
+    fn a_row_named_by_each_side_alone_draws_both_names() {
+        let mut result = chain(
+            vec![level(1, variant("a3f1c2d", "Weicao", "Add"), Vec::new())],
+            None,
+        );
+        result.sources = vec![
+            SourceEntry {
+                variant: "a3f1c2d".to_owned(),
+                side: "local".to_owned(),
+                path: "art.psd".to_owned(),
+                uuid: "one".to_owned(),
+            },
+            SourceEntry {
+                variant: "a3f1c2d".to_owned(),
+                side: "origin".to_owned(),
+                path: "dev.psd".to_owned(),
+                uuid: "two".to_owned(),
+            },
+        ];
+
+        assert_eq!(
+            shown(&result),
+            ["a3f1c2d o (LOCAL:art.psd) (ORIGIN:dev.psd) Weicao: Add"]
+        );
+    }
+
+    /// A root named only here is drawn as the root rather than as nothing.
+    #[test]
+    fn a_local_root_row_names_the_root() {
+        let mut result = chain(
+            vec![level(1, variant("a3f1c2d", "Weicao", "Add"), Vec::new())],
+            None,
+        );
+        result.sources = vec![SourceEntry {
+            variant: "a3f1c2d".to_owned(),
+            side: "local".to_owned(),
+            path: String::new(),
+            uuid: "one".to_owned(),
+        }];
+
+        assert_eq!(shown(&result), ["a3f1c2d o (LOCAL) Weicao: Add"]);
     }
 
     #[test]

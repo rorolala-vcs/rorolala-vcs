@@ -1144,7 +1144,7 @@ fn root_tree(rola: &Rola, ws: &Path, checked: &mut Checked) {
     );
 
     let ran = rola.run(&root, &["status", "."]);
-    checked.stdout_has("the root's ref is drawn", &ran, "(ref:root)");
+    checked.stdout_has("the root's ref is drawn", &ran, "(REF:root)");
     checked.wants(
         "the stale pending name is not drawn",
         !ran.stdout.contains("(current:dev)"),

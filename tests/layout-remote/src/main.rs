@@ -2730,7 +2730,7 @@ async fn main() {
     let said = run(&mut client(&rootws, &data, &["status", "."]));
     checked.wants(
         "the synced root's ref is drawn",
-        said.success() && said.stdout.contains("(ref:root)"),
+        said.success() && said.stdout.contains("(REF:root)"),
         &format!("it ended with {:?}: {}", said.code, said.stdout.trim()),
     );
 
