@@ -159,6 +159,26 @@ Give the plan path, the steps done and remaining, the branch, the files changed,
 exit status, and that the artifacts were rebuilt. When the plan is complete, say so and leave the
 commit to the user.
 
+## Step 9: archive the plan
+
+Only once every step is done and every check has passed, move the plan directory into the archive
+under the same name:
+
+```sh
+git mv todo/plan-<name> todo/archived/plan-<name>
+```
+
+```powershell
+git mv todo/plan-<name> todo/archived/plan-<name>
+```
+
+- Create `todo/archived/` when it does not exist yet.
+- The archived path is `todo/archived/plan-<name>/`, so the plan stays findable by the name the list
+  printed.
+- Do not archive a plan with steps outstanding, a failing check, or an open question. Report the
+  blockers and leave the plan where it is.
+- Report the new path in the hand-back.
+
 ## Stop conditions
 
 Stop and ask when:
