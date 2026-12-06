@@ -191,7 +191,16 @@ impl Baseline {
             return Ok(None);
         };
 
-        Ok(Some(TreeReader::new(store, root).structure().await?))
+        let structure = TreeReader::new(store, root).structure().await?;
+
+        // The record was missing or carried no structure this build reads. Write the one the store
+        // answered, so the next reading does not open the store for it. A version that is not known
+        // here is left to the caller, which has the Layout's own.
+        if let Some(version) = self.version() {
+            let _ = self.write_structure(&structure, &version);
+        }
+
+        Ok(Some(structure))
     }
 
     /// The version the copy belongs to, when the copy says.
@@ -507,5 +516,6 @@ mod tests {
         assert_eq!(baseline.root().unwrap(), Some(nodes.root()));
         assert_eq!(baseline.version(), Some(version));
         assert_eq!(baseline.structure(&store).await.unwrap(), Some(structure()));
+        assert!(fs::metadata(baseline.record_path()).is_ok());
     }
 }

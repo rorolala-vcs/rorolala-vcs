@@ -27,7 +27,7 @@ use librorolala::ignore::IgnoreRuleSet;
 use librorolala::layout::{Layout, LayoutPath};
 use librorolala::status::{
     Broken, Relation, Status, VariantGraphFocus, VariantGraphSide, VariantGraphWindow, compare,
-    every, locate_variant_graph,
+    every, locate_variant_graph_without_existence,
 };
 use librorolala::storage::{Blake3Hash, Key, StorageSet};
 use librorolala::tree::{Change, ChangeKind, Tree, TreeStatus};
@@ -704,7 +704,7 @@ fn sources_of(held: &Workspace, layout: &Layout, id: Option<Uuid>) -> Vec<Source
         max_nodes: 400,
     };
 
-    let Ok(graph) = locate_variant_graph(held.get_root(), &window, &focus) else {
+    let Ok(graph) = locate_variant_graph_without_existence(held.get_root(), &window, &focus) else {
         return Vec::new();
     };
 

@@ -70,6 +70,33 @@ pub fn locate_variant_graph(
     window: &VariantGraphWindow,
     focus: &[VariantGraphFocus],
 ) -> Result<VariantGraph, GraphError> {
+    locate_variant_graph_inner(directory, window, focus, true)
+}
+
+/// The variant graph around `focus`, read without asking whether each node's content is held.
+///
+/// It is [`locate_variant_graph`] for a caller that only needs the window's versions and entries, such
+/// as the source capsules a status drawing adds. The nodes, their content checks, the merges and the
+/// texts are left out, so a window that names many variants does not walk every chunk of every node's
+/// content.
+///
+/// # Errors
+///
+/// Returns what [`locate_variant_graph`] does.
+pub fn locate_variant_graph_without_existence(
+    directory: &Path,
+    window: &VariantGraphWindow,
+    focus: &[VariantGraphFocus],
+) -> Result<VariantGraph, GraphError> {
+    locate_variant_graph_inner(directory, window, focus, false)
+}
+
+fn locate_variant_graph_inner(
+    directory: &Path,
+    window: &VariantGraphWindow,
+    focus: &[VariantGraphFocus],
+    existence: bool,
+) -> Result<VariantGraph, GraphError> {
     let workspace = Workspace::locate(directory).ok_or(GraphError::NoWorkspace)?;
     let layout = workspace
         .layout_readonly()
@@ -92,22 +119,35 @@ pub fn locate_variant_graph(
         .filter_map(|focused| focused.version)
         .collect();
     let view = snapshot.graph(&window.graph(versions));
-    let (creators, messages) = texts_of(&runtime, &index, &view);
-    let merging = merging_of(&workspace, &sides.local);
-    let focus = focus_of(&view, focused);
 
-    // A node's content is the content the variant's `storage` field names, so what the graph has
-    // already read is what the local check asks the store about: one lookup for the whole window,
-    // not one per node.
-    let targets: Vec<Target> = view
-        .nodes
-        .iter()
-        .map(|node| Target::Storage(node.storage))
-        .collect();
-    let set = workspace.storage_set().map_err(|error| GraphError::Read {
-        reason: error.to_string(),
-    })?;
-    let held = runtime.block_on(local(&sides.local, &index, Some(&set), &targets));
+    let (focus, merging, creators, messages, nodes) = if existence {
+        let (creators, messages) = texts_of(&runtime, &index, &view);
+        let merging = merging_of(&workspace, &sides.local);
+        let focus = focus_of(&view, focused);
+
+        // A node's content is the content the variant's `storage` field names, so what the graph has
+        // already read is what the local check asks the store about: one lookup for the whole window,
+        // not one per node.
+        let targets: Vec<Target> = view
+            .nodes
+            .iter()
+            .map(|node| Target::Storage(node.storage))
+            .collect();
+        let set = workspace.storage_set().map_err(|error| GraphError::Read {
+            reason: error.to_string(),
+        })?;
+        let held = runtime.block_on(local(&sides.local, &index, Some(&set), &targets));
+        let nodes = view
+            .nodes
+            .iter()
+            .zip(&held)
+            .map(|(node, existence)| node_of(node, existence))
+            .collect();
+
+        (focus, merging, creators, messages, nodes)
+    } else {
+        (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new())
+    };
 
     // Only the entries the window can name are carried: a workspace may hold thousands, and the ones
     // the window does not draw are the listing's business rather than the graph's.
@@ -123,12 +163,7 @@ pub fn locate_variant_graph(
 
     Ok(VariantGraph {
         focus,
-        nodes: view
-            .nodes
-            .iter()
-            .zip(&held)
-            .map(|(node, existence)| node_of(node, existence))
-            .collect(),
+        nodes,
         versions: view
             .versions
             .iter()
@@ -1173,6 +1208,7 @@ mod tests {
 
     use super::{
         GraphError, VariantGraphFocus, VariantGraphSide, VariantGraphWindow, locate_variant_graph,
+        locate_variant_graph_without_existence,
     };
 
     /// A directory of its own, emptied first so a rerun starts clean.
@@ -1269,6 +1305,21 @@ mod tests {
             branches: defaults.branches,
             max_nodes: defaults.max_nodes,
         }
+    }
+
+    /// A graph read without existence keeps the versions and entries and asks the store nothing.
+    #[test]
+    fn a_graph_without_existence_keeps_the_versions_and_entries() {
+        let (dir, workspace, index, runtime) = held("shallow");
+        let layout = workspace.layout().unwrap();
+        let _ = chain(&index, &runtime, &layout, Uuid::from_u128(1));
+
+        let answer = locate_variant_graph_without_existence(&dir, &window(), &[])
+            .expect("the graph is read");
+
+        assert_eq!(answer.node_count(), 0);
+        assert_eq!(answer.version_count(), 3);
+        assert_eq!(answer.entry_count(), 1);
     }
 
     /// A file's two versions are a chain of two variants, with the root behind them.
