@@ -43,8 +43,9 @@ This document records all Changelog entries for Rorolala VCS starting from 0.1.0
 2. **\[BREAKING!\]** [`modules`] [`tree`] Record a tree as nodes and refuse the flat structure. [See details](dev/CHANGELOG-DETAILS.md#2-breaking-modules-tree-record-a-tree-as-nodes-and-refuse-the-flat-structure)
 3. **\[BREAKING!\]** [`utils`] Name the desktop tools under Plinth. [See details](dev/CHANGELOG-DETAILS.md#3-breaking-utils-name-the-desktop-tools-under-plinth)
 4. [`app`] [`rola`] [`help`] Draw rola's command help from usage language documents. [See details](dev/CHANGELOG-DETAILS.md#4-app-rola-help-draw-rolas-command-help-from-usage-language-documents)
-5. [`app`] [`rola-daemon`] [`help`] Draw rola-daemon's command help from usage language documents. [See details](dev/CHANGELOG-DETAILS.md#5-app-rola-daemon-help-draw-rola-daemons-command-help-from-usage-language-documents)
-6. [`app`] [`ROLALauncher`] [`interface`] Draw the launcher in the Desktop's dock furniture. [See details](dev/CHANGELOG-DETAILS.md#6-app-rolalauncher-interface-draw-the-launcher-in-the-desktops-dock-furniture)
+5. [`app`] [`rola`] [`track`] Write the track editing sheet as a group line and path lines. [See details](dev/CHANGELOG-DETAILS.md#5-app-rola-track-write-the-track-editing-sheet-as-a-group-line-and-path-lines)
+6. [`app`] [`rola-daemon`] [`help`] Draw rola-daemon's command help from usage language documents. [See details](dev/CHANGELOG-DETAILS.md#6-app-rola-daemon-help-draw-rola-daemons-command-help-from-usage-language-documents)
+7. [`app`] [`ROLALauncher`] [`interface`] Draw the launcher in the Desktop's dock furniture. [See details](dev/CHANGELOG-DETAILS.md#7-app-rolalauncher-interface-draw-the-launcher-in-the-desktops-dock-furniture)
 
 # 0.4.0 (2026-11-30)
 

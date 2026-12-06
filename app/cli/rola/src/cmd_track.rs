@@ -176,6 +176,10 @@ pub fn complete_track(ctx: ShellContext) -> Suggest {
 /// terminal: a run whose input or output is a pipe or a file is refused, and says the message with
 /// an argument instead.
 ///
+/// The editor opens on a file whose first line is the group's message. When more than one subject
+/// is recorded, each subject has a line below, its path followed by `: ` and its own message; a run
+/// with one subject has no such line, and the first line is the whole message.
+///
 /// `--replace` redoes the version each file is at rather than adding one after it, the way
 /// `git commit --amend` redoes the last commit: the new version is built on what the version being
 /// replaced was built on, so that version stands as if it had never been made. It is what a run
@@ -428,7 +432,15 @@ fn record(
     let texts = if plan.subjects().is_empty() {
         Vec::new()
     } else {
-        match decide(plan.subjects(), &own, message, no_editor, editor, &root) {
+        match decide(
+            plan.subjects(),
+            &own,
+            message,
+            no_editor,
+            editor,
+            &root,
+            &creator_name,
+        ) {
             Ok(texts) => texts,
             Err(next) => return next,
         }
@@ -536,6 +548,7 @@ fn decide(
     no_editor: bool,
     editor: &ResEditor,
     root: &Path,
+    creator: &str,
 ) -> Result<Vec<String>, Next> {
     if let Some(global) = message {
         return assemble_all(subjects, &global, own);
@@ -552,7 +565,7 @@ fn decide(
         return Err(ErrorTrackNoTerminal.into());
     }
 
-    edit_messages(subjects, own, editor, root)
+    edit_messages(subjects, own, editor, root, creator)
 }
 
 /// Splices a group message and each subject's own message into the message that subject carries.
@@ -614,6 +627,7 @@ fn edit_messages(
     prefill: &[String],
     editor: &ResEditor,
     root: &Path,
+    creator: &str,
 ) -> Result<Vec<String>, Next> {
     let editor_name = match editor.must_bind() {
         Ok(name) => name,
@@ -623,9 +637,17 @@ fn edit_messages(
     let path = root.join(WORKSPACE_EDITING_PATH);
     let mut prefill: Vec<String> = prefill.to_vec();
     let mut warnings: Vec<String> = Vec::new();
+    let mut global = if subjects.len() == 1 {
+        assemble("", prefill.first().map_or("", String::as_str)).unwrap_or_default()
+    } else {
+        String::new()
+    };
 
     for _ in 0..EDIT_ATTEMPTS {
-        if let Err(error) = fs::write(&path, template(subjects, &prefill, &warnings)) {
+        if let Err(error) = fs::write(
+            &path,
+            template(subjects, &global, &prefill, &warnings, creator),
+        ) {
             return Err(fail(error.to_string()));
         }
 
@@ -638,8 +660,8 @@ fn edit_messages(
             Err(error) => return Err(fail(error.to_string())),
         };
 
-        let (global, per) = parse_editing(&text);
-        let global = global.unwrap_or_default();
+        let (parsed_global, per) = parse_editing(&text, subjects);
+        global = parsed_global;
 
         // Writing nothing at all is a run changing its mind, not one to be asked again: there is no
         // message to be had, so it stops here rather than opening the editor on the same nothing.
@@ -699,96 +721,102 @@ fn edit_messages(
     Err(message_error(MessageError::Unresolved))
 }
 
-/// The content an editor is opened on: the group's section and one per subject.
-fn template(subjects: &[Subject], prefill: &[String], warnings: &[String]) -> String {
+/// The content an editor is opened on: the group's message on the first line, and one
+/// `path : message` line per subject when more than one subject is recorded.
+fn template(
+    subjects: &[Subject],
+    global: &str,
+    prefill: &[String],
+    warnings: &[String],
+    creator: &str,
+) -> String {
     let mut text = String::new();
 
+    let _ = writeln!(text, "{}", one_line(global));
+
     for warning in warnings {
-        let _ = writeln!(text, "# == {warning}");
+        let _ = writeln!(text, "# {warning}");
     }
 
-    let _ = writeln!(text, "# {}\n", t!("track.editing_header").trim());
-    let _ = writeln!(
-        text,
-        ":: GLOBAL ::\n# {}\n",
-        t!("track.editing_global").trim()
-    );
+    let intro = if let [subject] = subjects {
+        t!(
+            "track.editing_intro_one",
+            path = subject.path.as_str(),
+            creator = creator
+        )
+    } else {
+        t!(
+            "track.editing_intro",
+            count = subjects.len(),
+            creator = creator
+        )
+    };
+    let _ = writeln!(text, "# {}", intro.trim());
 
-    for (at, subject) in subjects.iter().enumerate() {
-        let own = prefill.get(at).map_or("", String::as_str);
-        let _ = writeln!(
-            text,
-            ":: {} ::\n# {}: `{}`\n{own}\n",
-            subject.key,
-            t!("track.editing_file").trim(),
-            subject.path
-        );
+    if subjects.len() > 1 {
+        let _ = writeln!(text, "# {}", t!("track.editing_own").trim());
+        let _ = writeln!(text);
+
+        for (at, subject) in subjects.iter().enumerate() {
+            let own = prefill.get(at).map_or("", String::as_str);
+            let _ = writeln!(text, "{} : {}", subject.path, one_line(own));
+        }
     }
 
     text
 }
 
-/// What an edited file said: the group's message and each section's own, by key.
+/// The words as one line, since the editing file gives each message one line.
+fn one_line(text: &str) -> String {
+    text.replace(['\n', '\r'], " ")
+}
+
+/// What an edited file said: the group's message and each subject's own, by key.
 ///
-/// Only lines that are not comments count, and a section is named by `:: KEY ::`, with `GLOBAL` the
-/// group's own. What a reader wrote is otherwise taken as it stands, so a message may be anything a
-/// message may be.
-fn parse_editing(text: &str) -> (Option<String>, BTreeMap<String, String>) {
-    let mut sections: Vec<(String, String)> = Vec::new();
-    let mut key: Option<String> = None;
-    let mut body = String::new();
-
-    for line in text.lines() {
-        if let Some(name) = section_name(line) {
-            if let Some(previous) = key.take() {
-                sections.push((previous, body.clone()));
-            }
-            body.clear();
-            key = Some(name);
-            continue;
-        }
-
-        if line.trim_start().starts_with('#') {
-            continue;
-        }
-
-        if key.is_some() {
-            body.push_str(line);
-            body.push('\n');
-        }
-    }
-
-    if let Some(previous) = key {
-        sections.push((previous, body));
-    }
-
-    let mut global = None;
+/// The first line is the group's message and is read as it stands, even when it starts with `#`.
+/// Every later line that starts with `#` is a comment. A line that starts with a known subject's
+/// path and then `:` gives that subject's own message; the longest matching path wins, so a path
+/// that contains a colon still reads.
+fn parse_editing(text: &str, subjects: &[Subject]) -> (String, BTreeMap<String, String>) {
+    let mut lines = text.lines();
+    let global = lines.next().unwrap_or_default().trim().to_owned();
     let mut per = BTreeMap::new();
 
-    for (name, body) in sections {
-        let body = body.trim().to_owned();
-        if name.eq_ignore_ascii_case("GLOBAL") {
-            global = Some(body);
-        } else {
-            per.insert(name, body);
+    for line in lines {
+        let line = line.trim_end_matches('\r');
+
+        if line.trim().is_empty() || line.trim_start().starts_with('#') {
+            continue;
         }
+
+        let Some((subject, own)) = match_subject(line, subjects) else {
+            continue;
+        };
+
+        per.insert(subject.key.clone(), own.trim().to_owned());
     }
 
     (global, per)
 }
 
+/// The subject a line names and the message after its colon.
+fn match_subject<'a, 'b>(line: &'a str, subjects: &'b [Subject]) -> Option<(&'b Subject, &'a str)> {
+    let line = line.trim_start();
+
+    subjects
+        .iter()
+        .filter_map(|subject| {
+            let rest = line.strip_prefix(subject.path.as_str())?;
+            let rest = rest.trim_start();
+            let rest = rest.strip_prefix(':')?;
+            Some((subject, rest))
+        })
+        .max_by_key(|(subject, _)| subject.path.len())
+}
+
 /// The answer messages that do not work out are given.
 fn message_error(kind: MessageError) -> Next {
     ErrorTrackMessage { kind }.into()
-}
-
-/// The name a section line carries, when it is one: `:: KEY ::`.
-fn section_name(line: &str) -> Option<String> {
-    let trimmed = line.trim();
-    let inner = trimmed.strip_prefix("::")?.strip_suffix("::")?;
-
-    let name = inner.trim();
-    (!name.is_empty()).then(|| name.to_owned())
 }
 
 /// The answer a store, an index or a Layout refusing is given.
@@ -1399,7 +1427,16 @@ fn known_policies() -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{assemble, parse_editing, section_name};
+    use super::{Subject, assemble, parse_editing, template};
+
+    fn subject(key: &str, path: &str) -> Subject {
+        Subject {
+            tree: false,
+            key: key.to_owned(),
+            path: path.to_owned(),
+            digest: String::new(),
+        }
+    }
 
     #[test]
     fn a_message_is_the_group_the_file_or_the_two() {
@@ -1421,28 +1458,125 @@ mod tests {
     }
 
     #[test]
-    fn a_section_line_names_its_section() {
-        assert_eq!(section_name(":: GLOBAL ::").as_deref(), Some("GLOBAL"));
-        assert_eq!(section_name("  :: a-b ::  ").as_deref(), Some("a-b"));
-        assert_eq!(section_name("# a comment"), None);
-        assert_eq!(section_name("plain text"), None);
-    }
+    fn the_first_line_is_the_group_and_a_path_line_is_its_own() {
+        let subjects = [subject("abc", "a/b/c")];
+        let edited = "the group\n# hint\na/b/c : the file\n";
 
-    #[test]
-    fn an_edited_file_reads_back_by_section_without_its_comments() {
-        let edited =
-            "# warning\n\n:: GLOBAL ::\n# hint\nthe group\n\n:: abc ::\n# hint\nthe file\n";
-        let (global, per) = parse_editing(edited);
+        let (global, per) = parse_editing(edited, &subjects);
 
-        assert_eq!(global.as_deref(), Some("the group"));
+        assert_eq!(global, "the group");
         assert_eq!(per.get("abc").map(String::as_str), Some("the file"));
     }
 
     #[test]
-    fn a_section_left_empty_reads_back_empty() {
-        let (global, per) = parse_editing(":: GLOBAL ::\nonly\n\n:: abc ::\n");
+    fn the_first_line_is_read_even_when_it_starts_with_a_hash() {
+        let subjects = [subject("abc", "a/b/c")];
+        let (global, per) = parse_editing("# group\n# hint\na/b/c : own\n", &subjects);
 
-        assert_eq!(global.as_deref(), Some("only"));
+        assert_eq!(global, "# group");
+        assert_eq!(per.get("abc").map(String::as_str), Some("own"));
+    }
+
+    #[test]
+    fn a_path_line_left_empty_reads_back_empty() {
+        let subjects = [subject("abc", "a/b/c")];
+        let (global, per) = parse_editing("only\na/b/c :\n", &subjects);
+
+        assert_eq!(global, "only");
         assert_eq!(per.get("abc").map(String::as_str), Some(""));
+    }
+
+    #[test]
+    fn the_longest_path_wins() {
+        let subjects = [subject("a", "a"), subject("ab", "a/b")];
+        let (_, per) = parse_editing("group\na/b : own\n", &subjects);
+
+        assert_eq!(per.get("ab").map(String::as_str), Some("own"));
+        assert!(!per.contains_key("a"));
+    }
+
+    #[test]
+    fn a_path_with_a_colon_still_reads() {
+        let subjects = [subject("abc", "/a/b:c")];
+        let (_, per) = parse_editing("group\n/a/b:c : own\n", &subjects);
+
+        assert_eq!(per.get("abc").map(String::as_str), Some("own"));
+    }
+
+    #[test]
+    fn a_line_no_subject_names_is_ignored() {
+        let subjects = [subject("abc", "a/b/c")];
+        let (_, per) = parse_editing("group\nunknown : own\na/b/c : real\n", &subjects);
+
+        assert_eq!(per.len(), 1);
+        assert_eq!(per.get("abc").map(String::as_str), Some("real"));
+    }
+
+    #[test]
+    fn one_subject_needs_no_path_line() {
+        let subjects = [subject("abc", "a/b/c")];
+        let (global, per) = parse_editing("only\n# hint\n", &subjects);
+
+        assert_eq!(global, "only");
+        assert!(per.is_empty());
+    }
+
+    #[test]
+    fn the_template_puts_the_group_on_the_first_line() {
+        let subjects = [subject("abc", "a/b/c"), subject("def", "d/e/f")];
+        let text = template(
+            &subjects,
+            "group",
+            &["one".to_owned(), String::new()],
+            &[],
+            "bob",
+        );
+
+        assert_eq!(text.lines().next(), Some("group"));
+        assert!(text.contains("a/b/c : one"));
+        assert!(text.contains("d/e/f : "));
+        assert!(text.contains("bob"));
+    }
+
+    #[test]
+    fn one_subject_has_no_path_line() {
+        let subjects = [subject("abc", "a/b/c")];
+        let text = template(&subjects, "only", &["prefill".to_owned()], &[], "bob");
+
+        assert_eq!(text.lines().next(), Some("only"));
+        assert!(text.contains("a/b/c"));
+        assert!(text.contains("bob"));
+        assert!(!text.contains("a/b/c :"));
+        assert!(!text.contains("Write after a path"));
+    }
+
+    #[test]
+    fn warnings_follow_the_group_and_stay_comments() {
+        let subjects = [subject("abc", "a/b/c")];
+        let text = template(
+            &subjects,
+            "only",
+            &[String::new()],
+            &["== warn".to_owned()],
+            "bob",
+        );
+
+        assert_eq!(text.lines().next(), Some("only"));
+        assert_eq!(text.lines().nth(1), Some("# == warn"));
+    }
+
+    #[test]
+    fn a_newline_in_the_prefill_is_written_as_one_line() {
+        let subjects = [subject("abc", "a/b/c"), subject("def", "d/e/f")];
+        let text = template(
+            &subjects,
+            "first\nsecond",
+            &["one\nmore".to_owned(), String::new()],
+            &[],
+            "bob",
+        );
+
+        assert_eq!(text.lines().next(), Some("first second"));
+        assert!(text.contains("a/b/c : one more"));
     }
 }

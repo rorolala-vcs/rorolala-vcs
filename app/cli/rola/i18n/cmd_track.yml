@@ -59,25 +59,17 @@ track:
     en: Record files into the current Layout
     zh-CN: 将文件记录到当前布局
 
-  editing_header:
-    en: |
-      You are recording the files and trees below, so write what each change was
+  editing_intro:
+    en: "Tracking %{count} file(s) as `%{creator}`. Leave the message on the first line."
+    zh-CN: "将以 `%{creator}` 的身份追踪 %{count} 个文件，请留下消息"
 
-      Lines starting with `#` are ignored
-      Every section needs a message
-    zh-CN: |
-      你正在记录下列文件与树，请写出每一处更改的内容
+  editing_intro_one:
+    en: "Tracking file `%{path}` as `%{creator}`. Leave the message on the first line."
+    zh-CN: "将以 `%{creator}` 的身份追踪文件 `%{path}`，请留下消息"
 
-      以 `#` 开头的行会被忽略
-      每一节都需要填写信息
-
-  editing_global:
-    en: "What this whole group did:"
-    zh-CN: "这一组整体做了什么："
-
-  editing_file:
-    en: "What this file's change was"
-    zh-CN: "这个文件的更改内容"
+  editing_own:
+    en: "Write after a path below to add a message for that file alone."
+    zh-CN: "在后方条目后编写内容可以追加单独的信息"
 
   editing_warning:
     en: "== `%{path}`'s description is past the limit at %{length} bytes, please shorten it"
