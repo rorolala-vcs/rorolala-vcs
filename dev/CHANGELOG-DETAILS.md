@@ -76,6 +76,15 @@ tree refreshing; the draft now costs one write per visit to the field, with the 
 when the keyboard goes. A star beside the Track button says the editor holds words the draft does
 not, and Ctrl+S saves them without leaving the field.
 
+### 2. [`librorolala`] [`write`] [`align`] Skip the files a tree restore already holds
+
+A tree restore wrote every file the version names back over the work, even a file that already
+held that content, and the reading that followed hashed every one of them again because their stamps
+had changed. A file whose digest the last reading holds, or whose content already hashes to the key,
+is now left alone, and the structure is read from the baseline when it holds the version the Layout
+names. A tree of several hundred files now restores in well under a second after one file changed,
+rather than tens of seconds.
+
 ## Feature
 
 ### 1. **\[BREAKING!\]** [`app`] [`rola`] Draw version chains as compact lanes with source capsules
@@ -111,7 +120,7 @@ Breaking: the request names an action with a narrowed id and the confirmation ec
 
 ### 3. [`app`] [`rola`] Make the Workspace root a tree with local refs
 
-The Workspace root can now be a tree. `rola tree init . --set-name NAME` clears the root and makes an empty root tree, and `rola bring <TREE> . [--set-name NAME]` takes a tree the Vault holds over the root; both delete everything under the root except `.rola` and `.rola-tree`, clear the local Layout, and ask for confirmation unless `--force` is given. A root tree's first name waits in `.rola/info/tree/current`, and the first `sync` creates the Vault entry under it and writes `.rola/info/tree/refs/NAME`. `rola tree refs` lists the names, `rola tree set-refs` creates or moves one, and `rola tree rm-refs` removes one. `rola retrack . <REF>` switches the root through a name, `rola retrack . --fork --set-name NAME` forks a root tree and names the result, and `rola status .` draws `(current:NAME)` and `(ref:NAME)` beside the root entry's version. A collecting run reads the names as roots, so a tree only a name reaches survives, and a name that cannot be followed stops the collection.
+The Workspace root can now be a tree. `rola tree init . --set-name NAME` clears the root and makes an empty root tree, and `rola bring <TREE> . [--set-name NAME]` takes a tree the Vault holds over the root; both delete everything under the root except `.rola` and `.rola-tree`, clear the local Layout, and ask for confirmation unless `--force` is given. A root tree's first name waits in `.rola/info/tree/current`, and the first `sync` creates the Vault entry under it and writes `.rola/info/tree/refs/NAME`. `rola tree refs` lists the names, `rola tree set-refs` creates or moves one, and `rola tree rm-refs` removes one. `rola retrack . <REF>` switches the root through a name, `rola retrack . --fork --set-name NAME` forks a root tree and names the result, and `rola status .` draws `(current:NAME)` and `(ref:NAME)` beside the root entry's version. A collecting run reads the names as roots, so a tree only a name reaches survives, and a name that cannot be followed stops the collection. A root tree is settled like any other tree: `rola align . --restore` puts its work back to the version it records, and a file inside it is put back with `--restore-modify` or `--restore-staged`.
 
 ### 4. [`app`] [`rola`] [`skills`] Add `rola skills` to install and remove the bundled skills
 

@@ -22,7 +22,7 @@ use rorolala_ignore::IgnoreRuleSet;
 use rorolala_layout::{EntryKind, Layout, LayoutError, LayoutPath};
 use rorolala_protocol::VaultAddress;
 use rorolala_storage::{Blake3Hash, Key, StorageSet};
-use rorolala_tree::{EntryKind as TreeEntryKind, Staging, Tree, TreeStructure, read_structure};
+use rorolala_tree::{EntryKind as TreeEntryKind, Staging, Tree, TreeStructure};
 use rorolala_utils_constants::WORKSPACE_IGNORE_RULES_DIR;
 use rorolala_utils_lazyffi::lazyffi;
 use rorolala_utils_location::{Locate as _, normalize};
@@ -31,7 +31,7 @@ use rorolala_vault::Vault;
 use rorolala_vcs::VCSIndex;
 use rorolala_workspace::{Merging, Pending, Workspace};
 use rorolala_workspace_analyze::{
-    Cache, PathRename, TreeDiff, cache_path, entry_of, tree_diff_remembering,
+    Cache, PathRename, Stamp, TreeDiff, cache_path, entry_of, fingerprint, tree_diff_remembering,
 };
 use serde::Deserialize;
 use uuid::Uuid;
@@ -1406,20 +1406,24 @@ fn request_rules(workspace: &Workspace, include_ignored: bool) -> IgnoreRuleSet 
 
 /// The tree a Layout path sits in, when the Layout records one above it.
 ///
-/// The path itself is looked at first, then its parents: a run that names a file inside a tree is
-/// naming the tree, and a run that names a tree whose directory is gone is still naming a tree. The
-/// Layout is the reading because the mark on disk is what a deleted tree no longer has.
+/// The path itself is looked at first, then its parents, the Workspace root last: a run that names
+/// a file inside a tree is naming the tree, a file inside the root tree is naming the root tree, and
+/// a run that names a tree whose directory is gone is still naming a tree. The Layout is the reading
+/// because the mark on disk is what a deleted tree no longer has.
 fn find_tracked_tree(layout: &Layout, relative: &Path) -> Option<LayoutPath> {
+    let relative = normalize(relative);
     let mut components: Vec<&str> = relative
         .components()
         .map(|component| component.as_os_str().to_str())
         .collect::<Option<Vec<_>>>()?;
-    if components.is_empty() {
-        return None;
-    }
 
-    while !components.is_empty() {
-        let path = LayoutPath::from_relative(Path::new(&components.join("/"))).ok()?;
+    loop {
+        let path = if components.is_empty() {
+            LayoutPath::root()
+        } else {
+            LayoutPath::from_relative(Path::new(&components.join("/"))).ok()?
+        };
+
         if let Some(id) = layout.id_of(&path)
             && layout
                 .entry(id)
@@ -1428,10 +1432,11 @@ fn find_tracked_tree(layout: &Layout, relative: &Path) -> Option<LayoutPath> {
             return Some(path);
         }
 
+        if components.is_empty() {
+            return None;
+        }
         components.pop();
     }
-
-    None
 }
 
 /// The prefix the paths under `relative` share, or `""` for the Workspace root itself, which is the
@@ -1499,7 +1504,7 @@ fn restore_tracked_tree(
     step(
         restore_tree(carry, &tree, &content, completely, cancellation),
         Outcome::Tree {
-            path: tree_path.as_str().to_owned(),
+            path: tree_path.to_string(),
         },
     )
 }
@@ -1740,21 +1745,22 @@ fn restore_tree(
     let Some(id) = layout.id_of(&path) else {
         return Err(not_recorded().into());
     };
-    let Some(data) = layout.entry(id) else {
-        return Err(not_recorded().into());
-    };
 
-    let version = data.version();
-    if version == [0; 32] {
-        return Err(not_recorded().into());
-    }
-
-    let target = runtime
-        .block_on(read_structure(index, store, &version))
-        .map_err(internal)?;
+    // The baseline record answers when it holds the version the Layout names, so a restore after a
+    // restore does not read the structure out of the store again.
+    let recorded = runtime
+        .block_on(tree.recorded_of(layout, id, index, store))
+        .map_err(internal)?
+        .ok_or_else(not_recorded)?;
+    let version = recorded.version;
+    let target = recorded.structure;
 
     let root = tree.root();
     fs::create_dir_all(root).map_err(internal)?;
+
+    // What the last reading saw, so a file that already holds the version is not written again:
+    // rewriting it would change its stamp and make the reading below hash it a second time.
+    let previous = tree.baseline().entries();
 
     for entry in target.entries() {
         if cancellation.is_cancelled() {
@@ -1773,6 +1779,9 @@ fn restore_tree(
                 };
                 if let Some(parent) = disk.parent() {
                     fs::create_dir_all(parent).map_err(internal)?;
+                }
+                if holds(&disk, storage_key, &previous, entry.path()) {
+                    continue;
                 }
                 runtime.block_on(extract_file(store, storage_key, &disk))?;
             }
@@ -1825,6 +1834,33 @@ fn restore_tree(
     tree.write_local_id(id).map_err(internal)?;
 
     Ok(())
+}
+
+/// Whether the file at `disk` already holds the content stored under `key`.
+///
+/// The last reading's digest answers when its stamp still describes the file, so a restore of one
+/// changed file does not read the rest, and the reading that follows can use the same stamps. A
+/// file the cache cannot answer for is read once and compared, so a stamp the filesystem cannot
+/// be trusted with still costs a read rather than the wrong content.
+fn holds(disk: &Path, key: &Key, previous: &Cache, path: &str) -> bool {
+    let Ok(meta) = fs::symlink_metadata(disk) else {
+        return false;
+    };
+    if !meta.file_type().is_file() {
+        return false;
+    }
+
+    let stamp = Stamp::of(disk, &meta);
+    if let Ok(layout_path) = LayoutPath::new(path)
+        && previous.reusable(&layout_path, &stamp)
+        && previous
+            .get(&layout_path)
+            .is_some_and(|entry| entry.digest() == *key.digest())
+    {
+        return true;
+    }
+
+    fingerprint::read(disk).is_ok_and(|found| found.digest() == *key.digest())
 }
 
 /// Confirms that a path the Layout names and the tree does not hold is gone.
@@ -3044,6 +3080,24 @@ mod tests {
         dir
     }
 
+    /// A Workspace whose root is the tree, with `one` in `a.txt`, and the key file a recording acts
+    /// as `alice` with.
+    fn root_tree_workspace(tag: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("rola-cov-align-{tag}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join(".rola-tree")).unwrap();
+        fs::write(dir.join("a.txt"), b"one").unwrap();
+        Workspace::create(&dir).unwrap();
+        fs::create_dir_all(dir.join(".rola/auth")).unwrap();
+        fs::write(
+            dir.join(".rola/auth/alice.pem"),
+            b"a key this test never signs with",
+        )
+        .unwrap();
+
+        dir
+    }
+
     /// Records the tree `name` as its work stands.
     fn record_tree(dir: &std::path::Path, name: &str) {
         let workspace = Workspace::locate(dir).expect("the Workspace is there");
@@ -3508,6 +3562,23 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
+    /// The Workspace root can be a tree, and a restore names it by `.` like any other tree.
+    #[test]
+    fn a_root_tree_is_put_back_whole() {
+        let dir = root_tree_workspace("root-tree");
+        record_tree(&dir, ".");
+        fs::write(dir.join("a.txt"), b"two").unwrap();
+
+        let settled = settled(&dir, ".", &Mode::Restore, Options::default());
+        assert!(matches!(
+            settled.outcome.expect("the root tree is put back"),
+            Outcome::Tree { path } if path == "."
+        ));
+        assert_eq!(fs::read(dir.join("a.txt")).unwrap(), b"one");
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
     /// A tree whose directory is gone is made again from the version the Layout records.
     #[test]
     fn a_deleted_tree_is_made_again() {
@@ -3545,6 +3616,23 @@ mod tests {
             settled(&dir, "tree/a.txt", &Mode::RestoreStaged, Options::default()).outcome,
             Ok(Outcome::Refused(Refusal::NotStaged { .. }))
         ));
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// A file inside the root tree is put back from the record of the tree it sits in.
+    #[test]
+    fn a_file_inside_a_root_tree_is_put_back_from_its_record() {
+        let dir = root_tree_workspace("root-tree-file");
+        record_tree(&dir, ".");
+        fs::write(dir.join("a.txt"), b"two").unwrap();
+
+        let answer = settled(&dir, "a.txt", &Mode::RestoreModify, Options::default());
+        assert!(matches!(
+            answer.outcome.expect("the file is put back"),
+            Outcome::TreeFile { staged: false, .. }
+        ));
+        assert_eq!(fs::read(dir.join("a.txt")).unwrap(), b"one");
 
         let _ = fs::remove_dir_all(&dir);
     }

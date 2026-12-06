@@ -16,6 +16,7 @@ This document records all Changelog entries for Rorolala VCS starting from 0.1.0
 ## Optimized
 
 1. [`app`] [`RorolalaDesktop`] [`plugins`] [`rorolala-vcs`] Write the Tree dock's description when the keyboard leaves it. [See details](dev/CHANGELOG-DETAILS.md#1-app-rorolaladesktop-plugins-rorolala-vcs-write-the-tree-docks-description-when-the-keyboard-leaves-it)
+2. [`librorolala`] [`write`] [`align`] Skip the files a tree restore already holds. [See details](dev/CHANGELOG-DETAILS.md#2-librorolala-write-align-skip-the-files-a-tree-restore-already-holds)
 
 ## Feature
 
