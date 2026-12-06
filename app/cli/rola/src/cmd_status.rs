@@ -70,8 +70,8 @@ use crate::layout::{
 use crate::tree::cmd_tree::shown;
 use crate::tree::cmd_tree_status::drawing as tree_drawing;
 use crate::vcs_index::cmd_vcs_index_lookback::{
-    ARG_SHOW_UNJOINED_VARIANTS, MergeHint, ResLookback, ResultVcsIndexLookback, SourceEntry,
-    Standing, StandingRelation, StatusRef, from_object,
+    ARG_SHOW_UNJOINED_VARIANTS, ARG_SHOW_VARIANT_HASH, MergeHint, ResLookback,
+    ResultVcsIndexLookback, SourceEntry, Standing, StandingRelation, StatusRef, from_object,
 };
 use crate::vcs_index::{ErrorVcsIndexNoIndex, ErrorVcsIndexRead, runtime};
 
@@ -112,6 +112,7 @@ pub fn complete_status(ctx: ShellContext) -> Suggest {
                 crate::vcs_index::cmd_vcs_index_lookback::ARG_MAX_MESSAGE_LENGTH: t!("status.complete.max_message_length"),
                 ARG_NO_HINT: t!("status.complete.no_hint"),
                 ARG_SHOW_UNJOINED_VARIANTS: t!("status.complete.show_unjoined_variants"),
+                ARG_SHOW_VARIANT_HASH: t!("status.complete.show_variant_hash"),
                 crate::ignore::ARG_INCLUDE_IGNORED: t!("ignore.complete.include_ignored"),
             },
         );
@@ -155,6 +156,7 @@ pub fn status(args: EntryStatus, lookback: &mut ResLookback) -> Next {
         .pick(crate::vcs_index::cmd_vcs_index_lookback::ARG_MAX_MESSAGE_LENGTH)
         .pick(ARG_NO_HINT)
         .pick(ARG_SHOW_UNJOINED_VARIANTS)
+        .pick(ARG_SHOW_VARIANT_HASH)
         .pick(crate::ignore::ARG_INCLUDE_IGNORED)
         .pick(arg![Option<String>])
         .pick(&UNMATCHED)
@@ -166,6 +168,7 @@ pub fn status(args: EntryStatus, lookback: &mut ResLookback) -> Next {
         max_message_length,
         no_hint,
         show_unjoined_variants,
+        show_variant_hash,
         include_ignored,
         target,
         unmatched,
@@ -178,7 +181,13 @@ pub fn status(args: EntryStatus, lookback: &mut ResLookback) -> Next {
         return next;
     }
 
-    lookback.asked(no_source, no_message, no_creator, max_message_length);
+    lookback.asked(
+        no_source,
+        no_message,
+        no_creator,
+        max_message_length,
+        show_variant_hash,
+    );
     lookback.asked_status(no_hint);
     lookback.asked_unjoined(show_unjoined_variants);
 

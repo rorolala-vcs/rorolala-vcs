@@ -5,7 +5,7 @@ bring:
     en: |
       "# Bring the entries of an upstream Layout into the local Layout"
       {bring} <REF> [TO]
-      {bring} <VARIANT_HASH> --join <FILE>
+      {bring} <HASH> --join <FILE>
       {bring} <TREE> <TO> [--set-name <NAME>] "Make the tree the Workspace root, replacing the work and the Layout"
       :FLAGS
       (--join <FILE>) "Name the file a brought-in variant is to be merged into"
@@ -14,11 +14,12 @@ bring:
       (--offline) "Build the file only from content already stored locally"
       (--force) "Go ahead when the Workspace root holds work, and skip the shared-history check for a variant bring"
       (--concurrency <N>) "Carry the content N units at a time (default 4)"
+      "HASH is a variant hash or a version hash; a version hash names the variant it points at"
       "`rola bring <TREE> .` deletes the work under the Workspace root and clears its Layout; it cannot be undone"
     zh-CN: |
       "# 将上游布局的条目带入本地布局中"
       {bring} <上游条目> [本地路径]
-      {bring} <变体HASH> --join <本地文件>
+      {bring} <HASH> --join <本地文件>
       {bring} <树> <目标> [--set-name <名称>] "把这棵树变成工作区根，替换现有工作与布局"
       :FLAGS
       (--join <本地文件>) "为带入的变体指定待合入的文件"
@@ -27,6 +28,7 @@ bring:
       (--offline) "仅使用本地已存储的内容来构建文件"
       (--force) "工作区根有工作时仍然继续，并跳过变体带入的共享版本检查"
       (--concurrency <N>) "每次同时搬运 N 份内容（默认 4）"
+      "HASH 是变体哈希或版本哈希；版本哈希会指向它所指的变体"
       "`rola bring <树> .` 会删除工作区根下的工作并清空布局，这一步不可撤销"
   description:
     en: Bring the entries of an upstream Layout into the local Layout
@@ -49,12 +51,12 @@ bring:
     zh-CN: "无法将变体并入 `%{target}`：%{cause}"
 
   err_join_help:
-    en: Name the variant's Hash with `--join`, then record the file with `rola track` to merge it in
-    zh-CN: 请用 `--join` 给出变体的 Hash，再用 `rola track` 记录该文件以完成合入
+    en: Name the variant's hash, or the hash of a version that points at it, then record the file with `rola track` to merge it in
+    zh-CN: 请给出变体的哈希，或指向该变体的版本哈希，再用 `rola track` 记录该文件以完成合入
 
   err_join_hash:
-    en: what was named is no variant hash
-    zh-CN: 给出的不是变体哈希
+    en: what was named is no variant or version hash
+    zh-CN: 给出的不是变体哈希或版本哈希
 
   err_join_target:
     en: it is no path this Layout names

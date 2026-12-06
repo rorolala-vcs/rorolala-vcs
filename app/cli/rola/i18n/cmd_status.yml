@@ -20,6 +20,9 @@ status:
     show_unjoined_variants:
       en: Draw the variants that have not been joined too
       zh-CN: 同时画出未并入的变体
+    show_variant_hash:
+      en: Show the variant hash left of the version hash
+      zh-CN: 在版本哈希左侧显示变体哈希
   help:
     en: |
       "# Show the state of the working tree relative to the Layout, how it stands beside upstream, or look back from one item in it"
@@ -31,6 +34,7 @@ status:
       (--max-message-length <N>) "Set the maximum message character length"
       (--no-hint) "Suppress the creator and message information"
       (--show-unjoined-variants) "Draw the variants that have not been joined too"
+      (--show-variant-hash) "Show each row's variant hash in a column left of its version hash"
       (--include-ignored) "Include ignored files in the global status drawing"
     zh-CN: |
       "# 查看工作区相对布局的状态，以及相对上游的领先、落后与分叉；也可从其中某一项往回查看"
@@ -42,6 +46,7 @@ status:
       (--max-message-length <N>) "设置最大消息字符长度"
       (--no-hint) "抑制创建者和消息信息"
       (--show-unjoined-variants) "同时画出未并入的变体"
+      (--show-variant-hash) "在每行的版本哈希左侧显示一列变体哈希"
       (--include-ignored) "在全局状态绘制中包含被忽略的文件"
   description:
     en: Show the state of the working tree relative to the Layout and upstream

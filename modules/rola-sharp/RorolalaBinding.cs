@@ -478,7 +478,7 @@ internal struct RolaWriteBringRequest
     /// </summary>
     public nint join;
     /// <summary>
-    /// The variant to bring in, for a variant merge.
+    /// The variant or version to bring in, for a variant merge.
     /// </summary>
     public nint variant;
     /// <summary>

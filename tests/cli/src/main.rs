@@ -2300,6 +2300,51 @@ fn lookback(rola: &Rola, ws: &Path, checked: &mut Checked) {
     checked.exits("a path from the run's own directory is found", &ran, 0);
     checked.stdout_has("the chain is drawn", &ran, "hero");
 
+    let ran = rola.run(ws, &["status", "models/hero.psd", "--json"]);
+    checked.exits("the chain is read as data", &ran, 0);
+    let data: serde_json::Value = serde_json::from_str(&ran.stdout).expect("the lookback as JSON");
+    let version_hash = data["version_hashes"]["0"]
+        .as_str()
+        .expect("the first version's hash");
+    let variant_hash = data["first"]["hash"]
+        .as_str()
+        .expect("the first version's variant");
+    let version_head = &version_hash[..7];
+    let variant_head = &variant_hash[..7];
+
+    let ran = rola.run(ws, &["status", "models/hero.psd"]);
+    checked.exits("the version hash is read by default", &ran, 0);
+    checked.stdout_has("the version hash is the one drawn", &ran, version_head);
+    checked.wants(
+        "the variant hash is not drawn by default",
+        !ran.stdout.contains(variant_head),
+        &ran.stdout,
+    );
+
+    let ran = rola.run(
+        ws,
+        &["status", "models/hero.psd", "--show-variant-hash"],
+    );
+    checked.exits("the variant hash is asked for", &ran, 0);
+    checked.stdout_has("the variant hash is drawn", &ran, variant_head);
+    checked.stdout_has("the version hash is drawn beside it", &ran, version_head);
+    checked.wants(
+        "the variant hash is left of the version hash",
+        ran.stdout
+            .find(variant_head)
+            .zip(ran.stdout.find(version_head))
+            .is_some_and(|(variant, version)| variant < version),
+        &ran.stdout,
+    );
+
+    let ran = rola.run(
+        ws,
+        &["vcs-index", "lookback", version_hash, "--show-variant-hash"],
+    );
+    checked.exits("the lookback draws both hashes", &ran, 0);
+    checked.stdout_has("the lookback draws the variant hash", &ran, variant_head);
+    checked.stdout_has("the lookback draws the version hash", &ran, version_head);
+
     let ran = rola.run(&models, &["status", "hero.psd"]);
     checked.exits("a name read from where the run was made is found", &ran, 0);
     checked.stdout_has("the chain is drawn there too", &ran, "hero");
@@ -2358,6 +2403,10 @@ fn merging(rola: &Rola, ws: &Path, files: &Path, checked: &mut Checked) {
     checked.exits("a variant is written", &ran, 0);
     let variant = ran.stdout.trim().to_owned();
 
+    let ran = rola.run(ws, &["vcs-index", "write-version", &variant]);
+    checked.exits("a version is written for the variant", &ran, 0);
+    let version = ran.stdout.trim().to_owned();
+
     // A variant based on a version the file's chain does not hold is refused; `--force` is how a
     // run says it knows and means to join it anyway.
     let stranger = "11".repeat(32);
@@ -2379,8 +2428,8 @@ fn merging(rola: &Rola, ws: &Path, files: &Path, checked: &mut Checked) {
     checked.exits("a variant off the file's chain is refused", &ran, 240);
     checked.stderr_has("the refusal names the way past it", &ran, "--force");
 
-    let ran = rola.run(ws, &["bring", &variant, "--join", "merge/file.txt"]);
-    checked.exits("a variant is brought in for a file", &ran, 0);
+    let ran = rola.run(ws, &["bring", &version, "--join", "merge/file.txt"]);
+    checked.exits("a version is brought in as its variant", &ran, 0);
 
     let variant_file = fs::read_dir(&work)
         .expect("the files beside the target")

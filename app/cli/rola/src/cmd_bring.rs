@@ -114,7 +114,7 @@ pub fn desc_bring() -> Description {
 /// Every word names where something is to land here, so the filesystem answers it. Which entry a
 /// reference names is the Vault's to say, and a reference is read there rather than here, so there
 /// is nothing of the Vault to list. The variant mode is the one thing only this run knows: its
-/// first word is a variant the index holds, and the rest is a place like any other.
+/// first word is a variant or version the index holds, and the rest is a place like any other.
 #[completion(EntryBring)]
 pub fn complete_bring(ctx: ShellContext, index: &mut LazyRes<ResVCSIndex>) -> Suggest {
     if typing_flag(&ctx) {
@@ -135,7 +135,7 @@ pub fn complete_bring(ctx: ShellContext, index: &mut LazyRes<ResVCSIndex>) -> Su
     if flag_value(&ctx, &ARG_JOIN).is_some() && positional(&ctx, "bring") == 0 {
         return offer(
             &ctx,
-            index_hashes(index.get_ref().as_ref(), IndexObject::Variant),
+            index_hashes(index.get_ref().as_ref(), IndexObject::Chain),
         );
     }
 

@@ -385,7 +385,8 @@ pub struct BringVariantRequest {
     /// The fields every write request carries.
     #[serde(flatten)]
     common: Common,
-    /// The variant to bring in, as a whole hash or as the head of one.
+    /// The variant or version to bring in, as a whole hash or as the head of one. A version answers
+    /// with the variant it points at.
     variant: String,
     /// The file it is to be joined into, as the run names it.
     file: String,
@@ -422,7 +423,7 @@ pub struct BringInput {
     pub by_name: bool,
     /// The marker that asks for a variant merge, empty for a bring of entries.
     pub join: String,
-    /// The variant to bring in, for a variant merge.
+    /// The variant or version to bring in, for a variant merge.
     pub variant: String,
     /// The file it is to be joined into, for a variant merge.
     pub file: String,
@@ -483,7 +484,8 @@ impl BringVariantRequest {
     ///
     /// # Errors
     ///
-    /// Returns [`VariantRefusal::NotAVariantHash`] when the variant word names no one variant,
+    /// Returns [`VariantRefusal::NotAVariantHash`] when the variant word names no one variant or
+    /// version,
     /// [`VariantRefusal::NotATarget`] when the file is no entry the Layout names,
     /// [`VariantRefusal::AlreadyMerging`] or [`VariantRefusal::AlreadyBroughtIn`] when the merge
     /// records say the run would undo or repeat one, [`VariantRefusal::UnknownVariant`] when the
@@ -743,20 +745,20 @@ impl BringVariantRequest {
 
         Ok(VariantReport {
             target: self.file.clone(),
-            variant: self.variant.clone(),
+            variant: variant_key.hex(),
             path: path.as_str().to_owned(),
         })
     }
 }
 
-/// Why a word named no one variant the index can name.
+/// Why a word named no one variant or version the index can name.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum HashMiss {
     /// It reads as neither a hash nor the head of one.
     Malformed,
-    /// It reads as a head, and nothing the index holds starts with it.
+    /// It names nothing the index holds, whether a whole hash or a head.
     Unknown,
-    /// It reads as a head, and more than one variant starts with it.
+    /// It reads as a head, and more than one variant or version starts with it.
     Ambiguous(Vec<String>),
 }
 
@@ -768,7 +770,7 @@ pub enum HashMiss {
 pub struct VariantReport {
     /// The file the variant is waiting to be joined into, as the run named it.
     pub target: String,
-    /// The variant that was brought in, as the run named it.
+    /// The variant that was brought in, by its hash.
     pub variant: String,
     /// The path the variant's file was written to.
     pub path: String,
@@ -782,7 +784,7 @@ pub struct VariantReport {
 /// [`Refusal`] does for a bring of entries.
 #[derive(Debug)]
 pub enum VariantRefusal {
-    /// What was named is no variant the index can name.
+    /// What was named is no variant or version the index can name.
     NotAVariantHash {
         /// The word, as it was written.
         hash: String,
@@ -829,13 +831,13 @@ impl From<VariantRefusal> for WriteError {
             VariantRefusal::Failed(error) => error,
             VariantRefusal::NotAVariantHash { hash, miss } => match miss {
                 HashMiss::Malformed => Self::NotFound {
-                    what: format!("`{hash}` as a variant hash"),
+                    what: format!("`{hash}` as a variant or version hash"),
                 },
                 HashMiss::Unknown => Self::NotFound {
-                    what: format!("the variant `{hash}`"),
+                    what: format!("the variant or version `{hash}`"),
                 },
                 HashMiss::Ambiguous(candidates) => Self::Precondition {
-                    what: format!("the variant `{hash}`"),
+                    what: format!("the variant or version `{hash}`"),
                     reason: format!("it names {}", candidates.join(", ")),
                 },
             },
@@ -918,17 +920,16 @@ fn refused(refusal: Refusal) -> WriteError {
     }
 }
 
-/// The key the variant word names, read as a whole hash or as the head of one.
+/// The key of the variant the word names, read as a whole hash or as the head of one.
 ///
-/// A whole hash is taken as it is, whether or not the index holds it: what the index holds is what
-/// the read below answers, and a word the index cannot name is refused there rather than here. Only
-/// a head is resolved, and then among the variants the index holds, since a head names an object
-/// only beside the ones that are there.
+/// A whole hash is read to tell whether it is a variant or a version. A variant answers itself, and a
+/// version answers the variant it points at. A head is resolved among the variants and versions the
+/// index holds, since a head names an object only beside the ones that are there.
 ///
 /// # Errors
 ///
 /// Returns [`HashMiss::Malformed`] when the word reads as neither a hash nor the head of one,
-/// [`HashMiss::Unknown`] when it reads as a head nothing the index holds starts with, and
+/// [`HashMiss::Unknown`] when it names nothing the index holds or an object that is neither, and
 /// [`HashMiss::Ambiguous`] when several do.
 fn resolve_variant(
     index: &VCSIndex,
@@ -936,32 +937,50 @@ fn resolve_variant(
     word: &str,
 ) -> Result<Key, HashMiss> {
     if let Ok(key) = Key::from_str(word) {
-        return Ok(key);
+        return variant_key(index, runtime, key);
     }
 
     let Ok(head) = ShortHash::new(word) else {
         return Err(HashMiss::Malformed);
     };
 
-    match head.resolve(variant_keys(index, runtime).iter()) {
-        Resolved::ExactlyOne(key) => Ok(key),
+    match head.resolve(chain_keys(index, runtime).iter()) {
+        Resolved::ExactlyOne(key) => variant_key(index, runtime, key),
         Resolved::NoMatch => Err(HashMiss::Unknown),
         Resolved::Ambiguous(keys) => Err(HashMiss::Ambiguous(keys.iter().map(Key::hex).collect())),
     }
 }
 
-/// The keys the index holds of the variant kind, which is what a head is resolved against.
+/// The variant `key` names: itself, or the variant a version points at.
+fn variant_key(
+    index: &VCSIndex,
+    runtime: &tokio::runtime::Runtime,
+    key: Key,
+) -> Result<Key, HashMiss> {
+    match runtime.block_on(index.read(key)) {
+        Ok(VCSIndexObject::Variant(_)) => Ok(key),
+        Ok(VCSIndexObject::Version(version)) => Ok(Key::new(*version.variant())),
+        _ => Err(HashMiss::Unknown),
+    }
+}
+
+/// The keys the index holds of the two chain kinds, which is what a head is resolved against.
 ///
 /// An index that cannot be read whole answers with nothing: the run is refused where it reads the
 /// variant it wanted, which is a failure about that variant rather than about this listing.
-fn variant_keys(index: &VCSIndex, runtime: &tokio::runtime::Runtime) -> Vec<Key> {
+fn chain_keys(index: &VCSIndex, runtime: &tokio::runtime::Runtime) -> Vec<Key> {
     let Ok(objects) = runtime.block_on(index.read_objects()) else {
         return Vec::new();
     };
 
     objects
         .into_iter()
-        .filter(|(_, object)| matches!(object, VCSIndexObject::Variant(_)))
+        .filter(|(_, object)| {
+            matches!(
+                object,
+                VCSIndexObject::Variant(_) | VCSIndexObject::Version(_)
+            )
+        })
         .map(|(key, _)| key)
         .collect()
 }
@@ -2269,7 +2288,8 @@ mod tests {
     use super::{
         BringInput, BringRequest, BringVariantRequest, Destination, Item, Messages, Outcome,
         Refusal, VariantRefusal, VariantReport, WriteBring, bring_at, bring_in, is_pattern,
-        landing, matching, parent, pattern_base, placeable, resolve, rooted, under,
+        landing, matching, parent, pattern_base, placeable, resolve, resolve_variant, rooted,
+        under,
     };
     use crate::fetch::Sources;
     use crate::write::request::Common;
@@ -2984,6 +3004,7 @@ mod tests {
         let report = request
             .variant(&Progress::silent(), &Cancellation::new())
             .expect("the variant comes in");
+        assert_eq!(report.variant, second.variant.hex());
         assert_eq!(report.target, "a.txt");
         assert!(dir.join(&report.path).is_file());
 
@@ -2991,6 +3012,105 @@ mod tests {
             request.variant(&Progress::silent(), &Cancellation::new()),
             Err(VariantRefusal::AlreadyMerging)
         ));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A version hash names the variant it points at, and the report names that variant.
+    #[test]
+    fn a_version_is_brought_in_as_the_variant_it_points_at() {
+        let dir =
+            std::env::temp_dir().join(format!("rola-cov-bring-version-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        Workspace::create(&dir).unwrap();
+        let workspace = Workspace::locate(&dir).unwrap();
+        std::fs::write(dir.join("a.txt"), b"one").unwrap();
+        track_file(
+            &workspace,
+            &dir,
+            "a.txt",
+            "alice",
+            "first",
+            TrackOptions::default(),
+        )
+        .unwrap();
+        std::fs::write(dir.join("a.txt"), b"two").unwrap();
+        let second = track_file(
+            &workspace,
+            &dir,
+            "a.txt",
+            "alice",
+            "second",
+            TrackOptions::default(),
+        )
+        .unwrap();
+
+        let request = BringVariantRequest::new(
+            Common {
+                workspace: dir.clone(),
+                offline: true,
+                ..Common::default()
+            },
+            second.version.hex(),
+            "a.txt".to_owned(),
+            None,
+            false,
+        );
+        let report = request
+            .variant(&Progress::silent(), &Cancellation::new())
+            .expect("the version comes in as its variant");
+        assert_eq!(report.variant, second.variant.hex());
+        assert!(dir.join(&report.path).is_file());
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A whole version hash and its head both name the variant the version points at.
+    #[test]
+    fn a_version_hash_and_its_head_name_the_variant() {
+        let dir = std::env::temp_dir().join(format!(
+            "rola-cov-bring-version-head-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        Workspace::create(&dir).unwrap();
+        let workspace = Workspace::locate(&dir).unwrap();
+        std::fs::write(dir.join("a.txt"), b"one").unwrap();
+        track_file(
+            &workspace,
+            &dir,
+            "a.txt",
+            "alice",
+            "first",
+            TrackOptions::default(),
+        )
+        .unwrap();
+        std::fs::write(dir.join("a.txt"), b"two").unwrap();
+        let second = track_file(
+            &workspace,
+            &dir,
+            "a.txt",
+            "alice",
+            "second",
+            TrackOptions::default(),
+        )
+        .unwrap();
+
+        let index = VCSIndex::locate(&dir).expect("the index");
+        let runtime = tokio::runtime::Runtime::new().expect("a runtime");
+        let version = second.version.hex();
+        let head = &version[..8];
+
+        assert_eq!(
+            resolve_variant(&index, &runtime, &version).unwrap(),
+            second.variant
+        );
+        assert_eq!(
+            resolve_variant(&index, &runtime, head).unwrap(),
+            second.variant
+        );
 
         let _ = std::fs::remove_dir_all(&dir);
     }

@@ -11,6 +11,8 @@
 //! [rola status](crate::cmd_status)'s too: what it draws for a file is this, with a row for the work
 //! that was never recorded over it.
 
+use std::collections::HashMap;
+
 use librorolala::storage::{Blake3Hash, Key};
 use librorolala::vcs::{
     BasedVariant, LevelView, LookbackError, Origin, TopKind, VCSIndex, VariantView, read_chain,
@@ -64,6 +66,9 @@ pub const ARG_MAX_MESSAGE_LENGTH: PickerArg<'static, Option<usize>> =
 /// Draw the variants that have not been joined too.
 pub const ARG_SHOW_UNJOINED_VARIANTS: PickerArg<'static, Flag> = arg![show_unjoined_variants: Flag];
 
+/// Draw each row's variant hash to the left of its version hash.
+pub const ARG_SHOW_VARIANT_HASH: PickerArg<'static, Flag> = arg![show_variant_hash: Flag];
+
 /// What a lookback is drawn as, by the run that asked for it.
 ///
 /// A resource rather than state, since it is read where the drawing is made, the renderer, and
@@ -87,6 +92,8 @@ pub struct ResLookback {
     hint: bool,
     /// Whether the variants that have not been joined are drawn too.
     unjoined: bool,
+    /// Whether each row's variant hash is drawn left of its version hash.
+    variant_hash: bool,
 }
 
 impl Default for ResLookback {
@@ -98,6 +105,7 @@ impl Default for ResLookback {
             source: true,
             hint: true,
             unjoined: false,
+            variant_hash: false,
         }
     }
 }
@@ -139,6 +147,12 @@ impl ResLookback {
         self.unjoined
     }
 
+    /// Whether each row's variant hash is drawn left of its version hash.
+    #[must_use]
+    pub const fn variant_hash(&self) -> bool {
+        self.variant_hash
+    }
+
     /// Takes whether the variants that have not been joined are to be drawn.
     pub const fn asked_unjoined(&mut self, show_unjoined_variants: Flag) {
         self.unjoined = matches!(show_unjoined_variants, Flag::Active);
@@ -162,10 +176,12 @@ impl ResLookback {
         no_message: Flag,
         no_creator: Flag,
         max_message_length: Option<usize>,
+        show_variant_hash: Flag,
     ) {
         self.source = !matches!(no_source, Flag::Active);
         self.message = !matches!(no_message, Flag::Active);
         self.creator = !matches!(no_creator, Flag::Active);
+        self.variant_hash = matches!(show_variant_hash, Flag::Active);
 
         if let Some(length) = max_message_length {
             self.max_message_length = length;
@@ -219,6 +235,7 @@ pub fn complete_vcs_index_lookback(ctx: ShellContext, index: &mut LazyRes<ResVCS
                 ARG_NO_CREATOR: t!("vcs_index_lookback.complete.no_creator"),
                 ARG_MAX_MESSAGE_LENGTH: t!("vcs_index_lookback.complete.max_message_length"),
                 ARG_SHOW_UNJOINED_VARIANTS: t!("vcs_index_lookback.complete.show_unjoined_variants"),
+                ARG_SHOW_VARIANT_HASH: t!("vcs_index_lookback.complete.show_variant_hash"),
             },
         );
     }
@@ -257,6 +274,7 @@ pub fn vcs_index_lookback(args: EntryVcsIndexLookback, lookback: &mut ResLookbac
         .pick(ARG_NO_CREATOR)
         .pick(ARG_MAX_MESSAGE_LENGTH)
         .pick(ARG_SHOW_UNJOINED_VARIANTS)
+        .pick(ARG_SHOW_VARIANT_HASH)
         .pick_or_route(arg![String], || {
             ErrorVcsIndexArgument {
                 argument: "HASH".to_owned(),
@@ -265,17 +283,31 @@ pub fn vcs_index_lookback(args: EntryVcsIndexLookback, lookback: &mut ResLookbac
         })
         .pick(&UNMATCHED)
         .to_result();
-    let (no_source, no_message, no_creator, max_message_length, unjoined, hash, unmatched) =
-        match picked {
-            Ok(picked) => picked,
-            Err(next) => return next,
-        };
+    let (
+        no_source,
+        no_message,
+        no_creator,
+        max_message_length,
+        unjoined,
+        variant_hash,
+        hash,
+        unmatched,
+    ) = match picked {
+        Ok(picked) => picked,
+        Err(next) => return next,
+    };
 
     if let Some(next) = crate::unmatched::refused(&unmatched, "vcs-index lookback") {
         return next;
     }
 
-    lookback.asked(no_source, no_message, no_creator, max_message_length);
+    lookback.asked(
+        no_source,
+        no_message,
+        no_creator,
+        max_message_length,
+        variant_hash,
+    );
     lookback.asked_unjoined(unjoined);
 
     StateVcsIndexLookback { hash }.into()
@@ -357,6 +389,7 @@ pub fn from_object(
         top: chain.top,
         origin: chain.origin,
         first: chain.first,
+        version_hashes: chain.version_hashes,
         unjoined,
         standing: None,
         local: None,
@@ -438,6 +471,12 @@ pub struct ResultVcsIndexLookback {
     /// It is the one based on the root, which is drawn at no level and so is not among the levels;
     /// it is drawn as the last row, since a row is a variant.
     pub(crate) first: Option<VariantView>,
+    /// The full hash of each version in the chain, by the version's number.
+    ///
+    /// The drawing is by variant, but the hash a reader is shown is the version's. The map is what
+    /// lets `--json` answer the same hash the terminal names.
+    #[serde(default)]
+    pub(crate) version_hashes: HashMap<u64, String>,
     /// The variants based on a version of the chain that no link reaches, when they were asked for.
     #[serde(skip)]
     pub(crate) unjoined: Vec<BasedVariant>,
@@ -722,6 +761,12 @@ pub fn probe_status_file(kind: usize) -> ResultVcsIndexLookback {
             vault: "localhost".to_owned(),
         }),
         first: Some(variant("f0a2d4c", "Weicao", "Start the chain")),
+        version_hashes: HashMap::from([
+            (0, "a6d4e5f".to_owned()),
+            (1, "f5c3d4e".to_owned()),
+            (2, "e4b2c3d".to_owned()),
+            (3, "d3a1b2c".to_owned()),
+        ]),
         unjoined: Vec::new(),
         local: Some("Assets/hero.psd".to_owned()),
         sources: vec![
@@ -773,7 +818,7 @@ pub fn probe_status_file(kind: usize) -> ResultVcsIndexLookback {
         2 => {
             result.unjoined = vec![BasedVariant {
                 number: 2,
-                version: "b2c4e6f".to_owned(),
+                version: "e4b2c3d".to_owned(),
                 variant: variant("u9c1e7b", "wzc35418", "Unjoined experiment"),
             }];
         }

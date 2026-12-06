@@ -25,6 +25,10 @@ use crate::vcs_index::cmd_vcs_index_lookback::{
 const HASH: usize = 7;
 
 /// What a drawing shows, as the run that asked for it.
+// The fields are the flags a run names, one each, and they are independent: a drawing may leave out
+// the message and the creator while keeping the source and the variant hash. A bitfield or an enum
+// would say less than the run asked for.
+#[allow(clippy::struct_excessive_bools)]
 #[derive(Debug, Clone, Copy)]
 pub struct Options {
     /// Whether what each variant says is drawn.
@@ -35,6 +39,8 @@ pub struct Options {
     pub max_message_length: usize,
     /// Whether the source capsule a row carries is drawn.
     pub source: bool,
+    /// Whether each row's variant hash is drawn left of its version hash.
+    pub variant_hash: bool,
 }
 
 impl Default for Options {
@@ -44,6 +50,7 @@ impl Default for Options {
             creator: true,
             max_message_length: DEFAULT_MESSAGE_LENGTH,
             source: true,
+            variant_hash: false,
         }
     }
 }
@@ -56,6 +63,7 @@ impl Options {
             creator: lookback.creator(),
             max_message_length: lookback.max_message_length(),
             source: lookback.source(),
+            variant_hash: lookback.variant_hash(),
         }
     }
 }
@@ -98,8 +106,10 @@ enum Mood {
 struct Row {
     /// The hash the index names it by, or nothing for the unrecorded work.
     hash: String,
-    /// The seven characters the row shows.
+    /// The seven characters of the version hash the row shows.
     label: String,
+    /// The seven characters of the variant hash, drawn when the run asks for it.
+    variant_label: String,
     /// Who made it, or nothing when the run leaves that out.
     creator: String,
     /// What it says, already cut to the length the run asked for.
@@ -126,6 +136,7 @@ fn rows(result: &ResultVcsIndexLookback, options: &Options) -> Vec<Row> {
         rows.push(Row {
             hash: String::new(),
             label: "???????".to_owned(),
+            variant_label: "???????".to_owned(),
             creator: if options.creator {
                 "???".to_owned()
             } else {
@@ -164,16 +175,30 @@ fn rows(result: &ResultVcsIndexLookback, options: &Options) -> Vec<Row> {
         let mut group: Vec<Row> = Vec::new();
 
         if let Some(level) = level {
+            let version = result
+                .version_hashes
+                .get(&level.number)
+                .map_or("", String::as_str);
+
             for merged in &level.merged {
-                group.push(variant_row(merged, options, false));
+                group.push(variant_row(merged, version, options, false));
             }
         }
         for unjoined in result.unjoined.iter().filter(|one| one.number == number) {
-            group.push(variant_row(&unjoined.variant, options, false));
+            group.push(variant_row(
+                &unjoined.variant,
+                &unjoined.version,
+                options,
+                false,
+            ));
         }
         if let Some(level) = level {
             produced.insert(number.saturating_add(1), rows.len() + group.len());
-            group.push(variant_row(&level.variant, options, true));
+            let version = result
+                .version_hashes
+                .get(&level.number)
+                .map_or("", String::as_str);
+            group.push(variant_row(&level.variant, version, options, true));
         }
 
         rows.append(&mut group);
@@ -181,7 +206,12 @@ fn rows(result: &ResultVcsIndexLookback, options: &Options) -> Vec<Row> {
 
     if let Some(first) = &result.first {
         produced.insert(0, rows.len());
-        rows.push(variant_row(first, options, true));
+        rows.push(variant_row(
+            first,
+            result.version_hashes.get(&0).map_or("", String::as_str),
+            options,
+            true,
+        ));
     }
 
     let drawn: std::collections::HashSet<String> = rows
@@ -204,10 +234,15 @@ fn rows(result: &ResultVcsIndexLookback, options: &Options) -> Vec<Row> {
 }
 
 /// One row for a variant, as the run asked for it.
-fn variant_row(variant: &VariantView, options: &Options, spine: bool) -> Row {
+fn variant_row(variant: &VariantView, version: &str, options: &Options, spine: bool) -> Row {
     Row {
         hash: variant.hash.clone(),
-        label: short_hash(&variant.hash).to_owned(),
+        label: if version.is_empty() {
+            "???????".to_owned()
+        } else {
+            short_hash(version).to_owned()
+        },
+        variant_label: short_hash(&variant.hash).to_owned(),
         creator: if options.creator {
             variant.creator.clone()
         } else {
@@ -816,7 +851,8 @@ impl Cell {
     }
 }
 
-/// Draws one row: its hash, its lane glyphs, its source, and its words.
+/// Draws one row: its version hash, the variant hash when asked, its lane glyphs, its source, and
+/// its words.
 // A row needs the drawing it stands in, the lanes around it, the sources it may name, and the words
 // the run asked for, so the count is what the line is made of rather than a signature written long.
 #[allow(clippy::too_many_arguments)]
@@ -832,9 +868,15 @@ fn render_row(
     glyphs: Glyphs,
 ) -> String {
     let mut line: Vec<Cell> = Vec::new();
-    write(&mut line, 0, &row.label, Ink::hash());
+    let start = if options.variant_hash {
+        let _ = write(&mut line, 0, &row.variant_label, Ink::hash());
+        let _ = write(&mut line, HASH + 1, &row.label, Ink::hash());
+        HASH * 2 + 2
+    } else {
+        let _ = write(&mut line, 0, &row.label, Ink::hash());
+        HASH + 1
+    };
 
-    let start = HASH + 1;
     let width = widest * 2 + 1;
     let mut graph = vec![Cell::blank(); width];
 
@@ -1086,11 +1128,18 @@ mod tests {
 
     /// The chain a test draws, without a file behind it.
     fn chain(levels: Vec<LevelView>, first: Option<VariantView>) -> ResultVcsIndexLookback {
+        let version_hashes = levels
+            .iter()
+            .map(|level| (level.number, format!("{:07x}", 0x0100_0000 + level.number)))
+            .chain(first.as_ref().map(|_| (0_u64, "1000000".to_owned())))
+            .collect();
+
         ResultVcsIndexLookback {
             levels,
             top: TopKind::Version,
             origin: None,
             first,
+            version_hashes,
             unjoined: Vec::new(),
             standing: None,
             local: None,
@@ -1101,7 +1150,12 @@ mod tests {
 
     /// The drawing, with the box-drawing glyphs, as the plain text of each line.
     fn shown(result: &ResultVcsIndexLookback) -> Vec<String> {
-        draw_with(result, &Options::default(), Glyphs::of(ThemeChoice::Pretty))
+        shown_with(result, &Options::default())
+    }
+
+    /// The drawing with the options a test states, as the plain text of each line.
+    fn shown_with(result: &ResultVcsIndexLookback, options: &Options) -> Vec<String> {
+        draw_with(result, options, Glyphs::of(ThemeChoice::Pretty))
             .iter()
             .map(|line| plain(line))
             .collect()
@@ -1133,7 +1187,24 @@ mod tests {
             None,
         );
 
-        assert_eq!(shown(&result), ["a3f1c2d o Weicao: Add"]);
+        assert_eq!(shown(&result), ["1000001 o Weicao: Add"]);
+    }
+
+    #[test]
+    fn the_variant_hash_is_drawn_left_of_the_version_hash_when_asked() {
+        let result = chain(
+            vec![level(1, variant("a3f1c2d", "Weicao", "Add"), Vec::new())],
+            None,
+        );
+        let options = Options {
+            variant_hash: true,
+            ..Options::default()
+        };
+
+        assert_eq!(
+            shown_with(&result, &options),
+            ["a3f1c2d 1000001 o Weicao: Add"]
+        );
     }
 
     /// A row both sides name takes the remote's path, since the local name of a root is empty.
@@ -1159,7 +1230,7 @@ mod tests {
             },
         ];
 
-        assert_eq!(shown(&result), ["a3f1c2d o (dev) Weicao: Add"]);
+        assert_eq!(shown(&result), ["1000001 o (dev) Weicao: Add"]);
     }
 
     /// Two entries with different identities are both named, the local one first.
@@ -1186,7 +1257,7 @@ mod tests {
 
         assert_eq!(
             shown(&result),
-            ["a3f1c2d o (LOCAL:art.psd) (ORIGIN:dev.psd) Weicao: Add"]
+            ["1000001 o (LOCAL:art.psd) (ORIGIN:dev.psd) Weicao: Add"]
         );
     }
 
@@ -1204,7 +1275,7 @@ mod tests {
             uuid: "one".to_owned(),
         }];
 
-        assert_eq!(shown(&result), ["a3f1c2d o (LOCAL) Weicao: Add"]);
+        assert_eq!(shown(&result), ["1000001 o (LOCAL) Weicao: Add"]);
     }
 
     #[test]
@@ -1228,9 +1299,9 @@ mod tests {
         assert_eq!(
             shown(&result),
             [
-                "b2c4e6f o-╮ Weicao: Add",
-                "d4b7c8e | o SmallFox: Fix",
-                "c1e9a3b o-╯ Weicao: Base",
+                "1000002 o-╮ Weicao: Add",
+                "1000001 | o SmallFox: Fix",
+                "1000001 o-╯ Weicao: Base",
             ]
         );
     }
@@ -1283,14 +1354,14 @@ mod tests {
         assert_eq!(
             shown(&result),
             [
-                "f1142bf   o   Weicao: fine",
-                "7dd7d44 o |   Weicao: NEXT",
-                "3c8d795 | | o Weicao: ok",
-                "50d3d16 o-╯ | Weicao: A",
-                "c23713a o---╯ Weicao: track",
-                "d592307 o     Weicao: First Init",
-                "d10d15b o     Weicao: OK",
-                "2abe3b2 o     Weicao: First",
+                "db8118    o   Weicao: fine",
+                "1000004 o |   Weicao: NEXT",
+                "51cfb4  | | o Weicao: ok",
+                "1000003 o-╯ | Weicao: A",
+                "1000002 o---╯ Weicao: track",
+                "1000001 o     Weicao: First Init",
+                "1000000 o     Weicao: OK",
+                "1000000 o     Weicao: First",
             ]
         );
     }
@@ -1345,12 +1416,12 @@ mod tests {
         assert_eq!(
             shown(&result),
             [
-                "79ccb06 o-╮ Weicao: Merge the appended text",
-                "63d7af8 | o SmallFox: Check the new build",
-                "7ef67b8 o-┤ Weicao: Merge",
-                "15055f4 | o SmallFox: Branch from the first version",
-                "cd03996 o | SmallFox: Derive from the read-only copy",
-                "c19ea80 o-╯ Weicao: Add the first README",
+                "1000002 o-╮ Weicao: Merge the appended text",
+                "1000001 | o SmallFox: Check the new build",
+                "1000001 o-┤ Weicao: Merge",
+                "1000000 | o SmallFox: Branch from the first version",
+                "1000000 o | SmallFox: Derive from the read-only copy",
+                "1000000 o-╯ Weicao: Add the first README",
             ]
         );
     }

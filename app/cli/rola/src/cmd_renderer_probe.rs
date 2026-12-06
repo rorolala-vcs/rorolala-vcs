@@ -16,7 +16,7 @@ use mingling::{
         suggest,
     },
     metadata::Description,
-    picker::EntryPicker,
+    picker::{EntryPicker, value::Flag},
     res::ResExitCode,
 };
 use rorolala_utils_cli_theme::{err_line, help_line, trd};
@@ -225,7 +225,13 @@ pub fn renderer_probe_status_file(
         return next;
     }
 
-    lookback.asked(no_source, no_message, no_creator, max_message_length);
+    lookback.asked(
+        no_source,
+        no_message,
+        no_creator,
+        max_message_length,
+        Flag::Inactive,
+    );
 
     StateRendererProbeStatusFile {
         kind: kind.and_then(|kind| kind.parse().ok()).unwrap_or(0),
