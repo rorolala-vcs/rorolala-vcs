@@ -72,6 +72,7 @@ pub struct Tool {
 /// The program understands one word itself, the flag that asks what it carries; every other word
 /// belongs to a tool. The first word left names a tool, and what follows it is handed over as it was
 /// written, so a flag is the tool's to read rather than this program's to know.
+#[must_use]
 pub fn main_entry(args: Vec<String>) -> ExitCode {
     set_locale(&language());
 

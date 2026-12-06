@@ -41,16 +41,32 @@ int main() {
     }
     want(!reading->locked(), "giving the guard back gives the lock back");
 
-    // A file the Work holds, named the way a Layout names one. The Workspace does not carry the
-    // directory yet, so the fixture makes it before the plan is asked for.
+    // The Layout names two paths the tree does not hold, and a plan refuses to run while a named
+    // path is lost, so the fixture's own paths are laid down before the plan is asked for. The
+    // file the plan adds is laid down beside them.
     std::filesystem::create_directories(directory / "art");
+    std::filesystem::create_directories(directory / "@" / "removed");
+    {
+        std::ofstream file{directory / "art" / "hero.psd", std::ios::binary};
+        want(static_cast<bool>(file), "the fixture's own file is written");
+        file << "hero";
+    }
+    {
+        std::ofstream file{directory / "@" / "removed" / "old.psd", std::ios::binary};
+        want(static_cast<bool>(file), "the deprecated fixture file is written");
+        file << "old";
+    }
     {
         std::ofstream file{directory / "art" / "cxx.psd", std::ios::binary};
         want(static_cast<bool>(file), "the file a plan names is written");
         file << "one";
     }
 
+    const auto account = harness::text("ROLA_ACCOUNT");
+    want(!account.empty(), "the runner names the fixture account");
+
     rola::TrackRequest request{};
+    request.common.account = account;
     request.files = {"art/cxx.psd"};
 
     auto plan = writer.plan_track(request);
