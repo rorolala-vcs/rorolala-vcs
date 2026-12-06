@@ -100,7 +100,7 @@ rather than tens of seconds.
 
 ### 1. **\[BREAKING!\]** [`app`] [`rola`] Draw query results as tables with short, colored identifiers
 
-Query commands now draw tables where they list records: a header, aligned columns and a color for each kind of value, in place of their previous default templates. A `Uuid` is drawn as its first eight digits, a hash as its first seven, and an object key as bare hexadecimal. Commands that resolve a `Uuid` against a Layout, such as `tree set-refs`, `status` and `layout fetch --with`, accept such a prefix when it names one UUID among their candidates, and `--json` and `--format` keep writing the full values.
+Query commands now draw tables where they list records: a header, aligned columns and a color for each kind of value, in place of their previous default templates. A `Uuid` is drawn as its first eight digits, a hash as its first seven, and an object key as bare hexadecimal. Commands that resolve a `Uuid` against a Layout, such as `tree set-refs`, `status` and `layout fetch --with`, accept such a prefix when it names one UUID among their candidates, and `--json` and `--format` keep writing the full values. The `entries` and `layout entries` tables also name the account that holds each entry, drawn as `-` when nobody holds it.
 
 A script that read the old default output has to ask for `--json` or `--format`, or read the table. The progress rows keep their columns, but the theme now chooses their line characters and the translations choose their labels.
 
