@@ -5,11 +5,11 @@ use librorolala::storage::Key;
 use librorolala::tree_refs;
 use librorolala::workspace::Workspace;
 use mingling::{
-    Grouped, LazyRes, ShellContext, Suggest,
+    Grouped, LazyRes, ShellContext, StructuralData, Suggest,
     consts::UNMATCHED,
     macros::{
-        buffer, chain, command, completion, help, metadata, r_eprintln, r_println, renderer,
-        routeify, suggest,
+        buffer, chain, command, completion, empty_result, help, metadata, r_eprintln, r_print,
+        r_println, render_each, renderer, routeify, suggest,
     },
     metadata::Description,
     picker::EntryPicker,
@@ -17,15 +17,18 @@ use mingling::{
 };
 use rorolala_cli_setups::ResWorkspace;
 use rorolala_errors::Failure;
-use rorolala_utils_cli_theme::{err_line, help_line, trd};
+use rorolala_utils_cli_theme::{Cell, Column, Table, err_line, help_line, trd};
 use rorolala_utils_constants::VAULT_LAYOUT_NAME;
 use rorolala_utils_location::Locate as _;
 use rust_i18n::t;
+use serde::Serialize;
 
 use crate::Next;
-use crate::exit_codes::{EC_ERR_TREE_ARGUMENT, EC_ERR_TREE_FAILED, EC_HELP};
+use crate::exit_codes::{EC_ERR_FORMAT, EC_ERR_TREE_ARGUMENT, EC_ERR_TREE_FAILED, EC_HELP};
 use crate::failure::failure;
+use crate::format::ResFormat;
 use crate::layout::readonly_layout_copy;
+use crate::table;
 use crate::tree::cmd_tree::ErrorTreeShouldInWorkspace;
 
 #[help(buffer)]
@@ -82,7 +85,11 @@ pub fn tree_refs(args: EntryTreeRefs) -> Next {
 pub struct StateTreeRefs;
 
 #[chain(routeify)]
-pub fn handle_tree_refs(_: StateTreeRefs, workspace: &mut LazyRes<ResWorkspace>) -> Next {
+pub fn handle_tree_refs(
+    _: StateTreeRefs,
+    workspace: &mut LazyRes<ResWorkspace>,
+    format: &mut ResFormat,
+) -> Next {
     workspace.get_ref().check()?;
 
     // UNWRAP: `check` above is what a run without a Workspace fails with, and this run did not
@@ -112,7 +119,7 @@ pub fn handle_tree_refs(_: StateTreeRefs, workspace: &mut LazyRes<ResWorkspace>)
         refs.iter().any(|tree_ref| tree_ref.id == id)
             || tracked_layout(held).is_some_and(|remote| remote.entry(id).is_some())
     });
-    let mut lines: Vec<(String, String)> = Vec::new();
+    let mut items: Vec<TreeRefItem> = Vec::new();
 
     if !named
         && root_id.is_some()
@@ -120,27 +127,37 @@ pub fn handle_tree_refs(_: StateTreeRefs, workspace: &mut LazyRes<ResWorkspace>)
     {
         let (uuid, version) = root_record(&layout);
 
-        lines.push((name.to_string(), line(&uuid, &version)));
+        items.push(TreeRefItem {
+            name: name.to_string(),
+            uuid,
+            version,
+        });
     }
 
     for tree_ref in refs {
         let version = Key::new(tree_ref.cached).hex();
 
-        lines.push((
-            tree_ref.name.to_string(),
-            line(&tree_ref.id.to_string(), &version),
-        ));
+        items.push(TreeRefItem {
+            name: tree_ref.name.to_string(),
+            uuid: tree_ref.id.to_string(),
+            version,
+        });
     }
 
-    lines.sort_by(|left, right| left.0.cmp(&right.0));
+    items.sort_by(|left, right| left.name.cmp(&right.name));
 
-    ResultTreeRefs {
-        lines: lines
-            .into_iter()
-            .map(|(name, rest)| format!("{name}  {rest}"))
-            .collect(),
+    if format.is_structured() {
+        render_each!(&items);
+
+        return empty_result!();
     }
-    .into()
+
+    format.set(
+        "refs",
+        items.iter().map(|item| serde_json::json!(item)).collect(),
+    );
+
+    ResultTreeRefs { refs: items }.into()
 }
 
 /// The copy of the Vault's own Layout the Layout being worked in tracks, when there is one here.
@@ -163,29 +180,59 @@ fn root_record(layout: &Layout) -> (String, String) {
     (id.to_string(), version)
 }
 
-/// The rest of a line: the `Uuid`, and the head of the version.
-fn line(uuid: &str, version: &str) -> String {
-    let uuid = if uuid.is_empty() { "-" } else { uuid };
-    let short = if version.is_empty() {
-        "-"
-    } else {
-        &version[..version.len().min(7)]
-    };
-
-    format!("{uuid}  {short}")
+/// One name a tree is known by.
+#[derive(Clone, Grouped, StructuralData, Serialize)]
+pub struct TreeRefItem {
+    /// The name the tree is known by.
+    name: String,
+    /// The `Uuid` of the tree.
+    uuid: String,
+    /// The version the name records, as hex.
+    version: String,
 }
 
 /// Result: the local names were listed.
-#[derive(Grouped)]
+#[derive(Grouped, StructuralData, Serialize)]
 pub struct ResultTreeRefs {
-    /// One line per name, already in the order they are printed.
-    lines: Vec<String>,
+    /// One entry per name, in name order.
+    refs: Vec<TreeRefItem>,
 }
 
 #[renderer(buffer)]
-pub fn render_result_tree_refs(result: ResultTreeRefs) {
-    for line in &result.lines {
-        r_println!("{line}");
+pub fn render_result_tree_refs(result: ResultTreeRefs, format: &ResFormat, ec: &mut ResExitCode) {
+    if format.is_structured() {
+        return mingling::RenderResult::default();
+    }
+
+    if let Some(drawn) = format.drawn() {
+        match drawn {
+            Ok(text) => r_print!("{text}"),
+            Err(error) => {
+                r_eprintln!(
+                    "{}",
+                    err_line!(t!("format.err_format", reason = error).trim())
+                );
+                ec.exit_code = EC_ERR_FORMAT;
+            }
+        }
+    } else if result.refs.is_empty() {
+        return mingling::RenderResult::default();
+    } else {
+        let mut drawn = Table::new([
+            Column::auto(t!("common.table.name")),
+            Column::auto(t!("common.table.uuid")),
+            Column::auto(t!("common.table.version")),
+        ]);
+
+        for item in &result.refs {
+            drawn.row([
+                Cell::text(&item.name),
+                table::identity(&item.uuid),
+                table::revision(&item.version),
+            ]);
+        }
+
+        r_println!("{}", drawn.render());
     }
 }
 

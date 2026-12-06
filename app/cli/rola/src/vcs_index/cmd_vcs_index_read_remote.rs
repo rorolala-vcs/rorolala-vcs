@@ -33,7 +33,7 @@ use crate::hash::looks_like_hash;
 use crate::keys::account_named;
 use librorolala::vcs::view::view_of;
 
-use crate::vcs_index::cmd_vcs_index_read::{DEFAULT_FORMAT, ResultVcsIndexRead};
+use crate::vcs_index::cmd_vcs_index_read::ResultVcsIndexRead;
 use crate::vcs_index::{ErrorVcsIndexArgument, ErrorVcsIndexNotFound, hash_of, read_remote};
 
 #[help(buffer)]
@@ -94,11 +94,7 @@ pub fn complete_vcs_index_read_remote(
 /// [`vcs-index ls-remote-variants`](crate::vcs_index::cmd_vcs_index_ls_remote_variants), whatever
 /// the exchange reports.
 #[command(node = "vcs-index.read-remote", entry = EntryVcsIndexReadRemote)]
-pub fn vcs_index_read_remote(
-    args: EntryVcsIndexReadRemote,
-    format: &mut ResFormat,
-    offline: &ResOffline,
-) -> Next {
+pub fn vcs_index_read_remote(args: EntryVcsIndexReadRemote, offline: &ResOffline) -> Next {
     // The object read is the other end's, so an offline run has none of it to read.
     if **offline {
         return ErrorOffline.into();
@@ -115,7 +111,6 @@ pub fn vcs_index_read_remote(
         .into();
     };
 
-    format.default_template(DEFAULT_FORMAT);
     StateVcsIndexReadRemote { hash, vault }.into()
 }
 

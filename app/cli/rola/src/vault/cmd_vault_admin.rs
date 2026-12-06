@@ -20,7 +20,7 @@ use mingling::{
     res::ResExitCode,
 };
 use rorolala_cli_setups::{ResVault, ResVaultConfig, ResWorkspace};
-use rorolala_utils_cli_theme::trd;
+use rorolala_utils_cli_theme::{Role, trd};
 use rust_i18n::t;
 use serde::Serialize;
 
@@ -321,7 +321,7 @@ pub fn render_result_vault_admins(result: ResultVaultAdmins) {
         r_println!("{}", t!("vault_admin.result_none").trim());
     } else {
         for admin in &result.admins {
-            r_println!("{admin}");
+            r_println!("{}", Role::Person.paint(admin));
         }
     }
 }

@@ -18,21 +18,16 @@ use mingling::{
 };
 use rorolala_cli_setups::ResVCSIndex;
 use rorolala_errors::Failure as _;
-use rorolala_utils_cli_theme::{err_line, trd};
+use rorolala_utils_cli_theme::{Column, Role, Table, err_line, trd};
 use rust_i18n::t;
 use serde::Serialize;
 
 use crate::Next;
 use crate::exit_codes::{EC_ERR_FORMAT, EC_HELP};
 use crate::format::ResFormat;
+use crate::hash::hash_head;
+use crate::table;
 use crate::vcs_index::{ErrorVcsIndexNoIndex, ErrorVcsIndexRead, hex, runtime, variant_tail};
-
-/// How a listing of the variants is drawn when no template is named.
-///
-/// One line a variant, which is what the command has always printed except that the colour is not
-/// in it: a template says nothing about a terminal. `hash` is the variant's own hash, which the
-/// index names it by and `--json` does not carry, the two are otherwise the same fields.
-const DEFAULT_FORMAT: &str = "{{ variants.hash }} -> {{ variants.variant.base_version }} (store:{{ variants.variant.storage_hash }}){% if variants.variant.join %} (join:{{ variants.variant.join }}){% endif %}";
 
 #[help(buffer)]
 pub fn help_vcs_index_ls_variants(_: EntryVcsIndexLsVariants, ec: &mut ResExitCode) {
@@ -63,8 +58,7 @@ pub fn desc_vcs_index_ls_variants() -> Description {
 /// Renders [`ErrorVcsIndexNoIndex`] when the run is nowhere an index is, and
 /// [`ErrorVcsIndexRead`] when the index could not be read.
 #[command(node = "vcs-index.ls-variants")]
-pub fn vcs_index_ls_variants(format: &mut ResFormat) -> StateVcsIndexLsVariants {
-    format.default_template(DEFAULT_FORMAT);
+pub fn vcs_index_ls_variants() -> StateVcsIndexLsVariants {
     StateVcsIndexLsVariants
 }
 
@@ -140,10 +134,13 @@ pub struct ItemVariant {
 /// What one variant is drawn as, in the plain listing and in the stream's fallback.
 #[renderer(buffer)]
 pub fn render_item_variant(item: ItemVariant) {
+    let variant = item.variant.hash().hex();
+    let base = hex(item.variant.base_version());
+
     r_println!(
         "{} -> {}{}",
-        item.variant.hash().hex(),
-        hex(item.variant.base_version()),
+        Role::Revision.paint(hash_head(&variant)),
+        Role::Revision.paint(hash_head(&base)),
         variant_tail(item.variant.storage_hash(), item.variant.join())
     );
 }
@@ -176,15 +173,34 @@ pub fn render_result_vcs_index_ls_variants(
                 ec.exit_code = EC_ERR_FORMAT;
             }
         }
+    } else if result.variants.is_empty() {
+        return mingling::RenderResult::default();
     } else {
+        let mut drawn = Table::new([
+            Column::auto(t!("common.table.variant")),
+            Column::auto(t!("common.table.base")),
+            Column::auto(t!("common.table.storage")),
+            Column::auto(t!("common.table.join")),
+        ]);
+
         for item in &result.variants {
-            r_println!(
-                "{} -> {}{}",
-                item.variant.hash().hex(),
-                hex(item.variant.base_version()),
-                variant_tail(item.variant.storage_hash(), item.variant.join())
-            );
+            let variant = item.variant.hash().hex();
+            let base = hex(item.variant.base_version());
+            let storage = hex(item.variant.storage_hash());
+            let join = item
+                .variant
+                .join()
+                .map_or_else(table::dash, |join| table::revision(&hex(join)));
+
+            drawn.row([
+                table::revision(&variant),
+                table::revision(&base),
+                table::content(&storage),
+                join,
+            ]);
         }
+
+        r_println!("{}", drawn.render());
     }
 }
 

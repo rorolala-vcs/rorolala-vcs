@@ -18,7 +18,7 @@ use mingling::{
     res::ResExitCode,
 };
 use rorolala_cli_setups::ResWorkspaceConfig;
-use rorolala_utils_cli_theme::{err_line, trd};
+use rorolala_utils_cli_theme::{Column, Role, Table, err_line, trd};
 use rorolala_workspace::Config as WorkspaceConfig;
 use rust_i18n::t;
 use serde::Serialize;
@@ -28,15 +28,7 @@ use crate::cmd_create::ErrorWorkspaceNotExist;
 use crate::error::ErrorConfigUnreadable;
 use crate::exit_codes::{EC_ERR_FORMAT, EC_HELP};
 use crate::format::ResFormat;
-
-/// How a listing of the Vaults is drawn when no template is named.
-///
-/// One name and address a line. Each Vault also carries whether it is the one reached for,
-/// `is_default`, in the data a template or `--json` reads.
-const DEFAULT_VAULT_LS_FORMAT: &str = "{{ vaults.name }}  {{ vaults.address }}";
-
-/// How the default Vault is drawn when no template is named.
-const DEFAULT_VAULT_DEFAULT_FORMAT: &str = "{{ name }}";
+use crate::table;
 
 #[help(buffer)]
 pub fn help_vault(_: EntryVault, ec: &mut ResExitCode) {
@@ -120,22 +112,34 @@ pub fn render_result_vaults(result: ResultVaults) {
     if result.vaults.is_empty() {
         r_println!("{}", t!("vault.result_none").trim());
     } else {
-        let width = result
-            .vaults
-            .iter()
-            .map(|(name, _)| name.chars().count())
-            .max()
-            .unwrap_or_default();
-
-        for (name, address) in result.vaults {
-            let vault = format!("{name:<width$}  {address}");
-            if result.current.as_deref() == Some(name.as_str()) {
-                r_println!("{}", t!("vault.result_current", vault = vault).trim());
-            } else {
-                r_println!("{vault}");
-            }
-        }
+        r_println!(
+            "{}",
+            vaults_table(result.vaults.iter().map(|(name, address)| (
+                name.as_str(),
+                address.as_str(),
+                result.current.as_deref() == Some(name.as_str())
+            )))
+        );
     }
+}
+
+/// The Vaults as a table: the name, the address, and whether it is the one reached for.
+fn vaults_table<'a>(vaults: impl IntoIterator<Item = (&'a str, &'a str, bool)>) -> String {
+    let mut drawn = Table::new([
+        Column::auto(t!("common.table.name")),
+        Column::auto(t!("common.table.address")),
+        Column::auto(t!("common.table.default")),
+    ]);
+
+    for (name, address, default) in vaults {
+        drawn.row([
+            table::location(name),
+            table::location(address),
+            table::yes(default),
+        ]);
+    }
+
+    drawn.render()
 }
 
 #[help(buffer)]
@@ -167,8 +171,7 @@ pub fn complete_vault_ls() -> Suggest {
 /// Workspace reaches for, so a run that reads the output as a program can tell which one is chosen
 /// without a marker a person would read.
 #[command(node = "vault.ls")]
-pub fn vault_ls(format: &mut ResFormat) -> StateVaultLs {
-    format.default_template(DEFAULT_VAULT_LS_FORMAT);
+pub fn vault_ls() -> StateVaultLs {
     StateVaultLs
 }
 
@@ -248,10 +251,17 @@ pub fn render_result_vault_ls(result: ResultVaultLs, format: &ResFormat, ec: &mu
                 ec.exit_code = EC_ERR_FORMAT;
             }
         }
+    } else if result.vaults.is_empty() {
+        r_println!("{}", t!("vault.result_none").trim());
     } else {
-        for vault in &result.vaults {
-            r_println!("{}  {}", vault.name, vault.address);
-        }
+        r_println!(
+            "{}",
+            vaults_table(result.vaults.iter().map(|vault| (
+                vault.name.as_str(),
+                vault.address.as_str(),
+                vault.is_default
+            )))
+        );
     }
 }
 
@@ -282,8 +292,7 @@ pub fn complete_vault_default() -> Suggest {
 /// The name alone, so a run can read it without a sentence around it. Nothing is printed when no
 /// Vault has been chosen, since there is none to name.
 #[command(node = "vault.default")]
-pub fn vault_default(format: &mut ResFormat) -> StateVaultDefault {
-    format.default_template(DEFAULT_VAULT_DEFAULT_FORMAT);
+pub fn vault_default() -> StateVaultDefault {
     StateVaultDefault
 }
 
@@ -344,6 +353,6 @@ pub fn render_result_vault_default(
             }
         }
     } else {
-        r_println!("{}", result.name);
+        r_println!("{}", Role::Location.paint(&result.name));
     }
 }

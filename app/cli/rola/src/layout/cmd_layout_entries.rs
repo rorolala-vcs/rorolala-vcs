@@ -1,7 +1,5 @@
 //! The `rola layout entries` command: what a Layout's entries hold.
 
-use std::str::FromStr as _;
-
 use librorolala::storage::Key;
 use mingling::{
     Grouped, LazyRes, ShellContext, StructuralData, Suggest,
@@ -14,10 +12,9 @@ use mingling::{
     res::ResExitCode,
 };
 use rorolala_cli_setups::{ResVault, ResWorkspace};
-use rorolala_utils_cli_theme::{err_line, trd};
+use rorolala_utils_cli_theme::{Column, Role, Table, err_line, trd};
 use rust_i18n::t;
 use serde::Serialize;
-use uuid::Uuid;
 
 use crate::Next;
 use crate::complete::{
@@ -26,7 +23,9 @@ use crate::complete::{
 };
 use crate::exit_codes::{EC_ERR_FORMAT, EC_HELP};
 use crate::format::ResFormat;
-use crate::layout::{ErrorLayoutArgument, chosen};
+use crate::hash::{UuidMiss, hash_head, resolve_uuid_among, uuid_head};
+use crate::layout::{ErrorLayoutUuid, chosen};
+use crate::table;
 
 /// The prefix a remote path carries when the file has been deprecated.
 ///
@@ -34,13 +33,6 @@ use crate::layout::{ErrorLayoutArgument, chosen};
 /// deprecated, and everything else reads as live. A local Layout names its own files and never
 /// carries the marker, so what is read locally is never deprecated.
 const REMOVED_PREFIX: &str = "@/removed/";
-
-/// How a listing of the entries is drawn when no template is named.
-///
-/// One entry a line: the path it is at, the `Uuid` it is known by, and the version it is at. What
-/// it is held by, what it says, and whether it is deprecated are in the data a template or `--json`
-/// reads.
-pub const DEFAULT_FORMAT: &str = "{{ entries.path }}  {{ entries.uuid }}  {{ entries.version }}";
 
 /// The Layout to work on; the one being worked in when none is named.
 ///
@@ -116,23 +108,14 @@ pub fn complete_layout_entries(
 /// # Errors
 ///
 /// Renders the run-not-in-a-place failure when the run is in neither a Workspace nor a Vault,
-/// [`ErrorLayoutArgument`] when the `Uuid` given does not read, and the argument or not-there
+/// [`ErrorLayoutUuid`] when the `Uuid` given does not read, and the argument or not-there
 /// failures when the Layout named could not be read.
 #[command(node = "layout.entries", entry = EntryLayoutEntries)]
-pub fn layout_entries(args: EntryLayoutEntries, format: &mut ResFormat) -> Next {
+pub fn layout_entries(args: EntryLayoutEntries) -> Next {
     // UNWRAP: Picking flags cannot fail: a flag that is absent is `None`, not an error.
     let (layout, uuid) = args.pick(ARG_LAYOUT).pick(ARG_UUID).unwrap();
 
-    let id = match uuid {
-        Some(text) => match Uuid::from_str(&text) {
-            Ok(id) => Some(id),
-            Err(_) => return ErrorLayoutArgument.into(),
-        },
-        None => None,
-    };
-
-    format.default_template(DEFAULT_FORMAT);
-    StateLayoutEntries { layout, id }.into()
+    StateLayoutEntries { layout, id: uuid }.into()
 }
 
 /// The state a listing of the entries starts in.
@@ -141,7 +124,7 @@ pub struct StateLayoutEntries {
     /// The Layout to read, when one was named.
     layout: Option<String>,
     /// The entry to read alone, when one was named.
-    id: Option<Uuid>,
+    id: Option<String>,
 }
 
 impl StateLayoutEntries {
@@ -168,6 +151,22 @@ pub fn handle_layout_entries(
     let layout = match chosen(workspace.get_ref(), vault.get_ref(), layout.as_deref()) {
         Ok(layout) => layout,
         Err(next) => return next,
+    };
+
+    let id = match id {
+        Some(word) => match resolve_uuid_among(
+            &word,
+            &layout
+                .entries()
+                .into_iter()
+                .map(|(id, _)| id)
+                .collect::<Vec<_>>(),
+        ) {
+            Ok(id) => Some(id.to_string()),
+            Err(UuidMiss::Unknown) => None,
+            Err(miss) => return ErrorLayoutUuid { uuid: word, miss }.into(),
+        },
+        None => None,
     };
 
     let mut entries: Vec<EntryItem> = layout
@@ -203,8 +202,7 @@ pub fn handle_layout_entries(
     // empty rather than being an error: what a caller asked is what the Layout holds, and it holds
     // no such entry.
     if let Some(id) = id {
-        let wanted = id.to_string();
-        entries.retain(|entry| entry.uuid == wanted);
+        entries.retain(|entry| entry.uuid == id);
     }
 
     entries.sort_by(|left, right| {
@@ -250,7 +248,12 @@ pub struct EntryItem {
 /// What one entry is drawn as, in the plain listing and in the stream's fallback.
 #[renderer(buffer)]
 pub fn render_entry_item(item: EntryItem) {
-    r_println!("{}  {}  {}", item.path, item.uuid, item.version);
+    r_println!(
+        "{}  {}  {}",
+        item.path,
+        Role::Identity.paint(uuid_head(&item.uuid)),
+        Role::Revision.paint(hash_head(&item.version))
+    );
 }
 
 /// Result: a Layout's entries were listed.
@@ -281,9 +284,23 @@ pub fn render_result_layout_entries(
                 ec.exit_code = EC_ERR_FORMAT;
             }
         }
+    } else if result.entries.is_empty() {
+        return mingling::RenderResult::default();
     } else {
+        let mut drawn = Table::new([
+            Column::auto(t!("common.table.path")),
+            Column::auto(t!("common.table.uuid")),
+            Column::auto(t!("common.table.version")),
+        ]);
+
         for entry in &result.entries {
-            r_println!("{}  {}  {}", entry.path, entry.uuid, entry.version);
+            drawn.row([
+                table::path(&entry.path),
+                table::identity(&entry.uuid),
+                table::revision(&entry.version),
+            ]);
         }
+
+        r_println!("{}", drawn.render());
     }
 }

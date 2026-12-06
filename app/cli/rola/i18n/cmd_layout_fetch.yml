@@ -6,7 +6,7 @@ cmd_layout_fetch:
       "# Bring a Vault's Layout here as a read-only copy"
       {fetch} [VAULT] [--with <ANY>...] [--layout <LAYOUT>] [--recursive | --shallow] [--no-ignore-rules] [--no-index] [--offline] [--concurrency <N>]
       :FLAGS
-      (--with <ANY>...) "Bring the content of the entries, variants or versions these paths, UUIDs or hashes name"
+      (--with <ANY>...) "Bring the content of the entries, variants or versions these paths, UUIDs or hashes name; a UUID may be given by its head"
       (--layout <LAYOUT>) "Read the words in this Layout, `truth@VAULT` being the copy a fetch left"
       (--recursive) "Follow each version back to its root and bring the whole chain"
       (--shallow) "Bring only the version each entry names, which is the default"
@@ -18,7 +18,7 @@ cmd_layout_fetch:
       "# 取回保险库的布局只读副本"
       {fetch} [保险库] [--with <ANY>...] [--layout <LAYOUT>] [--recursive | --shallow] [--no-ignore-rules] [--no-index] [--offline] [--concurrency <N>]
       :FLAGS
-      (--with <ANY>...) "取回这些路径、UUID 或哈希所命名的条目、变体或版本的内容"
+      (--with <ANY>...) "取回这些路径、UUID 或哈希所命名的条目、变体或版本的内容；UUID 可以只写前几位"
       (--layout <LAYOUT>) "在这些布局中读取上面的词，`truth@保险库` 是取回的副本"
       (--recursive) "把每个版本回溯到根，连同整条链一起取回"
       (--shallow) "只取回每个条目命中的版本，默认如此"

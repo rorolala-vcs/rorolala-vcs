@@ -12,7 +12,7 @@ A command that finds something can say it in three ways. It can draw the human f
 
 | Flag                  | What is written                                                                   |
 | --------------------- | --------------------------------------------------------------------------------- |
-| none                  | The command's own drawing: rows, columns, or a sentence                           |
+| none                  | The command's own drawing: a table, a reading, or one value                       |
 | `--json`              | The result as one compact JSON value, or one record a line for a streamed command |
 | `--json-pretty`       | The same, indented                                                                |
 | `--format <TEMPLATE>` | The result drawn through a MiniJinja template                                     |
@@ -20,6 +20,14 @@ A command that finds something can say it in three ways. It can draw the human f
 `--json`, `--json-pretty` and `--format` are alternatives to the human drawing, not additions to it. A run uses one of them.
 
 They do not reach every command equally. `--json` and `--json-pretty` write the result of every command that has a result to serialize. A list command whose answer can grow with the repository, a tree or its history writes one record a line instead, see JSON Lines below. `--format` replaces a drawing that is made of rows or a reading; a command that answers in one line of its own keeps that line even when `--format` is named.
+
+## The human drawing
+
+With none of the flags, a command draws for a person. A listing of two or more records is a table: an uppercase header, columns separated by two spaces, no borders, and cells wrapped to the terminal width. A single value is printed alone. A status or a diff is a reading of its own.
+
+The human drawing is not a contract. It may gain color, shorten an identifier, or change its columns between versions. A script reads `--json` or `--format`, never the table.
+
+In a table, a hash is shown by its first seven hexadecimal characters and a UUID by its first eight. The full value is in `--json`, in `--format`, and in a command that answers with one value. A command that shows a short identifier accepts it back.
 
 ## The data is the same
 

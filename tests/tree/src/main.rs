@@ -284,7 +284,15 @@ fn reading(rola: &Rola, ws: &Path, checked: &mut Checked) {
     checked.exits("the version's description is read from its root", &ran, 0);
     checked.stdout_has("the description is the one recorded", &ran, "a longer body");
 
-    let ran = rola.run(ws, &["vcs-index", "ls-variants"]);
+    let ran = rola.run(
+        ws,
+        &[
+            "vcs-index",
+            "ls-variants",
+            "--format",
+            "{{ variants.hash }}",
+        ],
+    );
     let hashes: Vec<String> = ran
         .stdout
         .lines()
@@ -1161,7 +1169,10 @@ fn root_tree(rola: &Rola, ws: &Path, checked: &mut Checked) {
 
     let ran = rola.run(&root, &["tree", "set-refs", "work", &old_uuid]);
     checked.exits("a ref is created from a Uuid", &ran, 0);
-    let ran = rola.run(&root, &["tree", "refs"]);
+    let ran = rola.run(
+        &root,
+        &["tree", "refs", "--format", "{{ refs.name }} {{ refs.uuid }}"],
+    );
     checked.exits("the refs are listed", &ran, 0);
     checked.stdout_has("the created ref is listed", &ran, "work");
     checked.stdout_has("the created ref names its tree", &ran, &old_uuid);
@@ -1367,7 +1378,7 @@ fn tree_move(rola: &Rola, ws: &Path, checked: &mut Checked) {
     checked.stdout_has(
         "the tree-diff names the move",
         &ran,
-        "rename movable -> archive/movable",
+        "> movable -> archive/movable",
     );
 
     let ran = rola.run(ws, &["align", "movable", "--rename"]);
@@ -1423,11 +1434,11 @@ fn tree_move(rola: &Rola, ws: &Path, checked: &mut Checked) {
 
     let ran = rola.run(ws, &["layout", "tree-diff"]);
     checked.exits("the tree-diff is read without an id", &ran, 0);
-    checked.stdout_has("the tree-diff names the loss", &ran, "lost legacy");
+    checked.stdout_has("the tree-diff names the loss", &ran, "- legacy");
     checked.stdout_has(
         "the tree-diff names the gain the same way a file is named",
         &ran,
-        "untagged archive/legacy",
+        "+ archive/legacy",
     );
 
     let ran = rola.run(ws, &["align", "legacy", "--move", "archive/legacy"]);
@@ -1539,18 +1550,20 @@ impl Rola {
     }
 }
 
-/// The version the Layout names for `main`, as `layout entries` writes it.
+/// The version the Layout names for `main`, from `layout entries --json`.
 fn layout_version(rola: &Rola, ws: &Path) -> Option<String> {
-    let ran = rola.run(ws, &["layout", "entries"]);
+    let ran = rola.run(ws, &["layout", "entries", "--json"]);
 
-    ran.stdout
-        .lines()
-        .find(|line| line.split_whitespace().next() == Some("main"))
-        .and_then(|line| {
-            line.split_whitespace()
-                .find(|token| token.len() == 64)
-                .map(str::to_owned)
-        })
+    jsonl(&ran).iter().find_map(|entry| {
+        if entry.get("path").and_then(serde_json::Value::as_str) != Some("main") {
+            return None;
+        }
+
+        entry
+            .get("version")
+            .and_then(serde_json::Value::as_str)
+            .map(str::to_owned)
+    })
 }
 
 /// What a run printed, read as JSON, when it printed JSON at all.

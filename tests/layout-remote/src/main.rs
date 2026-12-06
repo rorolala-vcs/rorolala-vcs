@@ -214,7 +214,9 @@ async fn main() {
     ));
     checked.wants(
         "a Vault Layout is queried through NAME@VAULT",
-        said.success() && clean(&said.stdout).contains("a.psd") && said.stdout.contains(&entry),
+        said.success()
+            && clean(&said.stdout).contains("a.psd")
+            && said.stdout.contains(&short(&ENTRY)),
         &format!(
             "it ended with {:?} and said {:?}",
             said.code,
@@ -486,7 +488,7 @@ async fn main() {
         said.success()
             && fs::read(workspace.join(BROUGHT_PATH))
                 .is_ok_and(|content| content == BROUGHT_CONTENT)
-            && said.stdout.contains(&brought)
+            && said.stdout.contains(&short(&BROUGHT))
             && clean(&said.stdout).contains(BROUGHT_PATH),
         &format!(
             "it ended with {:?}, said {:?} on stdout and {:?} on stderr, and the tree holds {:?}",
@@ -1184,16 +1186,12 @@ async fn main() {
     ))
     .expect_success();
 
-    // `rola entries` is the listing in the one shape a pipe wants: the paths alone, and nothing
-    // else. `--remote` is the same for the Vault's own Layout, as the copy fetched here has it.
+    // `rola entries` is the listing of the Layout being worked in, in the same shape as
+    // `rola layout entries`: the path, the `Uuid`, and the version.
     let said = run(&mut client(&workspace, &data, &["entries"]));
-    let same = run(&mut client(
-        &workspace,
-        &data,
-        &["layout", "entries", "--format", "{{ entries.path }}"],
-    ));
+    let same = run(&mut client(&workspace, &data, &["layout", "entries"]));
     checked.wants(
-        "`rola entries` is the Layout being worked in, by path alone",
+        "`rola entries` is the Layout being worked in, in the same shape as `layout entries`",
         said.success() && said.stdout == same.stdout && !said.stdout.trim().is_empty(),
         &format!(
             "it ended with {:?}, said {:?}, and `layout entries` said {:?}",
@@ -1207,17 +1205,10 @@ async fn main() {
     let same = run(&mut client(
         &workspace,
         &data,
-        &[
-            "layout",
-            "entries",
-            "--layout",
-            "truth@origin",
-            "--format",
-            "{{ entries.path }}",
-        ],
+        &["layout", "entries", "--layout", "truth@origin"],
     ));
     checked.wants(
-        "`rola entries --remote` is the Vault's own Layout, by path alone",
+        "`rola entries --remote` is the Vault's own Layout, in the same shape",
         said.success() && said.stdout == same.stdout && said.stdout.contains("@/"),
         &format!(
             "it ended with {:?}, said {:?}, and `layout entries` said {:?}",
@@ -1938,7 +1929,12 @@ async fn main() {
         &run(&mut client(
             &workspace,
             &data,
-            &["vcs-index", "ls-variants"],
+            &[
+                "vcs-index",
+                "ls-variants",
+                "--format",
+                "{{ variants.hash }} -> {{ variants.variant.base_version }} (store:{{ variants.variant.storage_hash }})",
+            ],
         ))
         .stdout,
     );
@@ -2289,7 +2285,7 @@ async fn main() {
         &data,
         &["storage", "ls-remote-storaged", VAULT_NAME],
     ));
-    let before = keys(&before.stdout);
+    let before = names_key(&before.stdout, &stored);
 
     // What the Vault's Layout holds, and the files it is kept in, is read before the run so that
     // what the run does to them can be seen afterwards. A run told to leave the Layout alone must
@@ -2407,16 +2403,12 @@ async fn main() {
         &data,
         &["storage", "ls-remote-storaged", VAULT_NAME],
     ));
-    let after = keys(&after.stdout);
+    let after = names_key(&after.stdout, &stored);
 
     checked.wants(
         "`--no-layout` carries the content of what it sends",
-        !before.contains(&stored) && after.contains(&stored),
-        &format!(
-            "the content was held before: {}, and after: {}",
-            before.contains(&stored),
-            after.contains(&stored)
-        ),
+        !before && after,
+        &format!("the content was held before: {before}, and after: {after}"),
     );
 
     // The entry of a Vault's Layout is the holder's to take away, and the run is a write on the Vault
@@ -2878,13 +2870,28 @@ fn json_of(said: &str) -> Option<serde_json::Value> {
     serde_json::from_str(said.trim()).ok()
 }
 
-/// The keys a store listing names, one a line.
+/// The keys a listing of full keys names, one a line.
 fn keys(said: &str) -> Vec<Key> {
     said.lines()
         .map(str::trim)
         .filter(|line| !line.is_empty())
         .filter_map(|line| line.parse().ok())
         .collect()
+}
+
+/// Whether a store listing names `key`, whose drawn head is all a listing prints.
+fn names_key(said: &str, key: &Key) -> bool {
+    let hex = key.hex();
+
+    said.lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .any(|line| hex.starts_with(line))
+}
+
+/// The head `rola` draws of `uuid`.
+fn short(uuid: &Uuid) -> String {
+    uuid.to_string().chars().take(8).collect()
 }
 
 /// The text of `said` with any terminal escape sequences taken out.

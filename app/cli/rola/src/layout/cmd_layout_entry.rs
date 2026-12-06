@@ -6,8 +6,6 @@
 //! there is refused by `create` and an entry that is not is refused by `update`, since this is the
 //! layer for writing content by hand.
 
-use std::str::FromStr as _;
-
 use mingling::{
     Grouped, LazyRes, Routable, ShellContext, Suggest,
     consts::UNMATCHED,
@@ -22,7 +20,6 @@ use mingling::{
 use rorolala_cli_setups::{ResVCSIndex, ResVault, ResWorkspace};
 use rorolala_utils_cli_theme::trd;
 use rust_i18n::t;
-use uuid::Uuid;
 
 use crate::Next;
 use crate::complete::{
@@ -33,6 +30,7 @@ use crate::exit_codes::EC_HELP;
 use crate::keys::account_names;
 use crate::layout::{
     ErrorLayoutArgument, LayoutDid, ResultLayoutContent, chosen_writable, failed_write, hash_of,
+    uuid_of,
 };
 
 /// The account the entry is held by; none when it is left out.
@@ -89,11 +87,6 @@ pub fn render_result_layout_entry_help(_: ResultLayoutEntryHelp, ec: &mut ResExi
         .trim()
     );
     ec.exit_code = EC_HELP;
-}
-
-/// The `Uuid` `text` names, or the argument failure.
-fn uuid_of(text: &str) -> Result<Uuid, Next> {
-    Uuid::from_str(text).map_err(|_| ErrorLayoutArgument.into())
 }
 
 #[help(buffer)]
@@ -421,14 +414,16 @@ pub fn handle_layout_entry(
         remove,
     } = state;
 
-    let id = match uuid_of(&uuid) {
-        Ok(id) => id,
-        Err(next) => return next,
-    };
-
     let layout = match chosen_writable(workspace.get_ref(), vault.get_ref(), named.as_deref()) {
         Ok(layout) => layout,
         Err(next) => return next,
+    };
+
+    let id = match uuid_of(&uuid, || {
+        layout.entries().into_iter().map(|(id, _)| id).collect()
+    }) {
+        Ok(id) => id,
+        Err(error) => return error.into(),
     };
 
     let what = id.to_string();

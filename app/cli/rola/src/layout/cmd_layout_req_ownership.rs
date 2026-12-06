@@ -17,7 +17,7 @@ use mingling::{
     res::ResExitCode,
 };
 use rorolala_cli_setups::{ResCurrentRemoteVault, ResOffline, ResWorkspace};
-use rorolala_utils_cli_theme::trd;
+use rorolala_utils_cli_theme::{Role, trd};
 use rust_i18n::t;
 use serde::Serialize;
 use uuid::Uuid;
@@ -29,10 +29,11 @@ use crate::complete::{
 };
 use crate::error::ErrorOffline;
 use crate::exit_codes::EC_HELP;
+use crate::hash::{resolve_uuid, uuid_head};
 use crate::keys::account_named;
 use crate::layout::{
-    ErrorLayoutArgument, ErrorLayoutFailed, ErrorOwnershipHeld, ErrorOwnershipMissing, cached_copy,
-    vault_and_uuids, write_cached_owners,
+    ErrorLayoutArgument, ErrorLayoutFailed, ErrorLayoutUuid, ErrorOwnershipHeld,
+    ErrorOwnershipMissing, cached_copy, vault_and_uuids, write_cached_owners,
 };
 
 #[help(buffer)]
@@ -133,7 +134,7 @@ pub struct StateLayoutReqOwnership {
     /// The Vault to reach, or nothing when the Workspace's own choice is reached for.
     vault: Option<String>,
     /// The entries to take, in the order they were named.
-    ids: Vec<Uuid>,
+    ids: Vec<String>,
 }
 
 #[chain(routeify)]
@@ -157,30 +158,46 @@ pub fn handle_layout_req_ownership(
     let account_name = current.get_ref().must_bind()?;
     let account = account_named(&account_name, Some(held), None)?;
 
-    // The `Uuid`s are taken in one batch rather than one connection apiece: the action answers with
-    // one outcome per entry, in the order they were named, and the bar is unnamed because this door
-    // is not watched. What a run was told is read here, where the words it is said in are.
-    let ids: Vec<String> = state.ids.iter().map(ToString::to_string).collect();
-    let answer = action_request_ownership(
-        held,
-        &account,
-        target.to_string(),
-        &RequestOwnershipRequest::new(String::new(), ids),
-    )?;
-    let outcomes: Vec<Ownership> = answer.outcomes();
-
-    // What the Vault agreed to is written into the copy once, after the whole exchange: a copy that
-    // is not there is left as it is, and one that is opened and written per entry is what made this
-    // door cost its entries' worth of sixteen-shard reads.
     let copy = match cached_copy(held, &name) {
         Ok(copy) => copy,
         Err(error) => return ErrorLayoutFailed::new(error.to_string()).into(),
     };
+    let candidates: Vec<Uuid> = copy.as_ref().map_or_else(Vec::new, |layout| {
+        layout.entries().into_iter().map(|(id, _)| id).collect()
+    });
+    let mut ids: Vec<Uuid> = Vec::with_capacity(state.ids.len());
 
-    let mut entries = Vec::with_capacity(state.ids.len());
-    let mut changes = Vec::with_capacity(state.ids.len());
+    for word in &state.ids {
+        match resolve_uuid(word, || candidates.clone()) {
+            Ok(id) => ids.push(id),
+            Err(miss) => {
+                return ErrorLayoutUuid {
+                    uuid: word.clone(),
+                    miss,
+                }
+                .into();
+            }
+        }
+    }
 
-    for (id, outcome) in state.ids.into_iter().zip(outcomes) {
+    let count = ids.len();
+    let named: Vec<String> = ids.iter().map(ToString::to_string).collect();
+
+    // The `Uuid`s are taken in one batch rather than one connection apiece: the action answers with
+    // one outcome per entry, in the order they were named, and the bar is unnamed because this door
+    // is not watched. What a run was told is read here, where the words it is said in are.
+    let answer = action_request_ownership(
+        held,
+        &account,
+        target.to_string(),
+        &RequestOwnershipRequest::new(String::new(), named),
+    )?;
+    let outcomes: Vec<Ownership> = answer.outcomes();
+
+    let mut entries = Vec::with_capacity(count);
+    let mut changes = Vec::with_capacity(count);
+
+    for (id, outcome) in ids.into_iter().zip(outcomes) {
         let uuid = id.to_string();
 
         match outcome {
@@ -232,18 +249,19 @@ pub struct ResultLayoutOwned {
 #[renderer(buffer)]
 pub fn render_result_layout_owned(result: ResultLayoutOwned) {
     for entry in &result.entries {
+        let uuid = Role::Identity.paint(uuid_head(entry.uuid.as_str()));
         let said = entry.owner.as_ref().map_or_else(
             || {
                 t!(
                     "cmd_layout_req_ownership.result_taken",
-                    uuid = entry.uuid.as_str()
+                    uuid = uuid.as_str()
                 )
             },
             |owner| {
                 t!(
                     "cmd_layout_req_ownership.result_owned",
-                    uuid = entry.uuid.as_str(),
-                    owner = owner
+                    uuid = uuid.as_str(),
+                    owner = Role::Person.paint(owner)
                 )
             },
         );

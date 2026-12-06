@@ -32,7 +32,6 @@ status:
       (--no-hint) "Suppress the creator and message information"
       (--show-unjoined-variants) "Draw the variants that have not been joined too"
       (--include-ignored) "Include ignored files in the global status drawing"
-      "The pending name is drawn as `(current:NAME)`; local refs are drawn as `(REF:NAME)`"
     zh-CN: |
       "# 查看工作区相对布局的状态，以及相对上游的领先、落后与分叉；也可从其中某一项往回查看"
       {status} [目标]
@@ -44,7 +43,6 @@ status:
       (--no-hint) "抑制创建者和消息信息"
       (--show-unjoined-variants) "同时画出未并入的变体"
       (--include-ignored) "在全局状态绘制中包含被忽略的文件"
-      "待建立上游的名字画成 `(current:名字)`，本地引用画成 `(REF:名字)`"
   description:
     en: Show the state of the working tree relative to the Layout and upstream
     zh-CN: 查看工作区相对布局与上游的状态

@@ -1,7 +1,5 @@
 //! The `rola tree set-refs` command: create or move a local name of a root tree.
 
-use std::str::FromStr as _;
-
 use librorolala::layout::{EntryKind, LayoutPath};
 use librorolala::storage::Key;
 use librorolala::tree_refs::{self, RefName, TreeRef};
@@ -26,6 +24,8 @@ use uuid::Uuid;
 use crate::Next;
 use crate::exit_codes::{EC_ERR_TREE_ARGUMENT, EC_HELP};
 use crate::failure::failure;
+use crate::hash::{looks_like_uuid_head, resolve_uuid};
+use crate::layout::ErrorLayoutUuid;
 use crate::tree::cmd_tree::ErrorTreeShouldInWorkspace;
 use crate::tree::cmd_tree_refs::{
     ErrorTreeRefsFailed, ErrorTreeRefsNotCached, ErrorTreeRefsNotTree,
@@ -125,11 +125,32 @@ pub fn handle_tree_set_refs(
         Err(error) => return ErrorTreeRefsFailed::new(error.to_string()).into(),
     };
 
-    let (id, data) = if let Ok(id) = Uuid::from_str(&target) {
+    let copy = cached(held);
+    let mut candidates: Vec<Uuid> = layout.entries().into_iter().map(|(id, _)| id).collect();
+
+    if let Some(copy) = &copy {
+        candidates.extend(copy.entries().into_iter().map(|(id, _)| id));
+    }
+
+    candidates.sort();
+    candidates.dedup();
+
+    let (id, data) = if looks_like_uuid_head(&target) || Uuid::parse_str(&target).is_ok() {
+        let id = match resolve_uuid(&target, || candidates.clone()) {
+            Ok(id) => id,
+            Err(miss) => {
+                return ErrorLayoutUuid {
+                    uuid: target.clone(),
+                    miss,
+                }
+                .into();
+            }
+        };
+
         if let Some(data) = layout.entry(id) {
             (id, data)
         } else {
-            let Some(copy) = cached(held) else {
+            let Some(copy) = copy.as_ref() else {
                 return ErrorTreeRefsNotCached.into();
             };
 
@@ -146,7 +167,7 @@ pub fn handle_tree_set_refs(
         let Ok(path) = LayoutPath::new(&target) else {
             return ErrorTreeSetRefsArgument.into();
         };
-        let Some(copy) = cached(held) else {
+        let Some(copy) = copy.as_ref() else {
             return ErrorTreeRefsNotCached.into();
         };
         let Some(id) = copy.id_of(&path) else {

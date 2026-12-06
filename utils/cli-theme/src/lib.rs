@@ -8,6 +8,7 @@
 mod colorize;
 pub mod help;
 mod rendering;
+mod role;
 mod style;
 #[cfg(test)]
 mod support;
@@ -16,6 +17,7 @@ mod theme;
 
 pub use colorize::*;
 pub use rendering::TextRendering;
+pub use role::*;
 pub use style::*;
 pub use table::*;
 pub use theme::*;

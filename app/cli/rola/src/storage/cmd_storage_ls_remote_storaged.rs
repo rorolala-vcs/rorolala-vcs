@@ -31,7 +31,7 @@ use crate::error::ErrorOffline;
 use crate::exit_codes::EC_HELP;
 use crate::format::ResFormat;
 use crate::keys::account_named;
-use crate::storage::cmd_storage_ls_storaged::{DEFAULT_FORMAT, ResultLs};
+use crate::storage::cmd_storage_ls_storaged::ResultLs;
 
 #[help(buffer)]
 pub fn help_storage_ls_remote_storaged(_: EntryStorageLsRemoteStoraged, ec: &mut ResExitCode) {
@@ -93,13 +93,11 @@ pub fn complete_storage_ls_remote_storaged(
 #[command(node = "storage.ls-remote-storaged", entry = EntryStorageLsRemoteStoraged)]
 pub fn storage_ls_remote_storaged(
     args: EntryStorageLsRemoteStoraged,
-    format: &mut ResFormat,
 ) -> StateStorageLsRemoteStoraged {
     // UNWRAP: Picking cannot fail: a positional that is absent is `None`, and naming none is what
     // lets the Workspace's own choice be the one that is reached for.
     let named: Option<String> = args.pick(arg![Option<String>]).unwrap();
 
-    format.default_template(DEFAULT_FORMAT);
     StateStorageLsRemoteStoraged::from(named)
 }
 

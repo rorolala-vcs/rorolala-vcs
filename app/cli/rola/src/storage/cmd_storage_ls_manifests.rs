@@ -17,7 +17,7 @@ use mingling::{
 };
 use rorolala_cli_setups::ResStorageSet;
 use rorolala_errors::Failure;
-use rorolala_utils_cli_theme::{err_line, help_line, trd};
+use rorolala_utils_cli_theme::{Role, err_line, help_line, trd};
 use rust_i18n::t;
 use serde::Serialize;
 
@@ -28,13 +28,7 @@ use crate::exit_codes::{
 };
 use crate::failure::failure;
 use crate::format::ResFormat;
-
-/// How a listing of the store's manifests is drawn when no template is named.
-///
-/// One `manifest:<hex>` a line, which is what the command has always printed. A key is written as
-/// `blake3:<hex>`, the way `--json` writes it, so the name in front is trimmed off and the command's
-/// own name put on.
-pub const DEFAULT_FORMAT: &str = "manifest:{{ keys | replace(\"blake3:\", \"\") }}";
+use crate::hash::hash_head;
 
 #[help(buffer)]
 pub fn help_storage_ls_manifests(_: EntryStorageLsManifests, ec: &mut ResExitCode) {
@@ -81,8 +75,7 @@ pub fn complete_storage_ls_manifests() -> Suggest {
 /// Renders [`ErrorManifestsNoStorage`] when the run is nowhere a store is, and
 /// [`ErrorManifestsFailed`] when the store's manifests could not be listed.
 #[command(node = "storage.ls-manifests")]
-pub fn storage_ls_manifests(format: &mut ResFormat) -> StateStorageLsManifests {
-    format.default_template(DEFAULT_FORMAT);
+pub fn storage_ls_manifests() -> StateStorageLsManifests {
     StateStorageLsManifests
 }
 
@@ -157,7 +150,7 @@ pub struct ManifestKeyRecord {
 /// What one manifest key is drawn as.
 #[renderer(buffer)]
 pub fn render_manifest_key_record(record: ManifestKeyRecord) {
-    r_println!("manifest:{}", record.key.hex());
+    r_println!("{}", Role::Content.paint(hash_head(&record.key.hex())));
 }
 
 #[renderer(buffer)]
@@ -177,11 +170,11 @@ pub fn render_result_manifests(result: ResultManifests, format: &ResFormat, ec: 
                 ec.exit_code = EC_ERR_FORMAT;
             }
         }
+    } else if result.keys.is_empty() {
+        return mingling::RenderResult::default();
     } else {
-        // A key is written as the name the content is kept under, `manifest:`, so that a listing says
-        // both what the content is and how it is kept.
         for key in &result.keys {
-            r_println!("manifest:{}", key.hex());
+            r_println!("{}", Role::Content.paint(hash_head(&key.hex())));
         }
     }
 }

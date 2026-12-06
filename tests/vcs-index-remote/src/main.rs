@@ -94,7 +94,13 @@ async fn main() {
     let said = run(&mut client(
         &workspace,
         &data,
-        &["vcs-index", "ls-remote-variants", VAULT_NAME],
+        &[
+            "vcs-index",
+            "ls-remote-variants",
+            VAULT_NAME,
+            "--format",
+            "{{ string_hashes }}",
+        ],
     ));
     let listed = keys(&said.stdout);
 
@@ -117,7 +123,13 @@ async fn main() {
     let said = run(&mut client(
         &workspace,
         &data,
-        &["vcs-index", "ls-remote-versions", VAULT_NAME],
+        &[
+            "vcs-index",
+            "ls-remote-versions",
+            VAULT_NAME,
+            "--format",
+            "{{ string_hashes }}",
+        ],
     ));
     let listed = keys(&said.stdout);
 
@@ -130,7 +142,13 @@ async fn main() {
     let said = run(&mut client(
         &workspace,
         &data,
-        &["vcs-index", "ls-remote-str", VAULT_NAME],
+        &[
+            "vcs-index",
+            "ls-remote-str",
+            VAULT_NAME,
+            "--format",
+            "{{ string_hashes }}",
+        ],
     ));
     let string_hashes = keys(&said.stdout);
 
@@ -237,7 +255,13 @@ async fn main() {
     let said = run(&mut client(
         &workspace,
         &data,
-        &["vcs-index", "ls-remote-str", VAULT_NAME],
+        &[
+            "vcs-index",
+            "ls-remote-str",
+            VAULT_NAME,
+            "--format",
+            "{{ string_hashes }}",
+        ],
     ));
     let texts: Vec<String> = keys(&said.stdout)
         .iter()

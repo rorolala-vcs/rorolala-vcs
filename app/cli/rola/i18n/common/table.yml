@@ -1,0 +1,88 @@
+_version: 2
+
+common:
+  table:
+    name:
+      en: NAME
+      zh-CN: 名称
+    current:
+      en: CURRENT
+      zh-CN: 当前
+    address:
+      en: ADDRESS
+      zh-CN: 地址
+    default:
+      en: DEFAULT
+      zh-CN: 默认
+    path:
+      en: PATH
+      zh-CN: 路径
+    uuid:
+      en: UUID
+      zh-CN: UUID
+    version:
+      en: VERSION
+      zh-CN: 版本
+    owner:
+      en: OWNER
+      zh-CN: 所有者
+    tracking:
+      en: TRACKING
+      zh-CN: 跟踪
+    kind:
+      en: KIND
+      zh-CN: 类型
+    hash:
+      en: HASH
+      zh-CN: 哈希
+    number:
+      en: NUMBER
+      zh-CN: 编号
+    variant:
+      en: VARIANT
+      zh-CN: 变体
+    base:
+      en: BASE VERSION
+      zh-CN: 基础版本
+    storage:
+      en: STORAGE
+      zh-CN: 存储
+    join:
+      en: JOIN
+      zh-CN: 合并
+    command:
+      en: COMMAND
+      zh-CN: 命令
+    time:
+      en: TIME
+      zh-CN: 时间
+    changes:
+      en: CHANGES
+      zh-CN: 变更数
+    target:
+      en: TARGET
+      zh-CN: 目标
+    sources:
+      en: SOURCES
+      zh-CN: 来源
+    offline:
+      en: OFFLINE
+      zh-CN: 可离线
+    remote:
+      en: REMOTE
+      zh-CN: 远端
+    local:
+      en: LOCAL
+      zh-CN: 本地
+    id:
+      en: ID
+      zh-CN: 编号
+    api:
+      en: API
+      zh-CN: API
+    yes:
+      en: "yes"
+      zh-CN: "是"
+    no:
+      en: "no"
+      zh-CN: "否"

@@ -30,12 +30,8 @@ use crate::Next;
 use crate::complete::{strip_written, typing_flag};
 use crate::exit_codes::{EC_ERR_LAYOUT, EC_HELP};
 use crate::failure::failure;
-use crate::format::ResFormat;
 use crate::layout::cmd_layout_entries::StateLayoutEntries;
 use crate::layout::{ErrorLayoutFailed, ErrorLayoutNoCurrent};
-
-/// What `rola entries` draws: the path alone, one a line.
-const PATH_TEMPLATE: &str = "{{ entries.path }}";
 
 /// Read the Vault's own Layout instead of the one being worked in.
 const ARG_REMOTE: PickerArg<'static, Flag> = arg![remote: Flag];
@@ -93,11 +89,9 @@ pub fn complete_entries(ctx: ShellContext) -> Suggest {
 ///
 /// [`ErrorLayoutNotCached`]: crate::layout::ErrorLayoutNotCached
 #[command(node = "entries", entry = EntryEntries)]
-pub fn entries(args: EntryEntries, format: &mut ResFormat) -> Next {
+pub fn entries(args: EntryEntries) -> Next {
     // UNWRAP: Picking flags cannot fail: a flag that is absent is `None`, not an error.
     let remote = args.pick(ARG_REMOTE).unwrap();
-
-    format.default_template(PATH_TEMPLATE);
 
     StateEntries {
         remote: matches!(remote, Flag::Active),

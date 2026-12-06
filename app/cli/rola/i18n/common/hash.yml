@@ -12,3 +12,15 @@ common:
   err_hash_help:
     en: Add more digits to the prefix, or write the hash in full
     zh-CN: 请补足前缀位数，或写出完整哈希
+
+  err_uuid_unknown:
+    en: "`%{uuid}` names no UUID here"
+    zh-CN: "`%{uuid}` 在此没有对应的 UUID"
+
+  err_uuid_ambiguous:
+    en: "`%{uuid}` corresponds to more than one UUID: %{candidates}"
+    zh-CN: "`%{uuid}` 对应多个 UUID：%{candidates}"
+
+  err_uuid_help:
+    en: Add more digits to the prefix, or write the UUID in full
+    zh-CN: 请补足前缀位数，或写出完整 UUID

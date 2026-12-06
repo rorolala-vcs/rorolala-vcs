@@ -45,7 +45,7 @@ use rorolala_cli_setups::{
     ResVCSIndex, ResWorkspace,
 };
 use rorolala_errors::Failure;
-use rorolala_utils_cli_theme::{err_line, help_line, trd, warn_line};
+use rorolala_utils_cli_theme::{Cell, Column, Table, err_line, help_line, trd, warn_line};
 use rorolala_utils_constants::{DEFAULT_LAYOUT_NAME, VAULT_LAYOUT_NAME};
 use rorolala_utils_progress::Progress;
 use rust_i18n::t;
@@ -64,6 +64,7 @@ use crate::layout::{
 };
 use crate::progress::Reporting;
 use crate::sync::{self, Direction, Entry, Kind};
+use crate::table;
 use crate::vcs_index::{ErrorVcsIndexNoIndex, runtime as index_runtime};
 
 /// Only what this Layout holds goes up.
@@ -807,26 +808,36 @@ pub struct ResultSyncPlan {
 
 #[renderer(buffer)]
 pub fn render_result_sync_plan(result: ResultSyncPlan) {
-    for entry in &result.entries {
-        let path = entry
-            .local_path
-            .as_deref()
-            .or(entry.remote_path.as_deref())
-            .unwrap_or("-");
-        let path = if path.is_empty() { "." } else { path };
-        let remote = entry
-            .remote_path
-            .as_deref()
-            .or(entry.planned_path.as_deref())
-            .unwrap_or("-");
+    if !result.entries.is_empty() {
+        let mut drawn = Table::new([
+            Column::auto(t!("common.table.kind")),
+            Column::auto(t!("common.table.path")),
+            Column::auto(t!("common.table.remote")),
+            Column::auto(t!("common.table.uuid")),
+        ]);
 
-        r_println!(
-            "{:<11} {}  ->  {}  {}",
-            kind_token(entry.kind),
-            path,
-            remote,
-            entry.uuid
-        );
+        for entry in &result.entries {
+            let path = entry
+                .local_path
+                .as_deref()
+                .or(entry.remote_path.as_deref())
+                .unwrap_or("-");
+            let path = if path.is_empty() { "." } else { path };
+            let remote = entry
+                .remote_path
+                .as_deref()
+                .or(entry.planned_path.as_deref())
+                .unwrap_or("-");
+
+            drawn.row([
+                Cell::text(kind_token(entry.kind)),
+                table::path(path),
+                table::path(remote),
+                table::identity(&entry.uuid),
+            ]);
+        }
+
+        r_println!("{}", drawn.render());
     }
 
     // A plan of nothing is not what a run that read no Layout would do, it moves the index and the

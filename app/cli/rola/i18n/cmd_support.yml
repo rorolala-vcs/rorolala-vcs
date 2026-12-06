@@ -22,6 +22,30 @@ support:
     en: "unsupported, this build supports up to %{max}"
     zh-CN: "不受支持，本构建最高支持 %{max}"
 
+  protocol:
+    en: ROLA_PROTOCOL
+    zh-CN: 协议
+
+  storage_max_version:
+    en: STORAGE_MAX_VERSION
+    zh-CN: 存储最高版本
+
+  layout_max_version:
+    en: LAYOUT_MAX_VERSION
+    zh-CN: 布局最高版本
+
+  storage_version:
+    en: STORAGE_VERSION
+    zh-CN: 存储版本
+
+  layout_version:
+    en: LAYOUT_VERSION
+    zh-CN: 布局版本
+
+  hint:
+    en: HINT
+    zh-CN: 提示
+
   hint_storage:
     en: update rola to a build that supports this storage version
     zh-CN: 请把 rola 更新到支持该存储版本的构建

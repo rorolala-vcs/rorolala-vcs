@@ -23,7 +23,7 @@ use mingling::{
 };
 use rorolala_cli_setups::ResVCSIndex;
 use rorolala_errors::Failure as _;
-use rorolala_utils_cli_theme::{err_line, trd};
+use rorolala_utils_cli_theme::{Cell, Column, Role, Table, err_line, trd};
 use rust_i18n::t;
 use serde::Serialize;
 
@@ -31,12 +31,9 @@ use crate::Next;
 use crate::complete::{filling_flag, offer, strip_written, typing_flag};
 use crate::exit_codes::{EC_ERR_FORMAT, EC_HELP};
 use crate::format::ResFormat;
+use crate::hash::hash_head;
 use crate::inv_idx::{ErrorInvIdxKind, ErrorInvIdxNoIndex, ErrorInvIdxRead, runtime};
-
-/// How a listing of the records is drawn when no template is named.
-///
-/// One row a line, and a row is its kind and its key: what `--json` writes under `objects`.
-pub const DEFAULT_FORMAT_LIST: &str = "{{ objects.kind }} {{ objects.hash }}";
+use crate::table;
 
 /// Which rows to list: `variant`, `version` or `all`.
 const ARG_KIND: PickerArg<'static, Option<String>> = arg![kind: Option<String>];
@@ -105,7 +102,7 @@ pub fn complete_inv_idx_list(ctx: ShellContext) -> Suggest {
 /// `--kind` names no kind this command lists, and [`ErrorInvIdxRead`] when the records or the
 /// objects could not be read.
 #[command(node = "inv-idx.list", entry = EntryInvIdxList)]
-pub fn inv_idx_list(args: EntryInvIdxList, format: &mut ResFormat) -> Next {
+pub fn inv_idx_list(args: EntryInvIdxList) -> Next {
     // UNWRAP: Picking cannot fail: a flag that is absent is `None`, and the words no argument takes
     // are collected as unmatched rather than refused by the pick.
     let (kind, limit, unmatched) = args
@@ -130,8 +127,6 @@ pub fn inv_idx_list(args: EntryInvIdxList, format: &mut ResFormat) -> Next {
             }
         },
     };
-
-    format.default_template(DEFAULT_FORMAT_LIST);
 
     StateInvIdxList { kinds, limit }.into()
 }
@@ -243,7 +238,11 @@ pub struct InvIdxRow {
 /// What one row is drawn as, in the plain listing and in the stream's fallback.
 #[renderer(buffer)]
 pub fn render_inv_idx_row(row: InvIdxRow) {
-    r_println!("{} {}", row.kind, row.hash);
+    r_println!(
+        "{} {}",
+        row.kind,
+        Role::Revision.paint(hash_head(&row.hash))
+    );
 }
 
 #[renderer(buffer)]
@@ -267,10 +266,19 @@ pub fn render_result_inv_idx_list(
                 ec.exit_code = EC_ERR_FORMAT;
             }
         }
+    } else if result.objects.is_empty() {
+        return mingling::RenderResult::default();
     } else {
+        let mut drawn = Table::new([
+            Column::auto(t!("common.table.kind")),
+            Column::auto(t!("common.table.hash")),
+        ]);
+
         for row in &result.objects {
-            r_println!("{} {}", row.kind, row.hash);
+            drawn.row([Cell::text(row.kind), table::revision(&row.hash)]);
         }
+
+        r_println!("{}", drawn.render());
     }
 }
 

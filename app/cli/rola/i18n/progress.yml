@@ -1,0 +1,15 @@
+_version: 2
+
+progress:
+  uploading:
+    en: UPLOADING
+    zh-CN: 上传中
+  downloading:
+    en: DOWNLOADING
+    zh-CN: 下载中
+  waiting:
+    en: WAITING
+    zh-CN: 等待中
+  working:
+    en: WORKING
+    zh-CN: 处理中

@@ -21,8 +21,7 @@ use crate::Next;
 use crate::exit_codes::EC_HELP;
 use crate::format::ResFormat;
 use crate::vcs_index::{
-    DEFAULT_FORMAT_HASH, ErrorVcsIndexNoIndex, ErrorVcsIndexNotFound, ErrorVcsIndexRead,
-    ResultVcsIndexHash, runtime,
+    ErrorVcsIndexNoIndex, ErrorVcsIndexNotFound, ErrorVcsIndexRead, ResultVcsIndexHash, runtime,
 };
 
 #[help(buffer)]
@@ -55,8 +54,7 @@ pub fn desc_vcs_index_print_rootver() -> Description {
 /// [`ErrorVcsIndexNotFound`] when the index does not hold the root version, and
 /// [`ErrorVcsIndexRead`] when the index could not be read.
 #[command(node = "vcs-index.print-rootver")]
-pub fn vcs_index_print_rootver(format: &mut ResFormat) -> StateVcsIndexPrintRootver {
-    format.default_template(DEFAULT_FORMAT_HASH);
+pub fn vcs_index_print_rootver() -> StateVcsIndexPrintRootver {
     StateVcsIndexPrintRootver
 }
 

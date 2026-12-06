@@ -21,7 +21,6 @@
 use std::collections::{BTreeSet, HashMap};
 
 use std::path::{Component, Path, PathBuf};
-use std::str::FromStr as _;
 
 use librorolala::ignore::IgnoreRuleSet;
 use librorolala::layout::{Layout, LayoutPath};
@@ -64,7 +63,7 @@ use crate::exit_codes::{EC_ERR_LAYOUT, EC_ERR_LAYOUT_ARGUMENT, EC_HELP};
 use crate::failure::failure;
 use crate::format::ResFormat;
 use crate::graph::{self, Options};
-use crate::hash::resolve as resolve_hash;
+use crate::hash::{hash_head, looks_like_uuid_head, resolve as resolve_hash, resolve_uuid};
 use crate::layout::{
     ErrorLayoutFailed, ErrorLayoutShouldInWorkspace, chosen, readonly_layout_copy,
 };
@@ -411,7 +410,7 @@ fn merge_line(item: &MergingItem) -> String {
         "  [[YELLOW]]& {} <- {} ({})[[/]]",
         item.target,
         item.path,
-        short(&item.variant)
+        hash_head(&item.variant)
     )
 }
 
@@ -419,7 +418,7 @@ fn merge_line(item: &MergingItem) -> String {
 fn broken_line(item: &BrokenItem) -> String {
     let target = item.target.as_deref().unwrap_or("?");
     let path = item.path.as_deref().unwrap_or("?");
-    let variant = short(&item.variant);
+    let variant = hash_head(&item.variant);
     let reason = broken_reason(item.reason);
 
     format!("  [[RED]]& {target} <- {path} ({variant}) ({reason})[[/]]")
@@ -938,11 +937,6 @@ fn tracked_layout(held: &Workspace) -> Option<(String, Layout)> {
         .map(|layout| (track, layout))
 }
 
-/// The 7 hex characters a hash is drawn by.
-fn short(hash: &str) -> &str {
-    &hash[..hash.len().min(7)]
-}
-
 /// The paths `target` may name, in the order a run is likely to have meant them.
 ///
 /// A name is written the way a shell writes one, against the directory the run was made in, or
@@ -1067,7 +1061,25 @@ fn found(
         }
     }
 
-    if let Ok(id) = Uuid::from_str(target) {
+    if looks_like_uuid_head(target) || Uuid::parse_str(target).is_ok() {
+        let mut candidates: Vec<Uuid> = layout.entries().into_iter().map(|(id, _)| id).collect();
+
+        if let Some(remote) = remote {
+            candidates.extend(remote.entries().into_iter().map(|(id, _)| id));
+        }
+
+        candidates.sort();
+        candidates.dedup();
+
+        let id = match resolve_uuid(target, || candidates) {
+            Ok(id) => id,
+            Err(miss) => {
+                return Err(miss.reason(target, || {
+                    t!("status.err_target_names_nothing").trim().to_owned()
+                }));
+            }
+        };
+
         if let Some(path) = layout.path_of(id) {
             return Ok(Found {
                 key: Key::new(version_of(layout, id)?),
@@ -1978,7 +1990,7 @@ pub fn render_result_status_merge(result: ResultStatusMerge, lookback: &ResLookb
         "{}",
         trd!(t!(
             "status.merge_variant_from",
-            variant = short(&result.variant),
+            variant = hash_head(&result.variant),
             path = result.path
         ))
         .trim()

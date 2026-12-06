@@ -13,8 +13,7 @@ use rorolala_utils_cli_theme::trd;
 use rust_i18n::t;
 
 use crate::exit_codes::EC_HELP;
-use crate::format::ResFormat;
-use crate::layout::cmd_layout_ls::{DEFAULT_FORMAT, StateLayoutLs};
+use crate::layout::cmd_layout_ls::StateLayoutLs;
 
 #[help(buffer)]
 pub fn help_layout(_: EntryLayout, ec: &mut ResExitCode) {
@@ -43,7 +42,6 @@ pub fn complete_layout() -> Suggest {
 ///
 /// The same as `rola layout ls`: the one Layout a Workspace works in, or the one a Vault keeps.
 #[command(node = "layout")]
-pub fn layout(format: &mut ResFormat) -> StateLayoutLs {
-    format.default_template(DEFAULT_FORMAT);
+pub fn layout() -> StateLayoutLs {
     StateLayoutLs
 }

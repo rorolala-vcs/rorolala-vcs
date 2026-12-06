@@ -21,9 +21,7 @@ use crate::Next;
 use crate::account::ResCurrentAccount;
 use crate::exit_codes::EC_HELP;
 use crate::format::ResFormat;
-use crate::vcs_index::{
-    DEFAULT_FORMAT_HASH, ErrorVcsIndexNoIndex, ErrorVcsIndexWrite, ResultVcsIndexHash, runtime,
-};
+use crate::vcs_index::{ErrorVcsIndexNoIndex, ErrorVcsIndexWrite, ResultVcsIndexHash, runtime};
 
 #[help(buffer)]
 pub fn help_vcs_index_my_creator_hash(_: EntryVcsIndexMyCreatorHash, ec: &mut ResExitCode) {
@@ -57,8 +55,7 @@ pub fn desc_vcs_index_my_creator_hash() -> Description {
 /// [`ErrorNoAccount`](crate::account::ErrorNoAccount) when the work acts as no account,
 /// [`ErrorVcsIndexWrite`] when the name is too long or the index cannot be written to.
 #[command(node = "vcs-index.my-creator-hash")]
-pub fn vcs_index_my_creator_hash(format: &mut ResFormat) -> StateVcsIndexMyCreatorHash {
-    format.default_template(DEFAULT_FORMAT_HASH);
+pub fn vcs_index_my_creator_hash() -> StateVcsIndexMyCreatorHash {
     StateVcsIndexMyCreatorHash
 }
 

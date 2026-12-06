@@ -558,27 +558,33 @@ pub fn render_result_layout_tree_diff(
         }
     } else {
         for path in &result.lost {
-            r_println!("lost {path}");
+            r_println!("{}", trd!(format!("  [[RED]]-[[/]] {path}")));
         }
         for path in &result.untagged {
-            r_println!("untagged {path}");
+            r_println!("{}", trd!(format!("  [[GREEN]]+[[/]] {path}")));
         }
         for path in &result.modified {
-            r_println!("modified {path}");
+            r_println!("{}", trd!(format!("  [[YELLOW]]*[[/]] {path}")));
         }
         for path in &result.trees_modified {
             if !result.wrong.contains(path) {
-                r_println!("modified {path}");
+                r_println!("{}", trd!(format!("  [[YELLOW]]*[[/]] {path}")));
             }
         }
         for path in &result.wrong {
-            r_println!("wrong {path}");
+            r_println!("{}", trd!(format!("  [[RED]]![[/]] {path}")));
         }
         for rename in &result.renamed {
-            r_println!("rename {} -> {}", rename.from, rename.to);
+            r_println!(
+                "{}",
+                trd!(format!("  [[BLUE]]>[[/]] {} -> {}", rename.from, rename.to))
+            );
         }
         for failed in &result.failed {
-            r_println!("failed {}", failed.path);
+            r_println!(
+                "{}",
+                trd!(format!("  [[RED]]![[/]] failed {}", failed.path))
+            );
         }
     }
 }

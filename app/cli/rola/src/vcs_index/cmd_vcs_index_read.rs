@@ -38,7 +38,6 @@ use crate::vcs_index::{
 /// except that the colour is not in it: a template says nothing about a terminal. A hash is written
 /// as `blake3:<hex>` in the data, so the name in front is trimmed off where a line has no room for
 /// it, which is how the line was always written.
-pub const DEFAULT_FORMAT: &str = r#"{% if object.kind == "creator" %}{{ object.text }}{% elif object.kind == "message" %}{{ object.text }}{% elif object.kind == "variant" %}{{ object.hash | replace("blake3:", "") }} -> {{ object.base_version | replace("blake3:", "") }} (store:{{ object.storage | replace("blake3:", "") }}){% if object.join %} (join:{{ object.join | replace("blake3:", "") }}){% endif %}{% else %}{% if object.number is none %}?{% else %}{{ object.number }}{% endif %}:{{ object.hash | replace("blake3:", "") }} -> {{ object.variant | replace("blake3:", "") }}{% endif %}"#;
 
 #[help(buffer)]
 pub fn help_vcs_index_read(_: EntryVcsIndexRead, ec: &mut ResExitCode) {
@@ -84,7 +83,7 @@ pub fn complete_vcs_index_read(ctx: ShellContext, index: &mut LazyRes<ResVCSInde
 /// [`ErrorVcsIndexHash`](crate::vcs_index::ErrorVcsIndexHash) when the hash does not read, and [`ErrorVcsIndexRead`] when the object
 /// could not be read.
 #[command(node = "vcs-index.read", entry = EntryVcsIndexRead)]
-pub fn vcs_index_read(args: EntryVcsIndexRead, format: &mut ResFormat) -> Next {
+pub fn vcs_index_read(args: EntryVcsIndexRead) -> Next {
     let hash = match args
         .pick_or_route(arg![String], || {
             ErrorVcsIndexArgument {
@@ -98,7 +97,6 @@ pub fn vcs_index_read(args: EntryVcsIndexRead, format: &mut ResFormat) -> Next {
         Err(next) => return next,
     };
 
-    format.default_template(DEFAULT_FORMAT);
     StateVcsIndexRead { hash }.into()
 }
 

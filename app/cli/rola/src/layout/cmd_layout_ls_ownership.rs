@@ -16,7 +16,7 @@ use mingling::{
     res::ResExitCode,
 };
 use rorolala_cli_setups::{ResCurrentRemoteVault, ResWorkspace};
-use rorolala_utils_cli_theme::trd;
+use rorolala_utils_cli_theme::{Column, Role, Table, trd};
 use rust_i18n::t;
 use serde::Serialize;
 
@@ -24,7 +24,9 @@ use crate::Next;
 use crate::complete::{offer, positional, typing_flag, vault_names};
 use crate::exit_codes::EC_HELP;
 use crate::format::ResFormat;
+use crate::hash::uuid_head;
 use crate::layout::cached_vault_copy;
+use crate::table;
 
 #[help(buffer)]
 pub fn help_layout_ls_ownership(_: EntryLayoutLsOwnership, ec: &mut ResExitCode) {
@@ -164,21 +166,37 @@ pub struct ResultLayoutOwnerships {
 
 #[renderer(buffer)]
 pub fn render_result_layout_ownerships(result: ResultLayoutOwnerships) {
-    for item in &result.owners {
-        r_println!("{}", ownership_line(item));
+    if result.owners.is_empty() {
+        return mingling::RenderResult::default();
     }
+
+    let mut drawn = Table::new([
+        Column::auto(t!("common.table.uuid")),
+        Column::auto(t!("common.table.owner")),
+    ]);
+
+    for item in &result.owners {
+        let owner = item
+            .owner
+            .as_deref()
+            .map_or_else(table::dash, table::person);
+
+        drawn.row([table::identity(&item.uuid), owner]);
+    }
+
+    r_println!("{}", drawn.render());
 }
 
 /// What one entry is said as, in the plain listing and in the stream's fallback.
 fn ownership_line(item: &OwnershipItem) -> String {
-    let uuid = item.uuid.as_str();
+    let uuid = Role::Identity.paint(uuid_head(item.uuid.as_str()));
     let said = item.owner.as_deref().map_or_else(
         || t!("cmd_layout_ls_ownership.result_unowned", uuid = uuid),
         |owner| {
             t!(
                 "cmd_layout_ls_ownership.result_owner",
                 uuid = uuid,
-                owner = owner
+                owner = Role::Person.paint(owner)
             )
         },
     );

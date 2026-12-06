@@ -15,18 +15,18 @@ use mingling::{
     res::ResExitCode,
 };
 use rorolala_cli_setups::{ResCurrentRemoteVault, ResWorkspace};
-use rorolala_utils_cli_theme::trd;
+use rorolala_utils_cli_theme::{Role, trd};
 use rust_i18n::t;
 use serde::Serialize;
-use uuid::Uuid;
 
 use crate::Next;
 use crate::complete::{
     cached_layout_uuids, offer, positional, positional_word, typing_flag, vault_names,
 };
 use crate::exit_codes::EC_HELP;
+use crate::hash::{resolve_uuid, uuid_head};
 use crate::layout::{
-    ErrorLayoutArgument, ErrorOwnershipUnknown, cached_vault_copy, vault_and_uuid,
+    ErrorLayoutArgument, ErrorLayoutUuid, ErrorOwnershipUnknown, cached_vault_copy, vault_and_uuid,
 };
 
 #[help(buffer)]
@@ -116,7 +116,7 @@ pub struct StateLayoutReadOwnership {
     /// The Vault whose copy is read, or nothing when the Workspace's own choice is read.
     vault: Option<String>,
     /// The entry to read.
-    id: Uuid,
+    id: String,
 }
 
 #[chain(routeify)]
@@ -139,9 +139,22 @@ pub fn handle_layout_read_ownership(
     // said as nothing fetched rather than as a Layout naming no such entry.
     let layout = cached_vault_copy(held, &name)?;
 
-    let uuid = state.id.to_string();
+    let id = match resolve_uuid(&state.id, || {
+        layout.entries().into_iter().map(|(id, _)| id).collect()
+    }) {
+        Ok(id) => id,
+        Err(miss) => {
+            return ErrorLayoutUuid {
+                uuid: state.id,
+                miss,
+            }
+            .into();
+        }
+    };
 
-    match layout.entry(state.id) {
+    let uuid = id.to_string();
+
+    match layout.entry(id) {
         None => ErrorOwnershipUnknown { uuid }.into(),
         Some(data) => ResultLayoutOwnership {
             owner: data.owner().map(str::to_owned),
@@ -162,7 +175,7 @@ pub struct ResultLayoutOwnership {
 
 #[renderer(buffer)]
 pub fn render_result_layout_ownership(result: ResultLayoutOwnership) {
-    let uuid = result.uuid;
+    let uuid = Role::Identity.paint(uuid_head(&result.uuid));
     let said = result.owner.map_or_else(
         || {
             t!(
@@ -174,7 +187,7 @@ pub fn render_result_layout_ownership(result: ResultLayoutOwnership) {
             t!(
                 "cmd_layout_read_ownership.result_owner",
                 uuid = uuid.as_str(),
-                owner = owner
+                owner = Role::Person.paint(&owner)
             )
         },
     );

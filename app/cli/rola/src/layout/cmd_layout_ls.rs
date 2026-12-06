@@ -14,7 +14,7 @@ use mingling::{
     res::ResExitCode,
 };
 use rorolala_cli_setups::{ResVault, ResWorkspace};
-use rorolala_utils_cli_theme::{err_line, trd};
+use rorolala_utils_cli_theme::{Column, Table, err_line, trd};
 use rorolala_utils_constants::{DEFAULT_LAYOUT_NAME, LAYOUT_TRACK_FILE, VAULT_LAYOUT_NAME};
 use rust_i18n::t;
 use serde::Serialize;
@@ -23,14 +23,7 @@ use crate::Next;
 use crate::exit_codes::EC_ERR_FORMAT;
 use crate::format::ResFormat;
 use crate::layout::{ErrorLayoutFailed, ErrorLayoutNoCurrent, ErrorNoLayouts};
-
-/// How a listing of the Layout is drawn when no template is named.
-///
-/// One Layout a line: the label it goes by, that it is the one being worked in, and the Vault it
-/// tracks when it tracks one. The three are the same names `--json` writes, so a template and a
-/// program read the same fields.
-pub const DEFAULT_FORMAT: &str =
-    "{{ layouts.name }}{% if layouts.tracking %}  -> {{ layouts.tracking }}{% endif %}";
+use crate::table;
 
 #[help(buffer)]
 pub fn help_layout_ls(_: EntryLayoutLs, ec: &mut ResExitCode) {
@@ -64,8 +57,7 @@ pub fn complete_layout_ls() -> Suggest {
 /// that it is the one being worked in (`is_current`), and the Vault upstream it tracks, which is
 /// empty when it tracks none.
 #[command(node = "layout.ls")]
-pub fn layout_ls(format: &mut ResFormat) -> StateLayoutLs {
-    format.default_template(DEFAULT_FORMAT);
+pub fn layout_ls() -> StateLayoutLs {
     StateLayoutLs
 }
 
@@ -176,15 +168,24 @@ pub fn render_result_layouts(result: ResultLayouts, format: &ResFormat, ec: &mut
                 ec.exit_code = EC_ERR_FORMAT;
             }
         }
+    } else if result.layouts.is_empty() {
+        return mingling::RenderResult::default();
     } else {
+        let mut drawn = Table::new([
+            Column::auto(t!("common.table.name")),
+            Column::auto(t!("common.table.tracking")),
+        ]);
+
         for layout in &result.layouts {
-            let shown = if layout.tracking.is_empty() {
-                layout.name.clone()
+            let tracking = if layout.tracking.is_empty() {
+                table::dash()
             } else {
-                format!("{}  {}", layout.name, layout.tracking)
+                table::location(&layout.tracking)
             };
 
-            r_println!("{shown}");
+            drawn.row([table::location(&layout.name), tracking]);
         }
+
+        r_println!("{}", drawn.render());
     }
 }

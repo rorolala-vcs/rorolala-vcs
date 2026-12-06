@@ -135,7 +135,17 @@ fn main() {
         "Your workspace has nothing unrecorded",
     );
 
-    let ran = rola(&sandbox, &workspace, &["tree", "ls-tree", "models"]);
+    let ran = rola(
+        &sandbox,
+        &workspace,
+        &[
+            "tree",
+            "ls-tree",
+            "models",
+            "--format",
+            "{{ entries.storage }} {{ entries.path }}",
+        ],
+    );
     checked.exits("the tree is listed", &ran, 0);
     for (path, key) in CONTENT {
         checked.stdout_has(

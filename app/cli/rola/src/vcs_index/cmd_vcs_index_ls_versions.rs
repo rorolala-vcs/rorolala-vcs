@@ -16,21 +16,16 @@ use mingling::{
 };
 use rorolala_cli_setups::ResVCSIndex;
 use rorolala_errors::Failure as _;
-use rorolala_utils_cli_theme::{err_line, trd};
+use rorolala_utils_cli_theme::{Column, Role, Table, err_line, trd};
 use rust_i18n::t;
 use serde::Serialize;
 
 use crate::Next;
 use crate::exit_codes::{EC_ERR_FORMAT, EC_HELP};
 use crate::format::ResFormat;
+use crate::hash::hash_head;
+use crate::table;
 use crate::vcs_index::{ErrorVcsIndexNoIndex, ErrorVcsIndexRead, hex, runtime};
-
-/// How a listing of the versions is drawn when no template is named.
-///
-/// One line a version, which is what the command has always printed. `hash` is the version's own
-/// hash, which the index names it by and `--json` does not carry; `?` is where the chain could not
-/// be traced and the number is not known.
-const DEFAULT_FORMAT: &str = "{% if versions.version_num is none %}?{% else %}{{ versions.version_num }}{% endif %}:{{ versions.hash }} -> {{ versions.version.variant }}";
 
 #[help(buffer)]
 pub fn help_vcs_index_ls_versions(_: EntryVcsIndexLsVersions, ec: &mut ResExitCode) {
@@ -60,8 +55,7 @@ pub fn desc_vcs_index_ls_versions() -> Description {
 /// Renders [`ErrorVcsIndexNoIndex`] when the run is nowhere an index is, and
 /// [`ErrorVcsIndexRead`] when the index could not be read.
 #[command(node = "vcs-index.ls-versions")]
-pub fn vcs_index_ls_versions(format: &mut ResFormat) -> StateVcsIndexLsVersions {
-    format.default_template(DEFAULT_FORMAT);
+pub fn vcs_index_ls_versions() -> StateVcsIndexLsVersions {
     StateVcsIndexLsVersions
 }
 
@@ -145,12 +139,17 @@ pub struct ItemVersion {
 /// What one version is drawn as, in the plain listing and in the stream's fallback.
 #[renderer(buffer)]
 pub fn render_item_version(item: ItemVersion) {
+    let number = item
+        .version_num
+        .map_or_else(|| "?".to_owned(), |num| num.to_string());
+    let version = item.version.hash().hex();
+    let variant = hex(item.version.variant());
+
     r_println!(
         "{}:{} -> {}",
-        item.version_num
-            .map_or_else(|| "?".to_owned(), |num| num.to_string()),
-        item.version.hash().hex(),
-        hex(item.version.variant())
+        number,
+        Role::Revision.paint(hash_head(&version)),
+        Role::Revision.paint(hash_head(&variant))
     );
 }
 
@@ -182,16 +181,28 @@ pub fn render_result_vcs_index_ls_versions(
                 ec.exit_code = EC_ERR_FORMAT;
             }
         }
+    } else if result.versions.is_empty() {
+        return mingling::RenderResult::default();
     } else {
+        let mut drawn = Table::new([
+            Column::auto(t!("common.table.number")),
+            Column::auto(t!("common.table.version")),
+            Column::auto(t!("common.table.variant")),
+        ]);
+
         for item in &result.versions {
-            r_println!(
-                "{}:{} -> {}",
-                item.version_num
-                    .map_or_else(|| "?".to_owned(), |num| num.to_string()),
-                item.version.hash().hex(),
-                hex(item.version.variant())
-            );
+            let number = item
+                .version_num
+                .map_or_else(|| "?".to_owned(), |num| num.to_string());
+
+            drawn.row([
+                table::muted(&number),
+                table::revision(&item.version.hash().hex()),
+                table::revision(&hex(item.version.variant())),
+            ]);
         }
+
+        r_println!("{}", drawn.render());
     }
 }
 

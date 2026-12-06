@@ -76,6 +76,7 @@ mod rebuild;
 mod skills;
 mod storage;
 mod sync;
+mod table;
 mod tree;
 mod unmatched;
 mod user;
@@ -122,7 +123,9 @@ fn main() {
     program.with_setup(CurrentAccountSetup);
     program.with_setup(LastExitCodeRecordSetup);
     program.with_setup(ConfirmSetup);
-    program.with_setup(FormatSetup::new(t!("format.conflict_json").to_string()));
+    program.with_setup(FormatSetup::human_default(
+        t!("format.conflict_json").to_string(),
+    ));
     program.with_setup(LookbackSetup);
     program.with_setup(EditorSetup);
 

@@ -813,6 +813,31 @@ fn reads_as_hash(word: &str) -> bool {
     Key::from_str(word).is_ok() || ShortHash::new(word).is_ok()
 }
 
+/// The entry `word` names by a whole `Uuid` or the head of one.
+///
+/// A head is read only when one entry of the Layout starts with it; one that names none
+/// or several is left to the path reading, the same way a word that names nothing is.
+fn uuid_of_word(layout: &Layout, word: &str) -> Option<Uuid> {
+    let word = word.trim();
+
+    if let Ok(id) = Uuid::parse_str(word) {
+        return layout.entry(id).is_some().then_some(id);
+    }
+
+    if !(8..=32).contains(&word.len()) || !word.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return None;
+    }
+
+    let head = word.to_ascii_lowercase();
+    let mut named = layout
+        .entries()
+        .into_iter()
+        .filter_map(|(id, _)| id.simple().to_string().starts_with(&head).then_some(id));
+    let first = named.next()?;
+
+    named.next().is_none().then_some(first)
+}
+
 /// The entries `words` name, in path order, each with the version it is at.
 ///
 /// A word that reads as a `Uuid` names that entry wherever it is at. Any other word is read as a
@@ -832,7 +857,7 @@ fn resolve_words(
     let mut found: BTreeMap<(String, Uuid), Named> = BTreeMap::new();
 
     for word in words {
-        if let Ok(id) = Uuid::parse_str(word.trim())
+        if let Some(id) = uuid_of_word(layout, word)
             && let Some(data) = layout.entry(id)
         {
             let path = layout.path_of(id);
@@ -1191,7 +1216,7 @@ mod tests {
     use crate::write::request::WriteCommon;
 
     /// The `Uuid`s of the entries the tests lay down.
-    const FIRST: Uuid = Uuid::from_u128(0x11);
+    const FIRST: Uuid = Uuid::from_u128(0x11_0000_0000_0000_0000_0000_0000_0001);
     const SECOND: Uuid = Uuid::from_u128(0x12);
     const THIRD: Uuid = Uuid::from_u128(0x13);
     const TREE: Uuid = Uuid::from_u128(0x14);
@@ -1254,6 +1279,16 @@ mod tests {
         let (dir, layout) = scratch();
 
         assert_eq!(ids(&layout, &dir, false, &["a.psd"]), vec![FIRST]);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_uuid_head_names_the_entry_it_starts() {
+        let (dir, layout) = scratch();
+        let head = &FIRST.to_string()[..8];
+
+        assert_eq!(ids(&layout, &dir, false, &[head]), vec![FIRST]);
 
         let _ = fs::remove_dir_all(&dir);
     }

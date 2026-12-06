@@ -43,6 +43,12 @@ pub struct ResFormat {
     /// `--json` and its kind come first: a command leaves its default template unwritten when this
     /// is set, so what the framework serializes is what is printed.
     structured: bool,
+    /// Whether a command's default template is used when the run names none.
+    ///
+    /// A query command names a default template so a run always has a way to be read; `rola`
+    /// turns this off because its default output is the human drawing a renderer makes, and
+    /// `rola-daemon` keeps it on.
+    defaults: bool,
     /// The data the template is drawn from: each list a command published, by the key `--json`
     /// names it by, and one value to a row.
     data: Vec<(String, Vec<serde_json::Value>)>,
@@ -55,6 +61,20 @@ impl ResFormat {
         Self {
             template,
             structured,
+            defaults: true,
+            data: Vec::new(),
+        }
+    }
+
+    /// A run's format whose default output is the command's human renderer.
+    ///
+    /// A command's own default template is not used; a `--format` the user named still is.
+    #[must_use]
+    pub const fn human(template: Option<String>, structured: bool) -> Self {
+        Self {
+            template,
+            structured,
+            defaults: false,
             data: Vec::new(),
         }
     }
@@ -99,7 +119,7 @@ impl ResFormat {
     /// the command's own. A command calls this as it is reached, before its work, so the default
     /// holds even when the work then fails and the failure is what is drawn.
     pub fn default_template(&mut self, template: impl AsRef<str>) {
-        if self.structured || self.template.is_some() {
+        if !self.defaults || self.structured || self.template.is_some() {
             return;
         }
 
@@ -184,6 +204,8 @@ impl ResFormat {
 pub struct FormatSetup {
     /// What to say when both `--format` and a structural renderer were named.
     conflict: String,
+    /// Whether a command's default template is used when the run names none.
+    human: bool,
 }
 
 impl FormatSetup {
@@ -192,6 +214,16 @@ impl FormatSetup {
     pub fn new(conflict: impl Into<String>) -> Self {
         Self {
             conflict: conflict.into(),
+            human: false,
+        }
+    }
+
+    /// The setup for a program whose default output is the human drawing.
+    #[must_use]
+    pub fn human_default(conflict: impl Into<String>) -> Self {
+        Self {
+            conflict: conflict.into(),
+            human: true,
         }
     }
 }
@@ -214,7 +246,12 @@ where
         }
 
         let template = if structured { None } else { asked };
-        program.with_resource(ResFormat::new(template, structured));
+        let format = if self.human {
+            ResFormat::human(template, structured)
+        } else {
+            ResFormat::new(template, structured)
+        };
+        program.with_resource(format);
     }
 }
 
@@ -282,5 +319,21 @@ mod tests {
 
         assert!(!format.is_structured());
         assert!(format.published());
+    }
+
+    #[test]
+    fn a_human_run_does_not_take_a_default_template() {
+        let mut format = ResFormat::human(None, false);
+        format.default_template("{{ entries.path }}");
+
+        assert!(!format.requested());
+    }
+
+    #[test]
+    fn a_command_run_takes_a_default_template() {
+        let mut format = ResFormat::new(None, false);
+        format.default_template("{{ entries.path }}");
+
+        assert!(format.requested());
     }
 }

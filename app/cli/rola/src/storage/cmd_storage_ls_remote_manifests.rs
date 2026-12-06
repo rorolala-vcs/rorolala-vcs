@@ -29,7 +29,7 @@ use crate::error::ErrorOffline;
 use crate::exit_codes::EC_HELP;
 use crate::format::ResFormat;
 use crate::keys::account_named;
-use crate::storage::cmd_storage_ls_manifests::{DEFAULT_FORMAT, ResultManifests};
+use crate::storage::cmd_storage_ls_manifests::ResultManifests;
 use crate::storage::cmd_storage_ls_remote_storaged::keys_of;
 
 #[help(buffer)]
@@ -84,13 +84,11 @@ pub fn complete_storage_ls_remote_manifests(
 #[command(node = "storage.ls-remote-manifests", entry = EntryStorageLsRemoteManifests)]
 pub fn storage_ls_remote_manifests(
     args: EntryStorageLsRemoteManifests,
-    format: &mut ResFormat,
 ) -> StateStorageLsRemoteManifests {
     // UNWRAP: Picking cannot fail: a positional that is absent is `None`, and naming none is what
     // lets the Workspace's own choice be the one that is reached for.
     let named: Option<String> = args.pick(arg![Option<String>]).unwrap();
 
-    format.default_template(DEFAULT_FORMAT);
     StateStorageLsRemoteManifests::from(named)
 }
 

@@ -50,7 +50,7 @@ use mingling::{
     res::ResExitCode,
 };
 use rorolala_errors::Failure;
-use rorolala_utils_cli_theme::{Colorize as _, err_line, help_line, trd};
+use rorolala_utils_cli_theme::{Colorize as _, Role, err_line, help_line, trd};
 use rorolala_utils_progress::Progress;
 use rust_i18n::t;
 use serde::Serialize;
@@ -63,18 +63,7 @@ use crate::exit_codes::{
 };
 use crate::failure::failure;
 use crate::format::ResFormat;
-use crate::hash::{HashMiss, resolve};
-
-/// How a listing of hashes is drawn when no template is named.
-///
-/// One hash a line, which is what the `ls-*` commands have always printed. The hashes are the one
-/// field of the result, `string_hashes`, the same name `--json` writes them by.
-pub const DEFAULT_FORMAT_HASHES: &str = "{{ string_hashes }}";
-
-/// How a single hash is drawn when no template is named.
-///
-/// The one line the command has always printed, and the one field of the result: `hash`.
-pub const DEFAULT_FORMAT_HASH: &str = "{{ hash }}";
+use crate::hash::{HashMiss, hash_head, resolve};
 
 dispatcher!("vcs-index", EntryVcsIndex);
 
@@ -571,7 +560,7 @@ pub fn render_result_vcs_index_hash(
             }
         }
     } else {
-        r_println!("{}", result.hash);
+        r_println!("{}", Role::Revision.paint(&result.hash));
     }
 }
 
@@ -611,7 +600,7 @@ pub fn render_result_vcs_index_hashes(
         }
     } else {
         for hash in &result.string_hashes {
-            r_println!("{hash}");
+            r_println!("{}", Role::Revision.paint(hash_head(hash)));
         }
     }
 }

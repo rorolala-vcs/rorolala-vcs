@@ -19,12 +19,13 @@ use mingling::{
 };
 use rorolala_cli_setups::ResWorkspace;
 use rorolala_errors::Failure;
-use rorolala_utils_cli_theme::{err_line, help_line, trd, warn_line};
+use rorolala_utils_cli_theme::{Cell, Column, Table, err_line, help_line, trd, warn_line};
 use rust_i18n::t;
 
 use crate::Next;
 use crate::exit_codes::{EC_ERR_TWEAK, EC_HELP};
 use crate::failure::failure;
+use crate::table;
 
 #[help(buffer)]
 pub fn help_opslog(_: EntryOpslog, ec: &mut ResExitCode) {
@@ -136,20 +137,23 @@ pub fn render_result_opslog(result: ResultOpslog) {
     if result.items.is_empty() {
         r_println!("{}", t!("opslog.empty").trim());
     } else {
-        r_println!("{}", t!("opslog.header").trim());
+        let mut drawn = Table::new([
+            Column::auto(t!("common.table.number")),
+            Column::auto(t!("common.table.command")),
+            Column::auto(t!("common.table.time")),
+            Column::auto(t!("common.table.changes")),
+        ]);
 
         for (index, item) in result.items.iter().enumerate() {
-            r_println!(
-                "{}",
-                t!(
-                    "opslog.item",
-                    number = index + 1,
-                    command = item.command,
-                    time = item.time,
-                    count = item.count
-                )
-            );
+            drawn.row([
+                table::muted(&(index + 1).to_string()),
+                Cell::text(&item.command),
+                table::muted(&item.time),
+                table::muted(&item.count.to_string()),
+            ]);
         }
+
+        r_println!("{}", drawn.render());
     }
 }
 

@@ -13,6 +13,69 @@ use std::str::FromStr as _;
 
 use librorolala::storage::{Key, Resolved, ShortHash};
 use rust_i18n::t;
+use uuid::Uuid;
+
+/// The number of hexadecimal characters a hash is shown by.
+pub const HASH_HEAD: usize = 7;
+
+/// The number of hexadecimal characters a `Uuid` is shown by.
+pub const UUID_HEAD: usize = 8;
+
+/// The head of `hash`, as a table or a list shows it.
+#[must_use]
+pub fn hash_head(hash: &str) -> &str {
+    &hash[..hash.len().min(HASH_HEAD)]
+}
+
+/// The head of `uuid`, as a table or a list shows it.
+#[must_use]
+pub fn uuid_head(uuid: &str) -> &str {
+    &uuid[..uuid.len().min(UUID_HEAD)]
+}
+
+/// Whether `text` is shaped like the head of a `Uuid` rather than a name or a path.
+#[must_use]
+pub fn looks_like_uuid_head(text: &str) -> bool {
+    (UUID_HEAD..=32).contains(&text.len()) && text.bytes().all(|byte| byte.is_ascii_hexdigit())
+}
+
+/// Why a word named no one `Uuid`.
+#[derive(Debug)]
+pub enum UuidMiss {
+    /// It reads as neither a `Uuid` nor the head of one.
+    Malformed,
+    /// It reads as a head, and nothing the run can reach starts with it.
+    Unknown,
+    /// It reads as a head, and more than one entry starts with it.
+    Ambiguous(Vec<String>),
+}
+
+impl UuidMiss {
+    /// The reason, drawn the area's own way for a malformed word and the shared way otherwise.
+    pub fn reason(&self, uuid: &str, malformed: impl FnOnce() -> String) -> String {
+        match self {
+            Self::Malformed => malformed(),
+            Self::Unknown => t!("common.err_uuid_unknown", uuid = uuid)
+                .trim()
+                .to_string(),
+            Self::Ambiguous(candidates) => t!(
+                "common.err_uuid_ambiguous",
+                uuid = uuid,
+                candidates = candidates.join(", ")
+            )
+            .trim()
+            .to_string(),
+        }
+    }
+
+    /// The help line, which says what to do about it.
+    pub fn help(&self, malformed: &str) -> String {
+        match self {
+            Self::Malformed => malformed.to_owned(),
+            Self::Unknown | Self::Ambiguous(_) => t!("common.err_uuid_help").trim().to_owned(),
+        }
+    }
+}
 
 /// Why a word named no one hash.
 pub enum HashMiss {
@@ -106,5 +169,142 @@ pub fn resolve_among(text: &str, candidates: &[Key]) -> Result<Key, HashMiss> {
         Resolved::ExactlyOne(key) => Ok(key),
         Resolved::NoMatch => Err(HashMiss::Unknown),
         Resolved::Ambiguous(keys) => Err(HashMiss::Ambiguous(keys.iter().map(Key::hex).collect())),
+    }
+}
+
+/// Reads `text` as a whole `Uuid`, or as the head of one among `candidates`.
+///
+/// # Errors
+///
+/// [`UuidMiss::Malformed`] when it reads as neither, [`UuidMiss::Unknown`] when it reads
+/// as a head nothing starts with, and [`UuidMiss::Ambiguous`] when several entries do.
+pub fn resolve_uuid(text: &str, candidates: impl FnOnce() -> Vec<Uuid>) -> Result<Uuid, UuidMiss> {
+    let text = text.trim();
+
+    if let Ok(id) = Uuid::parse_str(text) {
+        return Ok(id);
+    }
+
+    resolve_uuid_among(text, &candidates())
+}
+
+/// Reads `text` as [`resolve_uuid`] does, with the candidates already in hand.
+///
+/// # Errors
+///
+/// As [`resolve_uuid`].
+pub fn resolve_uuid_among(text: &str, candidates: &[Uuid]) -> Result<Uuid, UuidMiss> {
+    let text = text.trim();
+
+    if let Ok(id) = Uuid::parse_str(text) {
+        return Ok(id);
+    }
+
+    if !looks_like_uuid_head(text) {
+        return Err(UuidMiss::Malformed);
+    }
+
+    let head = text.to_ascii_lowercase();
+    let mut named: Vec<Uuid> = Vec::new();
+
+    for id in candidates {
+        if id.simple().to_string().starts_with(&head) && !named.contains(id) {
+            named.push(*id);
+        }
+    }
+
+    match named.len() {
+        0 => Err(UuidMiss::Unknown),
+        1 => Ok(named[0]),
+        _ => Err(UuidMiss::Ambiguous(
+            named.iter().map(ToString::to_string).collect(),
+        )),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use uuid::Uuid;
+
+    use super::{
+        HASH_HEAD, UUID_HEAD, UuidMiss, hash_head, looks_like_uuid_head, resolve_uuid,
+        resolve_uuid_among, uuid_head,
+    };
+
+    const ALPHA: Uuid = Uuid::from_u128(0x3f2a_9c1e_0000_0000_0000_0000_0000_0001);
+    const BETA: Uuid = Uuid::from_u128(0x9b4e_7d02_0000_0000_0000_0000_0000_0002);
+
+    #[test]
+    fn a_hash_is_shown_by_its_first_seven_digits() {
+        let hash = "0123456789abcdef".repeat(4);
+
+        assert_eq!(hash_head(&hash), &hash[..HASH_HEAD]);
+        assert_eq!(hash_head("abc"), "abc");
+    }
+
+    #[test]
+    fn a_uuid_is_shown_by_its_first_eight_digits() {
+        let text = ALPHA.to_string();
+
+        assert_eq!(uuid_head(&text), &text[..UUID_HEAD]);
+        assert_eq!(uuid_head("3f2a9c1e"), "3f2a9c1e");
+    }
+
+    #[test]
+    fn a_uuid_head_is_eight_to_thirty_two_hex_digits() {
+        assert!(looks_like_uuid_head("3f2a9c1e"));
+        assert!(looks_like_uuid_head(&ALPHA.simple().to_string()));
+        assert!(!looks_like_uuid_head("3f2a9c1"));
+        assert!(!looks_like_uuid_head(&ALPHA.to_string()));
+        assert!(!looks_like_uuid_head("not-a-uuid"));
+    }
+
+    #[test]
+    fn a_whole_uuid_is_read_without_candidates() {
+        assert_eq!(
+            resolve_uuid(&ALPHA.to_string(), Vec::new).expect("the whole uuid reads"),
+            ALPHA
+        );
+    }
+
+    #[test]
+    fn a_uuid_head_is_resolved_among_the_candidates() {
+        let head = &ALPHA.to_string()[..UUID_HEAD];
+
+        assert_eq!(
+            resolve_uuid(head, || vec![ALPHA, BETA]).expect("the head names one uuid"),
+            ALPHA
+        );
+    }
+
+    #[test]
+    fn a_uuid_head_that_names_nothing_is_unknown() {
+        let head = &BETA.to_string()[..UUID_HEAD];
+
+        assert!(matches!(
+            resolve_uuid(head, || vec![ALPHA]),
+            Err(UuidMiss::Unknown)
+        ));
+    }
+
+    #[test]
+    fn a_uuid_head_that_names_two_is_ambiguous() {
+        let head = &ALPHA.to_string()[..UUID_HEAD];
+        let same_head = Uuid::from_u128(0x3f2a_9c1e_0000_0000_0000_0000_0000_0002);
+
+        if let Err(UuidMiss::Ambiguous(candidates)) = resolve_uuid_among(head, &[ALPHA, same_head])
+        {
+            assert_eq!(candidates.len(), 2);
+        } else {
+            panic!("the head should name two uuids");
+        }
+    }
+
+    #[test]
+    fn a_word_that_is_no_uuid_and_no_head_is_malformed() {
+        assert!(matches!(
+            resolve_uuid("not-a-uuid", Vec::new),
+            Err(UuidMiss::Malformed)
+        ));
     }
 }

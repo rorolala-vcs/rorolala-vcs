@@ -16,14 +16,15 @@ use mingling::{
 };
 use rorolala_cli_setups::ResVCSIndex;
 use rorolala_errors::Failure as _;
-use rorolala_utils_cli_theme::{err_line, trd};
+use rorolala_utils_cli_theme::{Role, err_line, trd};
 use rust_i18n::t;
 use serde::Serialize;
 
 use crate::Next;
 use crate::exit_codes::{EC_ERR_FORMAT, EC_HELP};
 use crate::format::ResFormat;
-use crate::vcs_index::{DEFAULT_FORMAT_HASHES, ErrorVcsIndexNoIndex, ErrorVcsIndexRead};
+use crate::hash::hash_head;
+use crate::vcs_index::{ErrorVcsIndexNoIndex, ErrorVcsIndexRead};
 
 #[help(buffer)]
 pub fn help_vcs_index_ls_str(_: EntryVcsIndexLsStr, ec: &mut ResExitCode) {
@@ -66,8 +67,7 @@ pub fn complete_vcs_index_ls_str() -> Suggest {
 /// Renders [`ErrorVcsIndexNoIndex`] when the run is nowhere an index is, and
 /// [`ErrorVcsIndexRead`] when the index could not be read.
 #[command(node = "vcs-index.ls-str")]
-pub fn vcs_index_ls_str(format: &mut ResFormat) -> StateVcsIndexLsStr {
-    format.default_template(DEFAULT_FORMAT_HASHES);
+pub fn vcs_index_ls_str() -> StateVcsIndexLsStr {
     StateVcsIndexLsStr
 }
 
@@ -155,7 +155,7 @@ pub struct StrHashRecord {
 /// What one text hash is drawn as.
 #[renderer(buffer)]
 pub fn render_str_hash_record(record: StrHashRecord) {
-    r_println!("{}", record.hash);
+    r_println!("{}", Role::Revision.paint(hash_head(&record.hash)));
 }
 
 #[renderer(buffer)]
@@ -181,7 +181,7 @@ pub fn render_result_vcs_index_ls_str(
         }
     } else {
         for hash in &result.string_hashes {
-            r_println!("{hash}");
+            r_println!("{}", Role::Revision.paint(hash_head(hash)));
         }
     }
 }

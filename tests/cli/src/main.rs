@@ -624,12 +624,12 @@ fn support(rola: &Rola, empty: &Path, ws: &Path, vault: &Path, checked: &mut Che
     checked.stdout_has(
         "an action is listed by its four-digit id",
         &ran,
-        "  0000  handshake",
+        "0000  handshake",
     );
     checked.stdout_has(
         "the action that negotiates is listed",
         &ran,
-        "  0021  capabilities",
+        "0021  capabilities",
     );
     checked.stdout_has("the storage ceiling is named", &ran, "STORAGE_MAX_VERSION: 1");
     checked.stdout_has("the Layout ceiling is named", &ran, "LAYOUT_MAX_VERSION: 1");
@@ -1054,8 +1054,14 @@ fn storage(rola: &Rola, ws: &Path, files: &Path, checked: &mut Checked) {
         &said(&ran),
     );
 
-    let ran = rola.run(ws, &["storage", "ls-storaged"]);
-    checked.stdout_has("the stored key is listed", &ran, &key);
+    let ran = rola.run(ws, &["storage", "ls-storaged", "--json"]);
+    checked.wants(
+        "the stored key is listed",
+        jsonl(&ran)
+            .iter()
+            .any(|value| value.as_str() == Some(key.as_str())),
+        &said(&ran),
+    );
 
     let ran = rola.run(ws, &["storage", "ls-storaged", "--json"]);
     checked.wants(
@@ -1183,12 +1189,24 @@ fn index(rola: &Rola, ws: &Path, checked: &mut Checked) {
     checked.exits("a Message is written", &ran, 0);
     let message = ran.stdout.trim().to_owned();
 
-    let ran = rola.run(ws, &["vcs-index", "ls-str"]);
+    let ran = rola.run(ws, &["vcs-index", "ls-str", "--json"]);
     checked.exits("the text objects are listed", &ran, 0);
-    checked.stdout_has("the Creator is listed", &ran, &creator);
-    checked.stdout_has("the Message is listed", &ran, &message);
+    let listed = jsonl(&ran);
+    checked.wants(
+        "the Creator is listed",
+        listed.iter().any(|value| value.as_str() == Some(creator.as_str())),
+        &said(&ran),
+    );
+    checked.wants(
+        "the Message is listed",
+        listed.iter().any(|value| value.as_str() == Some(message.as_str())),
+        &said(&ran),
+    );
 
-    let ran = rola.run(ws, &["vcs-index", "ls-versions"]);
+    let ran = rola.run(
+        ws,
+        &["vcs-index", "ls-versions", "--format", "{{ versions.hash }}"],
+    );
     checked.stdout_has("the root version is listed among the versions", &ran, &root);
 
     let ran = rola.run(ws, &["vcs-index", "read", &root]);
@@ -1242,11 +1260,13 @@ fn index(rola: &Rola, ws: &Path, checked: &mut Checked) {
         &said(&ran),
     );
 
-    let ran = rola.run(ws, &["inv-idx", "list", "--kind", "version"]);
+    let ran = rola.run(ws, &["inv-idx", "list", "--kind", "version", "--json"]);
     checked.exits("one kind of row is listed", &ran, 0);
     checked.wants(
         "the listing draws a kind and a hash a line",
-        !ran.stdout.is_empty() && ran.stdout.lines().all(|line| line.starts_with("version ")),
+        jsonl(&ran)
+            .iter()
+            .all(|row| row.get("kind").and_then(JsonValue::as_str) == Some("version")),
         &said(&ran),
     );
 
@@ -1657,8 +1677,14 @@ fn collecting(
         "written recently",
     );
 
-    let ran = rola.run(ws, &["storage", "ls-storaged"]);
-    checked.stdout_has("the kept entry is still listed", &ran, &key);
+    let ran = rola.run(ws, &["storage", "ls-storaged", "--json"]);
+    checked.wants(
+        "the kept entry is still listed",
+        jsonl(&ran)
+            .iter()
+            .any(|value| value.as_str() == Some(key.as_str())),
+        &said(&ran),
+    );
 
     // A grace beside a laying-out is a word that would do nothing, so it is refused, and so is one
     // the run cannot read.
@@ -2626,7 +2652,7 @@ fn ignore_rules(rola: &Rola, dir: &Path, checked: &mut Checked) {
     checked.stdout_has(
         "a path no rule governs is untagged",
         &ran,
-        "untagged loose.txt",
+        "+ loose.txt",
     );
     checked.wants(
         "a path the rules govern is not untagged",
@@ -2639,7 +2665,7 @@ fn ignore_rules(rola: &Rola, dir: &Path, checked: &mut Checked) {
     checked.stdout_has(
         "--include-ignored shows it untagged",
         &ran,
-        "untagged scratch.mb",
+        "+ scratch.mb",
     );
 
     // An editor is opened only for a person at a terminal. The suite drives the program with no
@@ -2737,7 +2763,7 @@ fn ignore_rules(rola: &Rola, dir: &Path, checked: &mut Checked) {
     checked.stdout_has(
         "a move whose destination matches a rule is still a move",
         &ran,
-        "rename hero.psd -> hero.mb",
+        "> hero.psd -> hero.mb",
     );
 }
 
@@ -2978,16 +3004,20 @@ fn held_by_another(rola: &Rola, dir: &Path, checked: &mut Checked) {
 
     // The Layout is the Workspace's own record of the tree, and a move keeps it in step whichever
     // account holds the entry upstream.
-    let ran = rola.run(dir, &["layout", "entries"]);
+    let ran = rola.run(dir, &["layout", "entries", "--json"]);
     checked.exits("the Layout is read back", &ran, 0);
-    checked.stdout_has(
+    checked.wants(
         "the Layout names the path the entry was moved to",
-        &ran,
-        "hero-moved.psd",
+        jsonl(&ran).iter().any(|entry| {
+            entry.get("path").and_then(JsonValue::as_str) == Some("hero-moved.psd")
+        }),
+        &said(&ran),
     );
     checked.wants(
         "the Layout no longer names the path it was moved from",
-        !ran.stdout.lines().any(|line| line.starts_with("hero.psd ")),
+        !jsonl(&ran).iter().any(|entry| {
+            entry.get("path").and_then(JsonValue::as_str) == Some("hero.psd")
+        }),
         &said(&ran),
     );
 
@@ -3005,16 +3035,17 @@ fn held_by_another(rola: &Rola, dir: &Path, checked: &mut Checked) {
     );
 }
 
-/// The `(uuid, version)` a `layout entries` line names for `path`, when a line names it.
+/// The `(uuid, version)` a `layout entries --json` record names for `path`.
 fn entry_of(ran: &Ran, path: &str) -> Option<(String, String)> {
-    ran.stdout.lines().find_map(|line| {
-        let mut fields = line.split_whitespace();
-
-        if fields.next()? != path {
+    jsonl(ran).iter().find_map(|entry| {
+        if entry.get("path").and_then(JsonValue::as_str) != Some(path) {
             return None;
         }
 
-        Some((fields.next()?.to_owned(), fields.next()?.to_owned()))
+        Some((
+            entry.get("uuid")?.as_str()?.to_owned(),
+            entry.get("version")?.as_str()?.to_owned(),
+        ))
     })
 }
 
@@ -3061,7 +3092,7 @@ fn copying_a_path(rola: &Rola, dir: &Path, checked: &mut Checked) {
         &said(&ran),
     );
 
-    let ran = rola.run(dir, &["layout", "entries"]);
+    let ran = rola.run(dir, &["layout", "entries", "--json"]);
     checked.exits("the Layout is read after the copy", &ran, 0);
     let source = entry_of(&ran, "solo.psd");
     let copy = entry_of(&ran, "solo-copy.psd");
@@ -3105,7 +3136,7 @@ fn copying_a_path(rola: &Rola, dir: &Path, checked: &mut Checked) {
     checked.stdout_has(
         "the copy of a changed file is modified",
         &ran,
-        "modified edited-copy.psd",
+        "* edited-copy.psd",
     );
 
     // A folder holding a tracked file forks the entry at the mirrored path.
@@ -3135,7 +3166,7 @@ fn copying_a_path(rola: &Rola, dir: &Path, checked: &mut Checked) {
     let ran = rola.run(dir, &["fs-ops", "cp", "folder", "folder-copy"]);
     checked.exits("a folder holding a tracked file is copied", &ran, 0);
 
-    let ran = rola.run(dir, &["layout", "entries"]);
+    let ran = rola.run(dir, &["layout", "entries", "--json"]);
     checked.exits("the Layout is read after the folder copy", &ran, 0);
     let source = entry_of(&ran, "folder/inner.psd");
     let copy = entry_of(&ran, "folder-copy/inner.psd");
@@ -3176,7 +3207,7 @@ fn copying_a_path(rola: &Rola, dir: &Path, checked: &mut Checked) {
     let ran = rola.run(dir, &["fs-ops", "cp", "tree", "tree-copy"]);
     checked.exits("a tracked tree is copied", &ran, 0);
 
-    let ran = rola.run(dir, &["layout", "entries"]);
+    let ran = rola.run(dir, &["layout", "entries", "--json"]);
     checked.exits("the Layout is read after the tree copy", &ran, 0);
     let source = entry_of(&ran, "tree");
     let copy = entry_of(&ran, "tree-copy");
@@ -3221,7 +3252,7 @@ fn copying_a_path(rola: &Rola, dir: &Path, checked: &mut Checked) {
     );
     checked.exits("the untracked tree is recorded once", &ran, 0);
 
-    let ran = rola.run(dir, &["layout", "entries"]);
+    let ran = rola.run(dir, &["layout", "entries", "--json"]);
     checked.exits("the Layout is read for the loose tree", &ran, 0);
     let loose = entry_of(&ran, "loose").map(|(id, _)| id);
 
@@ -3257,7 +3288,7 @@ fn copying_a_path(rola: &Rola, dir: &Path, checked: &mut Checked) {
     let ran = rola.run(dir, &["fs-ops", "cp", "plain.txt", "plain-copy.txt"]);
     checked.exits("an untracked file is copied", &ran, 0);
 
-    let ran = rola.run(dir, &["layout", "entries"]);
+    let ran = rola.run(dir, &["layout", "entries", "--json"]);
     checked.exits("the Layout is read after the plain copy", &ran, 0);
     checked.wants(
         "an untracked file adds no entry",
@@ -3291,7 +3322,7 @@ fn copying_a_path(rola: &Rola, dir: &Path, checked: &mut Checked) {
     let ran = rola.run(dir, &["fs-ops", "cp", "origin.psd", "taken.psd"]);
     checked.exits("a named destination is copied onto", &ran, 0);
 
-    let ran = rola.run(dir, &["layout", "entries"]);
+    let ran = rola.run(dir, &["layout", "entries", "--json"]);
     checked.exits("the Layout is read after the replacement", &ran, 0);
     let replaced = entry_of(&ran, "taken.psd");
     let origin_entry = entry_of(&ran, "origin.psd");
@@ -3406,20 +3437,26 @@ fn soft_delete(rola: &Rola, dir: &Path, checked: &mut Checked) {
     let ran = rola.run(dir, &["layout", "path", "remove", "art/a.psd", "--soft"]);
     checked.exits("the path is archived rather than removed", &ran, 0);
 
-    let ran = rola.run(dir, &["layout", "entries"]);
+    let ran = rola.run(dir, &["layout", "entries", "--json"]);
     checked.exits("the Layout is read back", &ran, 0);
+    let entries = jsonl(&ran);
     checked.wants(
         "the entry is named under the day's archive",
-        ran.stdout
-            .lines()
-            .any(|line| line.starts_with("@/removed/") && line.contains("/art/a.psd ")),
+        entries.iter().any(|entry| {
+            entry
+                .get("path")
+                .and_then(JsonValue::as_str)
+                .is_some_and(|path| {
+                    path.starts_with("@/removed/") && path.ends_with("/art/a.psd")
+                })
+        }),
         &said(&ran),
     );
     checked.wants(
         "the path it was at names nothing any more",
-        !ran.stdout
-            .lines()
-            .any(|line| line.starts_with("art/a.psd ")),
+        !entries.iter().any(|entry| {
+            entry.get("path").and_then(JsonValue::as_str) == Some("art/a.psd")
+        }),
         &said(&ran),
     );
 
@@ -4012,9 +4049,21 @@ fn logging(rola: &Rola, dir: &Path, checked: &mut Checked) {
 
     let ran = rola.run(dir, &["opslog"]);
     checked.exits("the records are listed", &ran, 0);
-    checked.stdout_has("the list is headed", &ran, "Recorded operations");
-    checked.stdout_has("the newest run is numbered first", &ran, "1. fs-ops cp");
-    checked.stdout_has("the run before it is numbered second", &ran, "2. track");
+    checked.stdout_has("the list is headed", &ran, "NUMBER");
+    checked.wants(
+        "the newest run is numbered first",
+        ran.stdout
+            .lines()
+            .any(|line| line.starts_with("1") && line.contains("fs-ops cp")),
+        &said(&ran),
+    );
+    checked.wants(
+        "the run before it is numbered second",
+        ran.stdout
+            .lines()
+            .any(|line| line.starts_with("2") && line.contains("track")),
+        &said(&ran),
+    );
 }
 
 /// Undoing what a run recorded, newest first.

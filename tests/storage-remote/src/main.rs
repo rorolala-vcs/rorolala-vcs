@@ -125,7 +125,13 @@ async fn main() {
     let said = run(&mut client(
         &workspace,
         &data,
-        &["storage", "ls-remote-storaged", VAULT_NAME],
+        &[
+            "storage",
+            "ls-remote-storaged",
+            VAULT_NAME,
+            "--format",
+            "{{ keys }}",
+        ],
     ));
     let listed = keys(&said.stdout);
 
@@ -154,7 +160,13 @@ async fn main() {
     let said = run(&mut client(
         &workspace,
         &data,
-        &["storage", "ls-remote-manifests", VAULT_NAME],
+        &[
+            "storage",
+            "ls-remote-manifests",
+            VAULT_NAME,
+            "--format",
+            "{{ keys }}",
+        ],
     ));
     let manifests = keys(&said.stdout);
 

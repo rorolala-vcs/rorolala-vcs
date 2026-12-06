@@ -47,7 +47,7 @@ use crate::exit_codes::{
     EC_ERR_LAYOUT_NOT_CACHED, EC_ERR_LAYOUT_OWNERSHIP, EC_ERR_SHOULD_IN_WORKSPACE, EC_NOT_EXIST,
 };
 use crate::failure::failure;
-use crate::hash::{HashMiss, resolve};
+use crate::hash::{HashMiss, UuidMiss, looks_like_uuid_head, resolve, resolve_uuid};
 
 /// Error: this run is in neither a Workspace nor a Vault, so it has no Layouts to work on.
 #[derive(Grouped)]
@@ -360,6 +360,37 @@ pub fn render_error_layout_argument(_: ErrorLayoutArgument, ec: &mut ResExitCode
     ec.exit_code = EC_ERR_LAYOUT_ARGUMENT;
 }
 
+/// Error: a `Uuid` argument does not read as a `Uuid`, or names no one entry.
+#[derive(Grouped)]
+pub struct ErrorLayoutUuid {
+    /// What was given instead of a `Uuid`.
+    pub(crate) uuid: String,
+    /// Why it named no one `Uuid`.
+    pub(crate) miss: UuidMiss,
+}
+
+impl Failure for ErrorLayoutUuid {
+    fn name(&self) -> &'static str {
+        "error_layout_uuid"
+    }
+
+    fn reason(&self) -> String {
+        self.miss.reason(&self.uuid, || {
+            t!("cmd_layout.err_layout_argument").trim().to_string()
+        })
+    }
+}
+
+failure!(ErrorLayoutUuid);
+
+#[renderer(buffer)]
+pub fn render_error_layout_uuid(error: ErrorLayoutUuid, ec: &mut ResExitCode) {
+    r_eprintln!("{}", err_line!(error.reason()));
+    let malformed = t!("cmd_layout.err_layout_argument_help").trim().to_string();
+    r_eprintln!("{}", help_line!(error.miss.help(&malformed)));
+    ec.exit_code = EC_ERR_LAYOUT_ARGUMENT;
+}
+
 /// Error: a hash argument does not read as a hash, or names no one object.
 #[derive(Grouped)]
 pub struct ErrorLayoutHash {
@@ -559,15 +590,20 @@ pub fn path_of(text: &str) -> Result<LayoutPath, Next> {
     LayoutPath::new(text).map_err(|error| failed(&error))
 }
 
-/// The `Uuid` `text` names, or the argument failure.
+/// The `Uuid` `text` names, or the failure for a word that names none.
 ///
 /// # Errors
 ///
-/// Returns [`ErrorLayoutArgument`] when `text` does not read as a `Uuid`.
-pub fn uuid_of(text: &str) -> Result<Uuid, Next> {
-    use std::str::FromStr as _;
-
-    Uuid::from_str(text).map_err(|_| ErrorLayoutArgument.into())
+/// Returns [`UuidMiss`] when `text` is neither a whole `Uuid` nor the head of one among
+/// `candidates`, or when the head names none or several.
+pub fn uuid_of(
+    text: &str,
+    candidates: impl FnOnce() -> Vec<Uuid>,
+) -> Result<Uuid, ErrorLayoutUuid> {
+    resolve_uuid(text, candidates).map_err(|miss| ErrorLayoutUuid {
+        uuid: text.to_owned(),
+        miss,
+    })
 }
 
 /// The `--layout` of a command that works on one Layout.
@@ -649,14 +685,14 @@ pub fn readonly_layout_copy(
 /// then the `Uuid`. Anything else (none, or more than two) is not a way to name one entry, and
 /// a word where the `Uuid` belongs that does not read as one is not either.
 #[must_use]
-pub fn vault_and_uuid(words: &[String]) -> Option<(Option<String>, Uuid)> {
+pub fn vault_and_uuid(words: &[String]) -> Option<(Option<String>, String)> {
     let (vault, uuid) = match words {
-        [uuid] => (None, uuid),
-        [vault, uuid] => (Some(vault.clone()), uuid),
+        [uuid] => (None, uuid.clone()),
+        [vault, uuid] => (Some(vault.clone()), uuid.clone()),
         _ => return None,
     };
 
-    Uuid::parse_str(uuid).ok().map(|id| (vault, id))
+    (Uuid::parse_str(&uuid).is_ok() || looks_like_uuid_head(&uuid)).then_some((vault, uuid))
 }
 
 /// The Vault and the `Uuid`s an ownership command was given, from the words it was given.
@@ -665,9 +701,11 @@ pub fn vault_and_uuid(words: &[String]) -> Option<(Option<String>, Uuid)> {
 /// word is read as the Vault exactly when it does not read as a `Uuid`; every word after it has to,
 /// and so does the first when there is no Vault. A run that names no `Uuid` at all names nothing.
 #[must_use]
-pub fn vault_and_uuids(words: &[String]) -> Option<(Option<String>, Vec<Uuid>)> {
+pub fn vault_and_uuids(words: &[String]) -> Option<(Option<String>, Vec<String>)> {
     let (vault, uuids) = match words.split_first() {
-        Some((first, rest)) if Uuid::parse_str(first).is_err() => (Some(first.clone()), rest),
+        Some((first, rest)) if Uuid::parse_str(first).is_err() && !looks_like_uuid_head(first) => {
+            (Some(first.clone()), rest)
+        }
         _ => (None, words),
     };
 
@@ -677,9 +715,8 @@ pub fn vault_and_uuids(words: &[String]) -> Option<(Option<String>, Vec<Uuid>)> 
 
     uuids
         .iter()
-        .map(|uuid| Uuid::parse_str(uuid).ok())
-        .collect::<Option<Vec<Uuid>>>()
-        .map(|ids| (vault, ids))
+        .all(|uuid| Uuid::parse_str(uuid).is_ok() || looks_like_uuid_head(uuid))
+        .then(|| (vault, uuids.to_vec()))
 }
 
 /// Names the entries of the fetched copy as held by what a Vault said, in one write.
@@ -1124,11 +1161,11 @@ mod tests {
 
         assert_eq!(
             vault_and_uuid(std::slice::from_ref(&text)),
-            Some((None, id))
+            Some((None, text.clone()))
         );
         assert_eq!(
             vault_and_uuid(&["origin".to_owned(), text]),
-            Some((Some("origin".to_owned()), id))
+            Some((Some("origin".to_owned()), id.to_string()))
         );
 
         assert_eq!(vault_and_uuid(&[]), None);

@@ -18,6 +18,7 @@ use rust_i18n::t;
 use serde::{Deserialize, Serialize};
 
 use crate::Next;
+use crate::hash::hash_head;
 
 /// The node `-V` and `--version` are rewritten to before dispatch.
 ///
@@ -60,13 +61,7 @@ const BANNER: &str = concat!(
     "      ▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒      %BUILD_LINE%",
 );
 
-/// How much of a commit's hash is shown beside the version.
-///
-/// A hash is long enough to name a commit and longer than a line wants, so what is drawn is the
-/// head of it, the same seven characters git shows.
-const COMMIT_HEAD: usize = 7;
-
-/// The fields the reference holds, as the build script wrote them.
+/// The fields the reference holds, as the build script wrote it.
 #[derive(Deserialize)]
 struct Reference {
     commit_date: String,
@@ -145,18 +140,15 @@ impl ResultVersion {
             },
         )
     }
-
-    /// The commit's head, as it is drawn beside the version.
-    fn commit_head(&self) -> &str {
-        self.commit_hash
-            .get(..COMMIT_HEAD)
-            .unwrap_or(&self.commit_hash)
-    }
 }
 
 #[renderer(buffer)]
 pub fn render_result_version(result: ResultVersion) {
-    let version_line = format!("rola {} ({})", result.version, result.commit_head());
+    let version_line = format!(
+        "rola {} ({})",
+        result.version,
+        hash_head(&result.commit_hash)
+    );
     let build_line = format!("{}, {}", result.commit_date, result.rustc_version);
 
     let banner = BANNER

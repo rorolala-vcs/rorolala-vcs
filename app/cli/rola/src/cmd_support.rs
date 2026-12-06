@@ -28,7 +28,7 @@ use mingling::{
 };
 use rorolala_cli_setups::{ResVault, ResWorkspace};
 use rorolala_errors::Failure;
-use rorolala_utils_cli_theme::{err_line, help_line, trd};
+use rorolala_utils_cli_theme::{Cell, Column, Table, err_line, help_line, trd};
 use rorolala_utils_location::Locate as _;
 use rust_i18n::t;
 use serde::Serialize;
@@ -36,6 +36,7 @@ use serde::Serialize;
 use crate::Next;
 use crate::exit_codes::{EC_ERR_CONFIG_UNREADABLE, EC_ERR_INCOMPATIBLE_VERSION, EC_HELP};
 use crate::failure::failure;
+use crate::table;
 
 #[help(buffer)]
 pub fn help_support(_: EntrySupport, ec: &mut ResExitCode) {
@@ -250,34 +251,62 @@ fn supported_line(version: u16, max: u16) -> String {
 
 #[renderer(buffer)]
 pub fn render_result_support(result: ResultSupport, ec: &mut ResExitCode) {
-    r_println!("ROLA_PROTOCOL:");
+    let mut protocol = Table::new([
+        Column::auto(t!("common.table.id")),
+        Column::auto(t!("common.table.api")),
+    ]);
+
     for action in &result.protocol {
-        r_println!("  {:04}  {}", action.id, action.api);
+        protocol.row([
+            table::muted(&format!("{:04}", action.id)),
+            Cell::text(&action.api),
+        ]);
     }
 
+    r_println!("{}:", t!("support.protocol").trim());
+    r_println!("{}", protocol.render());
+
     r_println!("");
-    r_println!("STORAGE_MAX_VERSION: {}", result.storage_max_version);
-    r_println!("LAYOUT_MAX_VERSION: {}", result.layout_max_version);
+    r_println!(
+        "{}: {}",
+        t!("support.storage_max_version").trim(),
+        result.storage_max_version
+    );
+    r_println!(
+        "{}: {}",
+        t!("support.layout_max_version").trim(),
+        result.layout_max_version
+    );
 
     for place in &result.places {
         r_println!("");
         r_println!("{}: {}", place.kind, place.path);
         r_println!(
-            "  STORAGE_VERSION: {}",
+            "  {}: {}",
+            t!("support.storage_version").trim(),
             supported_line(place.storage_version, result.storage_max_version)
         );
         r_println!(
-            "  LAYOUT_VERSION: {}",
+            "  {}: {}",
+            t!("support.layout_version").trim(),
             supported_line(place.layout_version, result.layout_max_version)
         );
     }
 
     let (storage, layout) = above_this_build(&result);
     if storage {
-        r_println!("HINT: {}", t!("support.hint_storage").trim());
+        r_println!(
+            "{}: {}",
+            t!("support.hint").trim(),
+            t!("support.hint_storage").trim()
+        );
     }
     if layout {
-        r_println!("HINT: {}", t!("support.hint_layout").trim());
+        r_println!(
+            "{}: {}",
+            t!("support.hint").trim(),
+            t!("support.hint_layout").trim()
+        );
     }
 
     if storage || layout {

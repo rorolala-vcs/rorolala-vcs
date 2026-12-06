@@ -22,7 +22,7 @@ use mingling::{
 };
 use rorolala_cli_setups::{ResStorageSet, ResVCSIndex, ResVault, ResWorkspace};
 use rorolala_errors::Failure;
-use rorolala_utils_cli_theme::{err_line, help_line, trd};
+use rorolala_utils_cli_theme::{Role, err_line, help_line, trd};
 use rust_i18n::t;
 
 use crate::Next;
@@ -30,13 +30,12 @@ use crate::complete::{IndexObject, index_keys, strip_written, typing_flag};
 use crate::exit_codes::{EC_ERR_TREE_FAILED, EC_HELP};
 use crate::failure::failure;
 use crate::format::ResFormat;
+use crate::hash::hash_head;
 use crate::hash::{looks_like_hash, resolve};
 use crate::layout::chosen;
 use crate::tree::cmd_tree::{ErrorTreeFailed, ErrorTreeHash, ErrorTreeShouldInWorkspace, locate};
 
 /// What an entry is drawn as when the run names no template.
-const DEFAULT_FORMAT: &str =
-    "{{ entries.mode }} {{ entries.type }} {{ entries.storage }} {{ entries.path }}";
 
 #[help(buffer)]
 pub fn help_tree_ls_tree(_: EntryTreeLsTree, ec: &mut ResExitCode) {
@@ -79,9 +78,7 @@ pub fn complete_tree_ls_tree(ctx: ShellContext) -> Suggest {
 /// [`ErrorTreeHash`] when a hash names no one version or
 /// variant, and [`ErrorTreeLsTreeFailed`] when the structure cannot be read.
 #[command(node = "tree.ls-tree", entry = EntryTreeLsTree)]
-pub fn tree_ls_tree(args: EntryTreeLsTree, format: &mut ResFormat) -> Next {
-    format.default_template(DEFAULT_FORMAT);
-
+pub fn tree_ls_tree(args: EntryTreeLsTree) -> Next {
     let picked = args.pick(arg![Option<String>]).pick(&UNMATCHED).to_result();
     let (target, unmatched) = match picked {
         Ok(picked) => picked,
@@ -291,9 +288,9 @@ pub fn rows(structure: &TreeStructure) -> Vec<String> {
                 } else {
                     "100644"
                 };
-                let storage = entry
-                    .storage()
-                    .map_or_default(librorolala::storage::Key::hex);
+                let storage = entry.storage().map_or_else(String::new, |key| {
+                    Role::Content.paint(hash_head(&key.hex()))
+                });
 
                 format!("{mode} blob {storage}\t{}", entry.path())
             }

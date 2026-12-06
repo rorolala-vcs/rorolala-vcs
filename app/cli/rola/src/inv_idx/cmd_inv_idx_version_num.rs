@@ -25,7 +25,6 @@ use crate::inv_idx::{ErrorInvIdxArgument, ErrorInvIdxNoIndex, hash_of, reading_e
 /// How a version's number is drawn when no template is named.
 ///
 /// The one field of the result, `number`.
-const DEFAULT_FORMAT: &str = "{{ number }}";
 
 #[help(buffer)]
 pub fn help_inv_idx_version_num(_: EntryInvIdxVersionNum, ec: &mut ResExitCode) {
@@ -56,7 +55,7 @@ pub fn desc_inv_idx_version_num() -> Description {
 /// the argument is missing, [`ErrorInvIdxHash`](crate::inv_idx::ErrorInvIdxHash) when it does not read as a hash, and the reading
 /// failure when nothing is stored under the hash or it is not a version.
 #[command(node = "inv-idx.version-num", entry = EntryInvIdxVersionNum)]
-pub fn inv_idx_version_num(args: EntryInvIdxVersionNum, format: &mut ResFormat) -> Next {
+pub fn inv_idx_version_num(args: EntryInvIdxVersionNum) -> Next {
     let hash = match args
         .pick_or_route(arg![String], || {
             ErrorInvIdxArgument {
@@ -70,7 +69,6 @@ pub fn inv_idx_version_num(args: EntryInvIdxVersionNum, format: &mut ResFormat) 
         Err(next) => return next,
     };
 
-    format.default_template(DEFAULT_FORMAT);
     StateInvIdxVersionNum { hash }.into()
 }
 

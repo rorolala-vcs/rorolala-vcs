@@ -32,12 +32,6 @@ use crate::exit_codes::{EC_ERR_FORMAT, EC_HELP};
 use crate::format::ResFormat;
 use crate::keys::{roots, scopes};
 
-/// How a listing of keys is drawn when no template is named.
-///
-/// One path a line, which is what the command has always printed. The paths are the one field of
-/// the result, `paths`.
-const DEFAULT_FORMAT: &str = "{{ paths }}";
-
 /// Look for private keys, the accounts the work acts as, instead of public ones.
 const ARG_PEM: PickerArg<'static, Flag> = arg![pem: Flag];
 
@@ -67,7 +61,7 @@ pub fn desc_key() -> Description {
 /// Each key found is printed as a full path, one per line, on standard output, in the order
 /// it is looked up. Finding nothing is not a failure: it prints nothing and returns.
 #[command(node = "key", entry = EntryKey)]
-pub fn key(args: EntryKey, format: &mut ResFormat) -> Next {
+pub fn key(args: EntryKey) -> Next {
     // UNWRAP: Picking flags cannot fail: a flag that is absent is `Inactive`, not an error.
     let (pem, unmatched) = args.pick(ARG_PEM).pick(&UNMATCHED).unwrap();
 
@@ -75,7 +69,6 @@ pub fn key(args: EntryKey, format: &mut ResFormat) -> Next {
         return next;
     }
 
-    format.default_template(DEFAULT_FORMAT);
     StateKeyList::from(matches!(pem, Flag::Active)).into()
 }
 

@@ -39,7 +39,6 @@ use crate::tree::cmd_tree_ls_tree::resolve_structure;
 const ARG_STAGED: PickerArg<'static, Flag> = arg![staged: Flag];
 
 /// What a change is drawn as when the run names no template.
-const DEFAULT_FORMAT: &str = "{{ changes.status }} {{ changes.path }}";
 
 #[help(buffer)]
 pub fn help_tree_diff_stat(_: EntryTreeDiffStat, ec: &mut ResExitCode) {
@@ -88,9 +87,7 @@ pub fn complete_tree_diff_stat(ctx: ShellContext) -> Suggest {
 /// variant, [`ErrorTreeShouldInWorkspace`] when the run is not inside a Workspace, and
 /// [`ErrorTreeDiffStatFailed`] when a structure or the work cannot be read.
 #[command(node = "tree.diff-stat", entry = EntryTreeDiffStat)]
-pub fn tree_diff_stat(args: EntryTreeDiffStat, format: &mut ResFormat) -> Next {
-    format.default_template(DEFAULT_FORMAT);
-
+pub fn tree_diff_stat(args: EntryTreeDiffStat) -> Next {
     let picked = args
         .pick(ARG_STAGED)
         .pick(arg![Vec<String>])

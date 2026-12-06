@@ -25,7 +25,7 @@ use crate::error::ErrorOffline;
 use crate::exit_codes::EC_HELP;
 use crate::format::ResFormat;
 use crate::keys::account_named;
-use crate::vcs_index::{DEFAULT_FORMAT_HASHES, list_remote_hashes};
+use crate::vcs_index::list_remote_hashes;
 
 #[help(buffer)]
 pub fn help_vcs_index_ls_remote_variants(_: EntryVcsIndexLsRemoteVariants, ec: &mut ResExitCode) {
@@ -73,13 +73,11 @@ pub fn desc_vcs_index_ls_remote_variants() -> Description {
 #[command(node = "vcs-index.ls-remote-variants", entry = EntryVcsIndexLsRemoteVariants)]
 pub fn vcs_index_ls_remote_variants(
     args: EntryVcsIndexLsRemoteVariants,
-    format: &mut ResFormat,
 ) -> StateVcsIndexLsRemoteVariants {
     // UNWRAP: Picking cannot fail: a positional that is absent is `None`, and naming none is what
     // lets the Workspace's own choice be the one that is reached for.
     let named: Option<String> = args.pick(arg![Option<String>]).unwrap();
 
-    format.default_template(DEFAULT_FORMAT_HASHES);
     StateVcsIndexLsRemoteVariants::from(named)
 }
 

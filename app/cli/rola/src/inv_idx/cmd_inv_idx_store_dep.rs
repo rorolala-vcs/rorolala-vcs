@@ -19,8 +19,7 @@ use crate::complete::{offer, positional, store_key_set, store_keys, typing_flag}
 use crate::exit_codes::EC_HELP;
 use crate::format::ResFormat;
 use crate::inv_idx::{
-    DEFAULT_FORMAT_HASHES, ErrorInvIdxArgument, ErrorInvIdxNoIndex, ResultInvIdxHashes, hash_of,
-    reading_error, runtime,
+    ErrorInvIdxArgument, ErrorInvIdxNoIndex, ResultInvIdxHashes, hash_of, reading_error, runtime,
 };
 use rorolala_cli_setups::{ResStorageSet, ResVCSIndex};
 
@@ -50,7 +49,7 @@ pub fn desc_inv_idx_store_dep() -> Description {
 /// the argument is missing, [`ErrorInvIdxHash`](crate::inv_idx::ErrorInvIdxHash) when it does not read as a hash, and the reading
 /// failure when the index could not be read.
 #[command(node = "inv-idx.store-dep", entry = EntryInvIdxStoreDep)]
-pub fn inv_idx_store_dep(args: EntryInvIdxStoreDep, format: &mut ResFormat) -> Next {
+pub fn inv_idx_store_dep(args: EntryInvIdxStoreDep) -> Next {
     let hash = match args
         .pick_or_route(arg![String], || {
             ErrorInvIdxArgument {
@@ -64,7 +63,6 @@ pub fn inv_idx_store_dep(args: EntryInvIdxStoreDep, format: &mut ResFormat) -> N
         Err(next) => return next,
     };
 
-    format.default_template(DEFAULT_FORMAT_HASHES);
     StateInvIdxStoreDep { hash }.into()
 }
 

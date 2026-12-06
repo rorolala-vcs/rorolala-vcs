@@ -20,7 +20,7 @@ use mingling::{
 };
 use rorolala_cli_setups::{ResVault, ResWorkspace};
 use rorolala_errors::Failure;
-use rorolala_utils_cli_theme::{err_line, help_line, trd};
+use rorolala_utils_cli_theme::{Column, Role, Table, err_line, help_line, trd};
 use rust_i18n::t;
 use serde::Serialize;
 
@@ -31,16 +31,7 @@ use crate::exit_codes::{EC_ERR_ACCOUNT_NO_DIR, EC_ERR_ACCOUNT_NOT_FOUND, EC_ERR_
 use crate::failure::failure;
 use crate::format::ResFormat;
 use crate::keys::account_names;
-
-/// How a listing of the accounts is drawn when no template is named.
-///
-/// One name a line, which is what the command has always printed. Each account also carries
-/// whether it is the one the work acts as, `is_current`, in the data a template or `--json`
-/// reads.
-const DEFAULT_ACCOUNT_LS_FORMAT: &str = "{{ accounts.name }}";
-
-/// How the current account is drawn when no template is named.
-const DEFAULT_ACCOUNT_CURRENT_FORMAT: &str = "{{ name }}";
+use crate::table;
 
 #[help(buffer)]
 pub fn help_account(_: EntryAccount, ec: &mut ResExitCode) {
@@ -165,14 +156,32 @@ pub fn render_result_accounts(result: ResultAccounts) {
     if result.names.is_empty() {
         r_println!("{}", t!("account.result_none").trim());
     } else {
-        for name in &result.names {
-            if result.current.as_deref() == Some(name.as_str()) {
-                r_println!("{}", t!("account.result_current", name = name).trim());
-            } else {
-                r_println!("{name}");
-            }
-        }
+        let current = result.current.as_deref();
+
+        r_println!(
+            "{}",
+            accounts_table(
+                result
+                    .names
+                    .iter()
+                    .map(|name| (name.as_str(), current == Some(name.as_str())))
+            )
+        );
     }
+}
+
+/// The accounts as a table: the name, and whether it is the one the work acts as.
+fn accounts_table<'a>(accounts: impl IntoIterator<Item = (&'a str, bool)>) -> String {
+    let mut drawn = Table::new([
+        Column::auto(t!("common.table.name")),
+        Column::auto(t!("common.table.current")),
+    ]);
+
+    for (name, current) in accounts {
+        drawn.row([table::person(name), table::yes(current)]);
+    }
+
+    drawn.render()
 }
 
 #[help(buffer)]
@@ -208,8 +217,7 @@ pub fn complete_account_ls() -> Suggest {
 /// work acts as, so a run that reads the output as a program can tell which one is chosen without
 /// a marker a person would read.
 #[command(node = "account.ls")]
-pub fn account_ls(format: &mut ResFormat) -> StateAccountLs {
-    format.default_template(DEFAULT_ACCOUNT_LS_FORMAT);
+pub fn account_ls() -> StateAccountLs {
     StateAccountLs
 }
 
@@ -280,10 +288,18 @@ pub fn render_result_account_ls(result: ResultAccountLs, format: &ResFormat, ec:
                 ec.exit_code = EC_ERR_FORMAT;
             }
         }
+    } else if result.accounts.is_empty() {
+        r_println!("{}", t!("account.result_none").trim());
     } else {
-        for account in &result.accounts {
-            r_println!("{}", account.name);
-        }
+        r_println!(
+            "{}",
+            accounts_table(
+                result
+                    .accounts
+                    .iter()
+                    .map(|account| (account.name.as_str(), account.is_current))
+            )
+        );
     }
 }
 
@@ -318,8 +334,7 @@ pub fn complete_account_current() -> Suggest {
 /// The name alone, so a run can read it without a sentence around it. Nothing is printed when the
 /// work acts as no account, since there is none to name.
 #[command(node = "account.current")]
-pub fn account_current(format: &mut ResFormat) -> StateAccountCurrent {
-    format.default_template(DEFAULT_ACCOUNT_CURRENT_FORMAT);
+pub fn account_current() -> StateAccountCurrent {
     StateAccountCurrent
 }
 
@@ -372,7 +387,7 @@ pub fn render_result_account_current(
             }
         }
     } else {
-        r_println!("{}", result.name);
+        r_println!("{}", Role::Person.paint(&result.name));
     }
 }
 

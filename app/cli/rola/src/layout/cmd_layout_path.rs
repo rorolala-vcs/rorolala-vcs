@@ -197,13 +197,15 @@ pub fn handle_layout_path_create(
         Ok(path) => path,
         Err(next) => return next,
     };
-    let id = match uuid_of(&uuid) {
-        Ok(id) => id,
-        Err(next) => return next,
-    };
     let layout = match chosen_writable(workspace.get_ref(), vault.get_ref(), layout.as_deref()) {
         Ok(layout) => layout,
         Err(next) => return next,
+    };
+    let id = match uuid_of(&uuid, || {
+        layout.entries().into_iter().map(|(id, _)| id).collect()
+    }) {
+        Ok(id) => id,
+        Err(error) => return error.into(),
     };
 
     if let Err(error) = librorolala::write::layout::create_path(&layout, &path, id) {

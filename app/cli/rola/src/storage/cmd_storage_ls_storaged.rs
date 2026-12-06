@@ -17,7 +17,7 @@ use mingling::{
 };
 use rorolala_cli_setups::ResStorageSet;
 use rorolala_errors::Failure;
-use rorolala_utils_cli_theme::{err_line, help_line, trd};
+use rorolala_utils_cli_theme::{Role, err_line, help_line, trd};
 use rust_i18n::t;
 use serde::Serialize;
 
@@ -28,12 +28,7 @@ use crate::exit_codes::{
 };
 use crate::failure::failure;
 use crate::format::ResFormat;
-
-/// How a listing of the store's objects is drawn when no template is named.
-///
-/// One key a line, which is what the command has always printed: the template is the same shape
-/// `--json` writes, so `keys` is the one field of the result.
-pub const DEFAULT_FORMAT: &str = "{{ keys }}";
+use crate::hash::hash_head;
 
 #[help(buffer)]
 pub fn help_storage_ls_storaged(_: EntryStorageLsStoraged, ec: &mut ResExitCode) {
@@ -78,11 +73,10 @@ pub fn complete_storage_ls_storaged() -> Suggest {
 /// Renders [`ErrorLsNoStorage`] when the run is nowhere a store is, and [`ErrorLsFailed`] when the
 /// store's objects could not be listed.
 #[command(node = "storage.ls-storaged")]
-pub fn storage_ls_storaged(format: &mut ResFormat) -> StateStorageLsStoraged {
+pub fn storage_ls_storaged() -> StateStorageLsStoraged {
     // The default is named as the command is reached, so it holds even when the listing then fails
     // and the failure is what is drawn. A run that asked for `--json` keeps it: the default is left
     // unwritten and the framework's own output answers.
-    format.default_template(DEFAULT_FORMAT);
     StateStorageLsStoraged
 }
 
@@ -159,7 +153,7 @@ pub struct ObjectKeyRecord {
 /// What one key is drawn as.
 #[renderer(buffer)]
 pub fn render_object_key_record(record: ObjectKeyRecord) {
-    r_println!("{}", record.key);
+    r_println!("{}", Role::Content.paint(hash_head(&record.key.hex())));
 }
 
 #[renderer(buffer)]
@@ -179,9 +173,11 @@ pub fn render_result_ls(result: ResultLs, format: &ResFormat, ec: &mut ResExitCo
                 ec.exit_code = EC_ERR_FORMAT;
             }
         }
+    } else if result.keys.is_empty() {
+        return mingling::RenderResult::default();
     } else {
         for key in &result.keys {
-            r_println!("{key}");
+            r_println!("{}", Role::Content.paint(hash_head(&key.hex())));
         }
     }
 }

@@ -23,6 +23,8 @@
 use colored::Colorize as _;
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
+use crate::Role;
+
 /// How many blank columns separate two columns.
 const GAP: usize = 2;
 
@@ -94,6 +96,8 @@ pub enum RunStyle {
     Underline,
     /// Red and bold, as the word a search matched is drawn.
     Highlight,
+    /// In the colour and weight the role is drawn in.
+    Role(Role),
 }
 
 /// One run of a cell: text drawn one way.
@@ -114,6 +118,12 @@ impl Run {
             style,
         }
     }
+
+    /// A run of `text`, drawn in `role`.
+    #[must_use]
+    pub fn role(text: impl Into<String>, role: Role) -> Self {
+        Self::new(text, RunStyle::Role(role))
+    }
 }
 
 /// One cell of a [`Table`]: text in runs, and the lines a run's `\n` makes.
@@ -128,6 +138,12 @@ impl Cell {
     #[must_use]
     pub fn text(text: impl Into<String>) -> Self {
         Self::runs([Run::new(text, RunStyle::Plain)])
+    }
+
+    /// A cell of one run drawn in `role`.
+    #[must_use]
+    pub fn role(text: impl Into<String>, role: Role) -> Self {
+        Self::runs([Run::role(text, role)])
     }
 
     /// A cell of `runs`, in the order they are drawn.
@@ -377,7 +393,7 @@ fn wrapped_cell(cell: &Cell, width: usize) -> Vec<(String, usize)> {
 fn header_line(pieces: &[(String, usize)], widths: &[usize], whole: usize) -> String {
     let line = stitched(pieces, widths, whole);
 
-    line.bold().underline().to_string()
+    Role::Header.paint(&line)
 }
 
 /// One row line of `pieces`, padded out to the table's whole width.
@@ -445,6 +461,7 @@ fn painted(text: &str, style: RunStyle) -> String {
         RunStyle::Bold => text.bold().to_string(),
         RunStyle::Underline => text.underline().to_string(),
         RunStyle::Highlight => text.red().bold().to_string(),
+        RunStyle::Role(role) => role.paint(text),
     }
 }
 
@@ -546,6 +563,7 @@ mod tests {
     use crate::support::{with_color, without_color};
 
     use super::{Cell, Column, Run, RunStyle, Table};
+    use crate::Role;
 
     /// A table of the given columns and one row, drawn at `width` without colouring.
     fn drawn(width: usize, table: &Table) -> Vec<String> {
@@ -664,5 +682,18 @@ mod tests {
             .collect::<Vec<_>>();
 
         assert!(lines[1].contains("\u{1b}[1;31mtwo"), "{:?}", lines[1]);
+    }
+
+    #[test]
+    fn a_run_in_a_role_is_drawn_in_that_role() {
+        let mut table = Table::new([Column::auto("Name"), Column::fill("Snippet")]);
+        table.row([Cell::role("3f2a9c1e", Role::Identity), Cell::text("b")]);
+
+        let lines = with_color(|| table.render_with_width(30))
+            .lines()
+            .map(str::to_owned)
+            .collect::<Vec<_>>();
+
+        assert!(lines[1].contains("\u{1b}[35m3f2a9c1e"), "{:?}", lines[1]);
     }
 }

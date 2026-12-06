@@ -218,35 +218,56 @@ pub fn render_result_fsck(result: ResultFsck, ec: &mut ResExitCode) {
         }
 
         for index in &store.report.broken_packs {
-            r_println!("{}", t!("fsck.result_broken_pack", index = index).trim());
+            r_println!(
+                "{}",
+                finding(t!("fsck.result_broken_pack", index = index).trim(), false)
+            );
         }
         for index in &store.report.missing_packs {
-            r_println!("{}", t!("fsck.result_missing_pack", index = index).trim());
+            r_println!(
+                "{}",
+                finding(t!("fsck.result_missing_pack", index = index).trim(), false)
+            );
         }
         for key in &store.report.broken_manifests {
-            r_println!("{}", t!("fsck.result_broken_manifest", key = key).trim());
+            r_println!(
+                "{}",
+                finding(t!("fsck.result_broken_manifest", key = key).trim(), true)
+            );
         }
         for missing in &store.report.missing_chunks {
             for chunk in &missing.chunks {
                 r_println!(
                     "{}",
-                    t!(
-                        "fsck.result_missing_chunk",
-                        key = missing.manifest,
-                        chunk = chunk
+                    finding(
+                        t!(
+                            "fsck.result_missing_chunk",
+                            key = missing.manifest,
+                            chunk = chunk
+                        )
+                        .trim(),
+                        true
                     )
-                    .trim()
                 );
             }
         }
         for key in &store.report.missing {
-            r_println!("{}", t!("fsck.result_missing_object", key = key).trim());
+            r_println!(
+                "{}",
+                finding(t!("fsck.result_missing_object", key = key).trim(), true)
+            );
         }
         for key in &store.report.corrupt {
-            r_println!("{}", t!("fsck.result_corrupt_object", key = key).trim());
+            r_println!(
+                "{}",
+                finding(t!("fsck.result_corrupt_object", key = key).trim(), true)
+            );
         }
         for key in &store.report.malformed {
-            r_println!("{}", t!("fsck.result_malformed_object", key = key).trim());
+            r_println!(
+                "{}",
+                finding(t!("fsck.result_malformed_object", key = key).trim(), true)
+            );
         }
 
         problems += store.report.problems();
@@ -274,6 +295,13 @@ pub fn render_result_fsck(result: ResultFsck, ec: &mut ResExitCode) {
     // A store that could not be answered for is what a caller has to branch on first: the findings
     // it did hear are true, but the run cannot promise there are no others.
     verdict(&result.stores, ec);
+}
+
+/// One finding, marked with the colour of its weight.
+fn finding(text: &str, severe: bool) -> String {
+    let colour = if severe { "RED" } else { "YELLOW" };
+
+    trd!(format!("  [[{colour}]]![[/]] {text}"))
 }
 
 /// Sets the exit code the findings call for, without drawing any of them.

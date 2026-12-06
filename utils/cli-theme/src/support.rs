@@ -8,7 +8,7 @@
 
 use std::sync::Mutex;
 
-use crate::{set_enabled, unset_enabled};
+use crate::{ThemeChoice, set_enabled, set_theme_choice, theme_choice, unset_enabled};
 
 /// Held for as long as a test has the switch set, so that no two of them are looking
 /// at it at once.
@@ -31,7 +31,10 @@ fn switched<T>(on: bool, body: impl FnOnce() -> T) -> T {
         .unwrap_or_else(std::sync::PoisonError::into_inner);
 
     set_enabled(on);
+    let theme = theme_choice();
+    set_theme_choice(ThemeChoice::Simple);
     let value = body();
+    set_theme_choice(theme);
     unset_enabled();
 
     value

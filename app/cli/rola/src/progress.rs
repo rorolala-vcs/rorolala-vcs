@@ -11,6 +11,10 @@
 //! and comes back in from the left. The columns are fixed rather than laid out per row so that a
 //! run changing phase does not make every line in front of the reader jump.
 
+// The strings below are progress templates, not format strings: `{spinner}` and `{prefix}` are
+// placeholders the progress bar fills, so clippy reads them as formatting arguments no macro uses.
+#![allow(clippy::literal_string_with_formatting_args)]
+
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::io::Write as _;
@@ -20,7 +24,9 @@ use std::time::{Duration, Instant};
 use console::{Style, Term};
 use indicatif::{MultiProgress, ProgressBar, ProgressDrawTarget, ProgressState, ProgressStyle};
 use rorolala_cli_setups::ResProgressSetting;
+use rorolala_utils_cli_theme::{ThemeChoice, is_enabled, theme_choice};
 use rorolala_utils_progress::{Direction, Progress, Signal, Transmitter};
+use rust_i18n::t;
 use tokio::sync::mpsc;
 use tokio::sync::mpsc::error::TryRecvError;
 use unicode_width::UnicodeWidthChar as _;
@@ -34,7 +40,34 @@ const DEPTH: usize = 256;
 
 /// The characters a line is drawn with: what is behind the work, where the work is, and what is
 /// ahead of it.
-const CHARS: &str = "━╸─";
+fn line_chars(theme: ThemeChoice) -> &'static str {
+    match theme {
+        ThemeChoice::Pretty => "━╸─",
+        _ => "=>-",
+    }
+}
+
+/// The frames of a spinner for work that has no length to show, and for work that knows its length
+/// but moves no data.
+fn tick_chars(theme: ThemeChoice) -> (&'static str, &'static str) {
+    match theme {
+        ThemeChoice::Pretty => ("◜◝◞◟✔", "◜◝◞◟"),
+        _ => ("|/-\\+", "|/-\\"),
+    }
+}
+
+/// The direction a transfer is drawn with.
+fn direction_ticks(direction: Option<Direction>, theme: ThemeChoice) -> &'static str {
+    let (_, work) = tick_chars(theme);
+
+    match (direction, theme) {
+        (Some(Direction::Up), ThemeChoice::Pretty) => "↑↑",
+        (Some(Direction::Down), ThemeChoice::Pretty) => "↓↓",
+        (Some(Direction::Up), _) => "^^",
+        (Some(Direction::Down), _) => "vv",
+        (None, _) => work,
+    }
+}
 
 /// How much of the name of a piece being moved is shown, in columns.
 ///
@@ -52,12 +85,6 @@ const PAD_RIGHT: usize = 2;
 
 /// How long the waiting marquee takes to cross the line and come back in from the left.
 const SNAKE_PERIOD_MS: u128 = 1_200;
-
-/// The frames of a spinner for work that has no length to show.
-const WAIT_TICKS: &str = "◜◝◞◟✔";
-
-/// The frames of a spinner for work that knows its length but moves no data.
-const WORK_TICKS: &str = "◜◝◞◟";
 
 /// The fixed part of a row, which is what the marquee's length is worked out from.
 const FIXED_WIDTH: usize = PAD_LEFT + 1 + 1 + LABEL + 1 + 6 + PIECE + PAD_RIGHT;
@@ -323,14 +350,14 @@ impl Terminal {
 /// the reader's eye.
 fn label_for(what: &str, direction: Option<Direction>, total: Option<u64>) -> String {
     let said = match (direction, total) {
-        (Some(Direction::Up), _) => "UPLOADING",
-        (Some(Direction::Down), _) => "DOWNLOADING",
-        (None, None) => "WAITING",
-        (None, Some(_)) if what.is_empty() => "WORKING",
-        _ => what,
+        (Some(Direction::Up), _) => t!("progress.uploading"),
+        (Some(Direction::Down), _) => t!("progress.downloading"),
+        (None, None) => t!("progress.waiting"),
+        (None, Some(_)) if what.is_empty() => t!("progress.working"),
+        _ => what.into(),
     };
 
-    fit(said, LABEL)
+    fit(&said, LABEL)
 }
 
 /// Pads or cuts `text` to exactly `width` terminal columns.
@@ -361,9 +388,11 @@ fn fit(text: &str, width: usize) -> String {
 /// A row `total` long, drawn for work moving `direction`.
 fn bar(total: Option<u64>, direction: Option<Direction>) -> ProgressBar {
     let bar = ProgressBar::new(total.unwrap_or(0));
+    let theme = theme_choice();
+    let color = is_enabled() && !matches!(theme, ThemeChoice::Text | ThemeChoice::DesktopFriendly);
     let style = match total {
-        Some(_) => transfer_style(direction),
-        None => wait_style(),
+        Some(_) => transfer_style(direction, theme, color),
+        None => wait_style(theme, color),
     };
 
     bar.set_style(style);
@@ -372,18 +401,31 @@ fn bar(total: Option<u64>, direction: Option<Direction>) -> ProgressBar {
 }
 
 /// The row a run is drawn as while it has no length to show: a marquee crossing the line.
-fn wait_style() -> ProgressStyle {
+fn wait_style(theme: ThemeChoice, color: bool) -> ProgressStyle {
     let left = " ".repeat(PAD_LEFT);
     let right = " ".repeat(PAD_RIGHT);
     let width = snake_width();
     let block = (width / 4).max(4).min(width);
-    let filled = Style::new().bright().yellow().for_stderr();
-    let empty = Style::new().yellow().dim().for_stderr();
+    let line = line_chars(theme);
+    let mut cells = line.chars();
+    let full = cells.next().unwrap_or('=');
+    let _ = cells.next();
+    let empty = cells.next().unwrap_or('-');
+    let (ticks, _) = tick_chars(theme);
+    let filled = color.then(|| Style::new().bright().yellow().for_stderr());
+    let faded = color.then(|| Style::new().yellow().dim().for_stderr());
+    let spinner = if color {
+        "{spinner:.bright.yellow}"
+    } else {
+        "{spinner}"
+    };
+    let prefix = if color { "{prefix:.bold}" } else { "{prefix}" };
+    let message = if color { "{msg:.dim}" } else { "{msg}" };
 
     // UNWRAP: this template is the program's own, so one that will not parse is a mistake in
     // the program rather than anything a run can bring about.
     ProgressStyle::with_template(&format!(
-        "{left}{{spinner:.bright.yellow}} {{prefix:.bold}} {{snake}}   -- {{msg:.dim}}{right}"
+        "{left}{spinner} {prefix} {{snake}}   -- {message}{right}"
     ))
     .unwrap()
     .with_key(
@@ -403,39 +445,53 @@ fn wait_style() -> ProgressStyle {
                 while index < width && is_filled(index) == cell {
                     index += 1;
                 }
-                let segment = if cell { "━" } else { "─" }.repeat(index - start);
-                let styled = if cell {
-                    filled.apply_to(segment)
-                } else {
-                    empty.apply_to(segment)
+                let character = if cell { full } else { empty };
+                let segment = character.to_string().repeat(index - start);
+                let styled = match if cell { &filled } else { &faded } {
+                    Some(style) => style.apply_to(&segment).to_string(),
+                    None => segment,
                 };
                 let _ = write!(line, "{styled}");
             }
             let _ = out.write_str(&line);
         },
     )
-    .tick_chars(WAIT_TICKS)
+    .tick_chars(ticks)
 }
 
 /// The row a transfer is drawn as: a line whose fill is the share of the work that is done.
-fn transfer_style(direction: Option<Direction>) -> ProgressStyle {
-    let (color, ticks) = match direction {
-        Some(Direction::Up) => ("cyan", "↑↑"),
-        Some(Direction::Down) => ("green", "↓↓"),
-        None => ("blue", WORK_TICKS),
+fn transfer_style(direction: Option<Direction>, theme: ThemeChoice, color: bool) -> ProgressStyle {
+    let tint = match (theme, direction) {
+        (ThemeChoice::Pretty, Some(Direction::Up)) => "bright.cyan",
+        (ThemeChoice::Pretty, Some(Direction::Down)) => "bright.green",
+        (ThemeChoice::Pretty, None) => "bright.blue",
+        (_, Some(Direction::Up)) => "cyan",
+        (_, Some(Direction::Down)) => "green",
+        (_, None) => "blue",
     };
     let left = " ".repeat(PAD_LEFT);
     let right = " ".repeat(PAD_RIGHT);
+    let spinner = if color {
+        format!("{{spinner:.{tint}}}")
+    } else {
+        "{spinner}".to_owned()
+    };
+    let prefix = if color { "{prefix:.bold}" } else { "{prefix}" };
+    let line = if color {
+        format!("{{wide_bar:.{tint}/dim}}")
+    } else {
+        "{wide_bar}".to_owned()
+    };
+    let message = if color { "{msg:.dim}" } else { "{msg}" };
 
     // UNWRAP: this template is the program's own, so one that will not parse is a mistake in
     // the program rather than anything a run can bring about.
     ProgressStyle::with_template(&format!(
-        "{left}{{spinner:.bright.{color}}} {{prefix:.bold}} \
-         {{wide_bar:.bright.{color}/dim}} {{percent:>3}}% {{msg:.dim}}{right}"
+        "{left}{spinner} {prefix} {line} {{percent:>3}}% {message}{right}"
     ))
     .unwrap()
-    .progress_chars(CHARS)
-    .tick_chars(ticks)
+    .progress_chars(line_chars(theme))
+    .tick_chars(direction_ticks(direction, theme))
 }
 
 /// The width the marquee has, which is the terminal's width less every fixed column.
@@ -452,6 +508,7 @@ mod tests {
     use std::sync::{Arc, Mutex};
 
     use indicatif::{ProgressBar, ProgressDrawTarget, TermLike};
+    use rorolala_utils_cli_theme::ThemeChoice;
 
     use super::{Direction, fit, label_for, transfer_style, wait_style};
 
@@ -504,10 +561,10 @@ mod tests {
 
     #[test]
     fn the_row_templates_are_this_programs_own() {
-        let _ = wait_style();
+        let _ = wait_style(ThemeChoice::Pretty, true);
 
         for direction in [None, Some(Direction::Up), Some(Direction::Down)] {
-            let _ = transfer_style(direction);
+            let _ = transfer_style(direction, ThemeChoice::Pretty, true);
         }
     }
 
@@ -518,7 +575,11 @@ mod tests {
             Some(100),
             ProgressDrawTarget::term_like(Box::new(captured.clone())),
         );
-        bar.set_style(transfer_style(Some(Direction::Up)));
+        bar.set_style(transfer_style(
+            Some(Direction::Up),
+            ThemeChoice::Pretty,
+            true,
+        ));
         bar.set_prefix(label_for("", Some(Direction::Up), Some(100)));
         bar.set_message(fit("abcdefghi", 7));
         bar.set_position(50);
@@ -532,13 +593,35 @@ mod tests {
     }
 
     #[test]
+    fn a_simple_row_uses_ascii_glyphs() {
+        let captured = Captured::default();
+        let bar = ProgressBar::with_draw_target(
+            Some(100),
+            ProgressDrawTarget::term_like(Box::new(captured.clone())),
+        );
+        bar.set_style(transfer_style(
+            Some(Direction::Up),
+            ThemeChoice::Simple,
+            true,
+        ));
+        bar.set_prefix(label_for("", Some(Direction::Up), Some(100)));
+        bar.set_position(50);
+        bar.tick();
+
+        let row = captured.0.lock().expect("the captured row").clone();
+
+        assert!(row.contains('='), "{row:?}");
+        assert!(!row.contains('━'), "{row:?}");
+    }
+
+    #[test]
     fn a_waiting_row_has_no_share_and_shows_the_marquee() {
         let captured = Captured::default();
         let bar = ProgressBar::with_draw_target(
             None,
             ProgressDrawTarget::term_like(Box::new(captured.clone())),
         );
-        bar.set_style(wait_style());
+        bar.set_style(wait_style(ThemeChoice::Pretty, true));
         bar.set_prefix(label_for("", None, None));
         bar.tick();
 
@@ -570,5 +653,6 @@ mod tests {
     fn a_label_is_counted_in_terminal_columns_rather_than_characters() {
         assert_eq!(fit("中文", 6), "中文  ");
         assert_eq!(fit("中文中文", 5), "中文 ");
+        assert_eq!(fit("上传中", 12), "上传中      ");
     }
 }

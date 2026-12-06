@@ -20,8 +20,7 @@ use crate::complete::{IndexObject, index_hashes, index_keys, offer, positional, 
 use crate::exit_codes::EC_HELP;
 use crate::format::ResFormat;
 use crate::inv_idx::{
-    DEFAULT_FORMAT_HASHES, ErrorInvIdxArgument, ErrorInvIdxNoIndex, ResultInvIdxHashes, hash_of,
-    reading_error, runtime,
+    ErrorInvIdxArgument, ErrorInvIdxNoIndex, ResultInvIdxHashes, hash_of, reading_error, runtime,
 };
 
 #[help(buffer)]
@@ -50,7 +49,7 @@ pub fn desc_inv_idx_version_dep() -> Description {
 /// the argument is missing, [`ErrorInvIdxHash`](crate::inv_idx::ErrorInvIdxHash) when it does not read as a hash, and the reading
 /// failure when the index could not be read.
 #[command(node = "inv-idx.version-dep", entry = EntryInvIdxVersionDep)]
-pub fn inv_idx_version_dep(args: EntryInvIdxVersionDep, format: &mut ResFormat) -> Next {
+pub fn inv_idx_version_dep(args: EntryInvIdxVersionDep) -> Next {
     let hash = match args
         .pick_or_route(arg![String], || {
             ErrorInvIdxArgument {
@@ -64,7 +63,6 @@ pub fn inv_idx_version_dep(args: EntryInvIdxVersionDep, format: &mut ResFormat) 
         Err(next) => return next,
     };
 
-    format.default_template(DEFAULT_FORMAT_HASHES);
     StateInvIdxVersionDep { hash }.into()
 }
 

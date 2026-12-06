@@ -26,7 +26,7 @@ use mingling::{
     res::ResExitCode,
 };
 use rorolala_errors::Failure;
-use rorolala_utils_cli_theme::{err_line, help_line, trd};
+use rorolala_utils_cli_theme::{Role, err_line, help_line, trd};
 use rust_i18n::t;
 use serde::Serialize;
 
@@ -37,13 +37,7 @@ use crate::exit_codes::{
 };
 use crate::failure::failure;
 use crate::format::ResFormat;
-use crate::hash::{HashMiss, resolve};
-
-/// How a listing of hashes is drawn when no template is named.
-///
-/// One hash a line, which is what the `inv-idx` listings have always printed. The hashes are the
-/// one field of the result, `hashes`.
-pub const DEFAULT_FORMAT_HASHES: &str = "{{ hashes }}";
+use crate::hash::{HashMiss, hash_head, resolve};
 
 dispatcher!("inv-idx", EntryInvIdx);
 
@@ -145,7 +139,7 @@ pub fn render_result_inv_idx_hashes(
         }
     } else {
         for hash in &result.hashes {
-            r_println!("{hash}");
+            r_println!("{}", Role::Revision.paint(hash_head(hash)));
         }
     }
 }
