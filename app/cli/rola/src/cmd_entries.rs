@@ -1,9 +1,9 @@
-//! The `rola entries` command: the paths a Layout names, said as a list to read and to pipe.
+//! The `rola entries` command: the paths a Layout names, each beside its entry's identity.
 //!
-//! It is [`rola layout entries`](crate::layout::cmd_layout_entries) in the one shape that is
-//! wanted most of the time (a path a line, nothing else) which is what a `tree`, a script, or
-//! anything else that reads one path a line is given. Everything else an entry holds is still one
-//! command over, since that is what the other is for.
+//! It is [`rola layout entries`](crate::layout::cmd_layout_entries) in the shape that is wanted
+//! most of the time: the Layout being worked in, or the Vault's own with `--remote`, drawn as one
+//! table. Naming a Layout, or one entry alone, is still one command over, since that is what the
+//! other is for.
 //!
 //! What it reads is the Layout being worked in, or, with `--remote`, the Vault's own, as the
 //! copy a `rola layout fetch` left in the Workspace. Nothing is fetched for it: a run that has not
@@ -68,7 +68,7 @@ pub fn complete_entries(ctx: ShellContext) -> Suggest {
     suggest!()
 }
 
-/// Lists the paths a Layout names, one a line
+/// Lists the paths a Layout names, with each entry's UUID, version and owner
 ///
 /// The Layout being worked in is what is read. `--remote` reads the Vault's own Layout instead,
 /// the one that Layout tracks, as the copy `rola layout fetch` left in the Workspace. Nothing is
@@ -76,9 +76,8 @@ pub fn complete_entries(ctx: ShellContext) -> Suggest {
 /// one: what a query reads is what is at hand.
 ///
 /// A path is listed whether or not the file is there, and one an entry is at no path is left out,
-/// since a line is a path or it is nothing. What each entry is held by, at what version, and
-/// whether the Vault has deprecated it are [`rola layout entries`](crate::layout::cmd_layout_entries)'s
-/// to say.
+/// since a line is a path or it is nothing. Whether the Vault has deprecated an entry is
+/// [`rola layout entries`](crate::layout::cmd_layout_entries)'s to say.
 ///
 /// # Errors
 ///

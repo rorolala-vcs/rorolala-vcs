@@ -3152,6 +3152,12 @@ fn held_by_another(rola: &Rola, dir: &Path, checked: &mut Checked) {
         &said(&ran),
     );
 
+    // Who holds an entry is part of the table a reader is given, so a path is read with its owner
+    // beside it rather than one command away.
+    let ran = rola.run(dir, &["entries"]);
+    checked.exits("the entries are drawn as a table", &ran, 0);
+    checked.stdout_has("the owner is drawn beside the path", &ran, "alice");
+
     let ran = rola.run(dir, &["fs-ops", "rm", "solo.psd"]);
     checked.exits("a path another account holds is removed", &ran, 0);
     checked.wants(

@@ -100,10 +100,10 @@ pub fn complete_layout_entries(
 
 /// Lists what a Layout's entries hold
 ///
-/// Every entry is listed, one that is at no path is listed with an empty one, with the `Uuid` it
-/// is known by, the version it is at, the account that holds it, and what it says about itself.
-/// `--uuid` lists one of them alone, which is how a file is asked after: `deprecated` says whether
-/// the Vault has moved it under `@/removed/`.
+/// Every entry is listed, one that is at no path is listed with an empty one, with the path it is
+/// at, the `Uuid` it is known by, the version it is at, and the account that holds it, or a
+/// placeholder when nobody does. `--uuid` lists one of them alone, which is how a file is asked
+/// after: `deprecated` says whether the Vault has moved it under `@/removed/`.
 ///
 /// # Errors
 ///
@@ -237,7 +237,7 @@ pub struct EntryItem {
     uuid: String,
     /// The version it is at, as hex.
     version: String,
-    /// The account that holds it, empty when none does.
+    /// The account that holds it, empty when none does, which the table draws as a placeholder.
     owner: String,
     /// What it says about itself.
     description: String,
@@ -248,11 +248,18 @@ pub struct EntryItem {
 /// What one entry is drawn as, in the plain listing and in the stream's fallback.
 #[renderer(buffer)]
 pub fn render_entry_item(item: EntryItem) {
+    let owner = if item.owner.is_empty() {
+        Role::Muted.paint("-")
+    } else {
+        Role::Person.paint(&item.owner)
+    };
+
     r_println!(
-        "{}  {}  {}",
+        "{}  {}  {}  {}",
         item.path,
         Role::Identity.paint(uuid_head(&item.uuid)),
-        Role::Revision.paint(hash_head(&item.version))
+        Role::Revision.paint(hash_head(&item.version)),
+        owner
     );
 }
 
@@ -291,13 +298,23 @@ pub fn render_result_layout_entries(
             Column::auto(t!("common.table.path")),
             Column::auto(t!("common.table.uuid")),
             Column::auto(t!("common.table.version")),
+            Column::auto(t!("common.table.owner")),
         ]);
 
         for entry in &result.entries {
+            // An entry nobody holds is drawn as the same placeholder as every other table, rather
+            // than as an empty cell a reader would take for a value the table failed to work out.
+            let owner = if entry.owner.is_empty() {
+                table::dash()
+            } else {
+                table::person(&entry.owner)
+            };
+
             drawn.row([
                 table::path(&entry.path),
                 table::identity(&entry.uuid),
                 table::revision(&entry.version),
+                owner,
             ]);
         }
 

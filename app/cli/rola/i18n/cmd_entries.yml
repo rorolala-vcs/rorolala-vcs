@@ -7,12 +7,12 @@ entries:
       zh-CN: 读取保险库自己的布局，而非当前工作的布局
   help:
     en: |
-      "# List the paths a Layout names, with each entry's UUID and version"
+      "# List the paths a Layout names, with each entry's UUID, version and owner"
       {entries}
       :FLAGS
       (--remote) "Read the Vault's own Layout instead of the one being worked in"
     zh-CN: |
-      "# 列出布局命名的路径，以及每个条目的 UUID 和版本"
+      "# 列出布局命名的路径，以及每个条目的 UUID、版本和所有者"
       {entries}
       :FLAGS
       (--remote) "读取保险库自己的布局，而非当前工作的布局"
