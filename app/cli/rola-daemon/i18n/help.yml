@@ -1,18 +1,9 @@
 _version: 2
 
 help:
-  usage:
-    en: Usage
-    zh-CN: 用法
   flags:
     en: Flags
     zh-CN: 标识
   commands:
     en: Commands
     zh-CN: 命令
-  colon:
-    en: ":"
-    zh-CN: "："
-  gap:
-    en: " "
-    zh-CN: ""

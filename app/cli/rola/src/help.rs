@@ -17,14 +17,11 @@ pub fn render(source: &str, command_prefix: &str) -> String {
     help::render(source, command_prefix, &words())
 }
 
-/// The words the fixed parts of a help page are drawn with, in the run's language.
+/// The headings the usage language fixes, in the run's language.
 fn words() -> Words {
     Words {
-        usage: t!("help.usage").to_string(),
         flags: t!("help.flags").to_string(),
         commands: t!("help.commands").to_string(),
-        colon: t!("help.colon").to_string(),
-        gap: t!("help.gap").to_string(),
     }
 }
 

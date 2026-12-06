@@ -330,11 +330,14 @@ projects are `Utilities/DesktopI18n`, `Utilities/DesktopMenu`, `Utilities/Deskto
 
 Every `rola` command's help is now written as a usage language document and drawn from its parsed
 form. The document states the usage shapes, flags, commands and notes once, in both languages, and a
-renderer in `rorolala-utils-cli-theme` lays the result out for the terminal: descriptions wrap to the
-width the terminal has, flags and listed commands line up in a column, and command and flag names
-keep the theme's emphasis. The words the layout inserts, the headings, the colon after one and the
-gap before a usage shape, are handed in by the program, so the theme draws the page without owning
-its wording. The `experimental` and `usage_lang` features of `mingling` are enabled for this.
+renderer in `rorolala-utils-cli-theme` lays the result out as tables. The untitled first section is
+the usage row, with the document description beside it; every other section starts with its title
+and a rule, then one row per item. A row's left side is the command or flag name and its parameters,
+and every section shares the description column, so descriptions line up. Command and flag rows are
+set in, annotations span the line, and an empty annotation keeps the groups of a section apart. The
+width is the one the theme's tables use, so the rule reaches the terminal edge. The headings `FLAGS`
+and `COMMANDS` keep the program's translated names, and the other titles come from the document. The
+`experimental` and `usage_lang` features of `mingling` are enabled for this.
 
 ### 5. [`app`] [`rola`] [`track`] Write the track editing sheet as a group line and path lines
 
@@ -351,9 +354,11 @@ reopen-on-warning loop stay. `rola tree desc` keeps its own editing header.
 The help `rola-daemon` prints for itself and for `list`, `register`, `remove`, `check`,
 `serve` and `cfg` is now written as usage language documents and drawn from their parsed
 form, as `rola`'s help is. Each document states the usage shape, flags, commands and
-notes once, in both languages, and the renderer wraps descriptions to the width the
-terminal has, lines up flags and listed commands in a column, and keeps the theme's
-emphasis on command and flag names.
+notes once, in both languages. The renderer draws the usage row first, then one table per
+section: the title and a rule, then the name and parameters of each entry in columns and
+its description in the shared description column. The width is the same one the theme's
+tables use, so the rule reaches the terminal edge and the descriptions take whatever the
+columns leave.
 
 ### 7. [`app`] [`ROLALauncher`] [`interface`] Draw the launcher in the Desktop's dock furniture
 

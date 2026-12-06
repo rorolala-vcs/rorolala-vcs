@@ -46,9 +46,7 @@ rola:
       {sync} "Upload leading entries, update lagging entries"
       {sync} --up-only "Upload leading entries"
       "**TREE:**"
-      {tree} "init [directory]: Convert a directory into a tree object"
-      {tree} "add | rm | reset: Operate on the contents of a tree"
-      {tree} --help "Learn more!"
+      {tree} "Operate on tree objects"
       :HELP
       {docs} <text> [--search] "Read or search an article"
       {explain} "Explain the meaning of numbers or names left by the program"
@@ -106,9 +104,7 @@ rola:
       {sync} "上传领先的条目，更新落后的条目"
       {sync} --up-only "上传领先的条目"
       "**树对象：**"
-      {tree} "init [目录]：将目录转换为树对象"
-      {tree} "add | rm | reset：操作树的内容"
-      {tree} --help "了解更多！"
+      {tree} "操作树对象"
       :帮助
       {docs} <文本> [--search] "阅读或搜索一篇文章"
       {explain} "解释程序留下的数字或名字的含义"

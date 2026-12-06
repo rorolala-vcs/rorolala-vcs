@@ -1,16 +1,19 @@
 //! Drawing a command's help from a usage language document.
 //!
 //! A help document is parsed by `mingling::usage_lang`, and this module lays the AST out
-//! for a terminal: annotations keep the theme's inline language, commands are green,
-//! flags are underlined, and descriptions line up in a column and wrap to the width the
-//! terminal has. Wrapping lives here rather than in the document because the width is
-//! known only at run time, and because a document describes a command rather than the
-//! shape of the page it is printed on.
+//! as tables. The untitled first section is the usage row, with the document description
+//! beside it. Every other section starts with its title and a rule, then one row per item.
+//! A row's left side is a name and its parameters, and every section shares the description
+//! column, so the descriptions line up. Command and flag rows are set in, annotations span
+//! the line, and an empty annotation keeps the groups of a section apart.
 //!
-//! The words the layout inserts, the headings, the colon after one and the gap before a
-//! usage shape, are handed in by the program: they are its catalogue's, not this crate's.
+//! Wrapping lives here rather than in the document because the width is known only at run
+//! time, and because a document describes a command rather than the shape of the page it is
+//! printed on. The two headings the usage language fixes, `FLAGS` and `COMMANDS`, are handed
+//! in by the program: they are its catalogue's, not this crate's.
 
 use std::ffi::OsStr;
+use std::fmt::Write as _;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -20,34 +23,27 @@ use mingling::usage_lang::{
 };
 use unicode_width::UnicodeWidthChar as _;
 
-/// The columns a flag or a listed command is set in from the left edge.
+/// The columns a command or flag row is set in from the left edge.
 const INDENT: usize = 2;
-/// The columns between a label and the description that follows it.
-const GAP: usize = 4;
-/// The columns a description is given before it is moved below its label instead.
-const MIN_DESCRIPTION: usize = 24;
-/// The columns a usage line is set in when the `Usage` label has a line of its own.
-const USAGE_INDENT: usize = 4;
-/// The width assumed when the terminal cannot be asked how wide it is.
-const ASSUMED_WIDTH: usize = 80;
+/// The columns between a name, its parameters and the description that follows.
+const GAP: usize = 2;
+/// The narrowest description column a table is drawn with.
+///
+/// Below this the columns leave too little for the words, so the help falls back to setting
+/// each description below its row instead.
+const MIN_DESCRIPTION: usize = 16;
 /// The narrowest layout drawn, so that aligned columns still exist on a narrow terminal.
 const MIN_WIDTH: usize = 32;
 
 /// The words a help page is laid out with, in the run's language.
 ///
-/// A document states what a command takes and means; these are the labels around it,
-/// which each program says in its own catalogue.
+/// A document states what a command takes and means; these are the headings it names
+/// without describing, which each program says in its own catalogue.
 pub struct Words {
-    /// The heading a usage line is introduced by.
-    pub usage: String,
     /// The heading of a section the document titles `FLAGS`.
     pub flags: String,
     /// The heading of a section the document titles `COMMANDS` or `SUBCOMMANDS`.
     pub commands: String,
-    /// The colon that follows a heading.
-    pub colon: String,
-    /// The gap between a heading and the usage shape it introduces.
-    pub gap: String,
 }
 
 /// Draws `source` as the help of `command_prefix`.
@@ -67,253 +63,435 @@ pub fn render(source: &str, command_prefix: &str, words: &Words) -> String {
 
 /// The width the help is laid out to.
 fn terminal_width() -> usize {
-    console::Term::stderr()
-        .size_checked()
-        .map_or(ASSUMED_WIDTH, |(_, columns)| usize::from(columns))
-        .max(MIN_WIDTH)
+    crate::table::terminal_width().max(MIN_WIDTH)
 }
 
+/// Draws `source` to `width` columns.
 /// Draws `source` to `width` columns.
 fn render_with_width(source: &str, command_prefix: &str, words: &Words, width: usize) -> String {
     let Ok(document) = UsageLang::try_from(source) else {
         return source.to_string();
     };
 
-    let flag_width = widest_flag(&document, width);
-    let listing_width = widest_listing(&document, width);
-    let mut lines = Vec::new();
-
-    for (index, section) in document.sections.iter().enumerate() {
-        if index == 0 {
-            draw_intro(
-                &mut lines,
-                section,
-                command_prefix,
-                flag_width,
-                width,
-                words,
-            );
-        } else {
-            draw_section(&mut lines, section, flag_width, listing_width, width, words);
-        }
-    }
-
-    lines.join("\n")
-}
-
-/// The widest flag label that leaves room for a description beside it.
-fn widest_flag(document: &UsageLang, width: usize) -> usize {
-    let limit = label_limit(width);
-    document
-        .sections
-        .iter()
-        .flat_map(|section| section.items.iter())
-        .filter_map(|item| match item {
-            Item::Flag(entry) => Some(display_width(&format_flag_label(&entry.flag))),
-            _ => None,
-        })
-        .filter(|label| *label <= limit)
-        .max()
-        .unwrap_or(0)
-}
-
-/// The widest listed command label that leaves room for a description beside it.
-fn widest_listing(document: &UsageLang, width: usize) -> usize {
-    let limit = label_limit(width);
-    document
+    let sections: Vec<SectionRows> = document
         .sections
         .iter()
         .enumerate()
-        .flat_map(|(index, section)| section.items.iter().map(move |item| (index, item)))
-        .filter_map(|(index, item)| match item {
-            Item::Usage(usage) if index > 0 => Some(display_width(&format_usage("", usage))),
-            Item::Subcommand(subcommand) => Some(display_width(&format_names(&subcommand.names))),
+        .map(|(index, section)| section_rows(section, index, command_prefix, words))
+        .filter(|section| !section.rows.is_empty())
+        .collect();
+
+    let intro = sections.first().filter(|section| section.title.is_none());
+    let body: Vec<&SectionRows> = sections
+        .iter()
+        .filter(|section| section.title.is_some())
+        .collect();
+
+    let mut body_width = 0;
+    for section in &body {
+        body_width = body_width.max(local_width(section));
+    }
+    let intro_width = intro.map_or(0, local_width);
+    let intro_in_table = intro.is_some() && intro_width + GAP + MIN_DESCRIPTION <= width;
+    let left_width = if intro_in_table {
+        body_width.max(intro_width)
+    } else {
+        body_width
+    };
+    let description_width = width.saturating_sub(left_width + GAP);
+
+    if description_width < MIN_DESCRIPTION {
+        return render_stacked(&sections, width);
+    }
+
+    let mut out = String::new();
+    let first = intro.is_none();
+    if let Some(intro) = intro {
+        if intro_in_table {
+            out.push_str(&draw_table(intro, left_width, description_width));
+        } else {
+            out.push_str(&draw_stacked(intro, width));
+        }
+    }
+
+    let mut first_body = true;
+    for section in &body {
+        if first_body {
+            if !first {
+                let tight = intro.is_some_and(|intro| {
+                    let line_width = if intro_in_table {
+                        description_width
+                    } else {
+                        width.saturating_sub(INDENT * 2)
+                    };
+                    description_lines(intro, line_width) > 1
+                });
+                out.push_str(if tight { "\n" } else { "\n\n" });
+            }
+        } else {
+            out.push_str("\n\n");
+        }
+        out.push_str(&draw_table(section, left_width, description_width));
+        first_body = false;
+    }
+
+    out
+}
+
+/// The columns a section's left side takes.
+const fn local_width(section: &SectionRows) -> usize {
+    section.indent_width
+        + section.name_width
+        + if section.params_width > 0 {
+            GAP + section.params_width
+        } else {
+            0
+        }
+}
+
+/// One section, ready to be drawn.
+struct SectionRows {
+    /// The title, or `None` for the untitled first section.
+    title: Option<String>,
+    /// The items, in source order.
+    rows: Vec<Row>,
+    /// The widest name among the entries.
+    name_width: usize,
+    /// The widest parameter run among the entries.
+    params_width: usize,
+    /// The columns a command or flag row starts after.
+    indent_width: usize,
+}
+
+/// One line of a section.
+enum Row {
+    /// A line the document left empty.
+    Blank,
+    /// An annotation that spans the row.
+    Span(String),
+    /// A name, its parameters and the description beside them.
+    Entry(Entry),
+}
+
+/// One entry in a section.
+struct Entry {
+    /// The command or flag name, in the theme's inline language.
+    name: String,
+    /// What follows the name, or nothing.
+    params: String,
+    /// The description, in the theme's inline language.
+    description: Option<String>,
+    /// Whether the row starts after [`INDENT`].
+    indent: bool,
+}
+
+/// Turns one section into rows.
+fn section_rows(section: &Section, index: usize, prefix: &str, words: &Words) -> SectionRows {
+    let intro = index == 0 && section.title.is_none();
+    let title = if intro {
+        None
+    } else {
+        Some(section_title(section.title.as_deref().unwrap_or_default(), words).to_uppercase())
+    };
+    let rows = if intro {
+        intro_rows(section, prefix)
+    } else {
+        body_rows(section)
+    };
+
+    let mut name_width = 0;
+    let mut params_width = 0;
+    let mut indent_width = 0;
+    for row in &rows {
+        if let Row::Entry(entry) = row {
+            name_width = name_width.max(display_width(&entry.name));
+            params_width = params_width.max(display_width(&entry.params));
+            if entry.indent {
+                indent_width = INDENT;
+            }
+        }
+    }
+
+    SectionRows {
+        title,
+        rows,
+        name_width,
+        params_width,
+        indent_width,
+    }
+}
+
+/// The untitled first section: the usage row and any annotations before it.
+fn intro_rows(section: &Section, prefix: &str) -> Vec<Row> {
+    let mut rows = Vec::new();
+    let mut description = document_description(section);
+
+    for item in &section.items {
+        match item {
+            Item::Usage(usage) => {
+                rows.push(Row::Entry(Entry {
+                    name: format_usage_name(prefix, usage),
+                    params: format_usage_params(usage),
+                    description: description.take().or_else(|| usage.description.clone()),
+                    indent: false,
+                }));
+            }
+            Item::Text(text) => {
+                if text.is_empty() || text.starts_with("# ") {
+                    continue;
+                }
+                rows.push(Row::Span(text.clone()));
+            }
+            _ => {
+                if let Some(Row::Entry(mut entry)) = entry_row(item) {
+                    entry.indent = false;
+                    rows.push(Row::Entry(entry));
+                }
+            }
+        }
+    }
+
+    rows
+}
+
+/// A titled section: every item in source order.
+fn body_rows(section: &Section) -> Vec<Row> {
+    let mut rows = Vec::new();
+
+    for item in &section.items {
+        if let Some(row) = entry_row(item) {
+            rows.push(row);
+            continue;
+        }
+
+        match item {
+            Item::Text(text) if text.is_empty() => rows.push(Row::Blank),
+            Item::Text(text) => rows.push(Row::Span(text.clone())),
+            Item::Usage(usage) => rows.push(Row::Entry(Entry {
+                name: format_usage_name("", usage),
+                params: format_usage_params(usage),
+                description: usage.description.clone(),
+                indent: true,
+            })),
+            _ => {}
+        }
+    }
+
+    rows
+}
+
+/// One flag, subcommand or listed usage with a description.
+fn entry_row(item: &Item) -> Option<Row> {
+    match item {
+        Item::Flag(entry) => Some(Row::Entry(Entry {
+            name: format_flag_names(&entry.flag),
+            params: format_flag_params(&entry.flag),
+            description: entry.description.clone(),
+            indent: true,
+        })),
+        Item::Subcommand(subcommand) => Some(Row::Entry(Entry {
+            name: format_names(&subcommand.names),
+            params: String::new(),
+            description: subcommand.description.clone(),
+            indent: true,
+        })),
+        Item::Usage(usage)
+            if usage
+                .description
+                .as_deref()
+                .is_some_and(|description| !description.is_empty()) =>
+        {
+            Some(Row::Entry(Entry {
+                name: format_usage_name("", usage),
+                params: format_usage_params(usage),
+                description: usage.description.clone(),
+                indent: true,
+            }))
+        }
+        _ => None,
+    }
+}
+
+/// The description the first section names, either on its usage line or as a `#` annotation.
+fn document_description(section: &Section) -> Option<String> {
+    for item in &section.items {
+        match item {
+            Item::Usage(usage) => {
+                if let Some(description) = &usage.description
+                    && !description.is_empty()
+                {
+                    return Some(description.clone());
+                }
+            }
+            Item::Text(text) => {
+                if let Some(description) = text.strip_prefix("# ") {
+                    return Some(description.to_owned());
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+/// The lines the description of a section's rows takes.
+fn description_lines(section: &SectionRows, width: usize) -> usize {
+    section
+        .rows
+        .iter()
+        .filter_map(|row| match row {
+            Row::Entry(entry) => entry.description.as_deref(),
             _ => None,
         })
-        .filter(|label| *label <= limit)
+        .map(|description| wrap(description, width).len())
         .max()
         .unwrap_or(0)
 }
 
-/// The widest label a description is set beside rather than below.
-///
-/// A label half the terminal wide is the point where the column it would make leaves
-/// too little of the line for the words, so a longer label gets a line of its own.
-fn label_limit(width: usize) -> usize {
-    (width / 2).max(16)
+/// Draws the sections as tables.
+fn draw_table(section: &SectionRows, left_width: usize, description_width: usize) -> String {
+    let mut out = String::new();
+
+    if let Some(title) = &section.title {
+        let _ = writeln!(out, "**{title}**");
+        out.push_str(&"─".repeat(left_width + GAP + description_width));
+        out.push('\n');
+    }
+
+    for row in &section.rows {
+        match row {
+            Row::Blank => out.push('\n'),
+            Row::Span(text) => {
+                for line in span_lines(text, left_width + GAP + description_width) {
+                    out.push_str(&line);
+                    out.push('\n');
+                }
+            }
+            Row::Entry(entry) => {
+                let indent = if entry.indent { INDENT } else { 0 };
+                let local = indent
+                    + section.name_width
+                    + if section.params_width > 0 {
+                        GAP + section.params_width
+                    } else {
+                        0
+                    };
+                let global = left_width.saturating_sub(local);
+                let name_padding = section
+                    .name_width
+                    .saturating_sub(display_width(&entry.name));
+                let params_padding = section
+                    .params_width
+                    .saturating_sub(display_width(&entry.params));
+
+                let mut left = spaces(indent);
+                left.push_str(&entry.name);
+                left.push_str(&spaces(name_padding));
+                if section.params_width > 0 {
+                    left.push_str(&spaces(GAP));
+                    left.push_str(&entry.params);
+                    left.push_str(&spaces(params_padding));
+                }
+                left.push_str(&spaces(global));
+
+                let lines = entry
+                    .description
+                    .as_deref()
+                    .map_or_default(|description| wrap(description, description_width));
+
+                if let Some((first, rest)) = lines.split_first() {
+                    out.push_str(&left);
+                    out.push_str(&spaces(GAP));
+                    out.push_str(first);
+                    out.push('\n');
+                    for line in rest {
+                        out.push_str(&spaces(left_width + GAP));
+                        out.push_str(line);
+                        out.push('\n');
+                    }
+                } else {
+                    out.push_str(left.trim_end());
+                    out.push('\n');
+                }
+            }
+        }
+    }
+
+    out.trim_end().to_owned()
 }
 
-/// Draws the untitled first section: the annotations and the command's usage lines.
-fn draw_intro(
-    lines: &mut Vec<String>,
-    section: &Section,
-    command_prefix: &str,
-    flag_width: usize,
-    width: usize,
-    words: &Words,
-) {
-    let usage_count = section
-        .items
-        .iter()
-        .filter(|item| matches!(item, Item::Usage(_)))
-        .count();
-    let labelled = section.items.iter().any(|item| match item {
-        Item::Usage(usage) => usage
-            .description
-            .as_deref()
-            .is_some_and(|description| !description.is_empty()),
-        _ => false,
-    });
-    let mut seen_usage = 0;
+/// Draws the sections one description below its row, for a narrow terminal.
+fn render_stacked(sections: &[SectionRows], width: usize) -> String {
+    let mut out = String::new();
 
-    for item in &section.items {
-        match item {
-            Item::Text(text) => push_text(lines, text, width),
-            Item::Usage(usage) => {
-                let inline = if labelled {
-                    let title = usage
-                        .description
-                        .as_deref()
-                        .filter(|description| !description.is_empty())
-                        .map_or_else(|| words.usage.clone(), str::to_owned);
-                    Some(format!("{}{}", heading(&title, words), words.gap))
-                } else if usage_count == 1 {
-                    Some(format!("{}{}", heading(&words.usage, words), words.gap))
-                } else {
-                    None
-                };
+    for (index, section) in sections.iter().enumerate() {
+        if index > 0 {
+            let tight = index == 1
+                && sections[0].title.is_none()
+                && description_lines(&sections[0], width.saturating_sub(INDENT * 2)) > 1;
+            out.push_str(if tight { "\n" } else { "\n\n" });
+        }
+        out.push_str(&draw_stacked(section, width));
+    }
 
-                if inline.is_none() && seen_usage == 0 {
-                    lines.push(heading(&words.usage, words));
+    out
+}
+
+/// One section in the stacked layout.
+fn draw_stacked(section: &SectionRows, width: usize) -> String {
+    let mut out = String::new();
+
+    if let Some(title) = &section.title {
+        let _ = writeln!(out, "**{title}**");
+        out.push_str(&"─".repeat(width));
+        out.push('\n');
+    }
+
+    for row in &section.rows {
+        match row {
+            Row::Blank => out.push('\n'),
+            Row::Span(text) => {
+                for line in span_lines(text, width) {
+                    out.push_str(&line);
+                    out.push('\n');
+                }
+            }
+            Row::Entry(entry) => {
+                let indent = if entry.indent { INDENT } else { 0 };
+                let mut left = entry.name.clone();
+                if !entry.params.is_empty() {
+                    left.push_str(&spaces(GAP));
+                    left.push_str(&entry.params);
+                }
+                for (index, line) in wrap(&left, width.saturating_sub(indent).max(1))
+                    .iter()
+                    .enumerate()
+                {
+                    let hanging = if index == 0 { 0 } else { INDENT };
+                    out.push_str(&spaces(indent + hanging));
+                    out.push_str(line);
+                    out.push('\n');
                 }
 
-                let shape = format_usage(command_prefix, usage);
-                match inline {
-                    Some(label) => push_prefixed(lines, &label, &shape, width),
-                    None => {
-                        for line in wrap(&shape, width.saturating_sub(USAGE_INDENT)) {
-                            lines.push(format!("{}{}", spaces(USAGE_INDENT), line));
-                        }
+                if let Some(description) = &entry.description {
+                    let body_width = width.saturating_sub(INDENT * 2).max(1);
+                    for line in wrap(description, body_width) {
+                        out.push_str(&spaces(INDENT * 2));
+                        out.push_str(&line);
+                        out.push('\n');
                     }
                 }
-                seen_usage += 1;
             }
-            Item::Flag(entry) => push_entry(
-                lines,
-                &format_flag_label(&entry.flag),
-                flag_width,
-                entry.description.as_deref(),
-                width,
-            ),
-            Item::Subcommand(subcommand) => push_entry(
-                lines,
-                &format_names(&subcommand.names),
-                0,
-                subcommand.description.as_deref(),
-                width,
-            ),
         }
     }
+
+    out.trim_end().to_owned()
 }
 
-/// Draws a titled section: a heading and the flags, commands or annotations under it.
-fn draw_section(
-    lines: &mut Vec<String>,
-    section: &Section,
-    flag_width: usize,
-    listing_width: usize,
-    width: usize,
-    words: &Words,
-) {
-    if let Some(title) = section.title.as_deref()
-        && !title.is_empty()
-    {
-        lines.push(heading(&section_title(title, words), words));
-    }
+/// The lines an annotation takes, keeping the theme's block language.
+fn span_lines(text: &str, width: usize) -> Vec<String> {
+    let mut lines = Vec::new();
 
-    for item in &section.items {
-        match item {
-            Item::Text(text) => push_text(lines, text, width),
-            Item::Flag(entry) => push_entry(
-                lines,
-                &format_flag_label(&entry.flag),
-                flag_width,
-                entry.description.as_deref(),
-                width,
-            ),
-            Item::Usage(usage) => push_entry(
-                lines,
-                &format_usage("", usage),
-                listing_width,
-                usage.description.as_deref(),
-                width,
-            ),
-            Item::Subcommand(subcommand) => push_entry(
-                lines,
-                &format_names(&subcommand.names),
-                listing_width,
-                subcommand.description.as_deref(),
-                width,
-            ),
-        }
-    }
-}
-
-/// Draws one aligned entry: a label, then its description held in the columns after it.
-fn push_entry(
-    lines: &mut Vec<String>,
-    label: &str,
-    label_width: usize,
-    description: Option<&str>,
-    width: usize,
-) {
-    let description = description.unwrap_or("").trim();
-    let visible = display_width(label);
-    let padding = label_width.saturating_sub(visible);
-
-    if description.is_empty() {
-        lines.push(format!("{}{}", spaces(INDENT), label));
-        return;
-    }
-
-    let column = INDENT + label_width + GAP;
-    if visible <= label_width && column + MIN_DESCRIPTION <= width {
-        let wrapped = wrap(description, width - column);
-        let mut rest = wrapped.into_iter();
-        let first = rest.next().unwrap_or_default();
-        lines.push(format!(
-            "{}{}{}{}{}",
-            spaces(INDENT),
-            label,
-            spaces(padding),
-            spaces(GAP),
-            first
-        ));
-        for line in rest {
-            lines.push(format!("{}{}", spaces(column), line));
-        }
-    } else {
-        lines.push(format!("{}{}", spaces(INDENT), label));
-        for line in wrap(description, width.saturating_sub(INDENT * 2)) {
-            lines.push(format!("{}{}", spaces(INDENT * 2), line));
-        }
-    }
-}
-
-/// Draws a usage line, wrapping it under the column its text starts in.
-fn push_prefixed(lines: &mut Vec<String>, prefix: &str, text: &str, width: usize) {
-    let prefix_width = display_width(prefix);
-    let wrapped = wrap(text, width.saturating_sub(prefix_width).max(1));
-    let mut rest = wrapped.into_iter();
-    let first = rest.next().unwrap_or_default();
-    lines.push(format!("{prefix}{first}"));
-    for line in rest {
-        lines.push(format!("{}{}", spaces(prefix_width), line));
-    }
-}
-
-/// Draws a free-form annotation, which keeps the theme's block language.
-fn push_text(lines: &mut Vec<String>, text: &str, width: usize) {
     for line in text.split('\n') {
         if line.is_empty() {
             lines.push(String::new());
@@ -336,6 +514,8 @@ fn push_text(lines: &mut Vec<String>, text: &str, width: usize) {
         }
         lines.extend(wrap(line, width));
     }
+
+    lines
 }
 
 /// The heading of a section, named where the usage language fixes the title.
@@ -349,11 +529,6 @@ fn section_title(title: &str, words: &Words) -> String {
     }
 }
 
-/// A bold heading followed by the colon the run's language uses.
-fn heading(title: &str, words: &Words) -> String {
-    format!("**{title}**{}", words.colon)
-}
-
 /// Draws the names of a command, as a usage line and a listing both do.
 fn format_names(names: &[String]) -> String {
     names
@@ -363,19 +538,24 @@ fn format_names(names: &[String]) -> String {
         .join(" | ")
 }
 
-/// Draws a usage shape without the description a document may attach to it.
-fn format_usage(prefix: &str, usage: &Usage) -> String {
-    let mut text = String::new();
-    if !prefix.is_empty() {
-        text.push_str(prefix);
-        text.push(' ');
+/// The command names of a usage line, with the program prefix before them.
+fn format_usage_name(prefix: &str, usage: &Usage) -> String {
+    let names = format_names(&usage.commands);
+    if prefix.is_empty() {
+        names
+    } else {
+        format!("{prefix} {names}")
     }
-    text.push_str(&format_names(&usage.commands));
-    for part in &usage.parts {
-        text.push(' ');
-        text.push_str(&format_part(part));
-    }
-    text
+}
+
+/// What a usage line takes after its command names.
+fn format_usage_params(usage: &Usage) -> String {
+    usage
+        .parts
+        .iter()
+        .map(format_part)
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 /// Draws one element of a usage shape.
@@ -470,13 +650,8 @@ fn format_usage_flag(flag: &Flag) -> String {
     }
 }
 
-/// Draws the label of a flag listed under a `FLAGS` heading.
-fn format_flag_label(flag: &Flag) -> String {
-    format_flag_body(flag)
-}
-
-/// The names and the argument of a flag, without the brackets a usage line may add.
-fn format_flag_body(flag: &Flag) -> String {
+/// The names of a flag, drawn in the theme's inline language.
+fn format_flag_names(flag: &Flag) -> String {
     let mut names = Vec::new();
     if let Some(short) = &flag.short {
         names.push(format!("__-{short}__"));
@@ -484,18 +659,30 @@ fn format_flag_body(flag: &Flag) -> String {
     if let Some(long) = &flag.long {
         names.push(format!("__--{long}__"));
     }
+    names.join(", ")
+}
 
-    let mut label = names.join(", ");
-    if let Some(argument) = &flag.argument {
-        if !label.is_empty() {
-            label.push(' ');
-        }
-        label.push_str(&format_argument(argument));
-    }
+/// What a flag takes after its names.
+fn format_flag_params(flag: &Flag) -> String {
+    let mut params = flag.argument.as_ref().map_or_default(format_argument);
     if flag.multiple {
-        label.push_str("...");
+        params.push_str("...");
     }
-    label
+    params
+}
+
+/// The names and the argument of a flag, without the brackets a usage line may add.
+fn format_flag_body(flag: &Flag) -> String {
+    let names = format_flag_names(flag);
+    let params = format_flag_params(flag);
+
+    if names.is_empty() {
+        params
+    } else if params.is_empty() {
+        names
+    } else {
+        format!("{names} {params}")
+    }
 }
 
 /// The visible width of a line written in the theme's inline language.
@@ -952,11 +1139,8 @@ mod tests {
     /// The words a help page is drawn with, in English.
     fn words() -> Words {
         Words {
-            usage: "Usage".to_owned(),
             flags: "Flags".to_owned(),
             commands: "Commands".to_owned(),
-            colon: ":".to_owned(),
-            gap: " ".to_owned(),
         }
     }
 
@@ -977,13 +1161,17 @@ mod tests {
         let text = drawn(source, 80);
         let lines: Vec<&str> = text.lines().collect();
 
-        assert_eq!(lines[0], "# Align");
         assert_eq!(
-            lines[1],
-            "**Usage**: rola [[GREEN]]__align__[[/]] <PATH> [__--full__]"
+            lines[0],
+            "rola [[GREEN]]__align__[[/]]  <PATH> [__--full__]  Align"
         );
-        assert_eq!(lines[2], "**Flags**:");
-        assert_eq!(lines[3], "  __--full__    Read every object");
+        assert_eq!(lines[1], "");
+        assert_eq!(lines[2], "**FLAGS**");
+        assert_eq!(lines[3], "─".repeat(80));
+        assert_eq!(
+            lines[4],
+            "  __--full__                     Read every object"
+        );
     }
 
     #[test]

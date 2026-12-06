@@ -31,6 +31,19 @@ const GAP: usize = 2;
 /// How wide a table is drawn when there is no terminal to ask.
 const FALLBACK_COLUMNS: usize = 100;
 
+/// The columns the terminal this program writes to has, or [`FALLBACK_COLUMNS`].
+///
+/// A terminal that will not say how wide it is (a pipe, a file) is read as
+/// [`FALLBACK_COLUMNS`]. Help uses the same answer so its rule reaches the same edge as a table.
+// The table module is private and re-exported whole, so a crate-wide item here is not part of
+// the public table API; help reads the same answer without widening the module.
+#[allow(clippy::redundant_pub_crate)]
+pub(crate) fn terminal_width() -> usize {
+    console::Term::stdout()
+        .size_checked()
+        .map_or(FALLBACK_COLUMNS, |(_, columns)| usize::from(columns))
+}
+
 /// How little a filled column may be left for itself when the columns before it are as wide as
 /// they need.
 const MIN_FILL: usize = 8;
@@ -215,11 +228,7 @@ impl Table {
     /// A terminal that will not say how wide it is (a pipe, a file) is drawn 100 columns wide.
     #[must_use]
     pub fn render(&self) -> String {
-        let width = console::Term::stdout()
-            .size_checked()
-            .map_or(FALLBACK_COLUMNS, |(_, columns)| usize::from(columns));
-
-        self.render_with_width(width)
+        self.render_with_width(terminal_width())
     }
 
     /// The table drawn across `width` terminal columns.
