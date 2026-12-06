@@ -95,14 +95,15 @@ fn main() {
         &ran,
         "Tree entries migrated: 1. Baselines moved: 1. Staged trees converted: 0. Versions rebuilt: 1.",
     );
+    let baseline = record(&workspace.join("models/.rola-tree/base/record"));
     checked.wants(
         "the baseline names the rebuilt Version",
-        held(&workspace.join("models/.rola-tree/base/version")).as_deref() == Some(NEW_TIP),
+        baseline.as_ref().is_some_and(|(version, _)| version == NEW_TIP),
         &said(&ran),
     );
     checked.wants(
         "the baseline names the root node",
-        held(&workspace.join("models/.rola-tree/base/tree")).as_deref() == Some(NEW_ROOT),
+        baseline.as_ref().is_some_and(|(_, root)| root == NEW_ROOT),
         &said(&ran),
     );
     checked.wants(
@@ -263,6 +264,26 @@ fn held(path: &Path) -> Option<String> {
     fs::read_to_string(path)
         .ok()
         .map(|text| text.trim().to_owned())
+}
+
+/// The Version and the root node key a tree's `base/record` holds, as the hex this file compares.
+///
+/// A record is the baseline this build keeps: the magic, the format version, the Layout version,
+/// the root key, the structure's length and the header's checksum. Only the two keys are read here;
+/// what the structure holds is checked through the tree itself.
+fn record(at: &Path) -> Option<(String, String)> {
+    let bytes = fs::read(at).ok()?;
+
+    if !bytes.starts_with(b"RLBR") || bytes.get(4) != Some(&1) {
+        return None;
+    }
+
+    Some((hex(bytes.get(5..37)?), hex(bytes.get(37..69)?)))
+}
+
+/// `bytes` as the lowercase hex the hashes in this file are written in.
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
 /// Lays the Layout, index and store of a Workspace out as the Vault they also are.

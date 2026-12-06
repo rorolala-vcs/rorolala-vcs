@@ -239,7 +239,9 @@ fn tree_chain(first: &Path, second: &Path, data: &Path, checked: &mut Checked) {
 
     run(&mut client(second, data, &["fetch"])).expect_success();
 
-    let said = run(&mut client(second, data, &["bring", "main", "."]));
+    // No destination: the tree lands at the path the Vault names it by, as a tracked entry this
+    // Workspace can move and retrack rather than one that takes the root over.
+    let said = run(&mut client(second, data, &["bring", "main"]));
     checked.wants(
         "the tree is brought into the second Workspace",
         said.success(),
