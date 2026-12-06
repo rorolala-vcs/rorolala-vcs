@@ -85,7 +85,8 @@ column per branch, a branch merged into the chain more than once staying on its 
 joining that column rather than opening another. Rows are read newest version first, and a variant
 merged in beside a version stands just above it. A merged variant whose base version belongs to a
 branch is placed there instead of being left out, and the same change written down twice is drawn
-once.
+once. A variant no link reaches starts its lane at its own node and closes into the version it is
+based on, so its line draws no merge the chain does not hold.
 
 Every row keeps the seven-character variant hash, the creator and the italic message. A source
 capsule names where the row stands: `(LOCAL:path)` in bright white, `(ORIGIN:path)` in bright cyan,

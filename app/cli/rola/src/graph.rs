@@ -393,8 +393,10 @@ fn merge_lanes(
 /// The lanes of branches no merge reaches.
 ///
 /// Each follows the variants that grow straight out of each other, so a variant merely ahead of
-/// another stays on the same column, and closes into the row of the variant its oldest node is
-/// based on. The next spine row stands in when that row is not drawn.
+/// another stays on the same column, and starts at its own top node. It closes into the row of the
+/// variant its oldest node is based on, and the next spine row stands in when that row is not drawn.
+/// Opening the lane at the spine row above would draw the corner a recorded merge draws, claiming a
+/// join the chain does not hold.
 fn unreached_lanes(
     rows: &[Row],
     base: &[Option<usize>],
@@ -426,13 +428,9 @@ fn unreached_lanes(
             at = next;
         };
 
-        // A branch below the chain's first row opens above its own node, so its line runs beside
-        // the chain the whole way. One above every spine row has no row to open from, and its line
-        // starts at the node itself.
-        let open = (0..index)
-            .rev()
-            .find(|at| is_spine(rows, *at))
-            .unwrap_or(index);
+        // Nothing merges this branch in, so its line starts at its own top node: a corner above it
+        // would read as the merge into the chain above, which no variant recorded.
+        let open = index;
 
         let lane = pending.len();
         for &node in &nodes {
@@ -1023,7 +1021,7 @@ fn styled(text: &str, ink: Ink) -> String {
 
 #[cfg(test)]
 mod tests {
-    use librorolala::vcs::{LevelView, TopKind, VariantView};
+    use librorolala::vcs::{BasedVariant, LevelView, TopKind, VariantView};
     use rorolala_utils_cli_theme::ThemeChoice;
 
     use super::{Glyphs, Options, draw_with};
@@ -1122,11 +1120,15 @@ mod tests {
     fn a_branch_opens_above_its_node_and_closes_into_the_spine() {
         let result = chain(
             vec![
-                level(2, variant("b2c4e6f", "Weicao", "Add"), Vec::new()),
+                level(
+                    2,
+                    based("b2c4e6f", "c1e9a3b", Some("d4b7c8e"), "Weicao", "Add"),
+                    Vec::new(),
+                ),
                 level(
                     1,
                     variant("c1e9a3b", "Weicao", "Base"),
-                    vec![variant("d4b7c8e", "SmallFox", "Fix")],
+                    vec![based("d4b7c8e", "c1e9a3b", None, "SmallFox", "Fix")],
                 ),
             ],
             None,
@@ -1138,6 +1140,66 @@ mod tests {
                 "b2c4e6f o-╮ Weicao: Add",
                 "d4b7c8e | o SmallFox: Fix",
                 "c1e9a3b o-╯ Weicao: Base",
+            ]
+        );
+    }
+
+    #[test]
+    fn an_unjoined_variant_opens_at_its_own_node_and_closes_into_its_base_version() {
+        let mut result = chain(
+            vec![
+                level(
+                    4,
+                    based("7dd7d44", "50d3d16", None, "Weicao", "NEXT"),
+                    Vec::new(),
+                ),
+                level(
+                    3,
+                    based("50d3d16", "c23713a", None, "Weicao", "A"),
+                    Vec::new(),
+                ),
+                level(
+                    2,
+                    based("c23713a", "d592307", None, "Weicao", "track"),
+                    Vec::new(),
+                ),
+                level(
+                    1,
+                    based("d592307", "d10d15b", None, "Weicao", "First Init"),
+                    Vec::new(),
+                ),
+                level(
+                    0,
+                    based("d10d15b", "2abe3b2", None, "Weicao", "OK"),
+                    Vec::new(),
+                ),
+            ],
+            Some(variant("2abe3b2", "Weicao", "First")),
+        );
+        result.unjoined = vec![
+            BasedVariant {
+                number: 4,
+                version: "db8118".to_owned(),
+                variant: based("f1142bf", "50d3d16", None, "Weicao", "fine"),
+            },
+            BasedVariant {
+                number: 3,
+                version: "51cfb4".to_owned(),
+                variant: based("3c8d795", "c23713a", None, "Weicao", "ok"),
+            },
+        ];
+
+        assert_eq!(
+            shown(&result),
+            [
+                "f1142bf   o   Weicao: fine",
+                "7dd7d44 o |   Weicao: NEXT",
+                "3c8d795 | | o Weicao: ok",
+                "50d3d16 o-╯ | Weicao: A",
+                "c23713a o---╯ Weicao: track",
+                "d592307 o     Weicao: First Init",
+                "d10d15b o     Weicao: OK",
+                "2abe3b2 o     Weicao: First",
             ]
         );
     }
