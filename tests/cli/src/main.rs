@@ -4341,6 +4341,7 @@ fn uuid_switch(rola: &Rola, dir: &Path, checked: &mut Checked) {
     // by hand is put at.
     let ran = rola.run(dir, &["retrack", "a.txt"]);
     checked.exits("the file is taken back one version", &ran, 0);
+    checked.stdout_has("the back message says it moved back", &ran, "1 version back");
     checked.wants(
         "the retrack is recorded in the journal",
         logged(dir, "retrack"),
@@ -4348,8 +4349,23 @@ fn uuid_switch(rola: &Rola, dir: &Path, checked: &mut Checked) {
     );
     let bottom = entry_field(rola, dir, "a.txt", "version").expect("the version it went back to");
 
-    let ran = rola.run(dir, &["retrack", "a.txt", &top]);
+    let ran = rola.run(dir, &["--lang", "zh-CN", "retrack", "a.txt", &top]);
     checked.exits("the file is put back at the version it was at", &ran, 0);
+    checked.wants(
+        "the forward message says 重追踪到",
+        ran.stdout.contains("重追踪到"),
+        &said(&ran),
+    );
+    checked.wants(
+        "the forward message names the version and the distance",
+        ran.stdout.contains("所在版本 #1") && ran.stdout.contains("前进 1 个版本"),
+        &said(&ran),
+    );
+    checked.wants(
+        "the forward message no longer says 已回退至",
+        !ran.stdout.contains("已回退至"),
+        &said(&ran),
+    );
 
     // A fork records a fresh `Uuid` for what the path records now, and leaves the file alone.
     let ran = rola.run(dir, &["--json", "retrack", "a.txt", "--fork"]);
@@ -4366,6 +4382,8 @@ fn uuid_switch(rola: &Rola, dir: &Path, checked: &mut Checked) {
                 && value.get("forked") == Some(&JsonValue::Bool(true))
                 && value.get("switched") == Some(&JsonValue::Bool(false))
                 && value.get("changed") == Some(&JsonValue::Bool(true))
+                && value.get("previous_number") == Some(&JsonValue::Null)
+                && value.get("on_chain") == Some(&JsonValue::Bool(false))
         }),
         &said(&ran),
     );

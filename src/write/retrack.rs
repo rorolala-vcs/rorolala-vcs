@@ -794,7 +794,9 @@ fn refused(refusal: RetrackRefusal, record: &str) -> WriteError {
 /// `free_rola_write_error`. `_kind` says whether the record that moved belongs to a path or to a
 /// tree. `_path` and `_version` name what moved; `_number_present` and `_number` say the version's
 /// number in its chain, which a run that does not know it says with a false `_number_present`;
-/// `_changed`, `_switched` and `_forked` say what the run did; `_from` and `_to` name the `Uuid`s a
+/// `_previous_number_present` and `_previous_number` say the number the path recorded before the
+/// move; `_on_chain` says whether the two versions share a chain; `_changed`, `_switched` and
+/// `_forked` say what the run did; `_from` and `_to` name the `Uuid`s a
 /// run that recorded another entry moved between, empty when it moved between none; and
 /// `_took_count` and `_took_at` name each Vault that handed content over and how many objects it
 /// brought. A tree answers no number, no change and no `Uuid`, so those fields say nothing for it.
@@ -827,8 +829,10 @@ pub fn retrack_at(
 /// A `RolaWriteRetrack *` the caller releases with `free_rola_write_retrack`. `_kind`, `_path`,
 /// `_version`, `_from` and `_to` each return a `char *` the caller releases with `free_string`;
 /// `_from` and `_to` are empty when the run moved between no two entries; `_number` says nothing
-/// unless `_number_present` is true; `_took_count` and `_took_at` answer the Vaults, each a
-/// `RolaWriteRetrackTook *` the caller releases with `free_rola_write_retrack_took`.
+/// unless `_number_present` is true; `_previous_number` says nothing unless
+/// `_previous_number_present` is true, and `_on_chain` says whether the two versions share a
+/// chain; `_took_count` and `_took_at` answer the Vaults, each a `RolaWriteRetrackTook *` the
+/// caller releases with `free_rola_write_retrack_took`.
 #[lazyffi(export = RolaWriteRetrack)]
 #[allow(
     clippy::struct_excessive_bools,
@@ -846,6 +850,12 @@ pub struct WriteRetrack {
     number_present: bool,
     /// That version's number in its chain, or 0 when it is not known.
     number: u64,
+    /// Whether the version the path recorded before the move has a number.
+    previous_number_present: bool,
+    /// That version's number, or 0 when it is not known.
+    previous_number: u64,
+    /// Whether the version moved to is on the same chain as the one the path recorded.
+    on_chain: bool,
     /// Whether what the path records is not what it recorded before.
     changed: bool,
     /// Whether the version's content was written back over the file.
@@ -879,6 +889,9 @@ impl WriteRetrack {
                 version: path.version.clone(),
                 number_present: path.number.is_some(),
                 number: path.number.unwrap_or_default(),
+                previous_number_present: path.previous_number.is_some(),
+                previous_number: path.previous_number.unwrap_or_default(),
+                on_chain: path.on_chain,
                 changed: path.changed,
                 switched: path.switched,
                 from: path.from.clone().unwrap_or_default(),
@@ -927,6 +940,24 @@ impl WriteRetrack {
     #[must_use]
     pub const fn number(&self) -> u64 {
         self.number
+    }
+
+    /// Whether the version the path recorded before the move has a number.
+    #[must_use]
+    pub const fn previous_number_present(&self) -> bool {
+        self.previous_number_present
+    }
+
+    /// That version's number, or 0 when it is not known.
+    #[must_use]
+    pub const fn previous_number(&self) -> u64 {
+        self.previous_number
+    }
+
+    /// Whether the version moved to is on the same chain as the one the path recorded.
+    #[must_use]
+    pub const fn on_chain(&self) -> bool {
+        self.on_chain
     }
 
     /// Whether what the path records is not what it recorded before.
@@ -1135,6 +1166,10 @@ pub enum Recorded {
 }
 
 /// What moving a path's record came to.
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "each flag is one fact about what the run did, and a caller reads each on its own"
+)]
 #[derive(Debug, Clone)]
 pub struct RetrackedPath {
     /// Where the entry sits in the Layout.
@@ -1143,6 +1178,10 @@ pub struct RetrackedPath {
     pub version: String,
     /// That version's number in its chain, when it is known.
     pub number: Option<u64>,
+    /// The number of the version the path recorded before the move, when it is known.
+    pub previous_number: Option<u64>,
+    /// Whether the version moved to is on the same chain as the one the path recorded.
+    pub on_chain: bool,
     /// Whether what the path records is not what it recorded before.
     pub changed: bool,
     /// Whether the version's content was written back over the file.
@@ -1538,7 +1577,11 @@ fn record_version(
         path: path.as_str(),
         deny_jump: options.deny_jump,
     };
-    let (target, number) = resolve_target(run, &chain, &asked)?;
+    let (target, number, on_chain) = resolve_target(run, &chain, &asked)?;
+    let previous_number = chain
+        .len()
+        .checked_sub(1)
+        .and_then(|top| u64::try_from(top).ok());
 
     let current = data.version();
     let moved = target != current;
@@ -1621,6 +1664,8 @@ fn record_version(
             path: path.as_str().to_owned(),
             version: hex(target),
             number,
+            previous_number,
+            on_chain,
             changed: moved,
             switched,
             from: None,
@@ -1640,6 +1685,10 @@ fn record_version(
 ///
 /// What is read is read before anything is written, so a refused run leaves the Layout, the tree and
 /// the merge as they were.
+#[allow(
+    clippy::too_many_lines,
+    reason = "the run resolves the entry, the file and the merge in one order, and the fields that say what it did are part of that order"
+)]
 fn switch_uuid(
     run: &Run<'_>,
     path: &LayoutPath,
@@ -1777,6 +1826,8 @@ fn switch_uuid(
             path: path.as_str().to_owned(),
             version: hex(version),
             number,
+            previous_number: None,
+            on_chain: false,
             changed: true,
             switched,
             from: Some(old.to_string()),
@@ -2116,16 +2167,18 @@ struct Asked<'a> {
     deny_jump: bool,
 }
 
-/// The version the pointer is to be moved to, and its number when it is known.
+/// The version the pointer is to be moved to, its number when it is known, and whether it shares
+/// the chain the entry is the top of.
 ///
 /// A step count and a number are worked out from the chain the entry is the top of; a hash is that
 /// chain when it names a version on it, and a version of the index otherwise, which is a jump the
-/// run makes unless it asked to stay on the chain.
+/// run makes unless it asked to stay on the chain. A jump still shares the chain when the version
+/// is one the entry's chain is behind, which is a move forward rather than another chain.
 fn resolve_target(
     run: &Run<'_>,
     chain: &[Version],
     asked: &Asked<'_>,
-) -> Result<(Blake3Hash, Option<u64>), RetrackRefusal> {
+) -> Result<(Blake3Hash, Option<u64>, bool), RetrackRefusal> {
     let out_of_chain = || {
         RetrackRefusal::Target(TargetRefusal::OutOfChain {
             path: asked.path.to_owned(),
@@ -2146,7 +2199,7 @@ fn resolve_target(
                 return Err(out_of_chain());
             };
 
-            Ok((*version.hash().digest(), Some(number_at(top, back))))
+            Ok((*version.hash().digest(), Some(number_at(top, back)), true))
         }
         VersionTarget::Number(number) => {
             let Ok(number) = usize::try_from(*number) else {
@@ -2160,6 +2213,7 @@ fn resolve_target(
             Ok((
                 *chain[at].hash().digest(),
                 Some(u64::try_from(number).unwrap_or(u64::MAX)),
+                true,
             ))
         }
         VersionTarget::Hash(key) => {
@@ -2168,7 +2222,7 @@ fn resolve_target(
                 .enumerate()
                 .find(|(_, version)| version.hash().digest() == key.digest())
             {
-                return Ok((*version.hash().digest(), Some(number_at(top, at))));
+                return Ok((*version.hash().digest(), Some(number_at(top, at)), true));
             }
 
             let Ok(version) = read_version(run, *key.digest()) else {
@@ -2182,8 +2236,14 @@ fn resolve_target(
             }
 
             let number = run.runtime.block_on(run.index.version_num(&version)).ok();
+            let current = *chain[0].hash().digest();
+            let on_chain = ancestors(run, &version).is_ok_and(|target_chain| {
+                target_chain
+                    .iter()
+                    .any(|version| version.hash().digest() == &current)
+            });
 
-            Ok((*key.digest(), number))
+            Ok((*key.digest(), number, on_chain))
         }
     }
 }
@@ -2489,7 +2549,7 @@ fn retrack_tree(
 
     let current = read_version(run, data.version())?;
     let chain = ancestors(run, &current)?;
-    let (target_hash, _number) = resolve_target(
+    let (target_hash, _, _) = resolve_target(
         run,
         &chain,
         &Asked {
@@ -3732,6 +3792,8 @@ mod tests {
                 path: "art/a.psd".to_owned(),
                 version: "0f".repeat(32),
                 number: Some(3),
+                previous_number: Some(2),
+                on_chain: true,
                 changed: true,
                 switched: false,
                 from: None,
@@ -3746,6 +3808,9 @@ mod tests {
         assert_eq!(answer.path(), "art/a.psd");
         assert!(answer.number_present());
         assert_eq!(answer.number(), 3);
+        assert!(answer.previous_number_present());
+        assert_eq!(answer.previous_number(), 2);
+        assert!(answer.on_chain());
         assert!(!answer.switched());
         assert_eq!(answer.from(), "");
         assert_eq!(answer.took_count(), 1);
@@ -3766,6 +3831,8 @@ mod tests {
         assert_eq!(answer.kind(), "tree");
         assert_eq!(answer.path(), "art");
         assert_eq!(answer.took_count(), 0);
+        assert!(!answer.previous_number_present());
+        assert!(!answer.on_chain());
     }
 
     /// A refusal of where the path stands is the failure a caller branches on: a path the Layout
@@ -4617,6 +4684,8 @@ mod tests {
                 path: "art/a.psd".to_owned(),
                 version: "0f".repeat(32),
                 number: None,
+                previous_number: None,
+                on_chain: false,
                 changed: true,
                 switched: false,
                 from: Some(Uuid::from_u128(1).to_string()),
@@ -4631,6 +4700,8 @@ mod tests {
         assert_eq!(answer.to(), Uuid::from_u128(2).to_string());
         assert!(answer.forked());
         assert!(!answer.number_present());
+        assert!(!answer.previous_number_present());
+        assert!(!answer.on_chain());
         assert!(answer.took_at(0).is_none());
     }
 }

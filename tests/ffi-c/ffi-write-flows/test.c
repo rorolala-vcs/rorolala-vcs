@@ -196,6 +196,22 @@ int main(void) {
         want(kind != NULL && strcmp(kind, "path") == 0, "the answer is a path's record");
         free_string(kind);
         want(rola_write_retrack_changed(answer), "the record moved to another version");
+        want(
+            rola_write_retrack_previous_number_present(answer),
+            "the version before the move has a number"
+        );
+        want(
+            rola_write_retrack_previous_number(answer) == 1,
+            "the version before the move is the second one"
+        );
+        want(
+            rola_write_retrack_on_chain(answer),
+            "the version moved to is on the same chain"
+        );
+        want(
+            rola_write_retrack_number(answer) == 0,
+            "the version moved to is the first one"
+        );
         free_rola_write_retrack(answer);
     }
 

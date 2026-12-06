@@ -1282,7 +1282,7 @@ public sealed class WriteTests
             var first = writer.TrackFile("a.psd", "alice", "first");
 
             File.WriteAllText(file, "two");
-            writer.TrackFile("a.psd", "alice", "second");
+            var second = writer.TrackFile("a.psd", "alice", "second");
 
             var result = writer.Retrack(
                 new RetrackRequest { Workspace = directory, File = "a.psd" }
@@ -1291,7 +1291,24 @@ public sealed class WriteTests
             Assert.Equal(RetrackKind.Path, result.Kind);
             Assert.True(result.Changed);
             Assert.Equal(first.Version["blake3:".Length..], result.Version);
+            Assert.Equal(0, result.Number);
+            Assert.Equal(1, result.PreviousNumber);
+            Assert.True(result.OnChain);
             Assert.Equal("one", File.ReadAllText(file));
+
+            var forward = writer.Retrack(
+                new RetrackRequest
+                {
+                    Workspace = directory,
+                    File = "a.psd",
+                    Record = second.Version,
+                }
+            );
+
+            Assert.Equal(1, forward.Number);
+            Assert.Equal(0, forward.PreviousNumber);
+            Assert.True(forward.OnChain);
+            Assert.Equal("two", File.ReadAllText(file));
         }
         finally
         {

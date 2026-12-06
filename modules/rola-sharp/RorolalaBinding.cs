@@ -5567,7 +5567,9 @@ internal static partial class RorolalaBinding
     /// `free_rola_write_error`. `_kind` says whether the record that moved belongs to a path or to a
     /// tree. `_path` and `_version` name what moved; `_number_present` and `_number` say the version's
     /// number in its chain, which a run that does not know it says with a false `_number_present`;
-    /// `_changed`, `_switched` and `_forked` say what the run did; `_from` and `_to` name the `Uuid`s a
+    /// `_previous_number_present` and `_previous_number` say the number the path recorded before the
+    /// move; `_on_chain` says whether the two versions share a chain; `_changed`, `_switched` and
+    /// `_forked` say what the run did; `_from` and `_to` name the `Uuid`s a
     /// run that recorded another entry moved between, empty when it moved between none; and
     /// `_took_count` and `_took_at` name each Vault that handed content over and how many objects it
     /// brought. A tree answers no number, no change and no `Uuid`, so those fields say nothing for it.
@@ -7397,6 +7399,26 @@ internal static partial class RorolalaBinding
     /// </summary>
     [DllImport("rorolala", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
     internal static extern ulong rola_write_retrack_number(nint self);
+
+    /// <summary>
+    /// Whether the version the path recorded before the move has a number.
+    /// </summary>
+    [DllImport("rorolala", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+    [return: MarshalAs(UnmanagedType.U1)]
+    internal static extern bool rola_write_retrack_previous_number_present(nint self);
+
+    /// <summary>
+    /// That version's number, or 0 when it is not known.
+    /// </summary>
+    [DllImport("rorolala", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+    internal static extern ulong rola_write_retrack_previous_number(nint self);
+
+    /// <summary>
+    /// Whether the version moved to is on the same chain as the one the path recorded.
+    /// </summary>
+    [DllImport("rorolala", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+    [return: MarshalAs(UnmanagedType.U1)]
+    internal static extern bool rola_write_retrack_on_chain(nint self);
 
     /// <summary>
     /// Whether what the path records is not what it recorded before.

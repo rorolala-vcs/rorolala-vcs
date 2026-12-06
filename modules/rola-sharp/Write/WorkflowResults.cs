@@ -32,6 +32,8 @@ public enum RetrackKind
 /// <param name="Path">Where the entry sits in the Layout.</param>
 /// <param name="Version">The version it records now, as hex.</param>
 /// <param name="Number">That version's number in its chain, when it is known.</param>
+/// <param name="PreviousNumber">The number the path recorded before the move, when it is known.</param>
+/// <param name="OnChain">Whether the version moved to shares the chain the path recorded.</param>
 /// <param name="Changed">Whether what the path records is not what it recorded before.</param>
 /// <param name="Switched">Whether the version's content was written back over the file.</param>
 /// <param name="From">The Uuid the path recorded before, when the run recorded an entry.</param>
@@ -43,6 +45,8 @@ public sealed record RetrackResult(
     string Path,
     string Version,
     int? Number,
+    int? PreviousNumber,
+    bool OnChain,
     bool Changed,
     bool Switched,
     string? From,
@@ -266,6 +270,8 @@ internal static class Retracks
                 NativeText.Taken(RorolalaBinding.rola_write_retrack_path(answer)),
                 NativeText.Taken(RorolalaBinding.rola_write_retrack_version(answer)),
                 Number(answer),
+                PreviousNumber(answer),
+                RorolalaBinding.rola_write_retrack_on_chain(answer),
                 RorolalaBinding.rola_write_retrack_changed(answer),
                 RorolalaBinding.rola_write_retrack_switched(answer),
                 Optional(NativeText.Taken(RorolalaBinding.rola_write_retrack_from(answer))),
@@ -278,6 +284,8 @@ internal static class Retracks
                 NativeText.Taken(RorolalaBinding.rola_write_retrack_path(answer)),
                 NativeText.Taken(RorolalaBinding.rola_write_retrack_version(answer)),
                 null,
+                null,
+                false,
                 false,
                 false,
                 null,
@@ -298,6 +306,13 @@ internal static class Retracks
         RorolalaBinding.rola_write_retrack_number_present(answer)
         && RorolalaBinding.rola_write_retrack_number(answer) <= int.MaxValue
             ? (int)RorolalaBinding.rola_write_retrack_number(answer)
+            : null;
+
+    /// <summary>The number the path recorded before the move, when the run knows it.</summary>
+    private static int? PreviousNumber(nint answer) =>
+        RorolalaBinding.rola_write_retrack_previous_number_present(answer)
+        && RorolalaBinding.rola_write_retrack_previous_number(answer) <= int.MaxValue
+            ? (int)RorolalaBinding.rola_write_retrack_previous_number(answer)
             : null;
 
     private static string? Optional(string text) => text.Length == 0 ? null : text;

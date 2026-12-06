@@ -42,12 +42,36 @@ retrack:
     zh-CN: 为路径、文件或树记录一个版本，或另一个条目
 
   result_retracked:
-    en: "path %{path} retracked to %{version}"
-    zh-CN: "路径 %{path} 已回退至 %{version}"
+    en: "path %{path} retracked to %{hash}, at version #%{number}%{direction}"
+    zh-CN: "路径 %{path} 重追踪到 %{hash}，所在版本 #%{number}%{direction}"
 
   result_retracked_index:
-    en: "path %{path} retracked to %{version}, index only"
-    zh-CN: "路径 %{path} 已回退至 %{version}（仅索引）"
+    en: "path %{path} retracked to %{hash}, at version #%{number}%{direction}, index only"
+    zh-CN: "路径 %{path} 重追踪到 %{hash}，所在版本 #%{number}%{direction}，仅索引"
+
+  result_retracked_no_number:
+    en: "path %{path} retracked to %{hash}"
+    zh-CN: "路径 %{path} 重追踪到 %{hash}"
+
+  result_retracked_index_no_number:
+    en: "path %{path} retracked to %{hash}, index only"
+    zh-CN: "路径 %{path} 重追踪到 %{hash}，仅索引"
+
+  result_forward_one:
+    en: " (1 version forward)"
+    zh-CN: "（前进 1 个版本）"
+
+  result_forward:
+    en: " (%{distance} versions forward)"
+    zh-CN: "（前进 %{distance} 个版本）"
+
+  result_back_one:
+    en: " (1 version back)"
+    zh-CN: "（后退 1 个版本）"
+
+  result_back:
+    en: " (%{distance} versions back)"
+    zh-CN: "（后退 %{distance} 个版本）"
 
   result_unchanged:
     en: "path %{path} is already at %{version}"

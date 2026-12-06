@@ -651,6 +651,8 @@ fn moved_state(
             path: moved.path,
             version: moved.version,
             number: moved.number,
+            previous_number: moved.previous_number,
+            on_chain: moved.on_chain,
             changed: moved.changed,
             switched: moved.switched,
             from: moved.from,
@@ -748,14 +750,41 @@ fn failed(cause: impl Into<String>) -> Next {
     .into()
 }
 
+/// The head of a version's hash, as a person reads it.
+fn head(version: &str) -> &str {
+    &version[..version.len().min(7)]
+}
+
 /// Names a version for a person: its number when it is known, and the head of its hash.
 fn named(version: &str, number: Option<u64>) -> String {
-    let short = &version[..version.len().min(7)];
+    let short = head(version);
 
-    number.map_or_else(|| short.to_owned(), |number| format!("V{number} ({short})"))
+    number.map_or_else(|| short.to_owned(), |number| format!("#{number} ({short})"))
+}
+
+/// How far the pointer moved, and which way: `true` is forward, `false` is back.
+fn travelled(
+    number: Option<u64>,
+    previous_number: Option<u64>,
+    on_chain: bool,
+) -> Option<(bool, u64)> {
+    let (target, previous) = (number?, previous_number?);
+    if !on_chain || target == previous {
+        return None;
+    }
+
+    if target > previous {
+        Some((true, target - previous))
+    } else {
+        Some((false, previous - target))
+    }
 }
 
 /// Result: what a file's Layout entry records was set.
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "each flag is one fact about what the run did, and a reader reads each on its own"
+)]
 #[derive(StructuralData, Serialize, Grouped)]
 pub struct ResultRetrack {
     /// Where the entry sits in the Layout.
@@ -764,6 +793,10 @@ pub struct ResultRetrack {
     version: String,
     /// That version's number in its chain, when it is known.
     number: Option<u64>,
+    /// The number the path recorded before the move, when it is known.
+    previous_number: Option<u64>,
+    /// Whether the version moved to is on the same chain as the one the path recorded.
+    on_chain: bool,
     /// Whether what the path records is not what it recorded before.
     changed: bool,
     /// Whether the version's content was written back over the file.
@@ -778,7 +811,15 @@ pub struct ResultRetrack {
 
 #[renderer(buffer)]
 pub fn render_result_retrack(result: ResultRetrack) {
+    let hash = head(&result.version);
     let version = named(&result.version, result.number);
+    let direction = match travelled(result.number, result.previous_number, result.on_chain) {
+        Some((true, 1)) => t!("retrack.result_forward_one").to_string(),
+        Some((true, distance)) => t!("retrack.result_forward", distance = distance).to_string(),
+        Some((false, 1)) => t!("retrack.result_back_one").to_string(),
+        Some((false, distance)) => t!("retrack.result_back", distance = distance).to_string(),
+        None => String::new(),
+    };
 
     // What a run that recorded an entry says is about the two `Uuid`s, since the version it records
     // is only part of what changed; a version move says where the pointer is now.
@@ -810,15 +851,41 @@ pub fn render_result_retrack(result: ResultRetrack) {
             }
         }
         _ => match (result.changed, result.switched) {
-            (true, true) => t!(
-                "retrack.result_retracked",
-                path = result.path,
-                version = version
+            (true, true) => result.number.map_or_else(
+                || {
+                    t!(
+                        "retrack.result_retracked_no_number",
+                        path = &result.path,
+                        hash = hash
+                    )
+                },
+                |number| {
+                    t!(
+                        "retrack.result_retracked",
+                        path = &result.path,
+                        hash = hash,
+                        number = number,
+                        direction = direction
+                    )
+                },
             ),
-            (true, false) => t!(
-                "retrack.result_retracked_index",
-                path = result.path,
-                version = version
+            (true, false) => result.number.map_or_else(
+                || {
+                    t!(
+                        "retrack.result_retracked_index_no_number",
+                        path = &result.path,
+                        hash = hash
+                    )
+                },
+                |number| {
+                    t!(
+                        "retrack.result_retracked_index",
+                        path = &result.path,
+                        hash = hash,
+                        number = number,
+                        direction = direction
+                    )
+                },
             ),
             (false, false) => t!(
                 "retrack.result_unchanged",
@@ -1627,4 +1694,19 @@ pub fn render_error_retrack_ref_write(error: ErrorRetrackRefWrite, ec: &mut ResE
     r_eprintln!("{}", err_line!(error.reason()));
     r_eprintln!("{}", help_line!(t!("retrack.err_ref_write_help").trim()));
     ec.exit_code = EC_ERR_RETRACK;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::travelled;
+
+    #[test]
+    fn a_move_is_measured_by_the_versions_it_crosses() {
+        assert_eq!(travelled(Some(3), Some(1), true), Some((true, 2)));
+        assert_eq!(travelled(Some(1), Some(3), true), Some((false, 2)));
+        assert_eq!(travelled(Some(3), Some(3), true), None);
+        assert_eq!(travelled(Some(3), Some(1), false), None);
+        assert_eq!(travelled(None, Some(1), true), None);
+        assert_eq!(travelled(Some(3), None, true), None);
+    }
 }
