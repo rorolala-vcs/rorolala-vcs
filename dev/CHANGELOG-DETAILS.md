@@ -42,8 +42,9 @@ than one merge widened the graph by a column at each merge. A merge target now s
 it grows from, and a recorded merge joins that lane instead of opening another, so one branch is
 one column however many times it is merged in.
 
-Rows are read newest version first, and a variant merged in beside a version stands just above the
-version it is read with. A repeat of a change an entry already names, which no entry names itself,
+Rows are read newest version first. A variant merged in beside a version stands just above the
+version it is read with, and a variant nothing merges in stands below the line and just above the
+version it is based on. A repeat of a change an entry already names, which no entry names itself,
 is the same variant written down again and is left out. Lane turns are drawn as a straight run and
 a rounded corner rather than one stretched curve, and a merge that meets a lane already drawn
 through the row runs straight into it.

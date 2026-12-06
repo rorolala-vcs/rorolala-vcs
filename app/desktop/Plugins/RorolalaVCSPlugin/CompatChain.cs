@@ -381,7 +381,18 @@ internal sealed class CompatChain
         var chainRows = order
             .Where(work => work.Kind != CompatRowKind.Draft)
             .OrderByDescending(work => SortNumber(work.Card, drawing))
-            .ThenBy(work => lineSet.Contains(work.Card.Hash) ? 1 : 0)
+            // A merged variant stands just above the version it joins; an unmerged one stands
+            // below the line and just above the version it is based on. A tie on the version
+            // number is therefore resolved by what the branch is, not by branch first.
+            .ThenBy(work =>
+            {
+                if (lineSet.Contains(work.Card.Hash))
+                {
+                    return 1;
+                }
+
+                return work.Card.Join is not null ? 0 : 2;
+            })
             .ToList();
         order.Clear();
         order.AddRange(draftRows);
