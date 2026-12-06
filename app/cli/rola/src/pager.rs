@@ -37,6 +37,7 @@
 use std::io::{IsTerminal as _, Write};
 use std::process::{Command, Stdio};
 
+use log::debug;
 use mingling::{
     ProgramCollect, RenderResult, config::QueryMode, hook::ProgramHook, setup::ProgramSetup,
 };
@@ -154,10 +155,18 @@ fn page(result: &mut RenderResult, mode: QueryMode) {
     // a file, has nothing to page either. Asking both keeps an answer on the stream it was drawn
     // on: a help answer is never moved onto `stdout`, and a result is never moved off it.
     if !answer.is_terminal() || !std::io::stdout().is_terminal() {
+        debug!(
+            target: "rola::pager",
+            "not paging: the answer or standard output is not a terminal"
+        );
+
         return;
     }
 
-    if line_count(&answer.read(result)) <= rows() {
+    let rows = rows();
+    if line_count(&answer.read(result)) <= rows {
+        debug!(target: "rola::pager", "not paging: the answer fits in {rows} rows");
+
         return;
     }
 
@@ -175,6 +184,10 @@ fn page(result: &mut RenderResult, mode: QueryMode) {
             if pager == NO_PAGER {
                 answer.write(&text);
             } else if !through(pager, &text) {
+                debug!(
+                    target: "rola::pager",
+                    "the pager {pager} did not take the answer, so it is written out"
+                );
                 // A pager that cannot be reached or stops reading has not shown the answer, so it
                 // is written out instead. `less` quits once there is nothing more to read, which
                 // is a write this run has no reason to treat as a failure, and on Unix the same
@@ -191,6 +204,10 @@ fn page(result: &mut RenderResult, mode: QueryMode) {
     // the terminal is reported by the pager itself at the moment it fails; saying it again here
     // would be one more line on a screen that may not have been given back.
     if page_with_minus(&text).is_err() {
+        debug!(
+            target: "rola::pager",
+            "the built-in pager did not take the answer, so it is written out"
+        );
         answer.write(&text);
     }
 }

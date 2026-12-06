@@ -163,7 +163,13 @@ The Workspace root can now be a tree. `rola tree init . --set-name NAME` clears 
 version hash names the variant it points at, and the report names that resolved variant. The same
 resolution applies to the tree variant merge.
 
-### 7. [`app`] [`rola`] [`skills`] Add `rola skills` to install and remove the bundled skills
+### 7. [`app`] [`rola`] [`logging`] Add runtime logs with level colours
+
+`rola` writes runtime diagnostics to standard error, `LEVEL target: message` a line, with the level word coloured for a terminal: `ERROR` red, `WARN` yellow, `INFO` white, `DEBUG` gray, `TRACE` cyan. `RUST_LOG` selects the level and defaults to `warn`, `--no-log` turns the diagnostics off, and `--no-color` or a plain theme writes the level word plain.
+
+While a terminal progress bar is drawn, a log line is written above it and the bar is redrawn below. Logs never reach standard output.
+
+### 8. [`app`] [`rola`] [`skills`] Add `rola skills` to install and remove the bundled skills
 
 `rola skills install` writes every skill under `res/skills` into `~/.agents/skills`, one directory
 per skill, and `rola skills uninstall` removes them. The skills are embedded in the program at
@@ -176,7 +182,7 @@ carry is removed with it. Uninstalling touches only the skill names this build c
 other skill under the user directory alone, and reports a skill that is already gone rather than
 treating it as a failure.
 
-### 8. [`app`] [`rola`] [`status`] Draw `rola status` findings with bright symbols and whole-line merge errors
+### 9. [`app`] [`rola`] [`status`] Draw `rola status` findings with bright symbols and whole-line merge errors
 
 Each finding in the status list is now two spaces, one symbol, one space and its text, with the
 symbol carrying the colour and the text plain. Structural changes use `+` bright green, `-` bright
@@ -193,13 +199,13 @@ moving merge adds a second `>` line naming the paths it moves between.
 The gray that marked a modified entry is gone, and every symbol is drawn in the bright form of its
 colour.
 
-### 9. [`app`] [`rola`] [`support`] Add `rola support` to print what this build reads and what the place states
+### 10. [`app`] [`rola`] [`support`] Add `rola support` to print what this build reads and what the place states
 
 `rola support` prints every action this build answers to, by its four-digit id, then the newest model version of a store and of a Layout it reads. When the run is inside a Workspace or a Vault it adds that place's path and the two versions the place states, each marked `supported` or `unsupported` with the newest version this build reads.
 
 A version above this build ends the run with the status an incompatible version takes and a hint to update `rola`, and `--json` answers the same reading as data. It reads no daemon: what the build is comes from the build, and what the place states comes from the place.
 
-### 10. [`app`] [`rola`] [`tree`] Draw `rola tree status` with the symbols, counts and hints of `rola status`
+### 11. [`app`] [`rola`] [`tree`] Draw `rola tree status` with the symbols, counts and hints of `rola status`
 
 `rola tree status` now draws its reading the way `rola status` draws a workspace: a bright symbol
 for each kind of change, a block header that counts what the block holds, a `Warning:` line when
@@ -209,7 +215,7 @@ inside a tree draws the same lines, because the two share the drawing.
 `rola tree diff-stat` colors its change letters in the same language and marks a tree that cannot
 be recorded with a `Warning:` line.
 
-### 11. [`app`] [`rola-daemon`] [`cfg`] Add `rola-daemon cfg` to read and change the machine's preferences
+### 12. [`app`] [`rola-daemon`] [`cfg`] Add `rola-daemon cfg` to read and change the machine's preferences
 
 `rola-daemon cfg` lists every preference as `key = value`, one a line. `cfg <KEY>` shows one key,
 `--value` shows only its value, `cfg <KEY> <VALUE>` writes it, and `--check` checks the file
@@ -220,7 +226,7 @@ also drawn through `--format` and `--json`.
 `--disable-auto-creation` is a run flag: a daemon started with it makes neither the default
 Vault's directory nor the Vault.
 
-### 12. [`app`] [`rola-daemon`] [`web`] Serve a read-only web view of the registered Vaults
+### 13. [`app`] [`rola-daemon`] [`web`] Serve a read-only web view of the registered Vaults
 
 `rola-daemon --web` starts an HTTP listener on `127.0.0.1` beside the daemon and serves a
 read-only view of every registered namespace. `--no-web` keeps it off for one run, and
@@ -237,14 +243,14 @@ The embedded styles are `default`, `drafting` and `retro`. The preference schema
 integers, decimals and strings, so both windows edit the port and the style names, and the
 override has a file picker.
 
-### 13. [`app`] [`rola-daemon-gui`] [`preferences`] Add a Preferences page to the window over the daemon
+### 14. [`app`] [`rola-daemon-gui`] [`preferences`] Add a Preferences page to the window over the daemon
 
 Both windows, the Win32 one and the GTK 4 one, gain a Preferences tab. It lists every key under
 its section, shows the sentence the daemon's schema holds for it, and checks or clears a switch by
 calling `rola-daemon cfg`. The keys, kinds and sentences are compiled in from a header generated
 by `cargo dev daemon-gui` from the schema, so the page cannot list a key the daemon does not have.
 
-### 14. [`app`] [`rola-migrate`] Add `rola-migrate`, the program a migration tool ships as
+### 15. [`app`] [`rola-migrate`] Add `rola-migrate`, the program a migration tool ships as
 
 `rola migrate <tool>` is handed to `rola-migrate` beside the program, the way `rola daemon` reaches `rola-daemon`, and every word after `migrate` is passed on as it was written. The program carries a table of tools, lists what it carries when asked for nothing or for `--help`, and ends a run with the tool's own code: 0 when it finished, 1 when it did not, and 2 when the word named no tool this build carries.
 
@@ -254,7 +260,7 @@ The first tool is `tree-bumper`. It rebuilds a tree recorded as one flat `RLTR` 
 
 The program is laid out by `cargo dev export-cli` beside the others, and its README states what a tool is and what a machine needs to check one.
 
-### 15. [`modules`] [`chunking`] [`policies`] Add the maya-binary-basic chunking policy
+### 16. [`modules`] [`chunking`] [`policies`] Add the maya-binary-basic chunking policy
 
 `maya-binary-basic` cuts a Maya binary document at its scene nodes, at content-defined runs inside
 the groups large enough to split, at runs of connection records inside the connection list, and at
@@ -266,7 +272,7 @@ The corpus of ten patterns is captured from Maya 2023, over a Steve character ch
 chain. Over it the policy scores 0.697 against 0.589 for `cdc-1k`, the best general cut, and the
 score is recorded in `modules/chunking/corpus/maya-binary-basic/SCORE.md`.
 
-### 16. [`modules`] [`daemon`] [`preference`] Give the daemon a preference schema, a default localhost Vault and automatic creation
+### 17. [`modules`] [`daemon`] [`preference`] Give the daemon a preference schema, a default localhost Vault and automatic creation
 
 The daemon's `preference.toml` now has `[auto-create]` (`directories`, `vaults`) and `[registry]`
 (`register-default-vault`) beside `[security]`. Every key is declared once as a field, and the
@@ -281,7 +287,7 @@ both off for one run. A directory holding anything is left alone.
 
 A daemon that cannot start now stops rather than waiting for a cancellation it will never be sent.
 
-### 17. [`utils`] [`cli-theme`] Add semantic roles and a table drawing to the CLI theme
+### 18. [`utils`] [`cli-theme`] Add semantic roles and a table drawing to the CLI theme
 
 A value now carries a role, `Header`, `Identity`, `Revision`, `Content`, `Location`, `Person`, `Muted` or `Path`, and the theme paints it for the chosen terminal. A `Table` sizes its columns to their contents, draws the header in the header role, and takes a role for each cell, so a program no longer writes its own alignment or color decisions.
 

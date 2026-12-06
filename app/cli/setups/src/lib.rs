@@ -19,6 +19,7 @@ mod force_flag;
 mod format;
 mod global_flag;
 mod language;
+mod logging;
 mod no_pager_flag;
 mod offline_flag;
 mod progress;
@@ -34,6 +35,7 @@ pub use force_flag::*;
 pub use format::*;
 pub use global_flag::*;
 pub use language::*;
+pub use logging::*;
 pub use no_pager_flag::*;
 pub use offline_flag::*;
 pub use progress::*;
@@ -51,6 +53,9 @@ pub use workspace::*;
 /// The setups that shape the output, the language it is written in, how it is drawn and how
 /// it reports what it is doing, come first, so that everything registered after them is
 /// spoken, rendered and reported the way the run asked for.
+///
+/// Logging comes after colour: the theme and `--no-color` are settled by then, so a log line
+/// knows whether it is drawn painted before the first line is written.
 pub struct RorolalaSetup;
 
 impl<ThisProgram> ProgramSetup<ThisProgram> for RorolalaSetup
@@ -60,6 +65,7 @@ where
     fn setup(self, program: &mut mingling::Program<ThisProgram>) {
         program.with_setup(LanguageSetup);
         program.with_setup(ColorizeSetup);
+        program.with_setup(EnvLoggerSetup);
         program.with_setup(ProgressSetup);
         program.with_setup(GlobalFlagSetup);
         program.with_setup(ForceFlagSetup);

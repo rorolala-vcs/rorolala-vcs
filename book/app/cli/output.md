@@ -55,12 +55,12 @@ rola account ls --json
 
 ```json
 {
-  "accounts": [
-    {
-      "name": "alice",
-      "is_current": true
-    }
-  ]
+    "accounts": [
+        {
+            "name": "alice",
+            "is_current": true
+        }
+    ]
 }
 ```
 
@@ -86,6 +86,21 @@ One record is the element the document would have held. A command with several l
 The commands that stream are `rola entries`, `rola layout entries`, `rola storage ls-storaged`, `rola storage ls-manifests`, `rola inv-idx list`, `rola vcs-index ls-versions`, `rola vcs-index ls-variants`, `rola vcs-index ls-str`, `rola layout ls-ownership`, `rola layout tree-diff`, `rola status` and `rola fsck`. A command not named here writes one document, `rola layout ls`, `rola vault ls` and `rola account ls` among them. `rola status` streams its workspace-wide reading; naming a tree, or `--show-unjoined-variants`, answers with one document.
 
 When `--json` or `--json-pretty` is used, progress is written as one JSON record per line on standard error instead of an interactive bar. The run is being read by a program rather than watched by a person. `--no-progress` silences the records as it silences the bar.
+
+## Logs
+
+A run writes runtime diagnostics to standard error. The default level is `warn`; `RUST_LOG` selects another level or a level for one target. `--no-log` silences the diagnostics.
+
+```sh
+RUST_LOG=rola::network=debug rola fetch
+rola sync --no-log
+```
+
+A line is `LEVEL target: message`. The level word is coloured for a terminal: `ERROR` red, `WARN` yellow, `INFO` white, `DEBUG` gray, `TRACE` cyan. `--no-color`, the `text` theme and the desktop-friendly theme write it plain. The target names the part of the run that spoke, as in `rola::network` or `rola::sync`.
+
+While a terminal progress bar is drawn, a log line is written above it and the bar is redrawn below, so the bar never covers a log line.
+
+Logs never reach standard output. A run that reads progress as JSON lines on standard error passes `--no-log`, since a log line there is not a record.
 
 ## Templates
 

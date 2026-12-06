@@ -211,6 +211,12 @@ indicatif = "0.18.4"
 prettytable-rs = { version = "0.10.0", default-features = false }
 unicode-width = "0.2.2"
 
+# Runtime diagnostics. `env_logger` reads `RUST_LOG`; the default features are left off so
+# no regex or time stack joins the graph. Level colours come from `colored`, through the
+# theme crate, so `--no-color` and the chosen theme apply to logs as they do to the rest.
+env_logger = { version = "0.11.12", default-features = false }
+log = "0.4.34"
+
 # Paging. The pager `rola` falls back to when the machine names none, carried inside the program
 # rather than reached for, so a long answer is readable on a machine that has no pager installed.
 # Only the plain output is wanted: what is being paged is text this program has already drawn, not
@@ -284,6 +290,7 @@ authors.workspace = true
 
 [dependencies]
 globset.workspace = true
+log.workspace = true
 rorolala-auth.workspace = true
 rola-define-format.workspace = true
 rorolala-book-search.workspace = true

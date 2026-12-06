@@ -5,6 +5,7 @@
 //! here.
 
 use librorolala::protocol::VaultAddress;
+use log::warn;
 use rorolala_cli_setups::ResCurrentRemoteVault;
 
 /// The Vault a run reaches for first: the one the Layout tracks, or the Workspace's own choice.
@@ -14,7 +15,17 @@ pub fn primary(
     tracked: Option<&str>,
 ) -> Option<(String, VaultAddress)> {
     if let Some(tracked) = tracked {
-        let address = remote.vault_or_default(tracked).ok()?;
+        let address = match remote.vault_or_default(tracked) {
+            Ok(address) => address,
+            Err(error) => {
+                warn!(
+                    target: "rola::network",
+                    "the tracked Vault {tracked} has no address: {error:?}"
+                );
+
+                return None;
+            }
+        };
         let name = remote
             .name_or_default(tracked)
             .unwrap_or_else(|_| tracked.to_owned());
@@ -51,8 +62,16 @@ pub fn candidates(
     names.sort();
 
     for name in names {
-        let Ok(address) = remote.vault_or_default(name.clone()) else {
-            continue;
+        let address = match remote.vault_or_default(name.clone()) {
+            Ok(address) => address,
+            Err(error) => {
+                warn!(
+                    target: "rola::network",
+                    "skipping the bound Vault {name}: {error:?}"
+                );
+
+                continue;
+            }
         };
 
         candidates.push((name, address));

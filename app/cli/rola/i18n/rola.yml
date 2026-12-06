@@ -18,7 +18,7 @@ rola:
       "    [-v | --vault] [--rebuild] [--no-color] [--no-progress]"
       "    [--json | --json-pretty] [--format <TEMPLATE>] [--workspace-dir <PATH>]"
       "    [--vault-dir <PATH>] [--theme-choice <NAME>] [--lang <LOCALE>]"
-      "    [--offline] [--force] [--no-pager]"
+      "    [--offline] [--force] [--no-pager] [--no-log]"
       "    [-V | --version] [-h | --help]"
       ""
       :INIT
@@ -76,7 +76,7 @@ rola:
       "    [-v | --vault] [--rebuild] [--no-color] [--no-progress]"
       "    [--json | --json-pretty] [--format <TEMPLATE>] [--workspace-dir <PATH>]"
       "    [--vault-dir <PATH>] [--theme-choice <NAME>] [--lang <LOCALE>]"
-      "    [--offline] [--force] [--no-pager]"
+      "    [--offline] [--force] [--no-pager] [--no-log]"
       "    [-V | --version] [-h | --help]"
       ""
       :初始化

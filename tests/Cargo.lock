@@ -1361,6 +1361,7 @@ name = "librorolala"
 version = "0.5.0"
 dependencies = [
  "globset",
+ "log",
  "rola-define-format",
  "rola-desktop-pty",
  "rorolala-auth",
@@ -1956,6 +1957,7 @@ dependencies = [
  "blake3",
  "just_template",
  "libc",
+ "log",
  "rorolala-auth",
  "rorolala-errors",
  "rorolala-layout",

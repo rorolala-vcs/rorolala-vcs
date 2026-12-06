@@ -13,6 +13,7 @@ use std::path::{Path, PathBuf};
 use std::str::FromStr as _;
 
 use globset::GlobBuilder;
+use log::info;
 use rorolala_errors::Failure as _;
 use rorolala_layout::{EntryKind, Layout, LayoutPath, MutableData};
 use rorolala_storage::{Key, Resolved, ShortHash, StorageSet};
@@ -364,6 +365,13 @@ impl BringRequest {
                 reason: error.to_string(),
             })?;
         }
+
+        info!(
+            target: "rola::bring",
+            "brought {} entries, {} failed",
+            outcome.entries.len(),
+            outcome.failed.len()
+        );
 
         Ok(outcome)
     }

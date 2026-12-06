@@ -24,6 +24,7 @@
 use std::path::{Component, Path, PathBuf};
 use std::process::Command;
 
+use log::debug;
 use mingling::{
     config::QueryMode,
     consts::HELP_FLAG,
@@ -57,6 +58,12 @@ pub fn hook() -> ProgramHook<ThisProgram> {
         let Some(program) = named(info.arguments) else {
             return ProgramControls::Empty;
         };
+
+        debug!(
+            target: "rola::external",
+            "handing the run over to {}",
+            program.display()
+        );
 
         // The word named the program, so it is not one of the arguments the program is told: what
         // is handed over is everything the run wrote after it.

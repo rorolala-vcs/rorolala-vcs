@@ -19,6 +19,7 @@ console.workspace = true
 ctrlc.workspace = true
 globset.workspace = true
 just_fmt.workspace = true
+log.workspace = true
 mingling.workspace = true
 minus.workspace = true
 rust-i18n.workspace = true

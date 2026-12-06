@@ -36,6 +36,7 @@ use crate::protocol::VaultAddress;
 use crate::storage::{Key, StorageSet};
 use crate::tree::{MAX_DEPTH, NodeEntryKind, TreeEntry, TreeNode, TreeStructure};
 use crate::workspace::Workspace;
+use log::{debug, trace, warn};
 use rorolala_utils_progress::Progress;
 
 use std::str::FromStr as _;
@@ -105,6 +106,12 @@ impl<'a> Sources<'a> {
             .map(|(name, address)| Candidate { name, address })
             .collect();
         let asked = vec![Asked::default(); candidates.len()];
+
+        debug!(
+            target: "rola::network",
+            "{} candidates, offline: {offline}",
+            candidates.len()
+        );
 
         Ok(Self {
             workspace,
@@ -190,8 +197,21 @@ impl<'a> Sources<'a> {
                 chooser(&asked, &left)
             };
             let Some((index, wanted)) = choice else {
+                debug!(
+                    target: "rola::network",
+                    "no candidate covers the {} keys left",
+                    left.len()
+                );
+
                 break;
             };
+            debug!(
+                target: "rola::network",
+                "asking {} for {} keys",
+                self.candidates[index].name,
+                wanted.len()
+            );
+
             let before = left.len();
 
             self.carry(index, &wanted);
@@ -357,8 +377,13 @@ impl<'a> Sources<'a> {
     /// turns out to be here anyway costs a look-up and nothing else, while the other way round would
     /// leave content that is needed behind.
     fn missing(&self, store: &StorageSet, keys: &[Key]) -> Vec<Key> {
-        let Ok(presence) = self.runtime.block_on(store.contains_keys(keys)) else {
-            return keys.to_vec();
+        let presence = match self.runtime.block_on(store.contains_keys(keys)) {
+            Ok(presence) => presence,
+            Err(error) => {
+                warn!(target: "rola::network", "cannot read the store: {error}");
+
+                return keys.to_vec();
+            }
         };
 
         keys.iter()
@@ -385,10 +410,19 @@ impl<'a> Sources<'a> {
             self.progress.clone(),
         ));
 
-        self.asked.borrow_mut()[index].held = Some(listing.map_or_else(
-            |_| HashSet::new(),
-            |text| keys_of(&text).into_iter().collect(),
-        ));
+        let held = match listing {
+            Ok(text) => keys_of(&text).into_iter().collect(),
+            Err(error) => {
+                warn!(
+                    target: "rola::network",
+                    "cannot list the Vault {}: {error}",
+                    self.candidates[index].name
+                );
+
+                HashSet::new()
+            }
+        };
+        self.asked.borrow_mut()[index].held = Some(held);
     }
 
     /// Whether what has been seen covers every key still left.
@@ -422,9 +456,22 @@ impl<'a> Sources<'a> {
         let tokens: Vec<String> = keys.iter().map(Key::hex).collect();
         let address = self.candidates[index].address.to_string();
 
+        trace!(
+            target: "rola::network",
+            "asking {} for {} keys",
+            address,
+            tokens.len()
+        );
+
         // What a candidate did not hand over is still missing, and the next one is asked for it: a
         // failure here is one more thing not brought rather than the end of the run.
-        let _ = self.exchange(&address, &tokens);
+        if let Err(error) = self.exchange(&address, &tokens) {
+            warn!(
+                target: "rola::network",
+                "cannot bring content from {}: {error}",
+                self.candidates[index].name
+            );
+        }
     }
 
     /// Asks a Vault to make both stores hold what `tokens` names, with this many reads at once.

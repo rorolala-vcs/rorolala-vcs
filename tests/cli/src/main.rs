@@ -105,6 +105,7 @@ fn main() {
     let mut checked = Checked::default();
 
     identity(&rola, &empty, &mut checked);
+    runtime_logs(&rola, &empty, &mut checked);
     migrate(&rola, &empty, &mut checked);
     docs(&rola, &empty, &mut checked);
     creation(&rola, &empty, &initme, &ws, &vault, &mut checked);
@@ -197,6 +198,87 @@ fn identity(rola: &Rola, dir: &Path, checked: &mut Checked) {
     checked.exits("a word that names no command is refused", &ran, 12);
     checked.stderr_has("the refusal names what was typed", &ran, "bogus");
     checked.stdout_empty("the refusal is not a result", &ran);
+}
+
+/// What a run says about itself on standard error when `RUST_LOG` asks it to.
+fn runtime_logs(rola: &Rola, dir: &Path, checked: &mut Checked) {
+    let mut command = rola.command(dir, &["--version"]);
+    command.env("RUST_LOG", "rola=debug");
+    let ran = run(&mut command);
+    checked.exits("a run asked for diagnostics still ends successfully", &ran, 0);
+    checked.stdout_has(
+        "a run asked for diagnostics still answers on standard output",
+        &ran,
+        "rola ",
+    );
+    checked.stderr_has(
+        "`RUST_LOG=rola=debug` shows debug lines",
+        &ran,
+        "DEBUG rola",
+    );
+
+    let mut command = rola.command(dir, &["--no-log", "--version"]);
+    command.env("RUST_LOG", "rola=debug");
+    let ran = run(&mut command);
+    checked.exits("`--no-log` ends successfully", &ran, 0);
+    checked.wants(
+        "`--no-log` silences the diagnostics",
+        !ran.stderr.contains("DEBUG rola"),
+        &said(&ran),
+    );
+
+    let mut command = rola.command(dir, &["--version"]);
+    command.env("RUST_LOG", "rola=info");
+    let ran = run(&mut command);
+    checked.stderr_has(
+        "`RUST_LOG=rola=info` shows info lines",
+        &ran,
+        "INFO rola",
+    );
+    checked.wants(
+        "`RUST_LOG=rola=info` shows no debug lines",
+        !ran.stderr.contains("DEBUG rola"),
+        &said(&ran),
+    );
+
+    let ran = rola.run(dir, &["--version"]);
+    checked.wants(
+        "a run that asked for nothing shows no debug lines",
+        !ran.stderr.contains("DEBUG rola"),
+        &said(&ran),
+    );
+    checked.wants(
+        "a run that asked for nothing shows no info lines",
+        !ran.stderr.contains("INFO rola"),
+        &said(&ran),
+    );
+
+    let mut command = rola.command(dir, &["--theme-choice=simple", "--version"]);
+    command
+        .env("CLICOLOR_FORCE", "1")
+        .env("RUST_LOG", "rola=info")
+        .env_remove("NO_COLOR")
+        .env_remove("CLICOLOR");
+    let ran = run(&mut command);
+    checked.stderr_has(
+        "a terminal draws the level word in colour",
+        &ran,
+        "\u{1b}[37mINFO",
+    );
+
+    let mut command = rola.command(dir, &["--theme-choice=simple", "--no-color", "--version"]);
+    command
+        .env("CLICOLOR_FORCE", "1")
+        .env("RUST_LOG", "rola=info")
+        .env_remove("NO_COLOR")
+        .env_remove("CLICOLOR");
+    let ran = run(&mut command);
+    checked.wants(
+        "`--no-color` writes the level word plain",
+        !ran.stderr.contains('\u{1b}'),
+        &said(&ran),
+    );
+    checked.stderr_has("`--no-color` keeps the line itself", &ran, "INFO rola");
 }
 
 /// What the program beside `rola` answers when a run names a migration tool.

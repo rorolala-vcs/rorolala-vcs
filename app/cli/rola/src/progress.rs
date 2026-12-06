@@ -23,7 +23,8 @@ use std::time::{Duration, Instant};
 
 use console::{Style, Term};
 use indicatif::{MultiProgress, ProgressBar, ProgressDrawTarget, ProgressState, ProgressStyle};
-use rorolala_cli_setups::ResProgressSetting;
+use log::{debug, trace};
+use rorolala_cli_setups::{LogRoute, ResProgressSetting, route_logs};
 use rorolala_utils_cli_theme::{ThemeChoice, is_enabled, theme_choice};
 use rorolala_utils_progress::{Direction, Progress, Signal, Transmitter};
 use rust_i18n::t;
@@ -107,9 +108,14 @@ const LOOK: Duration = Duration::from_millis(10);
 /// waiting for it. [`finish`](Self::finish) is what ends it: it lets go of the last way to
 /// say anything, waits for the reader to draw what is left, and leaves the terminal as it
 /// was. A run that forgets to finish leaks the thread until the program ends.
+///
+/// While the rows are drawn, a log line is written above them: it is handed to the rows
+/// themselves, which step aside for it and are redrawn below it. Once the run is over, log
+/// lines go back to standard error.
 pub struct Reporting {
     progress: Progress,
     watching: Option<JoinHandle<()>>,
+    route: Option<LogRoute>,
 }
 
 impl Reporting {
@@ -128,9 +134,12 @@ impl Reporting {
     #[must_use]
     pub fn after(setting: ResProgressSetting, delay: Duration) -> Self {
         if setting == ResProgressSetting::No {
+            debug!(target: "rola::progress", "progress is off");
+
             return Self {
                 progress: Progress::silent(),
                 watching: None,
+                route: None,
             };
         }
 
@@ -139,16 +148,35 @@ impl Reporting {
         let (transmitter, mut receiver) = Transmitter::channel(DEPTH);
         let progress = Progress::to(transmitter);
 
-        let mut watcher = match setting {
-            ResProgressSetting::Jsonl => Watcher::Records,
-            _ => Watcher::Terminal(Terminal::new(delay)),
+        debug!(target: "rola::progress", "watching progress as {setting:?}");
+
+        let (mut watcher, route) = if setting == ResProgressSetting::Jsonl {
+            (Watcher::Records, None)
+        } else {
+            let bars = MultiProgress::with_draw_target(ProgressDrawTarget::hidden());
+            let route = route_logs({
+                let bars = bars.clone();
+                move |line| {
+                    bars.suspend(|| {
+                        let mut stderr = std::io::stderr().lock();
+                        let _ = stderr.write_all(line.as_bytes());
+                        let _ = stderr.flush();
+                    });
+                }
+            });
+
+            (Watcher::Terminal(Terminal::new(delay, bars)), Some(route))
         };
 
         let watching = Some(std::thread::spawn(move || {
             watcher.watch(&mut receiver);
         }));
 
-        Self { progress, watching }
+        Self {
+            progress,
+            watching,
+            route,
+        }
     }
 
     /// Where the run says what it is doing while it does it.
@@ -163,12 +191,18 @@ impl Reporting {
     /// is what the reader is waiting for: a run that held on to it would be waiting on a thread
     /// that is waiting on the run.
     pub fn finish(self) {
-        let Self { progress, watching } = self;
+        let Self {
+            progress,
+            watching,
+            route,
+        } = self;
         drop(progress);
 
         if let Some(watching) = watching {
             let _ = watching.join();
         }
+
+        drop(route);
     }
 }
 
@@ -192,6 +226,7 @@ impl Watcher {
             Self::Terminal(terminal) => terminal.watch(receiver),
             Self::Records => {
                 while let Some(signal) = receiver.blocking_recv() {
+                    trace!(target: "rola::progress", "{signal:?}");
                     Self::write_record(&signal);
                 }
             }
@@ -223,9 +258,12 @@ struct Terminal {
 
 impl Terminal {
     /// A terminal with nothing drawn on it yet, holding the rows back for `delay`.
-    fn new(delay: Duration) -> Self {
+    ///
+    /// `bars` is built by [`Reporting`] rather than here, because the log route shares it: a
+    /// log line is drawn through the same rows it steps aside for.
+    fn new(delay: Duration, bars: MultiProgress) -> Self {
         Self {
-            bars: MultiProgress::with_draw_target(ProgressDrawTarget::hidden()),
+            bars,
             drawn: BTreeMap::new(),
             delay,
         }
@@ -270,6 +308,8 @@ impl Terminal {
 
     /// Takes one thing the run said.
     fn take(&mut self, signal: &Signal) {
+        trace!(target: "rola::progress", "{signal:?}");
+
         match signal {
             Signal::Begin {
                 id,

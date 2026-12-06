@@ -31,6 +31,7 @@ tokio = { workspace = true, features = [
     "time",
 ] }
 blake3.workspace = true
+log.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 # The preference file is checked against its schema as it is written, which is TOML, before it is

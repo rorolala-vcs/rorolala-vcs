@@ -13,6 +13,7 @@ rust_i18n::i18n!("i18n", fallback = "en");
 
 use std::collections::BTreeSet;
 
+use log::{debug, info};
 use mingling::{
     hook::ProgramHook,
     macros::{buffer, gen_program, help, r_eprintln, renderer},
@@ -129,12 +130,20 @@ fn main() {
     program.with_setup(LookbackSetup);
     program.with_setup(EditorSetup);
 
+    info!(target: "rola", "rola {} starting", env!("CARGO_PKG_VERSION"));
+
     // `-V` and `--version` are not commands, but what they ask for is what a command's result is
     // drawn by: the request is rewritten to the node the version output lives on, and dispatched
     // like any other, so `--json` and every other output setting apply to it as they do to the
     // rest. Only the first word is read, a command that happens to take a `-V` of its own keeps
     // it, and `-v` is left alone: it is the short name of `--vault`.
     program.with_hook(ProgramHook::empty().on_pre_dispatch(|info| {
+        debug!(
+            target: "rola",
+            "dispatching {:?} with {} arguments",
+            info.arguments.first(),
+            info.arguments.len().saturating_sub(1)
+        );
         if info
             .arguments
             .first()

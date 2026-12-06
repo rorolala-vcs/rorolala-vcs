@@ -35,7 +35,12 @@ pub fn bin_dir() -> PathBuf {
 /// the gate names them to it and nothing has to be looked for.
 #[must_use]
 pub fn command(program: &str) -> Command {
-    Command::new(bin_dir().join(program))
+    let mut command = Command::new(bin_dir().join(program));
+
+    // The level a developer's shell set is not what a check means to assert.
+    command.env_remove("RUST_LOG");
+
+    command
 }
 
 /// Runs `command` to completion and collects what it said.

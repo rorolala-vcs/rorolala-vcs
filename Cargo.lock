@@ -1306,6 +1306,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "env_filter"
+version = "2.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "288efae2d67fb0418d01f837feb55c7a9cdc4c5db38d3dee91324a1c7ec6fd31"
+dependencies = [
+ "log",
+ "regex",
+]
+
+[[package]]
+name = "env_logger"
+version = "0.11.12"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "82bdfc6e01c305a3ea46ed815b06ac0b379d7c5eac588fa4464048d731c4dcdf"
+dependencies = [
+ "env_filter",
+ "log",
+]
+
+[[package]]
 name = "equivalent"
 version = "1.0.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2452,6 +2472,7 @@ name = "librorolala"
 version = "0.5.0"
 dependencies = [
  "globset",
+ "log",
  "rola-define-format",
  "rola-desktop-pty",
  "rorolala-auth",
@@ -3748,6 +3769,7 @@ dependencies = [
  "just_template",
  "libc",
  "librorolala",
+ "log",
  "mingling",
  "minus",
  "rola-define-format",
@@ -3899,7 +3921,9 @@ dependencies = [
 name = "rorolala-cli-setups"
 version = "0.5.0"
 dependencies = [
+ "env_logger",
  "librorolala",
+ "log",
  "mingling",
  "minijinja",
  "rorolala-errors",
@@ -3918,6 +3942,7 @@ dependencies = [
  "ed25519-dalek",
  "just_template",
  "libc",
+ "log",
  "rorolala-auth",
  "rorolala-errors",
  "rorolala-layout",
