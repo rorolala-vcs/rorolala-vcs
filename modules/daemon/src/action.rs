@@ -8,7 +8,6 @@
 mod actions;
 pub use actions::*;
 
-use log::info;
 use rorolala_protocol::{Action, ActionContext, OnlyWorkspace, Socket, VaultAddress};
 use rorolala_storage::StorageSet;
 use rorolala_utils_configure::Configure as _;
@@ -162,8 +161,6 @@ where
     // to the connection to resolve.
     let address = VaultAddress::parse(&target).map_err(ActionError::Addr)?;
 
-    info!(target: "rola::network", "action {} to {}", A::ID, target);
-
     let identity = account.get_key()?;
     let expected = account.peer_key()?;
 
@@ -188,11 +185,7 @@ where
     };
 
     match session.run().await {
-        Ok(output) => {
-            info!(target: "rola::network", "action {} to {} finished", A::ID, target);
-
-            Ok(output)
-        }
+        Ok(output) => Ok(output),
         // Why a session ended is not always in what the exchange saw: the far side closing its
         // stream is all this side can see, so the program that carried it is asked what it ended
         // with, and what it says is what a caller is told.

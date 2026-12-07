@@ -230,11 +230,6 @@ fn runtime_logs(rola: &Rola, dir: &Path, checked: &mut Checked) {
     let mut command = rola.command(dir, &["--version"]);
     command.env("RUST_LOG", "rola=info");
     let ran = run(&mut command);
-    checked.stderr_has(
-        "`RUST_LOG=rola=info` shows info lines",
-        &ran,
-        "INFO rola",
-    );
     checked.wants(
         "`RUST_LOG=rola=info` shows no debug lines",
         !ran.stderr.contains("DEBUG rola"),
@@ -248,28 +243,28 @@ fn runtime_logs(rola: &Rola, dir: &Path, checked: &mut Checked) {
         &said(&ran),
     );
     checked.wants(
-        "a run that asked for nothing shows no info lines",
-        !ran.stderr.contains("INFO rola"),
+        "a run that asked for nothing shows no trace lines",
+        !ran.stderr.contains("TRACE rola"),
         &said(&ran),
     );
 
     let mut command = rola.command(dir, &["--theme-choice=simple", "--version"]);
     command
         .env("CLICOLOR_FORCE", "1")
-        .env("RUST_LOG", "rola=info")
+        .env("RUST_LOG", "rola=debug")
         .env_remove("NO_COLOR")
         .env_remove("CLICOLOR");
     let ran = run(&mut command);
     checked.stderr_has(
         "a terminal draws the level word in colour",
         &ran,
-        "\u{1b}[37mINFO",
+        "\u{1b}[90mDEBUG",
     );
 
     let mut command = rola.command(dir, &["--theme-choice=simple", "--no-color", "--version"]);
     command
         .env("CLICOLOR_FORCE", "1")
-        .env("RUST_LOG", "rola=info")
+        .env("RUST_LOG", "rola=debug")
         .env_remove("NO_COLOR")
         .env_remove("CLICOLOR");
     let ran = run(&mut command);
@@ -278,7 +273,7 @@ fn runtime_logs(rola: &Rola, dir: &Path, checked: &mut Checked) {
         !ran.stderr.contains('\u{1b}'),
         &said(&ran),
     );
-    checked.stderr_has("`--no-color` keeps the line itself", &ran, "INFO rola");
+    checked.stderr_has("`--no-color` keeps the line itself", &ran, "DEBUG rola");
 }
 
 /// What the program beside `rola` answers when a run names a migration tool.

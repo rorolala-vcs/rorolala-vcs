@@ -13,7 +13,7 @@ rust_i18n::i18n!("i18n", fallback = "en");
 
 use std::collections::BTreeSet;
 
-use log::{debug, info};
+use log::debug;
 use mingling::{
     hook::ProgramHook,
     macros::{buffer, gen_program, help, r_eprintln, renderer},
@@ -129,8 +129,6 @@ fn main() {
     ));
     program.with_setup(LookbackSetup);
     program.with_setup(EditorSetup);
-
-    info!(target: "rola", "rola {} starting", env!("CARGO_PKG_VERSION"));
 
     // `-V` and `--version` are not commands, but what they ask for is what a command's result is
     // drawn by: the request is rewritten to the node the version output lives on, and dispatched

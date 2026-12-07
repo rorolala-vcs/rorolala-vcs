@@ -89,7 +89,7 @@ When `--json` or `--json-pretty` is used, progress is written as one JSON record
 
 ## Logs
 
-A run writes runtime diagnostics to standard error. The default level is `warn`; `RUST_LOG` selects another level or a level for one target. `--no-log` silences the diagnostics.
+A run writes runtime diagnostics to standard error. The default level is `info`; `DEBUG` and `TRACE` stay hidden until `RUST_LOG` names them, which can also select a level for one target. `--no-log` silences the diagnostics.
 
 ```sh
 RUST_LOG=rola::network=debug rola fetch

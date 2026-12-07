@@ -25,7 +25,7 @@ use crate::write::layout::cached_copy;
 use crate::write::progress::WriteProgress;
 use crate::write::request::{Common, Reached, WriteCommon};
 use crate::write::{Cancellation, WriteError};
-use log::{info, trace};
+use log::trace;
 use rorolala_errors::Failure as _;
 use rorolala_utils_lazyffi::lazyffi;
 use rorolala_utils_location::Locate as _;
@@ -277,13 +277,6 @@ pub async fn plan(
             .then_with(|| left.remote_path.cmp(&right.remote_path))
             .then_with(|| left.uuid.cmp(&right.uuid))
     });
-
-    info!(
-        target: "rola::sync",
-        "planned {} entries, {} up to date",
-        entries.len(),
-        up_to_date
-    );
 
     Ok(Plan {
         layout: layout_name(local),

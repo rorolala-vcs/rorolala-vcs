@@ -165,7 +165,7 @@ resolution applies to the tree variant merge.
 
 ### 7. [`app`] [`rola`] [`logging`] Add runtime logs with level colours
 
-`rola` writes runtime diagnostics to standard error, `LEVEL target: message` a line, with the level word coloured for a terminal: `ERROR` red, `WARN` yellow, `INFO` white, `DEBUG` gray, `TRACE` cyan. `RUST_LOG` selects the level and defaults to `warn`, `--no-log` turns the diagnostics off, and `--no-color` or a plain theme writes the level word plain.
+`rola` writes runtime diagnostics to standard error, `LEVEL target: message` a line, with the level word coloured for a terminal: `ERROR` red, `WARN` yellow, `INFO` white, `DEBUG` gray, `TRACE` cyan. `RUST_LOG` selects the level and defaults to `info`: `DEBUG` and `TRACE` stay hidden until it names them. `--no-log` turns the diagnostics off, and `--no-color` or a plain theme writes the level word plain.
 
 While a terminal progress bar is drawn, a log line is written above it and the bar is redrawn below. Logs never reach standard output.
 

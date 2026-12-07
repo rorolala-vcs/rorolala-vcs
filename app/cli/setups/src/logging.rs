@@ -75,6 +75,9 @@ fn write_line(line: &str) {
 }
 
 /// Starts runtime diagnostics unless `--no-log` asked for none.
+///
+/// The default level is `info`: errors, warnings, and the daemon's own progress. `debug` and
+/// `trace` are a developer's to ask for with `RUST_LOG`.
 pub struct EnvLoggerSetup;
 
 impl<ThisProgram> ProgramSetup<ThisProgram> for EnvLoggerSetup
@@ -103,7 +106,7 @@ where
             );
 
         // A logger a host embedding the program already set is left in place.
-        let _ = Builder::from_env(Env::default().default_filter_or("warn"))
+        let _ = Builder::from_env(Env::default().default_filter_or("info"))
             .format(move |_buffer, record| {
                 let line = format!(
                     "{} {}: {}\n",
