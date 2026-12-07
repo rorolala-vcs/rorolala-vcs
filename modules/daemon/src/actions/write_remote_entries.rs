@@ -5,6 +5,7 @@
 //! and the versions to set, are carried across together and answered together, one outcome per
 //! write in the order they were asked for.
 
+use log::info;
 use rorolala_protocol::{Action, ActionContext, ActionError, OnlyWorkspace};
 use rorolala_utils_lazyffi::lazyffi;
 use serde::{Deserialize, Serialize};
@@ -91,6 +92,7 @@ impl Action for ActionWriteRemoteEntries {
         input: OnlyWorkspace<Self::Input>,
         mut ctx: ActionContext<'_>,
     ) -> Result<Self::Output, ActionError> {
+        let said = input.as_ref().clone().unwrap_or_default();
         let outcomes = remote_transact(&mut ctx, input, |layout, (creates, sets), me, admin| {
             // The writes are one batch: what a sync is ahead on is written with one flush per shard
             // rather than one per entry, and each write is checked against the writes before it, so
@@ -98,17 +100,33 @@ impl Action for ActionWriteRemoteEntries {
             batched(layout, |batch| {
                 let mut outcomes = Vec::with_capacity(creates.len() + sets.len());
                 for create in &creates {
-                    outcomes.push(create_remote(
+                    let outcome = create_remote(
                         batch,
                         &create.path,
                         &create.uuid,
                         &create.version,
                         &create.kind,
                         me,
-                    )?);
+                    )?;
+
+                    if outcome == EntryWrite::Written {
+                        info!(target: "rola::daemon", "Created `{}`.", create.path);
+                    }
+
+                    outcomes.push(outcome);
                 }
                 for set in &sets {
-                    outcomes.push(set_remote(batch, &set.uuid, &set.version, me, admin)?);
+                    let outcome = set_remote(batch, &set.uuid, &set.version, me, admin)?;
+
+                    if outcome == EntryWrite::Written {
+                        info!(
+                            target: "rola::daemon",
+                            "Move entries version to `{}`.",
+                            set.version
+                        );
+                    }
+
+                    outcomes.push(outcome);
                 }
 
                 Ok(outcomes)
@@ -116,7 +134,32 @@ impl Action for ActionWriteRemoteEntries {
         })
         .await?;
 
+        if ctx.is_workspace() {
+            log_writes(&said, &outcomes);
+        }
+
         Ok(EntryWrites::from(outcomes))
+    }
+}
+
+/// Says what became of a batch of writes, on the side the action runs on.
+fn log_writes(writes: &(Vec<RemoteCreate>, Vec<RemoteSet>), outcomes: &[EntryWrite]) {
+    let (creates, sets) = writes;
+
+    for (create, outcome) in creates.iter().zip(outcomes) {
+        if *outcome == EntryWrite::Written {
+            info!(target: "rola::daemon", "Created `{}`.", create.path);
+        }
+    }
+
+    for (set, outcome) in sets.iter().zip(&outcomes[creates.len()..]) {
+        if *outcome == EntryWrite::Written {
+            info!(
+                target: "rola::daemon",
+                "Move entries version to `{}`.",
+                set.version
+            );
+        }
     }
 }
 

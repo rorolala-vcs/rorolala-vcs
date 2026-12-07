@@ -169,6 +169,8 @@ resolution applies to the tree variant merge.
 
 While a terminal progress bar is drawn, a log line is written above it and the bar is redrawn below. Logs never reach standard output.
 
+`rola-daemon` writes the same lines under the `rola::daemon` target: one when a connection requests an action, one when the action starts, and one when it finishes or fails. An action also names each entry it changes, `Held`, `Given up`, `Created`, `Removed`, `Moved` or the version a set names, and both ends of the exchange write that line. `librorolala` writes the same kind of line for a local write: each version `rola track` records, each path `rola align` acts on, each entry `rola bring` lands and each file a sync pulls is named in a line of its own.
+
 ### 8. [`app`] [`rola`] [`skills`] Add `rola skills` to install and remove the bundled skills
 
 `rola skills install` writes every skill under `res/skills` into `~/.agents/skills`, one directory
@@ -353,7 +355,11 @@ projects are `Utilities/DesktopI18n`, `Utilities/DesktopMenu`, `Utilities/Deskto
 `Utilities/DesktopFonts` in the framework's clone, and only the check suites under
 `utils/desktop-i18n/test` and `utils/desktop-menu/test` stay in this tree.
 
-### 4. [`app`] [`rola`] [`help`] Draw rola's command help from usage language documents
+### 4. [`app`] [`rola`] Summarise write command results as counts
+
+`rola track`, `rola hold`, `rola giveup` and `rola bring` now close with one summary line: `N entries recorded`, `N entries now held by you`, `N entries no longer held` or `N entries brought in, M failed`. A failure is still written one line each, so what could not be done is named. The human drawing changes; `--json` and `--format` are unchanged.
+
+### 5. [`app`] [`rola`] [`help`] Draw rola's command help from usage language documents
 
 Every `rola` command's help is now written as a usage language document and drawn from its parsed
 form. The document states the usage shapes, flags, commands and notes once, in both languages, and a
@@ -366,7 +372,7 @@ width is the one the theme's tables use, so the rule reaches the terminal edge. 
 and `COMMANDS` keep the program's translated names, and the other titles come from the document. The
 `experimental` and `usage_lang` features of `mingling` are enabled for this.
 
-### 5. [`app`] [`rola`] [`track`] Write the track editing sheet as a group line and path lines
+### 6. [`app`] [`rola`] [`track`] Write the track editing sheet as a group line and path lines
 
 `rola track` writes `./.rola/EDITING.md` with the group message on the first line and one
 `path : message` line for each subject, instead of a `:: GLOBAL ::` section and a `:: KEY ::`
@@ -376,7 +382,7 @@ an own message still joins the group after `: `, a leading `!` still keeps a fil
 group, an empty own still carries the group alone, and the 256-byte limit and the
 reopen-on-warning loop stay. `rola tree desc` keeps its own editing header.
 
-### 6. [`app`] [`rola-daemon`] [`help`] Draw rola-daemon's command help from usage language documents
+### 7. [`app`] [`rola-daemon`] [`help`] Draw rola-daemon's command help from usage language documents
 
 The help `rola-daemon` prints for itself and for `list`, `register`, `remove`, `check`,
 `serve` and `cfg` is now written as usage language documents and drawn from their parsed
@@ -387,7 +393,7 @@ its description in the shared description column. The width is the same one the 
 tables use, so the rule reaches the terminal edge and the descriptions take whatever the
 columns leave.
 
-### 7. [`app`] [`ROLALauncher`] [`interface`] Draw the launcher in the Desktop's dock furniture
+### 8. [`app`] [`ROLALauncher`] [`interface`] Draw the launcher in the Desktop's dock furniture
 
 The launcher's window is now drawn from the same furniture as the Desktop's rola-vcs docks: a 32px dark strip, square corners and 1px splitters, 36px pane heads, 35px status bars, 24px square buttons with 14px marks in the panes, menus and dialogs, uppercase 11px labels and 11px muteds. The window frame keeps the previous version's flat settings, minimize and close zones. The Vaults dock is headed by the Phosphor plug and the Workspaces by the case; a Workspace row carries no mark of its own. The rows, menus, dialogs and picker carry the same measurements.
 

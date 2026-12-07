@@ -4,7 +4,7 @@ daemon:
   help:
     en: |
       "# Serve every Vault registered for this user"
-      {rola-daemon} [--port <PORT>] [--concurrency <N>] [--disable-auto-creation] [--web | --no-web] [--css <FILE>] [COMMAND]
+      {rola-daemon} [--port <PORT>] [--concurrency <N>] [--disable-auto-creation] [--web | --no-web] [--css <FILE>] [--no-log] [COMMAND]
       :COMMANDS
       {list} "List the namespaces this machine serves"
       {register} <NAMESPACE> [PATH] "Serve the Vault at PATH, or the one here, under NAMESPACE"
@@ -21,9 +21,10 @@ daemon:
       (--css <FILE>) "Serve FILE as the web style override"
       (--json) "Write the result as data"
       (--format <TEMPLATE>) "Draw the result through a template"
+      (--no-log) "Write no runtime diagnostics"
     zh-CN: |
       "# 为本用户注册的每一个保险库服务"
-      {rola-daemon} [--port <端口>] [--concurrency <N>] [--disable-auto-creation] [--web | --no-web] [--css <文件>] [命令]
+      {rola-daemon} [--port <端口>] [--concurrency <N>] [--disable-auto-creation] [--web | --no-web] [--css <文件>] [--no-log] [命令]
       :COMMANDS
       {list} "列出本机服务的所有命名空间"
       {register} <命名空间> [路径] "将位于路径的保险库以该命名空间注册"
@@ -40,6 +41,7 @@ daemon:
       (--css <文件>) "将文件作为 web 样式覆盖表"
       (--json) "以数据形式输出结果"
       (--format <模板>) "通过模板绘制结果"
+      (--no-log) "不写出运行时诊断"
 
   err_unknown_command:
     en: "`%{command}` is not a command this program has"

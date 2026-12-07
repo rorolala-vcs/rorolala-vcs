@@ -6,9 +6,10 @@
 //! file. The holder is the account that asked, which the Vault reads from the session rather than
 //! from anything sent.
 
+use log::info;
 use rorolala_protocol::{Action, ActionContext, ActionError, OnlyWorkspace};
 
-use super::layout_remote::{batched, create_remote, remote_write};
+use super::layout_remote::{EntryWrite, batched, create_remote, remote_write};
 use super::write_remote_entries::EntryWriteOutcome;
 
 /// An Action that creates an entry of the Vault's Layout.
@@ -52,16 +53,29 @@ impl Action for ActionCreateRemoteEntry {
         input: OnlyWorkspace<Self::Input>,
         mut ctx: ActionContext<'_>,
     ) -> Result<Self::Output, ActionError> {
+        let said = input.as_ref().clone();
         let outcome = remote_write(
             &mut ctx,
             input,
             |layout, (path, uuid, version), me, _admin| {
-                batched(layout, |batch| {
+                let written = batched(layout, |batch| {
                     create_remote(batch, &path, &uuid, &version, "file", me)
-                })
+                })?;
+
+                if written == EntryWrite::Written {
+                    info!(target: "rola::daemon", "Created `{path}`.");
+                }
+
+                Ok(written)
             },
         )
         .await?;
+
+        if let Some((path, _, _)) = said
+            && outcome == EntryWrite::Written
+        {
+            info!(target: "rola::daemon", "Created `{path}`.");
+        }
 
         Ok(EntryWriteOutcome::from(outcome))
     }

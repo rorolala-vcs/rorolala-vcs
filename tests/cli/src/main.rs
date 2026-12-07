@@ -1946,6 +1946,11 @@ fn collecting_beside_work(rola: &Rola, chain: &Path, checked: &mut Checked) {
         &["track", "work.txt", "--message", "first", "--no-editor"],
     );
     checked.exits("the first version is recorded", &ran, 0);
+    checked.stdout_has(
+        "the run summarises what it recorded",
+        &ran,
+        "entries recorded",
+    );
 
     fs::write(&file, "second\n").expect("the file is advanced");
     let ran = rola.run(
@@ -4304,7 +4309,7 @@ fn undoing(rola: &Rola, dir: &Path, checked: &mut Checked) {
     fs::write(dir.join("b.psd"), "fourth").expect("a change after an undo");
     let ran = rola.run(dir, &["track", "b.psd", "--message", "fourth", "--no-editor"]);
     checked.exits("a change after an undo is recorded", &ran, 0);
-    checked.stdout_has("the recording names the file", &ran, "b.psd");
+    checked.stdout_has("the recording is summarised", &ran, "entries recorded");
     checked.wants(
         "the entry records a new version",
         entry_field(rola, dir, "b.psd", "version").as_deref() != Some(before_soft.as_str()),

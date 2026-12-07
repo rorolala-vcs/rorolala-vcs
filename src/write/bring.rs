@@ -13,6 +13,7 @@ use std::path::{Path, PathBuf};
 use std::str::FromStr as _;
 
 use globset::GlobBuilder;
+use log::info;
 use rorolala_errors::Failure as _;
 use rorolala_layout::{EntryKind, Layout, LayoutPath, MutableData};
 use rorolala_storage::{Key, Resolved, ShortHash, StorageSet};
@@ -2166,6 +2167,8 @@ pub fn bring_in(
 
             entries.push(item(remote, id, &path));
 
+            info!(target: "rola::bring", "Brought `{}`.", path.as_str());
+
             continue;
         }
 
@@ -2192,6 +2195,8 @@ pub fn bring_in(
         }
 
         entries.push(item(remote, id, &path));
+
+        info!(target: "rola::bring", "Brought `{}`.", path.as_str());
     }
 
     if let Err(cause) = checkout.finish() {

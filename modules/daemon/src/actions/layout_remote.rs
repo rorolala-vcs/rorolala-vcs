@@ -9,6 +9,7 @@
 use std::path::PathBuf;
 use std::str::FromStr as _;
 
+use log::info;
 use rorolala_errors::{BincodeError, IoError};
 use rorolala_layout::{Batch, EntryKind, Layout, LayoutError, LayoutPath, MutableData};
 use rorolala_protocol::{ActionContext, ActionError, Encodable as _, OnlyWorkspace};
@@ -256,6 +257,36 @@ fn compact_if_stale(layout: &Layout) {
     }
 }
 
+/// The path the side this action runs on names `id` by, when it names one.
+fn local_path(ctx: &ActionContext<'_>, id: Uuid) -> Option<String> {
+    let layout = if ctx.is_vault() {
+        ctx.current_vault().into_inner()?.layout().ok()?
+    } else {
+        ctx.current_workspace()
+            .into_inner()?
+            .layout_if_there()
+            .ok()??
+    };
+
+    layout.path_of(id).map(|path| path.as_str().to_owned())
+}
+
+/// Says what became of each ownership change, on the side the action runs on.
+fn log_ownership(ctx: &ActionContext<'_>, ids: &[String], outcomes: &[Ownership], word: &str) {
+    for (named, outcome) in ids.iter().zip(outcomes) {
+        if !matches!(outcome, Ownership::Owner(_)) {
+            continue;
+        }
+
+        let path = Uuid::parse_str(named.trim())
+            .ok()
+            .and_then(|id| local_path(ctx, id))
+            .unwrap_or_else(|| named.clone());
+
+        info!(target: "rola::daemon", "{word} `{path}`.");
+    }
+}
+
 /// Runs one ownership change per `Uuid`, all over the one session.
 ///
 /// The whole list crosses at once rather than one `Uuid` per exchange: the Workspace already holds
@@ -280,6 +311,7 @@ fn compact_if_stale(layout: &Layout) {
 pub(crate) async fn ownership_batch(
     ctx: &mut ActionContext<'_>,
     input: OnlyWorkspace<OwnershipChange>,
+    word: &str,
     decide: impl Fn(&mut Batch<'_>, Uuid, &str) -> Result<Ownership, ActionError>,
 ) -> Result<Vec<Ownership>, ActionError> {
     // What to change is the words the bar is drawn under and the `Uuid`s, both the caller's: the
@@ -313,7 +345,8 @@ pub(crate) async fn ownership_batch(
     let mut task = ctx.progress().begin(name, Some(count));
 
     if ctx.is_vault() {
-        let (outcomes, written) = decide_all(&local_layout(ctx)?, &ids, &me, &decide);
+        let layout = local_layout(ctx)?;
+        let (outcomes, written) = decide_all(&layout, &ids, &me, &decide);
 
         // What came of the write crosses before what came of each entry does: an outcome the Vault
         // could not write down is not an outcome, and the Workspace has to hear that before it
@@ -326,6 +359,7 @@ pub(crate) async fn ownership_batch(
         carry_blob(ctx, Side::Workspace, Some(said)).await?;
 
         written?;
+        log_ownership(ctx, &ids, &outcomes, word);
 
         let encoded = outcomes.encode().map_err(codec_failed)?;
         carry_blob(ctx, Side::Workspace, Some(encoded)).await?;
@@ -346,6 +380,7 @@ pub(crate) async fn ownership_batch(
             .await?
             .unwrap_or_default();
         let outcomes = Vec::<Ownership>::decode(bytes).map_err(codec_failed)?;
+        log_ownership(ctx, &ids, &outcomes, word);
         task.advance_by(count);
 
         Ok(outcomes)

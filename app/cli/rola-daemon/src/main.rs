@@ -20,7 +20,8 @@ use mingling::{
     res::ResExitCode,
 };
 use rorolala_cli_setups::{
-    ColorizeSetup, ConcurrencySetup, FormatSetup, LanguageSetup, RorolalaDefaultSetup,
+    ColorizeSetup, ConcurrencySetup, EnvLoggerSetup, FormatSetup, LanguageSetup,
+    RorolalaDefaultSetup,
 };
 use rorolala_errors::Failure;
 use rorolala_utils_cli_theme::{err_line, help_line, trd};
@@ -63,6 +64,7 @@ fn main() {
     program.with_setup(RorolalaDefaultSetup);
     program.with_setup(LanguageSetup);
     program.with_setup(ColorizeSetup);
+    program.with_setup(EnvLoggerSetup);
     program.with_setup(ConcurrencySetup);
     program.with_setup(PortSetup);
     program.with_setup(WebSetup);

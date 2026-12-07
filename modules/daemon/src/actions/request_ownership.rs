@@ -89,7 +89,7 @@ impl Action for ActionRequestOwnership {
         input: OnlyWorkspace<Self::Input>,
         mut ctx: ActionContext<'_>,
     ) -> Result<Self::Output, ActionError> {
-        let outcomes = ownership_batch(&mut ctx, input, take).await?;
+        let outcomes = ownership_batch(&mut ctx, input, "Held", take).await?;
 
         Ok(Ownerships::from(outcomes))
     }

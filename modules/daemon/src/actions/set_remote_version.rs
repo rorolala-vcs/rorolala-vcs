@@ -5,9 +5,10 @@
 //! hold. What a version change touches is the version and nothing else: the path a reader sees and
 //! the holder stay as they were.
 
+use log::info;
 use rorolala_protocol::{Action, ActionContext, ActionError, OnlyWorkspace};
 
-use super::layout_remote::{batched, remote_write, set_remote};
+use super::layout_remote::{EntryWrite, batched, remote_write, set_remote};
 use super::write_remote_entries::EntryWriteOutcome;
 
 /// An Action that sets the version an entry of the Vault's Layout is at.
@@ -50,12 +51,25 @@ impl Action for ActionSetRemoteVersion {
         input: OnlyWorkspace<Self::Input>,
         mut ctx: ActionContext<'_>,
     ) -> Result<Self::Output, ActionError> {
+        let said = input.as_ref().clone();
         let outcome = remote_write(&mut ctx, input, |layout, (uuid, version), me, admin| {
-            batched(layout, |batch| {
+            let written = batched(layout, |batch| {
                 set_remote(batch, &uuid, &version, me, admin)
-            })
+            })?;
+
+            if written == EntryWrite::Written {
+                info!(target: "rola::daemon", "Move entries version to `{version}`.");
+            }
+
+            Ok(written)
         })
         .await?;
+
+        if let Some((_uuid, version)) = said
+            && outcome == EntryWrite::Written
+        {
+            info!(target: "rola::daemon", "Move entries version to `{version}`.");
+        }
 
         Ok(EntryWriteOutcome::from(outcome))
     }

@@ -90,7 +90,7 @@ impl Action for ActionGiveupOwnership {
         input: OnlyWorkspace<Self::Input>,
         mut ctx: ActionContext<'_>,
     ) -> Result<Self::Output, ActionError> {
-        let outcomes = ownership_batch(&mut ctx, input, giveup).await?;
+        let outcomes = ownership_batch(&mut ctx, input, "Given up", giveup).await?;
 
         Ok(Ownerships::from(outcomes))
     }

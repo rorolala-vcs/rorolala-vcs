@@ -127,7 +127,7 @@ fn creation(rola: &Rola, ws: &Path, checked: &mut Checked) {
 fn lifecycle(rola: &Rola, ws: &Path, checked: &mut Checked) {
     let ran = rola.run(ws, &["track", "main", "--message", "first tree"]);
     checked.exits("the tree is recorded", &ran, 0);
-    checked.stdout_has("the recording says what it did", &ran, "main");
+    checked.stdout_has("the recording is summarised", &ran, "entries recorded");
     let first = layout_version(rola, ws);
 
     let ran = rola.run(ws, &["tree", "status", "main"]);
@@ -689,14 +689,7 @@ fn mixed_track(rola: &Rola, ws: &Path, checked: &mut Checked) {
         ],
     );
     checked.exits("a tree and a file are tracked together", &ran, 0);
-    checked.wants(
-        "the run reports them in the order it named them",
-        ran.stdout
-            .find("main")
-            .zip(ran.stdout.find("beside.psd"))
-            .is_some_and(|(tree, file)| tree < file),
-        "the tree is not reported before the file",
-    );
+    checked.stdout_has("the run summarises both recordings", &ran, "2 entries recorded");
 
     let ran = rola.run(ws, &["status", "main"]);
     checked.exits("the tree's chain is read", &ran, 0);

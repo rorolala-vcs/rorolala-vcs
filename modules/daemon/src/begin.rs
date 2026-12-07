@@ -37,6 +37,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex as StdMutex, PoisonError};
 use std::time::SystemTime;
 
+use log::{info, warn};
 use rorolala_auth::{
     KeyLocateRule, Member, PublicKey, SecureStream, SigningKey, env_keys_dir, find_member,
     global_keys_dir, is_valid_key_name, locate_accounts, user_keys_dir,
@@ -755,6 +756,13 @@ where
         .await
         .map_err(SessionError::Exchange)?;
 
+    info!(
+        target: "rola::daemon",
+        "request from {} for action {}",
+        request.account,
+        request.id
+    );
+
     // Which Vault the connection is served for decides who is admitted to it, so it is resolved
     // before the caller is looked for: the same name is a member of one Vault and of no other. A
     // session serves the Vault it was started for and no other, so a request that names one is a
@@ -788,6 +796,13 @@ where
         .await
         .map_err(SessionError::Exchange)?;
 
+    info!(
+        target: "rola::daemon",
+        "action {} started for {}",
+        request.id,
+        request.account
+    );
+
     // The Vault being served and its root live for this connection, so the action reaches them,
     // and what either is configured with, by borrowing them for as long as the action runs. The
     // resolution is held here rather than borrowed from the daemon's memory, so what a connection is
@@ -798,9 +813,24 @@ where
         .with_current_vault_config(&served.config)
         .with_current_root_vault_config(&served.root_vault_config)
         .with_channel(channel);
-    do_action_with(&host.actions, request.id, ctx)
-        .await
-        .map_err(SessionError::Action)?;
+    let outcome = do_action_with(&host.actions, request.id, ctx).await;
+
+    match &outcome {
+        Ok(_) => info!(
+            target: "rola::daemon",
+            "action {} finished for {}",
+            request.id,
+            request.account
+        ),
+        Err(error) => warn!(
+            target: "rola::daemon",
+            "action {} failed for {}: {error}",
+            request.id,
+            request.account
+        ),
+    }
+
+    outcome.map_err(SessionError::Action)?;
 
     Ok(())
 }

@@ -488,8 +488,8 @@ async fn main() {
         said.success()
             && fs::read(workspace.join(BROUGHT_PATH))
                 .is_ok_and(|content| content == BROUGHT_CONTENT)
-            && said.stdout.contains(&short(&BROUGHT))
-            && clean(&said.stdout).contains(BROUGHT_PATH),
+            && clean(&said.stdout).contains("1 entries brought in")
+            && clean(&said.stdout).contains("0 failed"),
         &format!(
             "it ended with {:?}, said {:?} on stdout and {:?} on stderr, and the tree holds {:?}",
             said.code,
@@ -535,6 +535,11 @@ async fn main() {
             vault_owner_of(&root, BROUGHT)
         ),
     );
+    checked.wants(
+        "the claim is summarised",
+        clean(&said.stdout).contains("entries now held by you"),
+        &format!("it said {:?}", clean(&said.stdout)),
+    );
 
     let said = run(&mut client(
         &workspace,
@@ -571,6 +576,11 @@ async fn main() {
             said.stderr.trim(),
             vault_owner_of(&root, BROUGHT)
         ),
+    );
+    checked.wants(
+        "the release is summarised",
+        clean(&said.stdout).contains("entries no longer held"),
+        &format!("it said {:?}", clean(&said.stdout)),
     );
 
     let said = run(&mut client(

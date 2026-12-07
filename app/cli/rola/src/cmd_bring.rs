@@ -53,7 +53,7 @@ use rorolala_cli_setups::{
     ResVCSIndex, ResWorkspace,
 };
 use rorolala_errors::Failure;
-use rorolala_utils_cli_theme::{Column, Role, Table, err_line, help_line, trd, warn_line};
+use rorolala_utils_cli_theme::{Role, err_line, help_line, trd, warn_line};
 use rorolala_utils_constants::DEFAULT_LAYOUT_NAME;
 use rorolala_utils_location::{Locate as _, normalize};
 use rust_i18n::t;
@@ -73,7 +73,6 @@ use crate::hash::{HashMiss, hash_head, uuid_head};
 use crate::keys::account_named;
 use crate::layout::{ErrorLayoutNoCurrent, cached_vault_copy, failed};
 use crate::progress::Reporting;
-use crate::table;
 use crate::vcs_index::{ErrorVcsIndexNoIndex, runtime as index_runtime};
 
 /// The file a variant is to be joined into, for the mode that brings a variant in rather than
@@ -1050,24 +1049,6 @@ pub struct ResultBroughtIn {
 
 #[renderer(buffer)]
 pub fn render_result_brought_in(result: ResultBroughtIn, ec: &mut ResExitCode) {
-    if !result.entries.is_empty() {
-        let mut drawn = Table::new([
-            Column::auto(t!("common.table.uuid")),
-            Column::auto(t!("common.table.remote")),
-            Column::auto(t!("common.table.local")),
-        ]);
-
-        for entry in &result.entries {
-            drawn.row([
-                table::identity(&entry.uuid),
-                table::path(entry.remote_path.as_deref().unwrap_or("-")),
-                table::path(&entry.local_path),
-            ]);
-        }
-
-        r_println!("{}", drawn.render());
-    }
-
     for cause in &result.failed {
         r_eprintln!("{}", err_line!(cause));
     }

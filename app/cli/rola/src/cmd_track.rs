@@ -36,9 +36,7 @@ use std::fmt::Write as _;
 use std::fs;
 use std::path::Path;
 
-use librorolala::write::track::batch::{
-    Action as TrackedAction, Carry, FileKind, Messages, Options, Refusal, Subject,
-};
+use librorolala::write::track::batch::{Carry, FileKind, Messages, Options, Refusal, Subject};
 use librorolala::write::track::batch::{apply, plan};
 use librorolala::write::{Journal, LayoutSnapshot, WriteError};
 use mingling::{
@@ -467,18 +465,7 @@ fn record(
     }
 
     ResultTrack {
-        items: outcome
-            .items
-            .into_iter()
-            .map(|item| TrackItem {
-                path: item.path,
-                action: match item.action {
-                    TrackedAction::Added => TrackAction::Added,
-                    TrackedAction::Updated => TrackAction::Updated,
-                    TrackedAction::Replaced => TrackAction::Replaced,
-                },
-            })
-            .collect(),
+        count: outcome.items.len(),
     }
     .into()
 }
@@ -824,43 +811,19 @@ fn fail(cause: impl Into<String>) -> Next {
     ErrorTrackFailed::cause(cause.into()).into()
 }
 
-/// What happened to one file.
-#[derive(Clone, Copy)]
-enum TrackAction {
-    /// It was not recorded before, and now is.
-    Added,
-    /// It was recorded, and its content changed.
-    Updated,
-    /// The version it was at was replaced by a new one.
-    Replaced,
-}
-
-/// One file, as `track` reports it.
-struct TrackItem {
-    /// Where it sits in the Layout.
-    path: String,
-    /// What happened to it.
-    action: TrackAction,
-}
-
 /// Result: the named files were recorded.
 #[derive(Grouped)]
 pub struct ResultTrack {
-    /// Each file, in the order it was named.
-    items: Vec<TrackItem>,
+    /// How many files were recorded.
+    count: usize,
 }
 
 #[renderer(buffer)]
 pub fn render_result_track(result: ResultTrack) {
-    for item in &result.items {
-        let said = match item.action {
-            TrackAction::Added => t!("track.result_added", path = item.path),
-            TrackAction::Updated => t!("track.result_updated", path = item.path),
-            TrackAction::Replaced => t!("track.result_replaced", path = item.path),
-        };
-
-        r_println!("{}", said.trim());
-    }
+    r_println!(
+        "{}",
+        t!("track.result_summary", count = result.count).trim()
+    );
 }
 
 /// Error: no file was named.

@@ -986,14 +986,18 @@ pub struct ResultOwnership {
 
 #[renderer(buffer)]
 pub fn render_result_ownership(result: ResultOwnership, ec: &mut ResExitCode) {
-    for item in &result.entries {
-        let said = match result.kind {
-            Own::Hold => t!("ownership.result_held", path = item.path),
-            Own::Giveup => t!("ownership.result_given", path = item.path),
-        };
+    let summary = match result.kind {
+        Own::Hold => t!(
+            "ownership.result_held_summary",
+            count = result.entries.len()
+        ),
+        Own::Giveup => t!(
+            "ownership.result_given_summary",
+            count = result.entries.len()
+        ),
+    };
 
-        r_println!("{}", said.trim());
-    }
+    r_println!("{}", summary.trim());
 
     if result.skipped > 0 {
         r_println!("{}", t!("ownership.skipped", count = result.skipped).trim());

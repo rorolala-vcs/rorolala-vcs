@@ -504,6 +504,7 @@ pub mod batch {
     use std::collections::{BTreeMap, BTreeSet};
     use std::path::{Path, PathBuf};
 
+    use log::info;
     use rorolala_errors::Failure as _;
     use rorolala_ignore::IgnoreRuleSet;
     use rorolala_layout::{Batch, EntryKind, Layout, LayoutPath, MutableData};
@@ -2021,12 +2022,16 @@ pub mod batch {
                 .update_entry(file.file.id, data)
                 .map_err(|error| Stop::Refused(layout_refusal(error)))?;
 
+            info!(target: "rola::track", "Recorded `{}`.", file.file.path.as_str());
+
             return Ok(());
         }
 
         batch
             .create_file(file.file.id, data, &file.file.path)
             .map_err(|error| Stop::Refused(layout_refusal(error)))?;
+
+        info!(target: "rola::track", "Recorded `{}`.", file.file.path.as_str());
 
         Ok(())
     }
@@ -2553,6 +2558,8 @@ pub mod batch {
         batch
             .commit()
             .map_err(|error| Stop::Refused(layout_refusal(error)))?;
+
+        info!(target: "rola::track", "Recorded `{shown}`.");
 
         let baseline = tree.baseline();
         baseline

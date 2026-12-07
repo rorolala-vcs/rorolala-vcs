@@ -79,17 +79,9 @@ track:
     en: "== `%{path}` has no description, please write a message for it"
     zh-CN: "== `%{path}` 没有任何描述，请为它填写信息"
 
-  result_added:
-    en: "added  %{path}"
-    zh-CN: "路径 %{path} 已加入"
-
-  result_updated:
-    en: "updated  %{path}"
-    zh-CN: "路径 %{path} 已更新"
-
-  result_replaced:
-    en: "replaced  %{path}"
-    zh-CN: "路径 %{path} 已替换"
+  result_summary:
+    en: "%{count} entries recorded"
+    zh-CN: "共 %{count} 条已记录"
 
   err_replace_unrecorded:
     en: "`%{path}` has no version to replace: the Layout records none for it"

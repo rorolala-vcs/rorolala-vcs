@@ -6,6 +6,7 @@
 //! so any account the Vault lets write its Layout may make one; what the Vault answers says which
 //! outcome happened, so the Workspace can change the copy it keeps to agree with it.
 
+use log::info;
 use rorolala_protocol::{Action, ActionContext, ActionError, Encodable as _, OnlyWorkspace};
 use rorolala_utils_lazyffi::lazyffi;
 use serde::Serialize;
@@ -88,6 +89,10 @@ impl Action for ActionMoveRemotePath {
         } else {
             PathMove::decode(bytes).map_err(codec_failed)?
         };
+
+        if outcome == PathMove::Moved {
+            info!(target: "rola::daemon", "Moved `{from}` to `{to}`.");
+        }
 
         Ok(PathMoveOutcome::from(outcome))
     }

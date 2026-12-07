@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::str::FromStr as _;
 
+use log::info;
 use rorolala_layout::{Batch, EntryKind as LayoutEntryKind, Layout, LayoutPath};
 use rorolala_protocol::VaultAddress;
 use rorolala_storage::{Key, StorageSet};
@@ -845,6 +846,10 @@ fn receive(
         failed.push(format!("{}: {error}", entry.uuid));
 
         return Ok(false);
+    }
+
+    if let Some(path) = entry.local_path.as_deref() {
+        info!(target: "rola::sync", "Received `{path}`.");
     }
 
     Ok(true)

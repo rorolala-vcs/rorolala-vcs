@@ -185,8 +185,8 @@ bring:
     zh-CN: 本地没有该版本所指向的内容
 
   result_summary:
-    en: "%{brought} brought in, %{failed} not done"
-    zh-CN: "已带入 %{brought} 项，未完成 %{failed} 项"
+    en: "%{brought} entries brought in, %{failed} failed"
+    zh-CN: "共 %{brought} 条已带入，%{failed} 条失败"
 
   err_tree_mark:
     en: The tree landed without its `.rola-tree` mark

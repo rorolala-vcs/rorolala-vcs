@@ -10,6 +10,7 @@
 //! rule a version change already follows: taking an entry away is a change of who holds what, and an
 //! account's own entries are its own to let go of.
 
+use log::info;
 use rorolala_protocol::{Action, ActionContext, ActionError, OnlyWorkspace};
 use rorolala_utils_lazyffi::lazyffi;
 use serde::{Deserialize, Serialize};
@@ -64,11 +65,24 @@ impl Action for ActionRemoveRemotePath {
         input: OnlyWorkspace<Self::Input>,
         mut ctx: ActionContext<'_>,
     ) -> Result<Self::Output, ActionError> {
+        let said = input.as_ref().clone();
         let outcome: EntryRemove =
             remote_transact(&mut ctx, input, |layout, request, me, admin| {
-                remove_remote(layout, &request.path, me, admin)
+                let removed = remove_remote(layout, &request.path, me, admin)?;
+
+                if removed == EntryRemove::Removed {
+                    info!(target: "rola::daemon", "Removed `{}`.", request.path);
+                }
+
+                Ok(removed)
             })
             .await?;
+
+        if let Some(request) = said
+            && outcome == EntryRemove::Removed
+        {
+            info!(target: "rola::daemon", "Removed `{}`.", request.path);
+        }
 
         Ok(EntryRemoveOutcome::from(outcome))
     }

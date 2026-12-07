@@ -16,6 +16,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use log::info;
 use rorolala_auth::Account;
 use rorolala_errors::Failure as _;
 use rorolala_ignore::IgnoreRuleSet;
@@ -583,6 +584,21 @@ pub fn settle(
     options: Options,
     cancellation: &Cancellation,
 ) -> Settled {
+    let settled = settle_outcome(carry, given, mode, options, cancellation);
+
+    log_outcome(&settled.outcome);
+
+    settled
+}
+
+/// What [`settle`] does, before it says what it did.
+fn settle_outcome(
+    carry: &Carry<'_>,
+    given: &str,
+    mode: &Mode,
+    options: Options,
+    cancellation: &Cancellation,
+) -> Settled {
     if cancellation.is_cancelled() {
         return Settled::of(Err(WriteError::Cancelled));
     }
@@ -712,6 +728,30 @@ impl AlignRequest {
             cancellation,
         )
         .outcome
+    }
+}
+
+/// Says what an alignment did, for the side the run was made on.
+fn log_outcome(outcome: &Result<Outcome, WriteError>) {
+    let Ok(outcome) = outcome else {
+        return;
+    };
+
+    match outcome {
+        Outcome::Paths(items) => {
+            for item in items {
+                info!(target: "rola::align", "{} `{}`.", did_word(item.did), item.what);
+            }
+        }
+        Outcome::Tree { path } => {
+            info!(target: "rola::align", "restored tree `{path}`.");
+        }
+        Outcome::TreeFile { path, staged } => {
+            let what = if *staged { "staged file" } else { "file" };
+
+            info!(target: "rola::align", "restored {what} `{path}`.");
+        }
+        Outcome::Refused(_) => {}
     }
 }
 
