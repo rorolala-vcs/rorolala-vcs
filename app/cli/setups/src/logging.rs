@@ -8,7 +8,7 @@ use mingling::{
     picker::{PickerArg, PickerHelper, value::Flag},
     setup::ProgramSetup,
 };
-use rorolala_utils_cli_theme::{Colorize as _, ThemeChoice, is_enabled, theme_choice};
+use rorolala_utils_cli_theme::{TextRendering, debug_line, err_line, trace_line, warn_line};
 
 /// The global flag that turns runtime diagnostics off.
 pub const GLOBAL_FLAG_NO_LOG: PickerArg<'static, Flag> = arg![no_log: Flag];
@@ -77,7 +77,10 @@ fn write_line(line: &str) {
 /// Starts runtime diagnostics unless `--no-log` asked for none.
 ///
 /// The default level is `info`: errors, warnings, and the daemon's own progress. `debug` and
-/// `trace` are a developer's to ask for with `RUST_LOG`.
+/// `trace` are a developer's to ask for with `RUST_LOG`. An `info` line is the message alone;
+/// another level is headed with its name, drawn in that level's colour. A line is written in
+/// the color language, as every other message is. The target a line came from selects it with
+/// `RUST_LOG` and is not written.
 pub struct EnvLoggerSetup;
 
 impl<ThisProgram> ProgramSetup<ThisProgram> for EnvLoggerSetup
@@ -97,48 +100,23 @@ where
             return;
         }
 
-        // The colour decision is settled before this setup runs, so it is read once here
-        // rather than for every line.
-        let painted = is_enabled()
-            && !matches!(
-                theme_choice(),
-                ThemeChoice::Text | ThemeChoice::DesktopFriendly
-            );
-
         // A logger a host embedding the program already set is left in place.
         let _ = Builder::from_env(Env::default().default_filter_or("info"))
             .format(move |_buffer, record| {
-                let line = format!(
-                    "{} {}: {}\n",
-                    level_word(record.level(), painted),
-                    record.target(),
-                    record.args()
-                );
-                write_line(&line);
+                let message = record.args().to_string();
+                let line = match record.level() {
+                    log::Level::Error => err_line("Error", &message),
+                    log::Level::Warn => warn_line("Warning", &message),
+                    log::Level::Info => TextRendering::render(&message),
+                    log::Level::Debug => debug_line("Debug", &message),
+                    log::Level::Trace => trace_line("Trace", &message),
+                };
+                write_line(&format!("{line}\n"));
 
                 Ok(())
             })
             .try_init();
     }
-}
-
-/// The level as a log line writes it, in the colour of that level.
-fn level_word(level: log::Level, painted: bool) -> String {
-    let word = level.as_str();
-
-    if !painted {
-        return word.to_owned();
-    }
-
-    let drawn = match level {
-        log::Level::Error => word.red(),
-        log::Level::Warn => word.yellow(),
-        log::Level::Info => word.white(),
-        log::Level::Debug => word.bright_black(),
-        log::Level::Trace => word.cyan(),
-    };
-
-    drawn.to_string()
 }
 
 #[cfg(test)]

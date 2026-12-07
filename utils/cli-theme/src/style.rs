@@ -43,6 +43,22 @@ pub fn warn_line(prefix: &str, content: &str) -> String {
     drawn(Level::Warning, prefix, content)
 }
 
+/// The line a debug diagnostic is written on.
+///
+/// The line [`err_line()`] draws, in the colour a debug diagnostic is drawn in.
+#[must_use]
+pub fn debug_line(prefix: &str, content: &str) -> String {
+    drawn(Level::Debug, prefix, content)
+}
+
+/// The line a trace diagnostic is written on.
+///
+/// The line [`err_line()`] draws, in the colour a trace diagnostic is drawn in.
+#[must_use]
+pub fn trace_line(prefix: &str, content: &str) -> String {
+    drawn(Level::Trace, prefix, content)
+}
+
 /// The line a way out is offered on.
 ///
 /// The line [`err_line()`] draws, in the colour help is drawn in.
@@ -93,6 +109,34 @@ macro_rules! warn_line {
     };
 }
 
+/// The line a debug diagnostic is written on, written out where it is used.
+///
+/// [`err_line!`](macro@crate::err_line) under the name a debug diagnostic is usually
+/// written with.
+#[macro_export]
+macro_rules! debug_line {
+    ($prefix:expr => $($message:tt)+) => {
+        $crate::debug_line(&$prefix, &$crate::__message!($($message)+))
+    };
+    ($($message:tt)+) => {
+        $crate::debug_line("Debug", &$crate::__message!($($message)+))
+    };
+}
+
+/// The line a trace diagnostic is written on, written out where it is used.
+///
+/// [`err_line!`](macro@crate::err_line) under the name a trace diagnostic is usually
+/// written with.
+#[macro_export]
+macro_rules! trace_line {
+    ($prefix:expr => $($message:tt)+) => {
+        $crate::trace_line(&$prefix, &$crate::__message!($($message)+))
+    };
+    ($($message:tt)+) => {
+        $crate::trace_line("Trace", &$crate::__message!($($message)+))
+    };
+}
+
 /// The line a way out is offered on, written out where it is used.
 ///
 /// [`err_line!`](macro@crate::err_line) under the name help is usually offered with.
@@ -106,10 +150,10 @@ macro_rules! help_line {
     };
 }
 
-/// What a message written in the source says, given to the three lines above.
+/// What a message written in the source says, given to the lines above.
 ///
 /// Not meant to be called: it is the one place that decides what a written message is,
-/// so that the three do not each carry their own answer. A message written out is read
+/// so that the lines do not each carry their own answer. A message written out is read
 /// by [`format!`], whether or not it turns out to hold anything to fill in, and one
 /// the program already holds is taken as it stands.
 #[doc(hidden)]
@@ -134,16 +178,25 @@ enum Level {
     Error,
     /// Something that is about to.
     Warning,
+    /// Something a developer asked to see.
+    Debug,
+    /// Something a developer asked to see in full.
+    Trace,
     /// Something the reader can do about it.
     Help,
 }
 
 impl Level {
     /// The colour the line is written in where the theme carries only the sixteen colours.
+    ///
+    /// An upper-case name is the bright version of that colour, so `BLACK` is the gray the
+    /// terminal shows above black.
     const fn colour(self) -> &'static str {
         match self {
             Self::Error => "RED",
             Self::Warning => "YELLOW",
+            Self::Debug => "BLACK",
+            Self::Trace => "cyan",
             Self::Help => "green",
         }
     }
@@ -151,12 +204,14 @@ impl Level {
     /// The colour the line is written in where the theme carries true color.
     ///
     /// The prefix is the same `Name:` it is everywhere; only the colour is the brighter one a
-    /// true-color terminal can show. The three stay apart in hue rather than all becoming white or
-    /// bold, so a line still reads as which of the three it is at a glance.
+    /// true-color terminal can show. The levels stay apart in hue rather than all becoming white or
+    /// bold, so a line still reads as which of them it is at a glance.
     const fn vivid_colour(self) -> &'static str {
         match self {
             Self::Error => "#ff4d4d",
             Self::Warning => "#ffd93d",
+            Self::Debug => "#8c8c8c",
+            Self::Trace => "#4dffff",
             Self::Help => "#4dff88",
         }
     }
@@ -164,12 +219,14 @@ impl Level {
     /// What the line is called where what reads it is a program rather than a person
     ///
     /// A word rather than the name the line was reported under, because a program that draws a
-    /// report says which of the three a line is in the shape it draws it with, and the name is for
+    /// report says which of them a line is in the shape it draws it with, and the name is for
     /// whoever is looking something up in the source.
     const fn word(self) -> &'static str {
         match self {
             Self::Error => "err",
             Self::Warning => "warn",
+            Self::Debug => "debug",
+            Self::Trace => "trace",
             Self::Help => "help",
         }
     }
@@ -260,6 +317,14 @@ mod tests {
             source(Level::Help, "HELP", CONTENT, ThemeChoice::DesktopFriendly),
             "help: Fail to load vault!"
         );
+        assert_eq!(
+            source(Level::Debug, "DEBUG", CONTENT, ThemeChoice::DesktopFriendly),
+            "debug: Fail to load vault!"
+        );
+        assert_eq!(
+            source(Level::Trace, "TRACE", CONTENT, ThemeChoice::DesktopFriendly),
+            "trace: Fail to load vault!"
+        );
 
         // A message of several lines comes as it was written, blank line and all: the window reads the
         // lines as it goes, and a line that was joined here would be two things said as one.
@@ -292,6 +357,14 @@ mod tests {
             source(Level::Help, "Help", CONTENT, ThemeChoice::Simple),
             "[[green]]Help:[[/]] *Fail to load vault!*"
         );
+        assert_eq!(
+            source(Level::Debug, "Debug", CONTENT, ThemeChoice::Simple),
+            "[[BLACK]]Debug:[[/]] *Fail to load vault!*"
+        );
+        assert_eq!(
+            source(Level::Trace, "Trace", CONTENT, ThemeChoice::Simple),
+            "[[cyan]]Trace:[[/]] *Fail to load vault!*"
+        );
     }
 
     #[test]
@@ -308,6 +381,14 @@ mod tests {
             source(Level::Help, "Help", CONTENT, ThemeChoice::Pretty),
             "[[#4dff88]]Help:[[/]] *Fail to load vault!*"
         );
+        assert_eq!(
+            source(Level::Debug, "Debug", CONTENT, ThemeChoice::Pretty),
+            "[[#8c8c8c]]Debug:[[/]] *Fail to load vault!*"
+        );
+        assert_eq!(
+            source(Level::Trace, "Trace", CONTENT, ThemeChoice::Pretty),
+            "[[#4dffff]]Trace:[[/]] *Fail to load vault!*"
+        );
     }
 
     #[test]
@@ -316,6 +397,8 @@ mod tests {
             for line in [
                 err_line(PREFIX, CONTENT),
                 super::warn_line("Warning", CONTENT),
+                super::debug_line("Debug", CONTENT),
+                super::trace_line("Trace", CONTENT),
                 super::help_line("Help", CONTENT),
             ] {
                 assert!(line.contains(CONTENT), "{line:?}");
@@ -340,6 +423,14 @@ mod tests {
             assert_eq!(
                 crate::warn_line!("Fail to load vault!"),
                 super::warn_line("Warning", "Fail to load vault!")
+            );
+            assert_eq!(
+                crate::debug_line!("Fail to load vault!"),
+                super::debug_line("Debug", "Fail to load vault!")
+            );
+            assert_eq!(
+                crate::trace_line!("Fail to load vault!"),
+                super::trace_line("Trace", "Fail to load vault!")
             );
             assert_eq!(
                 crate::help_line!("Fail to load vault!"),

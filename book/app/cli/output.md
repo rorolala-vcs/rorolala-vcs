@@ -89,14 +89,14 @@ When `--json` or `--json-pretty` is used, progress is written as one JSON record
 
 ## Logs
 
-A run writes runtime diagnostics to standard error. The default level is `info`; `DEBUG` and `TRACE` stay hidden until `RUST_LOG` names them, which can also select a level for one target. `--no-log` silences the diagnostics.
+A run writes runtime diagnostics to standard error. The default level is `info`; `Debug` and `Trace` stay hidden until `RUST_LOG` names them, which can also select a level for one target. `--no-log` silences the diagnostics.
 
 ```sh
 RUST_LOG=rola::network=debug rola fetch
 rola sync --no-log
 ```
 
-A line is `LEVEL target: message`. The level word is coloured for a terminal: `ERROR` red, `WARN` yellow, `INFO` white, `DEBUG` gray, `TRACE` cyan. `--no-color`, the `text` theme and the desktop-friendly theme write it plain. The target names the part of the run that spoke, as in `rola::network` or `rola::sync`.
+A line at `info` is the message alone. A line at another level is headed with the level, `Trace:`, `Debug:`, `Warning:` or `Error:`, drawn in that level's colour: `Trace` cyan, `Debug` gray, `Warning` yellow, `Error` red. `--no-color`, the `text` theme and the desktop-friendly theme write the head without colour. A message is drawn in the color language, as any other message is. The target a line came from is what `RUST_LOG` selects by and is not written.
 
 While a terminal progress bar is drawn, a log line is written above it and the bar is redrawn below, so the bar never covers a log line.
 

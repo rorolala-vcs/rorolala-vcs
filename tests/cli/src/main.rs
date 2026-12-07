@@ -214,7 +214,7 @@ fn runtime_logs(rola: &Rola, dir: &Path, checked: &mut Checked) {
     checked.stderr_has(
         "`RUST_LOG=rola=debug` shows debug lines",
         &ran,
-        "DEBUG rola",
+        "Debug: ",
     );
 
     let mut command = rola.command(dir, &["--no-log", "--version"]);
@@ -223,7 +223,7 @@ fn runtime_logs(rola: &Rola, dir: &Path, checked: &mut Checked) {
     checked.exits("`--no-log` ends successfully", &ran, 0);
     checked.wants(
         "`--no-log` silences the diagnostics",
-        !ran.stderr.contains("DEBUG rola"),
+        !ran.stderr.contains("Debug: "),
         &said(&ran),
     );
 
@@ -232,19 +232,19 @@ fn runtime_logs(rola: &Rola, dir: &Path, checked: &mut Checked) {
     let ran = run(&mut command);
     checked.wants(
         "`RUST_LOG=rola=info` shows no debug lines",
-        !ran.stderr.contains("DEBUG rola"),
+        !ran.stderr.contains("Debug: "),
         &said(&ran),
     );
 
     let ran = rola.run(dir, &["--version"]);
     checked.wants(
         "a run that asked for nothing shows no debug lines",
-        !ran.stderr.contains("DEBUG rola"),
+        !ran.stderr.contains("Debug: "),
         &said(&ran),
     );
     checked.wants(
         "a run that asked for nothing shows no trace lines",
-        !ran.stderr.contains("TRACE rola"),
+        !ran.stderr.contains("Trace: "),
         &said(&ran),
     );
 
@@ -258,7 +258,7 @@ fn runtime_logs(rola: &Rola, dir: &Path, checked: &mut Checked) {
     checked.stderr_has(
         "a terminal draws the level word in colour",
         &ran,
-        "\u{1b}[90mDEBUG",
+        "\u{1b}[90mDebug:",
     );
 
     let mut command = rola.command(dir, &["--theme-choice=simple", "--no-color", "--version"]);
@@ -273,7 +273,7 @@ fn runtime_logs(rola: &Rola, dir: &Path, checked: &mut Checked) {
         !ran.stderr.contains('\u{1b}'),
         &said(&ran),
     );
-    checked.stderr_has("`--no-color` keeps the line itself", &ran, "DEBUG rola");
+    checked.stderr_has("`--no-color` keeps the line itself", &ran, "Debug: ");
 }
 
 /// What the program beside `rola` answers when a run names a migration tool.
