@@ -59,7 +59,7 @@ const ROOT: Blake3Hash = [0; 32];
 /// Every tree entry of the place the run stands in is rebuilt, the entries of a fetched Layout copy
 /// included, and the tree's baseline is moved with it. `--dry-run` says what would change without
 /// writing anything, and `--at` names the Workspace or Vault from outside it.
-#[must_use]
+#[must_use = "the exit code says whether the migration ran"]
 pub fn migrate_tool_entry(args: &[String]) -> ExitCode {
     let (help, dry_run, at, rest) = Picker::<'_, ()>::from(args.to_vec())
         .pick_or_default(HELP_ARG)
