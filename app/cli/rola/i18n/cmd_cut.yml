@@ -33,8 +33,8 @@ cut:
     zh-CN: 截掉文件的老历史，在保留的版本处开始一个新文件，只改变每个版本的基
 
   result:
-    en: "Cut `%{file}` at `%{point}`: the new file records `%{to}`, %{count} versions kept"
-    zh-CN: "已在 `%{point}` 处裁切 `%{file}`：新文件记录 `%{to}`，保留了 %{count} 个版本"
+    en: "Cut `%{file}` at `%{point}`: new UUID `%{uuid}`, version `%{to}`, %{count} versions kept"
+    zh-CN: "已在 `%{point}` 处裁切 `%{file}`：新 UUID `%{uuid}`，版本 `%{to}`，保留了 %{count} 个版本"
 
   result_kept_uuid:
     en: "Cut `%{file}` at `%{point}`: `%{uuid}` now records `%{to}`, %{count} versions kept, forked from the Vault"

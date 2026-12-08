@@ -4126,6 +4126,7 @@ fn cutting(rola: &Rola, dir: &Path, files: &Path, checked: &mut Checked) {
 
     let new_uuid = entry_field(rola, dir, "a.psd", "uuid").expect("the entry after the cut");
     let new_version = entry_field(rola, dir, "a.psd", "version").expect("the version after the cut");
+    checked.stdout_has("the default run names the new Uuid", &ran, &new_uuid);
     checked.wants(
         "the path records a new Uuid",
         new_uuid != old_uuid,

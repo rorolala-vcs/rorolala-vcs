@@ -327,6 +327,7 @@ pub fn handle_cut(
                         "cut.result",
                         file = file,
                         point = outcome.point,
+                        uuid = outcome.uuid,
                         to = outcome.to,
                         count = outcome.kept
                     )
