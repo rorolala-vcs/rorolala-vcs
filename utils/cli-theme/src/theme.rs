@@ -61,10 +61,10 @@ impl ThemeChoice {
     /// The `Pretty` test is an approximation on purpose: a terminal carries no answer
     /// about its font, so this reads what the environment does say. A listed terminal is
     /// trusted for the color depth as well as the glyphs, since the list is made of
-    /// 24-bit terminals; `COLORTERM` and `TERM` are read for a terminal that names itself
-    /// some other way, which can only lower the choice, never raise it. A terminal that
-    /// is not on the list, or a run that asks for another theme, is answered as it always
-    /// was.
+    /// 24-bit terminals. `COLORTERM` is read on top of that: a value that names a lower
+    /// depth lowers the choice to `Simple`, and one that names 24-bit leaves it. A
+    /// terminal that is not on the list is not raised by what it says about its depth,
+    /// and a run that asks for another theme is answered as it always was.
     #[must_use]
     pub fn auto_select() -> Self {
         if !io::stdout().is_terminal() {
@@ -134,19 +134,18 @@ fn draws_pretty_for(
     program: Option<&str>,
     markers: &[bool],
 ) -> bool {
-    let modern = modern_terminal(program, term, markers);
-
-    modern && has_true_color(colorterm, term, modern)
+    modern_terminal(program, term, markers) && !says_less_than_true_color(colorterm, term)
 }
 
-/// Whether the terminal draws 24-bit color, or is one of the terminals known to.
+/// Whether the environment says the terminal carries less than 24-bit color.
 ///
-/// A listed terminal is trusted for the depth as well as the glyphs: Windows Terminal, Zed and the
-/// others are 24-bit terminals, and requiring `COLORTERM` from them would be asking them to repeat
-/// what their own name already says. `COLORTERM` and `TERM` are still read for the terminals that
-/// name themselves some other way.
-fn has_true_color(colorterm: Option<&str>, term: Option<&str>, modern: bool) -> bool {
-    modern || true_color(colorterm, term)
+/// A listed terminal is trusted for the depth its name promises, and `COLORTERM` is what can lower
+/// that trust: it names the depth directly, and a value that is not a 24-bit spelling is the
+/// terminal saying it has less. `TERM` is read for the positive spelling (`direct`) by
+/// [`true_color`], not for a lower one, because a modern terminal often sets a 256-color `TERM` for
+/// the programs that read it.
+fn says_less_than_true_color(colorterm: Option<&str>, term: Option<&str>) -> bool {
+    !true_color(colorterm, term) && colorterm.is_some_and(|value| !value.trim().is_empty())
 }
 
 /// Whether the environment says the terminal draws 24-bit color.
@@ -257,6 +256,27 @@ mod tests {
         // A listed terminal is trusted for the depth as well as the glyphs: Windows
         // Terminal and Zed need not set `COLORTERM` to be known to draw 24-bit color.
         assert!(draws_pretty_for(None, Some("xterm-kitty"), None, &[]));
+        // A `COLORTERM` that names a lower depth is the terminal saying it has less, so a
+        // listed terminal is lowered to `Simple`.
+        assert!(!draws_pretty_for(
+            Some("256"),
+            Some("xterm-kitty"),
+            None,
+            &[]
+        ));
+        assert!(!draws_pretty_for(
+            Some("256"),
+            Some("xterm-256color"),
+            Some("zed"),
+            &[]
+        ));
+        // A 24-bit `COLORTERM` leaves the listed terminal at `Pretty`.
+        assert!(draws_pretty_for(
+            Some("24bit"),
+            Some("xterm-kitty"),
+            None,
+            &[]
+        ));
         assert!(draws_pretty_for(
             None,
             Some("xterm-256color"),
