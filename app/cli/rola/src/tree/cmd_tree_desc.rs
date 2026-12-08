@@ -26,6 +26,7 @@ use crate::Next;
 use crate::editor::{ResEditor, open};
 use crate::exit_codes::{EC_ERR_TREE_FAILED, EC_HELP};
 use crate::failure::failure;
+use crate::scratch::Scratch;
 use crate::tree::cmd_tree::{ErrorTreeShouldInWorkspace, locate};
 
 #[help(buffer)]
@@ -110,17 +111,18 @@ pub fn tree_desc(
     // The editor works on a scratch file, as `rola track` does, and what it wrote is staged only
     // after it ends well: an editor that fails, or a run stopped while it is open, leaves the
     // description that was staged before untouched.
-    let path = held.get_root().join(WORKSPACE_EDITING_PATH);
+    let scratch = Scratch::new(held.get_root().join(WORKSPACE_EDITING_PATH));
+    let path = scratch.path();
     let header = editing_header();
-    if let Err(error) = fs::write(&path, format!("{header}{existing}")) {
+    if let Err(error) = fs::write(path, format!("{header}{existing}")) {
         return ErrorTreeDescFailed::new(error.to_string()).into();
     }
 
-    if let Err(error) = open(editor, &path) {
+    if let Err(error) = open(editor, path) {
         return error.into();
     }
 
-    let edited = match fs::read_to_string(&path) {
+    let edited = match fs::read_to_string(path) {
         Ok(edited) => edited,
         Err(error) => return ErrorTreeDescFailed::new(error.to_string()).into(),
     };

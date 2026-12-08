@@ -72,6 +72,7 @@ use crate::layout::{
     ErrorLayoutExists, ErrorLayoutFailed, ErrorLayoutMissing, ErrorLayoutShouldInWorkspace, chosen,
 };
 use crate::progress::Reporting;
+use crate::scratch::Scratch;
 
 /// The longest a message may be, in bytes.
 ///
@@ -621,7 +622,8 @@ fn edit_messages(
         Err(error) => return Err(error.into()),
     };
 
-    let path = root.join(WORKSPACE_EDITING_PATH);
+    let scratch = Scratch::new(root.join(WORKSPACE_EDITING_PATH));
+    let path = scratch.path();
     let mut prefill: Vec<String> = prefill.to_vec();
     let mut warnings: Vec<String> = Vec::new();
     let mut global = if subjects.len() == 1 {
@@ -632,17 +634,17 @@ fn edit_messages(
 
     for _ in 0..EDIT_ATTEMPTS {
         if let Err(error) = fs::write(
-            &path,
+            path,
             template(subjects, &global, &prefill, &warnings, creator),
         ) {
             return Err(fail(error.to_string()));
         }
 
-        if let Err(error) = open(editor_name, &path) {
+        if let Err(error) = open(editor_name, path) {
             return Err(error.into());
         }
 
-        let text = match fs::read_to_string(&path) {
+        let text = match fs::read_to_string(path) {
             Ok(text) => text,
             Err(error) => return Err(fail(error.to_string())),
         };

@@ -37,7 +37,8 @@ pub const WORKSPACE_LAYOUT_DIR: &str = "./.rola/layout/";
 /// A message is written where it can be edited as text, the whole of what a run records, the group
 /// it applies to and what each file did, so the editor writes one file the run then reads back. It
 /// lives in the Workspace's data directory, beside the rest of what the Workspace keeps for itself,
-/// since it is not part of the work.
+/// since it is not part of the work. A command removes it when it is done with it, whether it records
+/// anything or not.
 #[lazyffi(export = ROLA_WORKSPACE_EDITING_PATH)]
 pub const WORKSPACE_EDITING_PATH: &str = "./.rola/EDITING.md";
 

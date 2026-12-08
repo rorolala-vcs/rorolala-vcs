@@ -748,6 +748,7 @@ fn desc_editor(rola: &Rola, ws: &Path, checked: &mut Checked) {
     let place = ws.parent().expect("the sandbox");
     let tree = ws.join("main");
     let staged = tree.join(".rola-tree").join("description");
+    let sheet = tree.join(".rola").join("EDITING.md");
     let read = || fs::read_to_string(&staged).ok();
 
     let ran = rola.run(&tree, &["tree", "write-desc", "old staged"]);
@@ -766,6 +767,11 @@ fn desc_editor(rola: &Rola, ws: &Path, checked: &mut Checked) {
         read().as_deref() == Some("old staged"),
         "a failed editor changed the staged description",
     );
+    checked.wants(
+        "a failed editor leaves no scratch sheet",
+        !sheet.exists(),
+        "the scratch sheet was left behind",
+    );
 
     let editor = fake_editor(place, "edited description", 0);
     let ran = rola.run(&tree, &["tree", "desc", ".", "--editor", &editor]);
@@ -774,6 +780,11 @@ fn desc_editor(rola: &Rola, ws: &Path, checked: &mut Checked) {
         "what the editor wrote is what is staged",
         read().as_deref() == Some("edited description"),
         "the staged description is not what the editor wrote",
+    );
+    checked.wants(
+        "a finished editor leaves no scratch sheet",
+        !sheet.exists(),
+        "the scratch sheet was left behind",
     );
 
     let ran = rola.run(
