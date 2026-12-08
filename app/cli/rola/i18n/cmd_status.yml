@@ -57,12 +57,12 @@ status:
     zh-CN: "文件映射来自 %{vault} 的 %{path}"
 
   holder_held:
-    en: "The file is held by `%{holder}`"
-    zh-CN: "文件由 `%{holder}` 持有"
+    en: "The entry is held by `%{holder}`"
+    zh-CN: "条目由 `%{holder}` 持有"
 
   holder_nobody:
-    en: The file is held by nobody
-    zh-CN: 文件无人持有
+    en: The entry is held by nobody
+    zh-CN: 条目无人持有
 
   state_mine_same:
     en: You hold the file, and it is currently unmodified

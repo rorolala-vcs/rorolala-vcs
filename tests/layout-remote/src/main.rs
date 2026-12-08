@@ -1882,7 +1882,7 @@ async fn main() {
         said.success()
             && chain.contains("The file is mapped from")
             && chain.contains("in origin")
-            && (chain.contains("You hold the file") || chain.contains("The file is held by")),
+            && (chain.contains("You hold the file") || chain.contains("The entry is held by")),
         &format!("it ended with {:?} and said {chain:?}", said.code),
     );
 
