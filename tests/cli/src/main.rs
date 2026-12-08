@@ -1286,6 +1286,17 @@ fn index(rola: &Rola, ws: &Path, checked: &mut Checked) {
     );
     checked.stdout_has("the root version is listed among the versions", &ran, &root);
 
+    let ran = rola.run(ws, &["vcs-index", "ls-versions", "--json"]);
+    checked.exits("the versions are listed as records", &ran, 0);
+    let listed = jsonl(&ran);
+    checked.wants(
+        "a version record names its own hash",
+        listed
+            .iter()
+            .any(|value| value.get("hash").and_then(JsonValue::as_str) == Some(root.as_str())),
+        &said(&ran),
+    );
+
     let ran = rola.run(ws, &["vcs-index", "read", &root]);
     checked.exits("one index object is read back", &ran, 0);
     checked.stdout_has("what is read names the object", &ran, &root);

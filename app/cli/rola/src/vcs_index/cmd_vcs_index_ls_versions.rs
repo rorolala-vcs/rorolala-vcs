@@ -99,15 +99,17 @@ pub fn handle_vcs_index_ls_versions(
             .block_on(index.read(Key::new(*version.variant())))
             .ok()
             .and_then(|object| object.expect_variant().ok());
+        let hash = key.hex();
         if !format.is_structured() {
             published.push(serde_json::json!({
-                "hash": key.hex(),
+                "hash": &hash,
                 "version_num": number,
                 "version": &version,
                 "variant": &variant,
             }));
         }
         versions.push(ItemVersion {
+            hash,
             version_num: number,
             version,
             variant,
@@ -125,9 +127,11 @@ pub fn handle_vcs_index_ls_versions(
     ResultVcsIndexLsVersions { versions }.into()
 }
 
-/// One version, its number, and the variant it points at when it can be read.
+/// One version, its hash, its number, and the variant it points at when it can be read.
 #[derive(Clone, Grouped, StructuralData, Serialize)]
 pub struct ItemVersion {
+    /// The version's hash, as hex, which is the key the index holds it under.
+    hash: String,
     /// The number worked out for the version, or nothing when the chain could not be traced.
     version_num: Option<u64>,
     /// The version.
@@ -142,13 +146,12 @@ pub fn render_item_version(item: ItemVersion) {
     let number = item
         .version_num
         .map_or_else(|| "?".to_owned(), |num| num.to_string());
-    let version = item.version.hash().hex();
     let variant = hex(item.version.variant());
 
     r_println!(
         "{}:{} -> {}",
         number,
-        Role::Revision.paint(hash_head(&version)),
+        Role::Revision.paint(hash_head(&item.hash)),
         Role::Revision.paint(hash_head(&variant))
     );
 }
