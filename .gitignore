@@ -54,6 +54,111 @@
 # generated-by: dev/todo/todo.py
 /todo/
 
+# AI coding agents: the state and config files editor-side assistants write.
+# - Local to each assistant and safe to delete, though the settings go with them.
+# - The file lists each assistant's own names; `.claude/settings.local.json` is already covered by `.claude/`.
+# generated-by: null
+
+# Claude Code: the state directory and local instruction files.
+# - `.claude/` holds settings and history; `CLAUDE.local.md` and `.claudeignore` are local notes.
+# generated-by: null
+.claude/
+.claudeignore
+CLAUDE.local.md
+
+# Cursor: the state directory, rules and composer history.
+# - `cursor-composer-*` holds the composer's scratch copies.
+# generated-by: null
+.cursor/
+.cursorignore
+.cursorrules
+.cursor-tutor/
+.cursor-settings/
+.cursor-server/
+.cursor-chat-history/
+cursor-composer-*/
+
+# Aider: the config and history files, and its ignore list.
+# - `.aider*` covers `.aider.conf.yml`, `.aider.chat.history.md` and the rest.
+# generated-by: null
+.aider*
+.aiderignore
+
+# Continue: the assistant's config and session directory.
+# generated-by: null
+.continue/
+
+# GitHub Copilot: the assistant's workspace files and repository instructions.
+# - `copilot-instructions.md` is the repository's own prompt, written by the assistant.
+# generated-by: null
+.copilot/
+copilot-workspace.json
+.github/copilot/
+.github/copilot-instructions.md
+
+# Codeium / Windsurf: the assistant's state, rules and ignore list.
+# generated-by: null
+.codeium/
+.windsurf/
+.windsurfrules
+.codeiumignore
+
+# OpenAI Codex: the assistant's state directory.
+# generated-by: null
+.codex/
+
+# DeepSeek Harness: the `dsh` assistant's state directory.
+# generated-by: null
+.dsh/
+
+# WorkBuddy / CodeBuddy: the assistant's state directory.
+# generated-by: null
+.workbuddy/
+
+# JetBrains Junie: the assistant's state directory.
+# generated-by: null
+.junie/
+
+# Cline: the rules file and directory.
+# generated-by: null
+.clinerules
+.clinerules/
+
+# Roo Code: the rules file and state directory.
+# generated-by: null
+.roorules
+.roo/
+
+# Kilo Code: the rules file and state directory.
+# generated-by: null
+.kilocoderules
+.kilocode/
+
+# Google Gemini CLI: the state directory and ignore list.
+# generated-by: null
+.gemini/
+.geminiignore
+
+# Sourcegraph Cody: the assistant's state directory.
+# generated-by: null
+.cody/
+
+# TabNine: the assistant's state directory.
+# generated-by: null
+.tabnine/
+
+# oh-my-claudecode: the plugin's state directory.
+# generated-by: null
+.omc/
+
+# Warp: the assistant's instruction file at the repository root.
+# generated-by: null
+WARP.md
+
+# Google Jules: the assistant's instruction file at the repository root.
+# generated-by: null
+JULES.md
+
 # gitignore-boundary: costly above, temporary below
 # - Above: build output, caches, fetched and generated assets, captured corpora, and the plans under `todo/`.
 # - Below: drafts, logs, benchmark and coverage output, temporary files, and editor or OS state.
