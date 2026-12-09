@@ -1751,17 +1751,21 @@ fn seeds(
         );
     }
 
-    if is_pattern(reference) {
-        let matched = matching(reference, paths)?;
+    // `./a.txt` and `a.txt` are one name: a shell that hands a pattern over unexpanded hands the
+    // `./` over with it, and a Layout path is never written with one.
+    let spelling = reference.strip_prefix("./").unwrap_or(reference);
+
+    if is_pattern(spelling) {
+        let matched = matching(spelling, paths)?;
 
         if matched.is_empty() {
             return Err(Refusal::Unknown(reference.to_owned()));
         }
 
-        return Ok((pattern_base(reference), matched));
+        return Ok((pattern_base(spelling), matched));
     }
 
-    let Ok(path) = LayoutPath::new(reference) else {
+    let Ok(path) = LayoutPath::new(spelling) else {
         return Err(Refusal::Unknown(reference.to_owned()));
     };
 
@@ -1822,10 +1826,15 @@ fn is_pattern(reference: &str) -> bool {
         .any(|character| matches!(character, '*' | '?' | '[' | '{'))
 }
 
-/// The paths among `paths` that the glob `reference` names, keeping the order they came in.
+/// The names among `paths` that the glob `reference` names, in path order.
 ///
 /// Separators are literal, the way a shell reads a pattern: `*` names what is directly under a
 /// directory and `**` what is anywhere below it, rather than `*` swallowing a whole tree.
+///
+/// What a pattern selects is a name of the Layout, and a directory is one of them even when no entry
+/// stands at it: `*` at the top names every name the Layout has there, and a directory it names
+/// brings what is under it, which is what makes `rola bring '*' .` the whole of a Vault's Layout
+/// rather than only the entries sitting at its root.
 ///
 /// # Errors
 ///
@@ -1837,11 +1846,36 @@ fn matching(reference: &str, paths: &[LayoutPath]) -> Result<Vec<LayoutPath>, Re
         .map_err(|_| Refusal::Argument)?;
     let matcher = glob.compile_matcher();
 
-    Ok(paths
+    // Every directory a path is under is a name in its own right, which is what a pattern reads.
+    // They are collected as the paths name them and deduplicated before anything is spelled as a
+    // path, since a Layout holds far more entries than directories.
+    let mut holding: Vec<&str> = Vec::new();
+    for path in paths {
+        let mut at = path.as_str();
+        while let Some((directory, _)) = at.rsplit_once('/') {
+            holding.push(directory);
+            at = directory;
+        }
+    }
+    holding.sort_unstable();
+    holding.dedup();
+
+    let mut named: Vec<LayoutPath> = paths
         .iter()
         .filter(|path| matcher.is_match(path.as_str()))
         .cloned()
-        .collect())
+        .collect();
+
+    named.extend(
+        holding
+            .into_iter()
+            .filter(|name| matcher.is_match(name))
+            .filter_map(|name| LayoutPath::new(name).ok()),
+    );
+    named.sort_unstable();
+    named.dedup();
+
+    Ok(named)
 }
 
 /// Where the operands say the references are to land.
@@ -2440,14 +2474,20 @@ mod tests {
             path("README.md"),
         ];
 
+        // A directory is a name of its own, so `Installers/*` names the folder as well as the file
+        // standing beside it; what the folder holds is brought in with it, one step later.
         assert_eq!(
             matching("Installers/*", &paths).unwrap(),
-            vec![path("Installers/0dCloud.pkg.tar.zst")]
+            vec![
+                path("Installers/0dCloud.pkg.tar.zst"),
+                path("Installers/sub")
+            ]
         );
         assert_eq!(
             matching("Installers/**", &paths).unwrap(),
             vec![
                 path("Installers/0dCloud.pkg.tar.zst"),
+                path("Installers/sub"),
                 path("Installers/sub/extra.pkg")
             ]
         );
@@ -2471,7 +2511,7 @@ mod tests {
         );
         assert_eq!(
             matching("a/**", &paths).unwrap(),
-            vec![path("a/b.psd"), path("a/c/d.psd")]
+            vec![path("a/b.psd"), path("a/c"), path("a/c/d.psd")]
         );
         assert_eq!(
             matching("a/**/d.psd", &paths).unwrap(),
@@ -2481,8 +2521,21 @@ mod tests {
             matching("a/**/b.psd", &paths).unwrap(),
             vec![path("a/b.psd")]
         );
-        // A `**` alone names every path, the way a shell reads it.
-        assert_eq!(matching("**", &paths).unwrap().len(), 3);
+        // A `**` alone names every name there is, the entries and the directories that hold them.
+        assert_eq!(matching("**", &paths).unwrap().len(), 5);
+    }
+
+    /// A pattern at the top names the directories as well as the files, so what is under one comes
+    /// in: `*` is the whole of the Vault's Layout, which a reading of the entry paths alone could
+    /// not reach.
+    #[test]
+    fn a_pattern_at_the_top_reaches_what_a_directory_holds() {
+        let paths = [path("art/a.psd"), path("art/sub/b.psd"), path("readme.md")];
+
+        assert_eq!(
+            matching("*", &paths).unwrap(),
+            vec![path("art"), path("readme.md")]
+        );
     }
 
     #[test]
@@ -2817,6 +2870,14 @@ mod tests {
         let wanted = resolve(&remote, &local, &here, &["*.txt".to_owned()], None, false)
             .expect("the glob resolves");
         assert_eq!(wanted.len(), 2);
+
+        // A pattern at the top names the folder as well as the files, so the whole of the upstream
+        // root comes in, and a `./` in front of it is the same spelling.
+        for reference in ["*", "./*"] {
+            let wanted = resolve(&remote, &local, &here, &[reference.to_owned()], None, false)
+                .expect("the top glob resolves");
+            assert_eq!(wanted.len(), 3, "{reference}");
+        }
 
         // A folder is one reference and brings what stands under it in with it.
         let wanted = resolve(&remote, &local, &here, &["art".to_owned()], None, false)

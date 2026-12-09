@@ -362,17 +362,21 @@ fn seeds(
         );
     }
 
-    if is_pattern(reference) {
-        let matched = matching(reference, paths, vault)?;
+    // `./a.txt` and `a.txt` are one name: a shell that hands a pattern over unexpanded hands the
+    // `./` over with it, and a Layout path is never written with one.
+    let spelling = reference.strip_prefix("./").unwrap_or(reference);
+
+    if is_pattern(spelling) {
+        let matched = matching(spelling, paths, vault)?;
 
         if matched.is_empty() {
             return Err(unknown());
         }
 
-        return Ok((pattern_base(reference), matched));
+        return Ok((pattern_base(spelling), matched));
     }
 
-    let Ok(path) = LayoutPath::new(reference) else {
+    let Ok(path) = LayoutPath::new(spelling) else {
         return Err(unknown());
     };
 
@@ -404,10 +408,15 @@ fn is_pattern(reference: &str) -> bool {
         .any(|character| matches!(character, '*' | '?' | '[' | '{'))
 }
 
-/// The paths among `paths` that the glob `reference` names, keeping the order they came in.
+/// The names among `paths` that the glob `reference` names, in path order.
 ///
 /// Separators are literal, the way a shell reads a pattern: `*` names what is directly under a
 /// directory and `**` what is anywhere below it, rather than `*` swallowing a whole tree.
+///
+/// What a pattern selects is a name of the Layout, and a directory is one of them even when no entry
+/// stands at it: `*` at the top names every name the Layout has there, and a directory it names
+/// brings what is under it, which is what makes `bring '*' .` the whole of a Vault's Layout rather
+/// than only the entries sitting at its root.
 ///
 /// # Errors
 ///
@@ -426,11 +435,36 @@ fn matching(
         })?;
     let matcher = glob.compile_matcher();
 
-    Ok(paths
+    // Every directory a path is under is a name in its own right, which is what a pattern reads.
+    // They are collected as the paths name them and deduplicated before anything is spelled as a
+    // path, since a Layout holds far more entries than directories.
+    let mut holding: Vec<&str> = Vec::new();
+    for path in paths {
+        let mut at = path.as_str();
+        while let Some((directory, _)) = at.rsplit_once('/') {
+            holding.push(directory);
+            at = directory;
+        }
+    }
+    holding.sort_unstable();
+    holding.dedup();
+
+    let mut named: Vec<LayoutPath> = paths
         .iter()
         .filter(|path| matcher.is_match(path.as_str()))
         .cloned()
-        .collect())
+        .collect();
+
+    named.extend(
+        holding
+            .into_iter()
+            .filter(|name| matcher.is_match(name))
+            .filter_map(|name| LayoutPath::new(name).ok()),
+    );
+    named.sort_unstable();
+    named.dedup();
+
+    Ok(named)
 }
 
 /// The directory a path stands in, which is what a name is read against.
@@ -1005,8 +1039,11 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    /// A pattern names every name standing at its own level, the folders among them, and a folder
+    /// that is named is brought whole: `Assets/*` therefore reaches what `Assets/**` does in a tree
+    /// whose deep files all sit in folders, while `Assets/*.psd` still stops at the one level.
     #[test]
-    fn a_star_names_one_level_and_two_stars_go_further() {
+    fn a_star_names_every_name_at_its_own_level() {
         let root = scratch("glob");
         let remote = layout(
             &root,
@@ -1025,6 +1062,22 @@ mod tests {
                 &empty,
                 &root,
                 &["Assets/*"],
+                None,
+                false
+            ),
+            Ok(vec![
+                "Assets/a.psd".to_owned(),
+                "Assets/b.psd".to_owned(),
+                "Assets/sub/c.psd".to_owned(),
+            ])
+        );
+        assert_eq!(
+            landings(
+                &remote,
+                &config(&[]),
+                &empty,
+                &root,
+                &["Assets/*.psd"],
                 None,
                 false
             ),
