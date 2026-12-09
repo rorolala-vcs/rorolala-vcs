@@ -407,7 +407,21 @@ jobs:
           key: cargo-llvm-cov-0.9.3-${{ runner.os }}-${{ steps.toolchain.outputs.cachekey }}
 
       - name: Install the pinned cargo-llvm-cov
-        run: cargo install cargo-llvm-cov --version 0.9.3 --locked
+        shell: bash
+        run: |
+          # The cache step above may have restored the binary, but a restored file is not proof of its
+          # version: an evicted or mismatched key can leave something else under that path. The
+          # version is read from the binary itself, and only a mismatch (or nothing at all) installs,
+          # with `--force` so an existing file is replaced rather than skipped.
+          expected='0.9.3'
+          installed="$(cargo llvm-cov --version 2>/dev/null | awk '{print $2}' || true)"
+          if [ "$installed" = "$expected" ]; then
+            echo "cargo-llvm-cov $installed is already installed"
+          else
+            echo "cargo-llvm-cov is '${installed:-absent}', installing $expected"
+            cargo install cargo-llvm-cov --version "$expected" --locked --force
+            cargo llvm-cov --version
+          fi
 
       - name: Configure git identity
         run: |
