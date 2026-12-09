@@ -139,7 +139,7 @@ pub fn handle_vcs_index_can_retrack_offline(
 
     workspace.get_ref().check()?;
 
-    let layout = chosen(workspace.get_ref(), vault.get_ref(), None)?;
+    let layout = chosen(workspace.get_ref(), vault.get_ref(), None, None)?;
     let Some(index) = index.get_ref().as_ref() else {
         return ErrorVcsIndexNoIndex.into();
     };

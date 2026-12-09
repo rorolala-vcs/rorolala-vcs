@@ -328,7 +328,6 @@ public:
         detail::StringSpan words{request.words};
         RolaWriteFetchRequest native{
             .common = detail::native_common(root_, request.common),
-            .layout = request.layout.c_str(),
             .words = words.span(),
             .recursive = request.recursive,
         };

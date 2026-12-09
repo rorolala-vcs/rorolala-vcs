@@ -9,9 +9,6 @@ fetch:
     with:
       en: The paths, directories, UUIDs or hashes whose content comes with the Layout
       zh-CN: 随布局一起取回内容的路径、目录、UUID 或哈希
-    layout:
-      en: The Layout the words are read in
-      zh-CN: 读取这些词的布局
     recursive:
       en: Follow each version back to its root
       zh-CN: 把每个版本回溯到根
@@ -52,10 +49,6 @@ fetch:
   with_mode:
     en: "`--recursive` and `--shallow` cannot be given together"
     zh-CN: "`--recursive` 与 `--shallow` 不能同时给出"
-
-  with_vault:
-    en: "The Layout `%{layout}` is of the Vault `%{layout_vault}`, and the Vault named is `%{named}`"
-    zh-CN: "布局 `%{layout}` 属于保险库 `%{layout_vault}`，被指名的保险库是 `%{named}`"
 
   cancelled:
     en: The fetch stopped before the content was all here

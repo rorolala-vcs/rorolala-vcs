@@ -58,10 +58,10 @@ internal sealed record UpstreamReading(
 /// Reading one Layout beside what the Layout being worked in holds.
 /// </summary>
 /// <remarks>
-/// A Vault's copy is read from what the Workspace fetched, <c>--layout truth@VAULT</c>, and the Layout being worked in
-/// is read beside it, which is what tells an entry that is already here from one to bring in. The Vault is named by the
-/// place rather than resolved from what the Layout tracks: a place is the upstream of one Vault, and which Vault that is
-/// is what the address says.
+/// A Vault's copy is read from what the Workspace fetched, through <see cref="RolaSharp.LayoutScope"/> over the native
+/// read, and the Layout being worked in is read beside it, which is what tells an entry that is already here from one to
+/// bring in. The Vault is named by the place rather than resolved from what the Layout tracks: a place is the upstream of
+/// one Vault, and which Vault that is is what the address says.
 /// <para>
 /// A Layout of the Workspace's own is read by its name, and has no second side: nothing is to be brought into it from it,
 /// so what this side holds is not a question the place asks about it.
@@ -103,16 +103,49 @@ internal static class UpstreamEntriesReading
             return UpstreamReading.Refused(vault, local.Said);
         }
 
-        var upstream = LayoutEntriesCommand.Upstream(directory, vault);
-
-        if (!upstream.Done)
+        IReadOnlyList<LayoutEntry> upstream;
+        try
         {
-            return upstream.Code == LayoutEntriesCommand.NotCached
-                ? UpstreamReading.Nothing(UpstreamState.NotFetched, vault)
-                : UpstreamReading.Refused(vault, upstream.Said);
+            upstream = Copy(directory, vault);
+        }
+        catch (RolaSharp.RolaReadError error)
+            when (error.Kind is RolaSharp.RolaReadErrorKind.NotCached)
+        {
+            return UpstreamReading.Nothing(UpstreamState.NotFetched, vault);
+        }
+        catch (Exception error) when (error is not OutOfMemoryException)
+        {
+            return UpstreamReading.Refused(vault, error.Message);
         }
 
-        return new UpstreamReading(UpstreamState.Ok, vault, upstream.Entries, local.Entries, string.Empty);
+        return new UpstreamReading(UpstreamState.Ok, vault, upstream, local.Entries, string.Empty);
+    }
+
+    /// <summary>Reads a Vault's copy of its own Layout, as the place's listing shows it.</summary>
+    /// <remarks>
+    /// The copy is read by the Vault it belongs to rather than through the command line, since a place names the Vault
+    /// its address is of and that need not be the one the Layout being worked in tracks.
+    /// </remarks>
+    /// <param name="directory">Where the work is rooted.</param>
+    /// <param name="vault">The Vault whose copy is read.</param>
+    /// <returns>The entries it holds.</returns>
+    /// <exception cref="RolaSharp.RolaReadError">The copy was never fetched here, or could not be read.</exception>
+    internal static IReadOnlyList<LayoutEntry> Copy(string directory, string vault)
+    {
+        var copy = new RolaSharp.TruthLayoutScope(directory, vault);
+        copy.Read();
+
+        return
+        [
+            .. copy.Entries.Select(entry => new LayoutEntry(
+                entry.Path,
+                entry.Uuid,
+                entry.Version,
+                entry.Owner,
+                entry.Description,
+                entry.Deprecated
+            )),
+        ];
     }
 
     /// <summary>Reads a Layout of the Workspace's own.</summary>

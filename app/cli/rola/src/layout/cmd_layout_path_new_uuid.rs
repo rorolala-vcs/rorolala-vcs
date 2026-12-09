@@ -26,8 +26,8 @@ use crate::complete::{
     typing_flag, workspace_layout_names,
 };
 use crate::layout::{
-    ErrorLayoutArgument, ErrorLayoutMissing, LayoutDid, ResultLayoutContent, chosen_writable,
-    failed_write, path_of,
+    ErrorLayoutArgument, ErrorLayoutMissing, LayoutDid, ResultLayoutContent, chosen, failed_write,
+    path_of,
 };
 
 #[help(buffer)]
@@ -136,7 +136,12 @@ pub fn handle_layout_path_new_uuid(
         Ok(path) => path,
         Err(next) => return next,
     };
-    let layout = match chosen_writable(workspace.get_ref(), vault.get_ref(), layout.as_deref()) {
+    let layout = match chosen(
+        workspace.get_ref(),
+        vault.get_ref(),
+        layout.as_deref(),
+        None,
+    ) {
         Ok(layout) => layout,
         Err(next) => return next,
     };

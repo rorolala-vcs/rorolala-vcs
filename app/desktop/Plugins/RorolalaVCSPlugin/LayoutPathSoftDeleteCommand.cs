@@ -13,9 +13,9 @@ namespace RorolalaVCSPlugin;
 /// <c>@/removed/</c> dated in UTC, so what reads the Layout afterwards finds it deprecated rather than
 /// gone. Which is why it asks for no holder: a move changes where an entry is, not who has it.
 /// <para>
-/// The Layout is named rather than left to be resolved, because what the place shows is the one the
-/// address names. A Vault's own Layout is named <c>truth@VAULT</c>, and the target is worked out by the
-/// writer, so this names the path it has and nothing else.
+/// The Vault is named rather than left to be resolved, because what the place shows is the one the address names. A
+/// Vault's own Layout is named by the Vault it belongs to, and the target is worked out by the writer, so this names the
+/// path it has and nothing else.
 /// </para>
 /// </remarks>
 internal static class LayoutPathSoftDeleteCommand
@@ -27,13 +27,13 @@ internal static class LayoutPathSoftDeleteCommand
     /// which is work that waits.
     /// </remarks>
     /// <param name="directory">Where the work is rooted, and where the run is made.</param>
-    /// <param name="layout">The fetched copy to archive in, as <c>truth@VAULT</c>.</param>
+    /// <param name="vault">The Vault whose own Layout is changed.</param>
     /// <param name="path">The path the entry is at.</param>
     /// <returns>Whether it ended well, and what to say when it did not.</returns>
-    public static (bool Done, string Said) Run(string directory, string layout, string path)
+    public static (bool Done, string Said) Run(string directory, string vault, string path)
     {
         ArgumentNullException.ThrowIfNull(directory);
-        ArgumentNullException.ThrowIfNull(layout);
+        ArgumentNullException.ThrowIfNull(vault);
         ArgumentNullException.ThrowIfNull(path);
 
         try
@@ -41,7 +41,8 @@ internal static class LayoutPathSoftDeleteCommand
             using var workspace = WorkspaceScope.Open(directory);
             workspace.Read();
 
-            new LayoutWriter(new LayoutScope(workspace.Root.FullName, layout)).SoftDeleteFetched(path);
+            new LayoutWriter(new LayoutScope(workspace.Root.FullName, vault: vault))
+                .SoftDeleteFetched(vault, path);
 
             return (true, string.Empty);
         }

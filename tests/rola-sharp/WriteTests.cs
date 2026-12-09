@@ -212,23 +212,25 @@ public sealed class WriteTests
 
             var workspace = new WorkspaceScope(directory);
             workspace.Read();
-            var writer = new LayoutWriter(new LayoutScope(directory, "truth@origin"));
+            var writer = new LayoutWriter(new TruthLayoutScope(directory, "origin"));
 
             // The workspace bound no Vault, so the writer refuses before it reaches one. Both writes a
             // fetched copy needs answer with the same kind, which is what tells a caller to bind it.
-            var move = Assert.Throws<RolaWriteError>(() => writer.MoveFetched("a.psd", "b.psd"));
+            var move = Assert.Throws<RolaWriteError>(
+                () => writer.MoveFetched("origin", "a.psd", "b.psd")
+            );
             Assert.Equal(RolaWriteErrorKind.Precondition, move.Kind);
 
             var remove = Assert.Throws<RolaWriteError>(
-                () => writer.RemoveFetchedEntry(Guid.NewGuid())
+                () => writer.RemoveFetchedEntry("origin", Guid.NewGuid())
             );
             Assert.Equal(RolaWriteErrorKind.Precondition, remove.Kind);
 
-            // A Layout of the Workspace's own is not a fetched copy, and is refused as an argument.
-            var local = Assert.Throws<RolaWriteError>(
-                () => new LayoutWriter(workspace.Layout).MoveFetched("a.psd", "b.psd")
+            // An empty Vault name is not one a copy can be kept under, and is refused as an argument.
+            var unnamed = Assert.Throws<RolaWriteError>(
+                () => new LayoutWriter(workspace.Layout).MoveFetched(string.Empty, "a.psd", "b.psd")
             );
-            Assert.Equal(RolaWriteErrorKind.InvalidPath, local.Kind);
+            Assert.Equal(RolaWriteErrorKind.InvalidPath, unnamed.Kind);
         }
         finally
         {

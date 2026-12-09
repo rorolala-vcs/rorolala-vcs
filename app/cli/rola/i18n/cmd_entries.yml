@@ -19,11 +19,3 @@ entries:
   description:
     en: List the paths a Layout names
     zh-CN: 列出布局命名的路径
-
-  err_no_track:
-    en: The Layout being worked in tracks no Vault
-    zh-CN: 当前使用的布局没有追踪任何保险库
-
-  err_no_track_help:
-    en: Name the Vault it tracks with `rola layout set-track <VAULT>`, then try again
-    zh-CN: 请用 `rola layout set-track <保险库>` 指定它所追踪的保险库，然后重试

@@ -217,7 +217,8 @@ fn tree_store_fixture(workspace: &Path, scratch: &Path) -> String {
     nodes.root().to_string()
 }
 
-/// A Workspace working in a Layout that names two entries, one of them deprecated.
+/// A Workspace working in a Layout that names two entries, one of them deprecated, and holding a
+/// fetched copy of `studio`'s own Layout that names one.
 ///
 /// The Vaults it knows are bound as well, so the configuration read has something to list: a
 /// binding is the one thing a Workspace's configuration holds that a caller can see.
@@ -252,6 +253,24 @@ fn workspace_fixture(scratch: &Path) -> PathBuf {
             Uuid::from_u128(2),
         )
         .expect("the deprecated fixture path is named");
+
+    // A copy of `studio`'s own Layout, as a fetch leaves it, so the read of a Vault's copy has
+    // something to answer with. It is the container itself rather than a generation, which is the
+    // shape a copy fetched before this Workspace kept generations has.
+    let copy = librorolala::layout::Layout::open(
+        workspace.readonly_layouts_dir("studio", rorolala_utils_constants::VAULT_LAYOUT_NAME),
+    )
+    .expect("the fixture copy opens");
+    copy.create_entry(
+        Uuid::from_u128(4),
+        MutableData::new(None, [4; 32], "the fetched copy's file".to_owned()),
+    )
+    .expect("the fixture copy's entry is made");
+    copy.create_path(
+        &LayoutPath::new("copied.psd").expect("a path"),
+        Uuid::from_u128(4),
+    )
+    .expect("the fixture copy's path is named");
 
     let path = workspace.config_path();
     let mut config = WorkspaceConfig::read_from(&path).expect("the fixture configuration reads");

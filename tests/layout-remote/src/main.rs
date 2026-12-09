@@ -126,6 +126,16 @@ async fn main() {
     ))
     .expect_success();
 
+    // `--remote` reads the Vault the Layout being worked in tracks, so the read below has to name one
+    // before it can be refused for having no copy of it. The Vault is not serving yet, which is what
+    // makes "no copy" the answer rather than "nothing tracks".
+    run(&mut client(
+        &workspace,
+        &data,
+        &["layout", "set-track", VAULT_NAME],
+    ))
+    .expect_success();
+
     let entry = ENTRY.to_string();
     let gone = GONE.to_string();
     let mut checked = Checked::default();
@@ -159,7 +169,7 @@ async fn main() {
     let said = run(&mut client(
         &workspace,
         &data,
-        &["layout", "entries", "--layout", "truth@origin"],
+        &["layout", "entries", "--remote"],
     ));
     checked.wants(
         "querying an unfetched Vault Layout is refused",
@@ -210,7 +220,7 @@ async fn main() {
     let said = run(&mut client(
         &workspace,
         &data,
-        &["layout", "entries", "--layout", "truth@origin"],
+        &["layout", "entries", "--remote"],
     ));
     checked.wants(
         "a Vault Layout is queried through NAME@VAULT",
@@ -231,8 +241,7 @@ async fn main() {
         &[
             "layout",
             "entries",
-            "--layout",
-            "truth@origin",
+            "--remote",
             "--uuid",
             &entry,
             "--json",
@@ -254,8 +263,7 @@ async fn main() {
         &[
             "layout",
             "entries",
-            "--layout",
-            "truth@origin",
+            "--remote",
             "--uuid",
             &gone,
             "--json",
@@ -271,9 +279,9 @@ async fn main() {
         ),
     );
 
-    // A copy is read, never worked in: a command that changes a Layout here refuses one. What a Vault
-    // allows instead is a write it makes itself, which `layout path move` and `layout path remove`
-    // reach through the daemon and are checked for further down.
+    // A name that looks like a copy is an unknown name now: `--layout` names a Layout of the
+    // Workspace's own, and a place reads a Vault's own with `--remote`. Writing one as the other is
+    // answered as a name no Layout goes by rather than as a Layout that cannot be written.
     let said = run(&mut client(
         &workspace,
         &data,
@@ -288,8 +296,8 @@ async fn main() {
         ],
     ));
     checked.wants(
-        "a fetched copy is refused by a command that writes here",
-        said.code == Some(190) && clean(&said.stderr).contains("cannot be changed"),
+        "a compound name is an unknown name to a command that writes",
+        said.code == Some(11) && clean(&said.stderr).contains("nothing by that name"),
         &format!("it ended with {:?}: {}", said.code, said.stderr.trim()),
     );
 
@@ -456,25 +464,18 @@ async fn main() {
 
     let brought = BROUGHT.to_string();
 
-    // An offline bring needs two things and no more: the Vault's Layout copy, which the fetch above
-    // left here, and the entry's content in this Workspace's store. A fetch of the entry with the
-    // `truth@origin` copy is what puts the content and the index objects here, since the words of
-    // `--with` are read in the copy rather than in the work. The Vault is stopped before the bring,
-    // so a run that reached for it would fail rather than quietly pass.
-    let vault_layout = format!("truth@{VAULT_NAME}");
+    // What an offline bring is checked on is that the content is here, not the entry: a bring writes
+    // the copy, the index, the content and the record in one run, so what it recorded is taken out
+    // again and the offline run has to write the file back from the store alone. The Vault is
+    // stopped before it, so a run that reached for it would fail rather than quietly pass.
+    run(&mut client(&workspace, &data, &["bring", BROUGHT_PATH])).expect_success();
     run(&mut client(
         &workspace,
         &data,
-        &[
-            "fetch",
-            VAULT_NAME,
-            "--layout",
-            &vault_layout,
-            "--with",
-            BROUGHT_PATH,
-        ],
+        &["layout", "entry", "remove", &brought],
     ))
     .expect_success();
+    fs::remove_file(workspace.join(BROUGHT_PATH)).expect("the brought file is taken away");
 
     serving.stop();
 
@@ -626,8 +627,7 @@ async fn main() {
             "move",
             "a.psd",
             "@/removed/a.psd",
-            "--layout",
-            "truth@origin",
+            "--remote",
         ],
     ));
     checked.wants(
@@ -655,8 +655,7 @@ async fn main() {
         &[
             "layout",
             "entries",
-            "--layout",
-            "truth@origin",
+            "--remote",
             "--uuid",
             &entry,
             "--json",
@@ -684,8 +683,7 @@ async fn main() {
             "move",
             "@/removed/a.psd",
             "a.psd",
-            "--layout",
-            "truth@origin",
+            "--remote",
         ],
     ));
     checked.wants(
@@ -705,8 +703,7 @@ async fn main() {
             "remove",
             "a.psd",
             "--soft",
-            "--layout",
-            "truth@origin",
+            "--remote",
         ],
     ));
     let archived = vault_path(&root).unwrap_or_default();
@@ -738,8 +735,7 @@ async fn main() {
             "remove",
             &archived,
             "--soft",
-            "--layout",
-            "truth@origin",
+            "--remote",
         ],
     ));
     checked.wants(
@@ -758,8 +754,7 @@ async fn main() {
             "move",
             &archived,
             "a.psd",
-            "--layout",
-            "truth@origin",
+            "--remote",
         ],
     ));
     checked.wants(
@@ -779,8 +774,7 @@ async fn main() {
             "move",
             "a.psd",
             "@/removed/a.psd",
-            "--layout",
-            "truth@origin",
+            "--remote",
         ],
     ));
     checked.wants(
@@ -801,8 +795,7 @@ async fn main() {
             "move",
             "nowhere.psd",
             "Models/nowhere.psd",
-            "--layout",
-            "truth@origin",
+            "--remote",
         ],
     ));
     checked.wants(
@@ -820,8 +813,7 @@ async fn main() {
             "move",
             "@/removed/a.psd",
             "@/archive/a.psd",
-            "--layout",
-            "truth@origin",
+            "--remote",
         ],
     ));
     checked.wants(
@@ -839,8 +831,7 @@ async fn main() {
             "move",
             "@/removed/a.psd",
             "@/removed/a.psd",
-            "--layout",
-            "truth@origin",
+            "--remote",
         ],
     ));
     checked.wants(
@@ -874,8 +865,7 @@ async fn main() {
             "move",
             old,
             "@/new/aged.psd@a1b2c3d",
-            "--layout",
-            "truth@origin",
+            "--remote",
         ],
     ));
     checked.wants(
@@ -972,8 +962,7 @@ async fn main() {
         &[
             "layout",
             "entries",
-            "--layout",
-            "truth@origin",
+            "--remote",
             "--uuid",
             &fresh.to_string(),
             "--format",
@@ -1215,7 +1204,7 @@ async fn main() {
     let same = run(&mut client(
         &workspace,
         &data,
-        &["layout", "entries", "--layout", "truth@origin"],
+        &["layout", "entries", "--remote"],
     ));
     checked.wants(
         "`rola entries --remote` is the Vault's own Layout, in the same shape",
@@ -2458,8 +2447,7 @@ async fn main() {
             "path",
             "remove",
             "delete/theirs.psd",
-            "--layout",
-            "truth@origin",
+            "--remote",
         ],
     ));
     checked.wants(
@@ -2481,8 +2469,7 @@ async fn main() {
             "path",
             "remove",
             "delete/unheld.psd",
-            "--layout",
-            "truth@origin",
+            "--remote",
         ],
     ));
     checked.wants(
@@ -2499,8 +2486,7 @@ async fn main() {
             "path",
             "remove",
             "delete/mine.psd",
-            "--layout",
-            "truth@origin",
+            "--remote",
             "--offline",
         ],
     ));
@@ -2518,8 +2504,7 @@ async fn main() {
             "path",
             "remove",
             "delete/mine.psd",
-            "--layout",
-            "truth@origin",
+            "--remote",
         ],
     ));
     checked.wants(
@@ -2540,7 +2525,7 @@ async fn main() {
     let said = run(&mut client(
         &workspace,
         &data,
-        &["layout", "entries", "--layout", "truth@origin", "--json"],
+        &["layout", "entries", "--remote", "--json"],
     ));
     checked.wants(
         "the fetched copy follows the removal",
@@ -2560,8 +2545,7 @@ async fn main() {
             "path",
             "remove",
             "delete/nothere.psd",
-            "--layout",
-            "truth@origin",
+            "--remote",
         ],
     ));
     checked.wants(
@@ -2578,8 +2562,7 @@ async fn main() {
             "path",
             "remove",
             "@/archive/a.psd",
-            "--layout",
-            "truth@origin",
+            "--remote",
         ],
     ));
     checked.wants(
@@ -2599,8 +2582,7 @@ async fn main() {
             "path",
             "remove",
             "delete/theirs.psd",
-            "--layout",
-            "truth@origin",
+            "--remote",
         ],
     ));
     checked.wants(
@@ -2870,6 +2852,47 @@ async fn main() {
         keptws.join("keep.psd").exists(),
         "the work under the root was deleted",
     );
+
+    // `--remote` and `--layout` answer which Layout is read twice over, so a run that wrote both is
+    // refused where the flags are parsed rather than answered with either of them.
+    for (command, words) in [
+        (
+            "layout entries",
+            vec!["layout", "entries", "--remote", "--layout", "main"],
+        ),
+        (
+            "layout path move",
+            vec![
+                "layout",
+                "path",
+                "move",
+                "a.psd",
+                "b.psd",
+                "--remote",
+                "--layout",
+                "main",
+            ],
+        ),
+        (
+            "layout path remove",
+            vec![
+                "layout",
+                "path",
+                "remove",
+                "a.psd",
+                "--remote",
+                "--layout",
+                "main",
+            ],
+        ),
+    ] {
+        let said = run(&mut client(&workspace, &data, &words));
+        checked.wants(
+            &format!("`{command}` refuses `--remote` beside `--layout`"),
+            said.code == Some(191),
+            &format!("it ended with {:?}: {}", said.code, said.stderr.trim()),
+        );
+    }
 
     serving.stop();
     checked.report();

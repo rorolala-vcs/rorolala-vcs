@@ -300,6 +300,7 @@ public sealed class BringTests
         var (done, said) = LayoutPathMoveCommand.Move(
             directory,
             layout: null,
+            vault: null,
             "imported.fbx",
             "A/b.fbx"
         );
@@ -311,6 +312,7 @@ public sealed class BringTests
         var (named, namedSaid) = LayoutPathMoveCommand.Move(
             directory,
             layout: "main",
+            vault: null,
             "A/b.fbx",
             "A/c.fbx"
         );

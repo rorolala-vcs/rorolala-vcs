@@ -414,18 +414,19 @@ public sealed class LayoutWriter : Writer
     /// <summary>Moves a path in the fetched copy of a Vault's own Layout.</summary>
     /// <remarks>
     /// A copy is read, never worked in: the Vault is asked to make the move, and the copy follows
-    /// only what it answered. The Layout must be named <c>truth@VAULT</c>, which is the one name a
-    /// fetch leaves a copy under.
+    /// only what it answered.
     /// </remarks>
+    /// <param name="vault">The Vault whose own Layout is changed.</param>
     /// <param name="from">The path the entry is at.</param>
     /// <param name="to">The path it is to be at.</param>
-    public void MoveFetched(string from, string to)
+    public void MoveFetched(string vault, string from, string to)
     {
+        ArgumentNullException.ThrowIfNull(vault);
         ArgumentNullException.ThrowIfNull(from);
         ArgumentNullException.ThrowIfNull(to);
 
         var directory = Utf8(_layout.Root.FullName);
-        var layout = Utf8(_layout.Name ?? string.Empty);
+        var named = Utf8(vault);
         var fromPath = Utf8(from);
         var toPath = Utf8(to);
         try
@@ -433,7 +434,7 @@ public sealed class LayoutWriter : Writer
             Check(
                 RorolalaBinding.rola_write_layout_move_fetched(
                     directory,
-                    layout,
+                    named,
                     fromPath,
                     toPath
                 )
@@ -442,7 +443,7 @@ public sealed class LayoutWriter : Writer
         finally
         {
             Marshal.FreeCoTaskMem(directory);
-            Marshal.FreeCoTaskMem(layout);
+            Marshal.FreeCoTaskMem(named);
             Marshal.FreeCoTaskMem(fromPath);
             Marshal.FreeCoTaskMem(toPath);
         }
@@ -452,26 +453,28 @@ public sealed class LayoutWriter : Writer
     /// <remarks>
     /// The Vault is asked to move the path, not to let the entry go, and the copy follows only what
     /// it answered. The target, <c>@/removed/&lt;date&gt;/</c> dated in UTC, is worked out by the
-    /// native side. The Layout must be named <c>truth@VAULT</c>.
+    /// native side.
     /// </remarks>
+    /// <param name="vault">The Vault whose own Layout is changed.</param>
     /// <param name="path">The path the entry is at now.</param>
-    public void SoftDeleteFetched(string path)
+    public void SoftDeleteFetched(string vault, string path)
     {
+        ArgumentNullException.ThrowIfNull(vault);
         ArgumentNullException.ThrowIfNull(path);
 
         var directory = Utf8(_layout.Root.FullName);
-        var layout = Utf8(_layout.Name ?? string.Empty);
+        var named = Utf8(vault);
         var target = Utf8(path);
         try
         {
             Check(
-                RorolalaBinding.rola_write_layout_soft_delete_fetched(directory, layout, target)
+                RorolalaBinding.rola_write_layout_soft_delete_fetched(directory, named, target)
             );
         }
         finally
         {
             Marshal.FreeCoTaskMem(directory);
-            Marshal.FreeCoTaskMem(layout);
+            Marshal.FreeCoTaskMem(named);
             Marshal.FreeCoTaskMem(target);
         }
     }
@@ -483,22 +486,25 @@ public sealed class LayoutWriter : Writer
     /// only what the Vault answered, and it is the copy that names the path the entry is at, so a
     /// copy that was never fetched here is refused rather than reached past.
     /// </remarks>
+    /// <param name="vault">The Vault whose own Layout is changed.</param>
     /// <param name="uuid">The entry as the copy names it.</param>
-    public void RemoveFetchedEntry(Guid uuid)
+    public void RemoveFetchedEntry(string vault, Guid uuid)
     {
+        ArgumentNullException.ThrowIfNull(vault);
+
         var directory = Utf8(_layout.Root.FullName);
-        var layout = Utf8(_layout.Name ?? string.Empty);
+        var named = Utf8(vault);
         var id = Utf8(uuid.ToString());
         try
         {
             Check(
-                RorolalaBinding.rola_write_layout_remove_fetched_entry(directory, layout, id)
+                RorolalaBinding.rola_write_layout_remove_fetched_entry(directory, named, id)
             );
         }
         finally
         {
             Marshal.FreeCoTaskMem(directory);
-            Marshal.FreeCoTaskMem(layout);
+            Marshal.FreeCoTaskMem(named);
             Marshal.FreeCoTaskMem(id);
         }
     }

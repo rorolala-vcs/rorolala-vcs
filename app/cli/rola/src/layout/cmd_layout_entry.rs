@@ -29,8 +29,7 @@ use crate::complete::{
 use crate::exit_codes::EC_HELP;
 use crate::keys::account_names;
 use crate::layout::{
-    ErrorLayoutArgument, LayoutDid, ResultLayoutContent, chosen_writable, failed_write, hash_of,
-    uuid_of,
+    ErrorLayoutArgument, LayoutDid, ResultLayoutContent, chosen, failed_write, hash_of, uuid_of,
 };
 
 /// The account the entry is held by; none when it is left out.
@@ -414,7 +413,7 @@ pub fn handle_layout_entry(
         remove,
     } = state;
 
-    let layout = match chosen_writable(workspace.get_ref(), vault.get_ref(), named.as_deref()) {
+    let layout = match chosen(workspace.get_ref(), vault.get_ref(), named.as_deref(), None) {
         Ok(layout) => layout,
         Err(next) => return next,
     };

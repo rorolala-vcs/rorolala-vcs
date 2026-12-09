@@ -63,8 +63,7 @@ internal sealed record LayoutsAnswer(
 /// <summary>What a listing of the entries came to.</summary>
 /// <param name="Done">Whether the command ended well.</param>
 /// <param name="Code">
-/// The status it ended with: <see cref="LayoutEntriesCommand.NotCached"/> when the Vault's copy was never fetched, and
-/// negative when it did not answer with a result at all.
+/// The status it ended with, which is negative when it did not answer with a result at all.
 /// </param>
 /// <param name="Said">What it said when it did not end well, or when its answer could not be read.</param>
 /// <param name="Entries">The entries it listed.</param>
@@ -90,35 +89,17 @@ internal sealed record VaultsAnswer(bool Done, int Code, string Said, IReadOnlyL
 /// so what this owns is the question, the flags that make the answer one a program reads, and the shape of the
 /// answer.
 /// <para>
-/// The Vault's copy is read through <c>--layout truth@VAULT</c> rather than through <c>--remote</c>: a place names
-/// which Vault it is the upstream of, and the one the Layout being worked in tracks is only one of them.
+/// Only the Layouts of the Workspace's own are asked of the command line. A Vault's copy is read through
+/// <see cref="RolaSharp.LayoutScope"/> over the native read, since a place names which Vault it is the upstream of, and
+/// that need not be the one the Layout being worked in tracks.
 /// </para>
 /// <para>
 /// The status a run ended with is answered beside its words because one of the ways it fails is a state rather
-/// than a fault: a copy that was never fetched is what the place offers a fetch for, and telling it from a copy
-/// that cannot be read means reading the <c>EC_ERR_LAYOUT_NOT_CACHED</c> status rather than the message, which
-/// is in the reader's language.
+/// than a fault.
 /// </para>
 /// </remarks>
 internal static class LayoutEntriesCommand
 {
-    /// <summary>
-    /// The status <c>rola layout entries</c> ends with when the Vault's copy was never fetched.
-    /// </summary>
-    /// <remarks>
-    /// It is the command line's own <c>EC_ERR_LAYOUT_NOT_CACHED</c>, stated here because the two programs share
-    /// no header: the number is the contract across the boundary, so it is written where it is used.
-    /// </remarks>
-    public const int NotCached = 192;
-
-    /// <summary>The name the command line gives the failure of a copy that was never fetched.</summary>
-    /// <remarks>
-    /// A run asked for a structural answer names the failure rather than ending with the status a person's rendering
-    /// would have set, so which failure it was is read from the name. The number <see cref="NotCached"/> is what the
-    /// callers branch on, and it is stated by the same number the command line's own constant is written with.
-    /// </remarks>
-    private const string NotCachedName = "error_layout_not_cached";
-
     /// <summary>The arguments the Layouts are listed with, after the program's name.</summary>
     /// <returns>The arguments.</returns>
     public static IReadOnlyList<string> LayoutsArguments() =>
@@ -133,24 +114,6 @@ internal static class LayoutEntriesCommand
     /// <returns>The arguments.</returns>
     public static IReadOnlyList<string> LocalArguments() =>
         ["--theme-choice=" + Sync.Theme, "--json", "entries"];
-
-    /// <summary>The arguments the entries of one Vault's own Layout are listed with.</summary>
-    /// <param name="vault">The Vault whose Layout is read.</param>
-    /// <returns>The arguments.</returns>
-    public static IReadOnlyList<string> UpstreamArguments(string vault)
-    {
-        ArgumentNullException.ThrowIfNull(vault);
-
-        return
-        [
-            "--theme-choice=" + Sync.Theme,
-            "--json",
-            "layout",
-            "entries",
-            "--layout",
-            LayoutPathMoveCommand.Named(vault),
-        ];
-    }
 
     /// <summary>The arguments one Layout of the Workspace's own is listed with.</summary>
     /// <remarks>
@@ -199,17 +162,6 @@ internal static class LayoutEntriesCommand
     /// <param name="directory">Where the work is rooted, and where the run is made.</param>
     /// <returns>What the run came to, and the entries it listed.</returns>
     public static EntriesAnswer Local(string directory) => Read(directory, LocalArguments());
-
-    /// <summary>Asks what one Vault's own Layout holds, as the copy the Workspace fetched has it.</summary>
-    /// <remarks>
-    /// The copy is read and nothing is fetched for it: a place that quietly reached for the Vault would be a view of the
-    /// work that talks to it whenever it is opened.
-    /// </remarks>
-    /// <param name="directory">Where the work is rooted, and where the run is made.</param>
-    /// <param name="vault">The Vault whose Layout is read.</param>
-    /// <returns>What the run came to, and the entries it listed.</returns>
-    public static EntriesAnswer Upstream(string directory, string vault) =>
-        Read(directory, UpstreamArguments(vault));
 
     /// <summary>Asks what one Layout of the Workspace's own holds.</summary>
     /// <remarks>
@@ -398,12 +350,7 @@ internal static class LayoutEntriesCommand
 
         if (code != 0)
         {
-            // A copy that was never fetched is a state rather than a fault, and it is what the place offers a fetch
-            // for. What says which failure it was is the name the command line wrote, since a run asked for a
-            // structural answer does not end with the status its rendering would have set.
-            return FailureReport.Read(output)?.Name == NotCachedName
-                ? new EntriesAnswer(false, NotCached, said, [])
-                : new EntriesAnswer(false, code, said, []);
+            return new EntriesAnswer(false, code, said, []);
         }
 
         try

@@ -24,12 +24,12 @@ pub mod cmd_layout_tree_diff;
 pub mod cmd_layout_un_track;
 
 use mingling::{
-    Grouped,
+    Grouped, Routable,
     macros::{arg, buffer, r_eprintln, r_println, renderer},
-    picker::PickerArg,
+    picker::{PickerArg, value::Flag},
     res::ResExitCode,
 };
-use rorolala_cli_setups::{ResVault, ResWorkspace};
+use rorolala_cli_setups::{ResCurrentRemoteVault, ResVault, ResWorkspace};
 use rorolala_errors::Failure;
 use rorolala_utils_cli_theme::{err_line, help_line};
 use rorolala_utils_constants::{DEFAULT_LAYOUT_NAME, VAULT_LAYOUT_NAME};
@@ -119,12 +119,15 @@ pub fn render_error_layout_failed(error: ErrorLayoutFailed, ec: &mut ResExitCode
     ec.exit_code = EC_ERR_LAYOUT;
 }
 
-/// The Layout a run works on: the one named, or the one being worked in.
+/// The Layout a run works on: the one named, the one being worked in, or a Vault's own.
 ///
-/// A Workspace works in one Layout and a Vault keeps one, so a name a run writes is only ever a
-/// fetched copy of a Vault's: `NAME@VAULT`. Naming the Workspace's own Layout by the label it is
-/// listed under is accepted so that a place can address it, and nothing else is a Layout a run can
-/// name, there is no second one to choose.
+/// A Workspace works in one Layout and a Vault keeps one. Naming the Workspace's own Layout by the
+/// label it is listed under is accepted so that a place can address it, and nothing else is a Layout
+/// a run can name, there is no second one to choose.
+///
+/// `remote` is the Vault whose own Layout is read instead, which `--remote` names: it takes
+/// precedence over `named`, since a run that asked for the Vault's Layout asked for one Layout
+/// rather than for a name to resolve.
 ///
 /// # Errors
 ///
@@ -138,14 +141,17 @@ pub fn chosen(
     workspace: &ResWorkspace,
     vault: &ResVault,
     named: Option<&str>,
+    remote: Option<&str>,
 ) -> Result<Layout, Next> {
-    if let Some((layout, vault_name)) = named.and_then(remote_spec) {
-        return cached_layout(workspace, layout, vault_name);
+    if let Some(vault_name) = remote {
+        let Some(workspace) = workspace.as_ref() else {
+            return Err(ErrorLayoutShouldInWorkspace.into());
+        };
+
+        return cached_vault_copy(workspace, vault_name);
     }
 
     if let Some(workspace) = workspace.as_ref() {
-        // UNWRAP: a name that is not a fetched copy is either the label the one Layout goes by or a
-        // name it cannot have; both are answered below without reading anything.
         if named.is_some_and(|name| name != DEFAULT_LAYOUT_NAME) {
             return Err(ErrorLayoutMissing.into());
         }
@@ -175,83 +181,47 @@ pub fn chosen(
     })
 }
 
-/// The Layout a run works on, when the run is to change it.
+/// The Vault the Layout being worked in tracks, which `--remote` names.
 ///
-/// It is [`chosen`] for a command that writes: a fetched copy of a Vault's Layout is read, never
-/// worked in, so naming one is refused before anything is opened, see [`ErrorLayoutReadOnly`].
-///
-/// # Errors
-///
-/// Returns what [`chosen`] does, and [`ErrorLayoutReadOnly`] when the name is a Vault's Layout.
-pub fn chosen_writable(
-    workspace: &ResWorkspace,
-    vault: &ResVault,
-    named: Option<&str>,
-) -> Result<Layout, Next> {
-    if let Some((layout, _)) = named.and_then(remote_spec) {
-        return Err(ErrorLayoutReadOnly {
-            layout: layout.to_owned(),
-        }
-        .into());
-    }
-
-    chosen(workspace, vault, named)
-}
-
-/// The Vault and the Layout a name written `NAME@VAULT` names, when it is written that way.
-///
-/// `NAME` is the Layout as the Vault knows it (`truth`, for the one a Vault keeps) and `VAULT` is
-/// the name the Workspace fetched it under, which is what the copy on disk is keyed by. A name
-/// that is not written this way, or one that names nothing on either side of the `@`, is no such
-/// name: `@` is not a character a Layout's own name can hold, so there is no local name to confuse
-/// it with.
-#[must_use]
-pub fn remote_spec(name: &str) -> Option<(&str, &str)> {
-    let (layout, vault) = name.split_once('@')?;
-
-    (!layout.is_empty() && !vault.is_empty()).then_some((layout, vault))
-}
-
-/// The fetched copy of the Vault `vault`'s Layout `layout`, opened for reading.
-///
-/// It is what a name written `layout@vault` resolves to, so it is where a query reads a Vault's
-/// own Layout from: the copy lives under the Workspace, where [`readonly_layout_copy`] finds it, and
-/// a run that has not fetched it has no copy to read.
+/// `--remote` takes no value: the Vault it reads the own Layout of is the one the Layout being
+/// worked in goes to, resolved the way `rola entries --remote` resolves it. The name is checked
+/// against what the Workspace has bound, so a Vault renamed out from under the Layout is said
+/// rather than read as a copy that happens to be keyed by it.
 ///
 /// # Errors
 ///
 /// Returns [`ErrorLayoutShouldInWorkspace`] when the run is not inside a Workspace,
-/// [`ErrorLayoutArgument`] when either name is not one a directory may be keyed by,
-/// [`ErrorLayoutNotCached`] when nothing was fetched under them, and [`ErrorLayoutFailed`] when a
-/// copy that is there cannot be read.
-pub fn cached_layout(workspace: &ResWorkspace, layout: &str, vault: &str) -> Result<Layout, Next> {
-    let Some(workspace) = workspace.as_ref() else {
+/// [`ErrorLayoutNoCurrent`] when the Workspace holds no Layout, [`ErrorLayoutNoTrack`] when that
+/// Layout tracks no Vault, [`ErrorLayoutFailed`] when the Layout cannot be read, and what reaching
+/// for the Vault fails with.
+pub fn tracked_vault(
+    workspace: &ResWorkspace,
+    remote: &ResCurrentRemoteVault,
+) -> Result<String, Next> {
+    if workspace.check().is_err() {
         return Err(ErrorLayoutShouldInWorkspace.into());
-    };
-
-    if !is_plain_name(layout) || !is_plain_name(vault) {
-        return Err(ErrorLayoutArgument.into());
     }
 
-    let Some(dir) = readonly_layout_copy(workspace, vault, layout) else {
-        return Err(ErrorLayoutNotCached {
-            layout: layout.to_owned(),
-            vault: vault.to_owned(),
-        }
-        .into());
+    // UNWRAP: `check` above is exactly what a run without a Workspace fails with, and this run did
+    // not fail, so there is a Workspace here to read.
+    let held = workspace.as_ref().unwrap();
+
+    match held.layout_if_there() {
+        Ok(Some(_)) => {}
+        Ok(None) => return Err(ErrorLayoutNoCurrent.into()),
+        Err(error) => return Err(ErrorLayoutFailed::new(error.to_string()).into()),
+    }
+
+    let Some(track) = (match held.layout_track() {
+        Ok(track) => track,
+        Err(error) => return Err(ErrorLayoutFailed::new(error.to_string()).into()),
+    }) else {
+        return Err(ErrorLayoutNoTrack.into());
     };
 
-    // Opened as something that has to be there, because a directory is not a copy: one that holds none of the Layout's
-    // own files (left by a fetch that was cut short, or made by an older build's reader) would otherwise open as a
-    // Layout holding nothing, and answer "the Layout is empty" where the truth is "the copy is not here".
-    match Layout::open_existing(&dir) {
-        Ok(copy) => Ok(copy),
-        Err(error) if error.is_not_found() => Err(ErrorLayoutNotCached {
-            layout: layout.to_owned(),
-            vault: vault.to_owned(),
-        }
-        .into()),
-        Err(error) => Err(failed(&error)),
+    match remote.name_or_default(track) {
+        Ok(vault) => Ok(vault),
+        Err(error) => Err(error.to_chain()),
     }
 }
 
@@ -284,17 +254,6 @@ pub fn cached_vault_copy(workspace: &Workspace, vault: &str) -> Result<Layout, N
         .into()),
         Err(error) => Err(failed(&error)),
     }
-}
-
-/// Whether `name` is one path component and nothing else.
-///
-/// A fetched copy is keyed by the names it was fetched under, so a name that names a path, or
-/// climbs, or is a drive, would read outside the cache rather than inside it.
-fn is_plain_name(name: &str) -> bool {
-    let mut components = std::path::Path::new(name).components();
-
-    matches!(components.next(), Some(std::path::Component::Normal(_)))
-        && components.next().is_none()
 }
 
 /// Error: a Layout command works on a Workspace, and this run is not inside one.
@@ -468,6 +427,32 @@ pub fn render_error_layout_no_current(_: ErrorLayoutNoCurrent, ec: &mut ResExitC
     ec.exit_code = EC_ERR_LAYOUT_NO_CURRENT;
 }
 
+/// Error: the Layout being worked in tracks no Vault, so `--remote` names none.
+///
+/// It is not a missing name and not an argument: nothing is wrong with what was written, and there
+/// is no Vault to read the own Layout of until the Layout is told which one it goes to.
+#[derive(Grouped)]
+pub struct ErrorLayoutNoTrack;
+
+impl Failure for ErrorLayoutNoTrack {
+    fn name(&self) -> &'static str {
+        "error_layout_no_track"
+    }
+
+    fn reason(&self) -> String {
+        t!("cmd_layout.err_no_track").trim().to_string()
+    }
+}
+
+failure!(ErrorLayoutNoTrack);
+
+#[renderer(buffer)]
+pub fn render_error_layout_no_track(_: ErrorLayoutNoTrack, ec: &mut ResExitCode) {
+    r_eprintln!("{}", err_line!(t!("cmd_layout.err_no_track").trim()));
+    r_eprintln!("{}", help_line!(t!("cmd_layout.err_no_track_help").trim()));
+    ec.exit_code = EC_ERR_LAYOUT;
+}
+
 /// Error: there is already a Layout by that name.
 #[derive(Grouped)]
 pub struct ErrorLayoutExists;
@@ -611,6 +596,13 @@ pub fn uuid_of(
 /// The name is written once, here: the parse reads it and every completion that answers for a
 /// Layout offers it, so the two cannot come to disagree about what the flag is called.
 pub const ARG_LAYOUT: PickerArg<'static, Option<String>> = arg![layout: Option<String>];
+
+/// The `--remote` of a command that reads the Vault's own Layout rather than the one being worked
+/// in.
+///
+/// It takes no value: the Vault is the one the Layout being worked in tracks, so there is nothing
+/// for a caller to name and nothing for a second flag to disagree with.
+pub const ARG_REMOTE: PickerArg<'static, Flag> = arg![remote: Flag];
 
 /// What a Layout-content command did, for the one sentence that says so.
 #[derive(Grouped, Clone, Copy)]
@@ -908,37 +900,6 @@ pub fn render_error_layout_not_cached(error: ErrorLayoutNotCached, ec: &mut ResE
     ec.exit_code = EC_ERR_LAYOUT_NOT_CACHED;
 }
 
-/// Error: a fetched copy of a Vault's Layout is named for a command that changes a Layout.
-///
-/// A copy is a reading of what the Vault held when it was fetched, not a place to work: changing it
-/// would change what a query answers with, and nothing of it would reach the Vault.
-#[derive(Grouped)]
-pub struct ErrorLayoutReadOnly {
-    /// The Layout that is a copy.
-    pub layout: String,
-}
-
-impl Failure for ErrorLayoutReadOnly {
-    fn name(&self) -> &'static str {
-        "error_layout_read_only"
-    }
-
-    fn reason(&self) -> String {
-        t!("cmd_layout.err_read_only", layout = self.layout)
-            .trim()
-            .to_string()
-    }
-}
-
-failure!(ErrorLayoutReadOnly);
-
-#[renderer(buffer)]
-pub fn render_error_layout_read_only(error: ErrorLayoutReadOnly, ec: &mut ResExitCode) {
-    r_eprintln!("{}", err_line!(error.reason()));
-    r_eprintln!("{}", help_line!(t!("cmd_layout.err_read_only_help").trim()));
-    ec.exit_code = EC_ERR_LAYOUT;
-}
-
 /// Error: a path is already the name of another entry of the Vault's Layout.
 #[derive(Grouped)]
 pub struct ErrorLayoutPathTaken;
@@ -1137,20 +1098,7 @@ pub fn render_error_layout_held(error: ErrorLayoutHeld, ec: &mut ResExitCode) {
 mod tests {
     use uuid::Uuid;
 
-    use super::{remote_spec, vault_and_uuid};
-
-    /// A name written `NAME@VAULT` names a Vault's Layout; one that is not written that way is a
-    /// name of the Workspace's own, and `@` is what tells them apart.
-    #[test]
-    fn a_vault_layout_is_named_by_an_at_sign() {
-        assert_eq!(remote_spec("truth@origin"), Some(("truth", "origin")));
-        // The first `@` is the one that separates: a name after it may hold one of its own.
-        assert_eq!(remote_spec("truth@my@vault"), Some(("truth", "my@vault")));
-        // A name that holds no `@` is local, and one that names nothing on a side names nothing.
-        assert_eq!(remote_spec("main"), None);
-        assert_eq!(remote_spec("@origin"), None);
-        assert_eq!(remote_spec("truth@"), None);
-    }
+    use super::vault_and_uuid;
 
     /// A `Uuid` on its own is the entry; a word before it is the Vault. Anything else names no
     /// entry at all, which is what a run that can do nothing is told.

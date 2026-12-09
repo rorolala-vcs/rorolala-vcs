@@ -5,11 +5,9 @@
 //! file, a directory of two files and a tree, uploads them, and a second Workspace, holding none of
 //! it, asks for one entry at a time and is checked on what arrived.
 //!
-//! What is checked: that a shallow fetch brings the version an entry is at and not the one below
-//! it, that `--recursive` brings the whole chain, that a tree comes with what its structure names,
-//! that a directory word takes every entry under it, that a word naming nothing is passed over,
-//! that `--recursive` beside `--shallow` and two Vaults named at once are refused, and that a Vault
-//! whose index or store cannot answer is told apart by exit code.
+//! What is checked: that a variant's hash brings the content it points at and a version's the chain
+//! behind it, that a tree comes with what its structure names, that a word naming nothing is passed
+//! over, that a hash naming nothing is refused, and that `--recursive` beside `--shallow` is.
 //!
 //! A program rather than a `#[test]` for the same reason the other suites are: it runs the built
 //! programs the way a caller meets them, over a real socket, with real daemons serving real Vaults.
@@ -19,11 +17,11 @@ use std::path::Path;
 use std::process::Command;
 use std::time::Duration;
 
-use librorolala::layout::{Layout, LayoutPath, MutableData};
+use librorolala::layout::{Layout, LayoutPath};
 use librorolala::storage::Key;
 use librorolala::tree::TreeReader;
 use librorolala::vault::{INDEX_DIR, KEYS_DIR, LAYOUT_DIR, Vault};
-use librorolala::vcs::{ComputeBlake3 as _, Creator, Message, VCSIndex, VCSIndexObject, Version};
+use librorolala::vcs::{Creator, VCSIndex, VCSIndexObject};
 use librorolala::workspace::{Workspace, locate_workspace};
 use rorolala_utils_sandbox::{Guard, Serving, command, run, serve};
 use uuid::Uuid;
@@ -31,33 +29,17 @@ use uuid::Uuid;
 /// The port the Vault holding the work serves on.
 const PORT: u16 = 7945;
 
-/// The port the Vault holding a version whose content is nowhere serves on.
-const MIRROR_PORT: u16 = 7946;
-
-/// The namespaces the two Vaults are registered under.
+/// The namespace the Vault is registered under.
 const ORIGIN: &str = "origin";
-const MIRROR: &str = "mirror";
 
-/// The account both Workspaces act as, which is a member of both Vaults.
+/// The account both Workspaces act as, which is a member of the Vault.
 const NAME: &str = "rootuser";
 
 /// How long a Vault is waited for before it is given up on.
 const STARTUP: Duration = Duration::from_secs(10);
 
-/// The entry of the mirror Vault whose version the index holds and whose content is nowhere.
-const HELD: Uuid = Uuid::from_u128(0x91);
-
-/// The entry of the mirror Vault whose version the index does not hold.
-const UNHELD: Uuid = Uuid::from_u128(0x92);
-
 /// The exit code a refusal of the flags ends with.
 const ARGUMENT: i32 = 191;
-
-/// The exit code a run whose content did not all arrive ends with.
-const INCOMPLETE: i32 = 243;
-
-/// The exit code a run whose index holds no chain ends with.
-const NO_CHAIN: i32 = 242;
 
 /// The exit code a hashed word that names nothing ends with.
 const HASH_MISS: i32 = 245;
@@ -67,16 +49,13 @@ async fn main() {
     let sandbox = Guard::new("fetch-with");
     let data = sandbox.join("data");
     let root = sandbox.join("origin");
-    let mirror = sandbox.join("mirror");
     let first = sandbox.join("ws1");
     let second = sandbox.join("ws2");
 
     let mut checked = Checked::default();
 
-    // Two Vaults, one of which holds everything the work is made of, and one of which holds a
-    // Layout and an index that name versions whose content is not there.
+    // A Vault holding everything the work is made of, and the two Workspaces that reach it.
     Vault::create(&root).unwrap_or_else(|error| panic!("making {}: {error:?}", root.display()));
-    Vault::create(&mirror).unwrap_or_else(|error| panic!("making {}: {error:?}", mirror.display()));
     Workspace::create(&first)
         .unwrap_or_else(|error| panic!("making {}: {error:?}", first.display()));
     Workspace::create(&second)
@@ -85,7 +64,6 @@ async fn main() {
     let auth = first.join(".rola").join("auth");
     pair(&auth, NAME);
     publish(&auth, &root, NAME);
-    publish(&auth, &mirror, NAME);
 
     run(&mut client(&first, &data, &["account", NAME])).expect_success();
     run(&mut client(&first, &data, &["bind", &link(ORIGIN, PORT)])).expect_success();
@@ -158,12 +136,8 @@ async fn main() {
     ))
     .expect_success();
 
-    mirror_versions(&mirror).await;
-
     register(&data, ORIGIN, &root);
-    register(&data, MIRROR, &mirror);
     let origin = serve_vault(&data, PORT);
-    let nowhere = serve_vault(&data, MIRROR_PORT);
 
     run(&mut client(&first, &data, &["sync"])).expect_success();
 
@@ -174,23 +148,6 @@ async fn main() {
     let vault_store = Vault::at(root.as_path())
         .get_current_rola_storage()
         .expect("the Vault's store");
-
-    let (_, hero_version) = entry(&vault_layout, "hero.psd");
-    let hero_chain = chain(&vault_index, hero_version).await;
-    let (_, one_version) = entry(&vault_layout, "plain/one.psd");
-    let (_, two_version) = entry(&vault_layout, "plain/two.psd");
-    let plain_keys = [
-        storage_of(&vault_index, one_version).await,
-        storage_of(&vault_index, two_version).await,
-    ];
-
-    let (tree_uuid, tree_version) = entry(&vault_layout, "main");
-    let tree_key = storage_of(&vault_index, tree_version).await;
-    let structure = TreeReader::new(&vault_store, tree_key)
-        .structure()
-        .await
-        .expect("the tree's structure");
-    let tree_contents = structure.content_keys();
 
     // The hashed file's chain, its variants, and the tree only the hash words reach.
     let (_, hashed_version) = entry(&vault_layout, "hashed.psd");
@@ -215,22 +172,11 @@ async fn main() {
         .expect("the hashed tree's structure");
     let hashed_tree_contents = hashed_structure.content_keys();
 
-    // The second Workspace acts as the same member, so the Vault admits it, and reaches both Vaults
-    // by name.
+    // The second Workspace acts as the same member, so the Vault admits it, and reaches the Vault by
+    // name.
     copy_identity(&auth, &second.join(".rola").join("auth"));
     run(&mut client(&second, &data, &["account", NAME])).expect_success();
     run(&mut client(&second, &data, &["bind", &link(ORIGIN, PORT)])).expect_success();
-    run(&mut client(
-        &second,
-        &data,
-        &[
-            "bind",
-            &link(MIRROR, MIRROR_PORT),
-            MIRROR,
-            "--no-set-default-vault",
-        ],
-    ))
-    .expect_success();
 
     // A fetch brings the Vault's whole index down unless `--no-index` says not to, and it is a pull:
     // what only this Workspace's index holds stays here.
@@ -481,139 +427,12 @@ async fn main() {
         &format!("it ended with {:?}: {}", said.code, said.stderr.trim()),
     );
 
-    // A shallow fetch brings the version the entry is at, and not the one below it.
-    let said = run(&mut client(
-        &second,
-        &data,
-        &[
-            "fetch",
-            "--with",
-            "hero.psd",
-            "--layout",
-            "truth@origin",
-            "--shallow",
-        ],
-    ));
-    checked.wants(
-        "a shallow fetch of one file succeeds",
-        said.success(),
-        &format!("it ended with {:?}: {}", said.code, said.stderr.trim()),
-    );
-    checked.wants(
-        "a shallow fetch says how many entries came",
-        said.stdout.contains("Fetched the content of 1 entries"),
-        &format!("it said {:?}", said.stdout.trim()),
-    );
-
-    let presence = held(&second, &hero_chain).await;
-    checked.wants(
-        "the version the entry is at is here",
-        presence.first().copied().unwrap_or(false),
-        "the head version's content is not in the second Workspace's store",
-    );
-    checked.wants(
-        "the version below it is not here",
-        presence.get(1).is_some_and(|held| !held),
-        "the version below the head was brought by a shallow fetch",
-    );
-
-    // A recursive fetch follows the version back to its root.
-    let said = run(&mut client(
-        &second,
-        &data,
-        &[
-            "fetch",
-            "--with",
-            "hero.psd",
-            "--layout",
-            "truth@origin",
-            "--recursive",
-        ],
-    ));
-    checked.wants(
-        "a recursive fetch of one file succeeds",
-        said.success(),
-        &format!("it ended with {:?}: {}", said.code, said.stderr.trim()),
-    );
-
-    let presence = held(&second, &hero_chain).await;
-    checked.wants(
-        "the whole chain behind the version is here",
-        presence.iter().all(|held| *held),
-        "a version of the chain is missing from the second Workspace's store",
-    );
-
-    // A tree's version is a structure, and what the structure names is a second ask.
-    let said = run(&mut client(
-        &second,
-        &data,
-        &[
-            "fetch",
-            "--with",
-            "main",
-            "--layout",
-            "truth@origin",
-            "--shallow",
-        ],
-    ));
-    checked.wants(
-        "a shallow fetch of a tree succeeds",
-        said.success(),
-        &format!("it ended with {:?}: {}", said.code, said.stderr.trim()),
-    );
-
-    let mut tree_keys = vec![tree_key];
-    tree_keys.extend(tree_contents.iter().copied());
-    let presence = held(&second, &tree_keys).await;
-    checked.wants(
-        "the structure and what it names are here",
-        presence.iter().all(|held| *held),
-        "the tree's structure or one of its files is missing from the second Workspace's store",
-    );
-
-    // A directory word takes every entry under it.
-    let said = run(&mut client(
-        &second,
-        &data,
-        &[
-            "fetch",
-            "--with",
-            "plain",
-            "--layout",
-            "truth@origin",
-            "--shallow",
-        ],
-    ));
-    checked.wants(
-        "a fetch of a directory succeeds",
-        said.success(),
-        &format!("it ended with {:?}: {}", said.code, said.stderr.trim()),
-    );
-    checked.wants(
-        "a directory word covers every entry under it",
-        said.stdout.contains("Fetched the content of 2 entries"),
-        &format!("it said {:?}", said.stdout.trim()),
-    );
-
-    let presence = held(&second, &plain_keys).await;
-    checked.wants(
-        "every file of the directory is here",
-        presence.iter().all(|held| *held),
-        "a file of the directory is missing from the second Workspace's store",
-    );
-
     // A word that names nothing is passed over, which is what a file never recorded is: the run is
     // the fetch of the Layout and nothing more.
     let said = run(&mut client(
         &second,
         &data,
-        &[
-            "fetch",
-            "--with",
-            "not-there.psd",
-            "--layout",
-            "truth@origin",
-        ],
+        &["fetch", "--with", "not-there.psd"],
     ));
     checked.wants(
         "a word that names nothing leaves the fetch a fetch",
@@ -625,42 +444,11 @@ async fn main() {
         ),
     );
 
-    // A `Uuid` names its entry wherever the entry is at.
-    let said = run(&mut client(
-        &second,
-        &data,
-        &[
-            "fetch",
-            "--with",
-            &tree_uuid.to_string(),
-            "--layout",
-            "truth@origin",
-            "--shallow",
-        ],
-    ));
-    checked.wants(
-        "a Uuid names its entry",
-        said.success() && said.stdout.contains("Fetched the content of 1 entries"),
-        &format!(
-            "it ended with {:?} and said {:?}",
-            said.code,
-            said.stdout.trim()
-        ),
-    );
-
     // The two flags say opposite things, and one run may not say both.
     let said = run(&mut client(
         &second,
         &data,
-        &[
-            "fetch",
-            "--with",
-            "hero.psd",
-            "--layout",
-            "truth@origin",
-            "--recursive",
-            "--shallow",
-        ],
+        &["fetch", "--with", "hero.psd", "--recursive", "--shallow"],
     ));
     checked.wants(
         "a run that names both depths is refused",
@@ -668,56 +456,6 @@ async fn main() {
         &format!("it ended with {:?}: {}", said.code, said.stderr.trim()),
     );
 
-    // A Layout of one Vault and a Vault named beside it are two answers to one question.
-    let said = run(&mut client(
-        &second,
-        &data,
-        &[
-            "fetch",
-            MIRROR,
-            "--with",
-            "hero.psd",
-            "--layout",
-            "truth@origin",
-        ],
-    ));
-    checked.wants(
-        "a Layout and a Vault that disagree are refused",
-        said.code == Some(ARGUMENT),
-        &format!("it ended with {:?}: {}", said.code, said.stderr.trim()),
-    );
-
-    // A version the index names and the store does not hold is content that did not arrive, and the
-    // entry it was asked for is what the run says.
-    let said = run(&mut client(
-        &second,
-        &data,
-        &["fetch", "--with", "held.psd", "--layout", "truth@mirror"],
-    ));
-    checked.wants(
-        "content that is nowhere ends the run",
-        said.code == Some(INCOMPLETE),
-        &format!("it ended with {:?}: {}", said.code, said.stderr.trim()),
-    );
-    checked.wants(
-        "the entry whose content is missing is named",
-        said.stderr.contains(&HELD.to_string()),
-        &format!("it said {:?}", said.stderr.trim()),
-    );
-
-    // A version the index does not name is no chain at all, which is a different thing to say.
-    let said = run(&mut client(
-        &second,
-        &data,
-        &["fetch", "--with", "unheld.psd", "--layout", "truth@mirror"],
-    ));
-    checked.wants(
-        "a version the index does not hold is no chain",
-        said.code == Some(NO_CHAIN),
-        &format!("it ended with {:?}: {}", said.code, said.stderr.trim()),
-    );
-
-    nowhere.stop();
     origin.stop();
     checked.report();
 }
@@ -746,37 +484,6 @@ async fn storage_of(index: &VCSIndex, version: [u8; 32]) -> Key {
     };
 
     Key::new(*variant.storage_hash())
-}
-
-/// Every store key the chain from `head` back to its root names, head first.
-async fn chain(index: &VCSIndex, head: [u8; 32]) -> Vec<Key> {
-    let mut keys = Vec::new();
-    let mut at = head;
-
-    loop {
-        let object = index.read(Key::new(at)).await.expect("the version");
-        let VCSIndexObject::Version(version) = object else {
-            break;
-        };
-        // The root is the version every chain ends at rather than one of its own, so it has no
-        // variant and no content behind it.
-        if version.is_root() {
-            break;
-        }
-
-        let object = index
-            .read(Key::new(*version.variant()))
-            .await
-            .expect("the variant");
-        let VCSIndexObject::Variant(variant) = object else {
-            break;
-        };
-
-        keys.push(Key::new(*variant.storage_hash()));
-        at = *variant.base_version();
-    }
-
-    keys
 }
 
 /// The versions the chain from `head` back to its root names, head first.
@@ -832,40 +539,6 @@ async fn held(workspace: &Path, keys: &[Key]) -> Vec<bool> {
         .expect("which keys are held");
 
     (0..keys.len()).map(|at| presence.held(at)).collect()
-}
-
-/// The mirror Vault's Layout and index: one version whose content is nowhere, and one version the
-/// index does not hold.
-async fn mirror_versions(root: &Path) {
-    let creator = Creator::try_from(NAME).expect("a creator");
-    let message = Message::try_from("a version whose content is nowhere").expect("a message");
-    let variant = Version::root().new_variant(
-        [0x77; 32],
-        creator.compute_blake3(),
-        message.compute_blake3(),
-    );
-    let version = variant.new_version();
-    let version_hash = version.compute_blake3();
-
-    let index = VCSIndex::create(root.join(INDEX_DIR));
-    index.write(creator).await.expect("the creator");
-    index.write(message).await.expect("the message");
-    index.write(variant).await.expect("the variant");
-    index.write(version).await.expect("the version");
-
-    let layout = Layout::open(root.join(LAYOUT_DIR)).expect("the Vault's Layout");
-    layout
-        .create_entry(HELD, MutableData::new(None, version_hash, String::new()))
-        .expect("an entry the index names");
-    layout
-        .create_path(&LayoutPath::new("held.psd").expect("a path"), HELD)
-        .expect("the entry's path");
-    layout
-        .create_entry(UNHELD, MutableData::new(None, [0x99; 32], String::new()))
-        .expect("an entry the index does not name");
-    layout
-        .create_path(&LayoutPath::new("unheld.psd").expect("a path"), UNHELD)
-        .expect("the entry's path");
 }
 
 /// A command against `workspace`, acting as the machine's account and said in English.

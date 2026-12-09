@@ -104,7 +104,7 @@ pub fn handle_tree_ls_staging_tree(
 ) -> Next {
     let StateTreeLsStagingTree { target } = state;
 
-    let layout = match chosen(workspace.get_ref(), vault.get_ref(), None) {
+    let layout = match chosen(workspace.get_ref(), vault.get_ref(), None, None) {
         Ok(layout) => layout,
         Err(next) => return next,
     };

@@ -9,7 +9,6 @@ use std::path::Path;
 use std::str::FromStr as _;
 
 use rorolala_layout::{LayoutError, LayoutPath};
-use rorolala_utils_constants::VAULT_LAYOUT_NAME;
 use rorolala_utils_lazyffi::lazyffi;
 use rorolala_utils_location::Locate as _;
 use rorolala_workspace::Workspace;
@@ -30,27 +29,27 @@ use crate::write::request::{Common, Target};
 /// # FFI
 ///
 /// An empty string on success, or a `RolaWriteError *` the caller releases with
-/// `free_rola_write_error`. `layout` is `truth@VAULT`, the name a fetch left the copy under. The
-/// Vault is asked first, and the copy follows only what it answered; a failure leaves the copy as
-/// it was.
+/// `free_rola_write_error`. `vault` names the Vault whose own Layout is changed, not a Layout of the
+/// Workspace's. The Vault is asked first, and the copy follows only what it answered; a failure
+/// leaves the copy as it was.
 ///
 /// # Errors
 ///
 /// Returns [`WriteError::NoWorkspace`] when no Workspace holds `directory`, [`WriteError::NoAccount`]
-/// when the work acts as no account, [`WriteError::InvalidPath`] when a path or the Layout name is
-/// not one this accepts, [`WriteError::Precondition`] when the Vault is not one the Workspace bound
-/// or the path is taken, [`WriteError::NotFound`] when the path names nothing,
+/// when the work acts as no account, [`WriteError::InvalidPath`] when a path is not one this accepts
+/// or `vault` is not one Vault, [`WriteError::Precondition`] when the Vault is not one the Workspace
+/// bound or the path is taken, [`WriteError::NotFound`] when the path names nothing,
 /// [`WriteError::Action`] when the Vault cannot be asked, and [`WriteError::Layout`] when the copy
 /// cannot be read or written.
 #[lazyffi(export = rola_write_layout_move_fetched)]
 pub fn move_path_fetched(
     directory: &Path,
-    layout: &str,
+    vault: &str,
     from: &str,
     to: &str,
 ) -> Result<(), WriteError> {
     let workspace = workspace_at(directory)?;
-    let vault = fetched(layout)?;
+    let vault = named_vault(vault)?;
     let from = path_of(from)?;
     let to = path_of(to)?;
     let reached = reached(&workspace, vault)?;
@@ -81,19 +80,20 @@ pub fn move_path_fetched(
 /// # FFI
 ///
 /// An empty string on success, or a `RolaWriteError *` the caller releases with
-/// `free_rola_write_error`. `layout` is `truth@VAULT`, the name a fetch left the copy under, and
-/// `path` is the path the entry is at now.
+/// `free_rola_write_error`. `vault` names the Vault whose own Layout is changed, and `path` is the
+/// path the entry is at now.
 ///
 /// # Errors
 ///
 /// Returns [`WriteError::NoWorkspace`] when no Workspace holds `directory`, [`WriteError::NoAccount`]
-/// when the work acts as no account, [`WriteError::InvalidPath`] when the path or the Layout name is
-/// not one this accepts, or the path is already under `@/removed/`, [`WriteError::Precondition`]
-/// when the Vault is not one the Workspace bound or the day's archive already names something at
-/// that path, [`WriteError::NotFound`] when the path names nothing, [`WriteError::Action`] when the
-/// Vault cannot be asked, and [`WriteError::Layout`] when the copy cannot be read or written.
+/// when the work acts as no account, [`WriteError::InvalidPath`] when the path is not one this
+/// accepts, or is already under `@/removed/`, or `vault` is not one Vault,
+/// [`WriteError::Precondition`] when the Vault is not one the Workspace bound or the day's archive
+/// already names something at that path, [`WriteError::NotFound`] when the path names nothing,
+/// [`WriteError::Action`] when the Vault cannot be asked, and [`WriteError::Layout`] when the copy
+/// cannot be read or written.
 #[lazyffi(export = rola_write_layout_soft_delete_fetched)]
-pub fn soft_delete_fetched(directory: &Path, layout: &str, path: &str) -> Result<(), WriteError> {
+pub fn soft_delete_fetched(directory: &Path, vault: &str, path: &str) -> Result<(), WriteError> {
     let path = path_of(path)?;
 
     if !soft_deletable(&path) {
@@ -105,7 +105,7 @@ pub fn soft_delete_fetched(directory: &Path, layout: &str, path: &str) -> Result
 
     let to = soft_delete_target(&path);
 
-    move_path_fetched(directory, layout, path.as_str(), to.as_str())
+    move_path_fetched(directory, vault, path.as_str(), to.as_str())
 }
 
 /// Removes the entry a fetched copy names, path and all.
@@ -113,23 +113,23 @@ pub fn soft_delete_fetched(directory: &Path, layout: &str, path: &str) -> Result
 /// # FFI
 ///
 /// An empty string on success, or a `RolaWriteError *` the caller releases with
-/// `free_rola_write_error`. `layout` is `truth@VAULT`, the name a fetch left the copy under, and
-/// `uuid` is the entry as the copy names it. The Vault is asked first, and the copy follows only
-/// what it answered; a failure leaves the copy as it was.
+/// `free_rola_write_error`. `vault` names the Vault whose own Layout is changed, and `uuid` is the
+/// entry as the copy names it. The Vault is asked first, and the copy follows only what it answered;
+/// a failure leaves the copy as it was.
 ///
 /// # Errors
 ///
 /// Returns [`WriteError::NoWorkspace`] when no Workspace holds `directory`, [`WriteError::NoAccount`]
-/// when the work acts as no account, [`WriteError::InvalidPath`] when the `Uuid` or the Layout name
-/// is not one this accepts, [`WriteError::Precondition`] when the Vault is not one the Workspace
+/// when the work acts as no account, [`WriteError::InvalidPath`] when the `Uuid` does not read or
+/// `vault` is not one Vault, [`WriteError::Precondition`] when the Vault is not one the Workspace
 /// bound, [`WriteError::NotCached`] when the Vault's Layout was never fetched here,
 /// [`WriteError::NotFound`] when the copy names no such entry, [`WriteError::Ownership`] when
 /// another account holds it, [`WriteError::Action`] when the Vault cannot be asked, and
 /// [`WriteError::Layout`] when the copy cannot be read or written.
 #[lazyffi(export = rola_write_layout_remove_fetched_entry)]
-pub fn remove_fetched_entry(directory: &Path, layout: &str, uuid: &str) -> Result<(), WriteError> {
+pub fn remove_fetched_entry(directory: &Path, vault: &str, uuid: &str) -> Result<(), WriteError> {
     let workspace = workspace_at(directory)?;
-    let vault = fetched(layout)?;
+    let vault = named_vault(vault)?;
     let id = Uuid::from_str(uuid).map_err(|error| WriteError::InvalidPath {
         path: uuid.to_owned(),
         reason: error.to_string(),
@@ -171,25 +171,23 @@ fn workspace_at(directory: &Path) -> Result<Workspace, WriteError> {
     Workspace::locate(directory).ok_or(WriteError::NoWorkspace)
 }
 
-/// The Vault a fetched copy is named under.
+/// The Vault `vault` names, when it is one a copy of a Layout can be kept under.
 ///
-/// A Vault keeps one Layout, so a copy is only ever the one known as [`VAULT_LAYOUT_NAME`]; a name
-/// that says otherwise is not a copy this can write, whichever Vault it names.
-fn fetched(layout: &str) -> Result<&str, WriteError> {
-    let (named, vault) = layout.split_once('@').ok_or_else(|| not_fetched(layout))?;
+/// A copy lives under the Workspace keyed by the Vault's name, so a name that names a path, or
+/// climbs, or is a drive, would read outside the cache; an empty name names no Vault at all, and a
+/// Vault keeps one Layout, so the copy is the one under `truth`.
+fn named_vault(vault: &str) -> Result<&str, WriteError> {
+    let mut components = Path::new(vault).components();
+    let plain = matches!(components.next(), Some(std::path::Component::Normal(_)))
+        && components.next().is_none();
 
-    if named != VAULT_LAYOUT_NAME || vault.is_empty() {
-        return Err(not_fetched(layout));
-    }
-
-    Ok(vault)
-}
-
-/// The refusal a name that is not a fetched copy is answered with.
-fn not_fetched(layout: &str) -> WriteError {
-    WriteError::InvalidPath {
-        path: layout.to_owned(),
-        reason: format!("a fetched copy is named `{VAULT_LAYOUT_NAME}@VAULT`"),
+    if plain {
+        Ok(vault)
+    } else {
+        Err(WriteError::InvalidPath {
+            path: vault.to_owned(),
+            reason: "a Vault is named".to_owned(),
+        })
     }
 }
 
@@ -327,7 +325,7 @@ mod tests {
     use uuid::Uuid;
 
     use super::{
-        EntryRemove, PathMove, fetched, follow_move, follow_remove, move_path_fetched,
+        EntryRemove, PathMove, follow_move, follow_remove, move_path_fetched, named_vault,
         remove_fetched_entry, soft_delete_fetched,
     };
     use crate::write::WriteError;
@@ -396,13 +394,13 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
-    /// A name that is not a fetched copy is refused as an argument, before anything is read.
+    /// A name that is not one Vault, or no name at all, is refused as an argument.
     #[test]
-    fn a_layout_that_is_not_a_fetched_copy_is_refused() {
-        assert_eq!(fetched("truth@origin").expect("a fetched copy"), "origin");
-        for name in ["main", "", "truth@", "@origin", "file@origin"] {
+    fn a_vault_that_is_not_one_name_is_refused() {
+        assert_eq!(named_vault("origin").expect("a Vault name"), "origin");
+        for name in ["", "a/b", "../outside"] {
             assert!(
-                matches!(fetched(name), Err(WriteError::InvalidPath { .. })),
+                matches!(named_vault(name), Err(WriteError::InvalidPath { .. })),
                 "{name}"
             );
         }
@@ -414,15 +412,15 @@ mod tests {
         let (dir, _workspace) = fetched_workspace("refused-name");
 
         assert!(matches!(
-            move_path_fetched(&dir, "main", "a.psd", "b.psd"),
+            move_path_fetched(&dir, "", "a.psd", "b.psd"),
             Err(WriteError::InvalidPath { .. })
         ));
         assert!(matches!(
-            remove_fetched_entry(&dir, "truth@origin", "not-a-uuid"),
+            remove_fetched_entry(&dir, "origin", "not-a-uuid"),
             Err(WriteError::InvalidPath { .. })
         ));
         assert!(matches!(
-            remove_fetched_entry(&dir, "main", "00000000-0000-0000-0000-000000000001"),
+            remove_fetched_entry(&dir, "", "00000000-0000-0000-0000-000000000001"),
             Err(WriteError::InvalidPath { .. })
         ));
 
@@ -438,11 +436,11 @@ mod tests {
         ));
 
         assert!(matches!(
-            move_path_fetched(&dir, "truth@origin", "a.psd", "b.psd"),
+            move_path_fetched(&dir, "origin", "a.psd", "b.psd"),
             Err(WriteError::NoWorkspace)
         ));
         assert!(matches!(
-            remove_fetched_entry(&dir, "truth@origin", "00000000-0000-0000-0000-000000000001"),
+            remove_fetched_entry(&dir, "origin", "00000000-0000-0000-0000-000000000001"),
             Err(WriteError::NoWorkspace)
         ));
     }
@@ -523,7 +521,7 @@ mod tests {
         ));
 
         assert!(matches!(
-            soft_delete_fetched(&dir, "truth@origin", "@/removed/2020-01-01/a.psd"),
+            soft_delete_fetched(&dir, "origin", "@/removed/2020-01-01/a.psd"),
             Err(WriteError::InvalidPath { .. })
         ));
     }

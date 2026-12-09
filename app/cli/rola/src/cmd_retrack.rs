@@ -388,7 +388,7 @@ pub fn handle_retrack(
         }
     };
 
-    let layout = chosen(workspace.get_ref(), vault.get_ref(), None)?;
+    let layout = chosen(workspace.get_ref(), vault.get_ref(), None, None)?;
 
     let Some(held) = workspace.get_ref().as_ref() else {
         return ErrorLayoutShouldInWorkspace.into();

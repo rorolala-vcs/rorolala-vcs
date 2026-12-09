@@ -11,7 +11,6 @@ use std::str::FromStr as _;
 
 use rorolala_layout::LayoutPath;
 use rorolala_storage::Key;
-use rorolala_utils_constants::VAULT_LAYOUT_NAME;
 use rorolala_utils_location::normalize;
 use uuid::Uuid;
 
@@ -43,7 +42,7 @@ pub enum PathRefusal {
 /// Returns [`PathRefusal`] when the word names another kind of thing, or a path outside the
 /// Workspace or inside its data directory.
 pub fn local_path(root: &Path, cwd: &Path, given: &str) -> Result<LayoutPath, PathRefusal> {
-    if Uuid::from_str(given).is_ok() || Key::from_str(given).is_ok() || is_remote(given) {
+    if Uuid::from_str(given).is_ok() || Key::from_str(given).is_ok() || is_vault_marker(given) {
         return Err(PathRefusal::NotLocal);
     }
 
@@ -69,13 +68,12 @@ pub fn local_path(root: &Path, cwd: &Path, given: &str) -> Result<LayoutPath, Pa
     Ok(path)
 }
 
-/// Whether `given` is a name of the Vault's side rather than a path in this tree.
-fn is_remote(given: &str) -> bool {
-    // `@` is the marker a Vault's own path starts with; `truth@VAULT` is how a Vault's one Layout
-    // is named. A file of one's own may hold an `@` and is left to be read as the path it is.
+/// Whether `given` begins with the marker a Vault's own path carries.
+///
+/// `@` is what a Vault's side writes at the front of a path, `@/removed/` and `@/new/` alike. A
+/// file of one's own may hold an `@` and is left to be read as the path it is.
+fn is_vault_marker(given: &str) -> bool {
     given.starts_with('@')
-        || matches!(given.split_once('@'), Some((layout, vault))
-            if !layout.is_empty() && !vault.is_empty() && layout == VAULT_LAYOUT_NAME)
 }
 
 /// The path `given` names, made absolute against the directory the run was made in.
@@ -89,13 +87,12 @@ fn resolve(cwd: &Path, given: &str) -> PathBuf {
 
 #[cfg(test)]
 mod tests {
-    use rorolala_utils_constants::VAULT_LAYOUT_NAME;
 
-    use super::{PathRefusal, is_remote, local_path};
+    use super::{PathRefusal, is_vault_marker, local_path};
 
-    /// A word that names an entry, a hash or a remote is not a path of this tree.
+    /// A word that names an entry or a hash, or one a Vault wrote, is not a path of this tree.
     #[test]
-    fn a_uuid_a_hash_and_a_remote_name_are_not_local_paths() {
+    fn a_uuid_a_hash_and_a_vault_path_are_not_local_paths() {
         let root = std::env::temp_dir();
         let cwd = root.clone();
 
@@ -106,23 +103,22 @@ mod tests {
         assert_eq!(local_path(&root, &cwd, hash), Err(PathRefusal::NotLocal));
 
         assert_eq!(
-            local_path(&root, &cwd, "@remote"),
+            local_path(&root, &cwd, "@/removed/a.psd"),
             Err(PathRefusal::NotLocal)
         );
-        assert_eq!(
-            local_path(&root, &cwd, &format!("{VAULT_LAYOUT_NAME}@VAULT")),
-            Err(PathRefusal::NotLocal)
-        );
+        // A compound name is not a name of the Vault's side any more, so it is read as a path.
+        assert!(local_path(&root, &cwd, "truth@VAULT").is_ok());
     }
 
-    /// A plain name may hold an `@` and stays the path it is.
+    /// A plain name may hold an `@` and stays the path it is; only the marker a Vault writes at
+    /// the front is its own.
     #[test]
-    fn only_the_vault_side_names_are_remote() {
-        assert!(is_remote("@remote"));
-        assert!(is_remote(&format!("{VAULT_LAYOUT_NAME}@vault")));
-        assert!(!is_remote("logo@2x.png"));
-        assert!(!is_remote("renders"));
-        assert!(!is_remote(&format!("{VAULT_LAYOUT_NAME}@")));
+    fn only_the_marker_a_vault_writes_is_not_a_local_path() {
+        assert!(is_vault_marker("@remote"));
+        assert!(is_vault_marker("@/removed/a.psd"));
+        assert!(!is_vault_marker("logo@2x.png"));
+        assert!(!is_vault_marker("truth@VAULT"));
+        assert!(!is_vault_marker("renders"));
 
         let root = std::env::temp_dir();
         assert!(local_path(&root, &root, "logo@2x.png").is_ok());

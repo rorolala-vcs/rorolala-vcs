@@ -37,7 +37,7 @@ use std::path::{Path, PathBuf};
 use std::str::FromStr as _;
 
 use rorolala_errors::Failure as _;
-use rorolala_layout::{EntryKind, Layout, LayoutPath};
+use rorolala_layout::{EntryKind, Layout, LayoutError, LayoutPath};
 use rorolala_storage::{Resolved, ShortHash, StorageBackend as _};
 use rorolala_utils_lazyffi::{StrSpan, lazyffi};
 use rorolala_utils_location::{Locate as _, normalize};
@@ -49,7 +49,6 @@ use uuid::Uuid;
 
 use crate::daemon::{SyncDirection, SyncIndexAllRequest, action_sync_index_all_async};
 use crate::fetch::Sources;
-use crate::layout_read::{self, LayoutReadError};
 use crate::protocol::ActionError;
 use crate::storage::{Key, StorageSet};
 use crate::write::progress::{WriteProgress, watching};
@@ -59,17 +58,13 @@ use crate::write::{Cancellation, WriteError};
 
 /// What a fetch of named content is asked for.
 ///
-/// The words are read in the Layout `layout` names when they are paths: empty or `main` is the one
-/// the Workspace works in, `truth` a Vault's own, and `NAME@VAULT` the copy a fetch left. A hashed
-/// word needs no Layout, so a run that names only hashes reads none.
+/// The words are read in the Layout the Workspace works in when they are paths: a hashed word needs
+/// no Layout, so a run that names only hashes reads none.
 #[derive(Debug, Deserialize)]
 pub struct FetchWithRequest {
     /// The fields every write request carries.
     #[serde(flatten)]
     pub common: Common,
-    /// The Layout the words are read in, empty for the one being worked in.
-    #[serde(default)]
-    pub layout: String,
     /// The paths, directories, `Uuid`s and hashes whose content comes.
     #[serde(default)]
     pub words: Vec<String>,
@@ -84,15 +79,12 @@ pub struct FetchWithRequest {
 ///
 /// A `RolaWriteFetchRequest` the caller fills. Every `const char *` is borrowed for the call and
 /// released by the caller, so nothing here is freed when the call returns. `words` is a
-/// `RolaStrSpan` of the paths, directories, `Uuid`s and hashes whose content comes, and an empty
-/// `layout` reads the one being worked in.
+/// `RolaStrSpan` of the paths, directories, `Uuid`s and hashes whose content comes.
 #[lazyffi(export = RolaWriteFetchRequest, input)]
 #[derive(Debug, Clone)]
 pub struct FetchInput {
     /// The fields every write request carries.
     pub common: WriteCommon,
-    /// The Layout the words are read in, empty for the one being worked in.
-    pub layout: String,
     /// The paths, directories, `Uuid`s and hashes whose content comes.
     pub words: StrSpan,
     /// Whether each target comes with the chain behind it or alone.
@@ -103,7 +95,6 @@ impl From<FetchInput> for FetchWithRequest {
     fn from(input: FetchInput) -> Self {
         Self {
             common: input.common.into(),
-            layout: input.layout,
             words: input.words.into_vec(),
             recursive: input.recursive,
         }
@@ -206,11 +197,12 @@ pub enum FetchWithRefusal {
 impl FetchWithRequest {
     /// Brings the content the words name out of the Vaults, so each target can be produced here.
     ///
-    /// The Layout named is read where it is when a word is a path, the index is moved whole when a
-    /// version or a hash it must name is not here, and the content is asked of whichever Vaults hold
-    /// it. A path word that names no entry and no directory holding one is passed over: a directory
-    /// may hold files that were never recorded, and those are exactly the words that name nothing
-    /// yet. A hashed word that names no object is refused, since a hash is meant for one.
+    /// The Layout the Workspace works in is read where it is when a word is a path, the index is
+    /// moved whole when a version or a hash it must name is not here, and the content is asked of
+    /// whichever Vaults hold it. A path word that names no entry and no directory holding one is
+    /// passed over: a directory may hold files that were never recorded, and those are exactly the
+    /// words that name nothing yet. A hashed word that names no object is refused, since a hash is
+    /// meant for one.
     ///
     /// `progress` is what the exchanges say themselves to, and `cancellation` is checked before the
     /// run begins, after the index is asked for, and after the content is.
@@ -219,10 +211,9 @@ impl FetchWithRequest {
     ///
     /// Returns [`FetchWithRefusal::Cancelled`] when the run was asked to stop,
     /// [`FetchWithRefusal::Failed`] around [`WriteError::Offline`] when the run may reach no Vault,
-    /// [`FetchWithRefusal::NoLayout`], [`FetchWithRefusal::NotCached`],
-    /// [`FetchWithRefusal::LayoutName`] or [`FetchWithRefusal::LayoutFailed`] when the Layout named
-    /// cannot be read, [`FetchWithRefusal::Hash`] when a hashed word names no one object,
-    /// [`FetchWithRefusal::Chain`] when the index holds no chain for a target,
+    /// [`FetchWithRefusal::NoLayout`] or [`FetchWithRefusal::LayoutFailed`] when the Layout the
+    /// Workspace works in cannot be read, [`FetchWithRefusal::Hash`] when a hashed word names no one
+    /// object, [`FetchWithRefusal::Chain`] when the index holds no chain for a target,
     /// [`FetchWithRefusal::Action`] when moving the index failed,
     /// [`FetchWithRefusal::Incomplete`] when the content of a target did not arrive, and
     /// [`FetchWithRefusal::Failed`] for a Workspace, a store, an index or a configuration that
@@ -285,11 +276,11 @@ impl FetchWithRequest {
         let layout = if named_words.is_empty() {
             None
         } else {
-            Some(self.layout_of(&workspace)?)
+            Some(Self::layout_of(&workspace)?)
         };
 
         let mut named = layout.as_ref().map_or_else(Vec::new, |layout| {
-            resolve_words(layout, root, &cwd, is_remote(&self.layout), &named_words)
+            resolve_words(layout, root, &cwd, &named_words)
         });
 
         // Nothing named is nothing to fetch: a run that named only files never recorded is the same
@@ -510,33 +501,19 @@ impl FetchWithRequest {
         Ok(FetchWithReport { entries, brought })
     }
 
-    /// The Layout the words are read in.
+    /// The Layout the words are read in, which is the one the Workspace works in.
     ///
     /// # Errors
     ///
-    /// Returns the refusal [`FetchWithRefusal`] has for each way a name fails to resolve.
-    fn layout_of(&self, workspace: &Workspace) -> Result<Layout, FetchWithRefusal> {
-        let name = self.layout.trim();
-
-        match layout_read::chosen(workspace.get_root(), name) {
-            Ok(layout) => Ok(layout),
-            Err(LayoutReadError::NoWorkspace) => {
-                Err(FetchWithRefusal::Failed(WriteError::NoWorkspace))
-            }
-            Err(LayoutReadError::NoLayout) => Err(FetchWithRefusal::NoLayout),
-            Err(LayoutReadError::NotCached) => {
-                // The name is written `NAME@VAULT`, which is the only way this is reached, so the
-                // two halves are what the failure is about. A name without one is answered whole.
-                let (layout, vault) = name.split_once('@').unwrap_or((name, ""));
-
-                Err(FetchWithRefusal::NotCached {
-                    layout: layout.to_owned(),
-                    vault: vault.to_owned(),
-                })
-            }
-            Err(LayoutReadError::Missing) => Err(FetchWithRefusal::LayoutName),
-            Err(LayoutReadError::Read { reason }) => Err(FetchWithRefusal::LayoutFailed { reason }),
-        }
+    /// Returns [`FetchWithRefusal::NoLayout`] when the Workspace works in no Layout, and
+    /// [`FetchWithRefusal::LayoutFailed`] when the one it works in cannot be read.
+    fn layout_of(workspace: &Workspace) -> Result<Layout, FetchWithRefusal> {
+        workspace.layout().map_err(|error| match error {
+            LayoutError::NotFound => FetchWithRefusal::NoLayout,
+            other => FetchWithRefusal::LayoutFailed {
+                reason: other.to_string(),
+            },
+        })
     }
 }
 
@@ -555,9 +532,8 @@ impl FetchWithRequest {
 /// `target` is the `Uuid` an entry is known by, a variant's hash, or a version's hash; `path` is
 /// `.` for anything that is not an entry; `version` is the version the content is of.
 ///
-/// The copy of a Vault's Layout a path word reads is the one a fetch left, so a caller outside the
-/// command line fetches that copy first, with `rola_daemon_action_fetch_layout`, and calls this
-/// after it. A run that names only hashes reads no Layout.
+/// A path word is read in the Layout the Workspace works in, so a caller outside the command line
+/// opens that Layout first if it holds no work yet. A run that names only hashes reads no Layout.
 ///
 /// # Errors
 ///
@@ -841,19 +817,12 @@ fn uuid_of_word(layout: &Layout, word: &str) -> Option<Uuid> {
 /// The entries `words` name, in path order, each with the version it is at.
 ///
 /// A word that reads as a `Uuid` names that entry wherever it is at. Any other word is read as a
-/// path: on disk against `cwd` and inside the Workspace `root` when the words are the Workspace's
-/// own, and as a path of the Layout in every case. Both readings are tried, so a run made at the
-/// root reads `a/b` the same way whichever it meant.
+/// path: on disk against `cwd` and inside the Workspace `root`, and as a path of the Layout. Both
+/// readings are tried, so a run made at the root reads `a/b` the same way whichever it meant.
 ///
 /// What a reading names is the entry at that path and every entry under it, so a directory word
 /// takes its files and a file word takes itself. A word that names nothing is left out.
-fn resolve_words(
-    layout: &Layout,
-    root: &Path,
-    cwd: &Path,
-    remote: bool,
-    words: &[String],
-) -> Vec<Named> {
+fn resolve_words(layout: &Layout, root: &Path, cwd: &Path, words: &[String]) -> Vec<Named> {
     let mut found: BTreeMap<(String, Uuid), Named> = BTreeMap::new();
 
     for word in words {
@@ -875,7 +844,7 @@ fn resolve_words(
         }
 
         let mut paths: Vec<LayoutPath> = Vec::new();
-        if !remote && let Some(path) = from_disk(root, cwd, word) {
+        if let Some(path) = from_disk(root, cwd, word) {
             paths.push(path);
         }
         if let Ok(path) = LayoutPath::new(word)
@@ -1170,13 +1139,6 @@ fn from_disk(root: &Path, cwd: &Path, word: &str) -> Option<LayoutPath> {
     LayoutPath::from_relative(relative).ok()
 }
 
-/// Whether `name` is a copy of a Vault's Layout, written `NAME@VAULT`.
-fn is_remote(name: &str) -> bool {
-    name.trim()
-        .split_once('@')
-        .is_some_and(|(layout, vault)| !layout.is_empty() && !vault.is_empty())
-}
-
 /// Whether `path` is `prefix`'s path or under it.
 fn under(prefix: &str, path: &LayoutPath) -> bool {
     path.as_str() == prefix
@@ -1258,9 +1220,9 @@ mod tests {
     }
 
     /// The ids `words` resolve to, in one order, for the assertions below.
-    fn ids(layout: &Layout, root: &Path, remote: bool, words: &[&str]) -> Vec<Uuid> {
+    fn ids(layout: &Layout, root: &Path, words: &[&str]) -> Vec<Uuid> {
         let words: Vec<String> = words.iter().map(|word| (*word).to_owned()).collect();
-        let mut ids: Vec<Uuid> = resolve_words(layout, root, root, remote, &words)
+        let mut ids: Vec<Uuid> = resolve_words(layout, root, root, &words)
             .into_iter()
             .map(|target| match target {
                 super::Named::Entry { id, .. } => id,
@@ -1278,7 +1240,7 @@ mod tests {
     fn a_file_word_names_the_entry_at_it() {
         let (dir, layout) = scratch();
 
-        assert_eq!(ids(&layout, &dir, false, &["a.psd"]), vec![FIRST]);
+        assert_eq!(ids(&layout, &dir, &["a.psd"]), vec![FIRST]);
 
         let _ = fs::remove_dir_all(&dir);
     }
@@ -1288,7 +1250,7 @@ mod tests {
         let (dir, layout) = scratch();
         let head = &FIRST.to_string()[..8];
 
-        assert_eq!(ids(&layout, &dir, false, &[head]), vec![FIRST]);
+        assert_eq!(ids(&layout, &dir, &[head]), vec![FIRST]);
 
         let _ = fs::remove_dir_all(&dir);
     }
@@ -1299,7 +1261,7 @@ mod tests {
         let mut wanted = vec![TREE, SECOND, THIRD];
         wanted.sort_unstable();
 
-        assert_eq!(ids(&layout, &dir, false, &["assets"]), wanted);
+        assert_eq!(ids(&layout, &dir, &["assets"]), wanted);
 
         let _ = fs::remove_dir_all(&dir);
     }
@@ -1308,10 +1270,7 @@ mod tests {
     fn a_uuid_names_its_entry_wherever_it_is() {
         let (dir, layout) = scratch();
 
-        assert_eq!(
-            ids(&layout, &dir, false, &[&SECOND.to_string()]),
-            vec![SECOND]
-        );
+        assert_eq!(ids(&layout, &dir, &[&SECOND.to_string()]), vec![SECOND]);
 
         let _ = fs::remove_dir_all(&dir);
     }
@@ -1320,7 +1279,7 @@ mod tests {
     fn a_word_that_names_nothing_is_passed_over() {
         let (dir, layout) = scratch();
 
-        assert_eq!(ids(&layout, &dir, false, &["not-there.psd"]).len(), 0);
+        assert_eq!(ids(&layout, &dir, &["not-there.psd"]).len(), 0);
 
         let _ = fs::remove_dir_all(&dir);
     }
@@ -1331,7 +1290,7 @@ mod tests {
         let absolute = dir.join("assets").join("b.psd");
 
         assert_eq!(
-            ids(&layout, &dir, false, &[&absolute.display().to_string()]),
+            ids(&layout, &dir, &[&absolute.display().to_string()]),
             vec![SECOND]
         );
 
@@ -1339,15 +1298,12 @@ mod tests {
     }
 
     #[test]
-    fn a_path_of_a_vault_layout_is_never_read_from_disk() {
+    fn a_name_reaching_out_of_the_workspace_names_nothing() {
         let (dir, layout) = scratch();
-        let mut wanted = vec![TREE, SECOND, THIRD];
-        wanted.sort_unstable();
 
         // A name reaching out of the Workspace names nothing, since the Layout's own reading
         // refuses a step past its root.
-        assert_eq!(ids(&layout, &dir, true, &["../outside"]).len(), 0);
-        assert_eq!(ids(&layout, &dir, true, &["assets"]), wanted);
+        assert_eq!(ids(&layout, &dir, &["../outside"]).len(), 0);
 
         let _ = fs::remove_dir_all(&dir);
     }
@@ -1555,7 +1511,6 @@ mod tests {
         };
         let request = FetchWithRequest::from(FetchInput {
             common,
-            layout: String::new(),
             words: StrSpan::from(Vec::<String>::new()),
             recursive: false,
         });
@@ -1574,7 +1529,6 @@ mod tests {
             let common = WriteCommon::default();
             FetchWithRequest::from(FetchInput {
                 common,
-                layout: String::new(),
                 words: StrSpan::from(Vec::<String>::new()),
                 recursive: false,
             })
@@ -1594,7 +1548,6 @@ mod tests {
         };
         let offline = FetchWithRequest::from(FetchInput {
             common,
-            layout: String::new(),
             words: StrSpan::from(Vec::<String>::new()),
             recursive: false,
         });
@@ -1620,7 +1573,7 @@ mod tests {
         let (dir, layout) = scratch();
         let words = vec!["assets".to_owned()];
 
-        let tree = resolve_words(&layout, &dir, &dir, false, &words)
+        let tree = resolve_words(&layout, &dir, &dir, &words)
             .into_iter()
             .find(|target| matches!(target, super::Named::Entry { id, .. } if *id == TREE))
             .expect("the tree entry");
@@ -1645,7 +1598,7 @@ mod cross_tests {
     use super::{
         FetchInput, FetchWithEntry, FetchWithMissing, FetchWithRefusal, FetchWithReport,
         FetchWithRequest, FetchWithSource, HashMiss, WriteError, WriteFetch, WriteFetchEntry,
-        WriteFetchSource, is_remote, reads_as_hash, sort_dedup, under,
+        WriteFetchSource, reads_as_hash, sort_dedup, under,
     };
     use crate::write::request::WriteCommon;
 
@@ -1653,14 +1606,12 @@ mod cross_tests {
     fn a_fetch_input_becomes_the_request() {
         let input = FetchInput {
             common: WriteCommon::default(),
-            layout: "truth".to_owned(),
             words: StrSpan::from(vec!["a".to_owned(), "b".to_owned()]),
             recursive: true,
         };
 
         let request = FetchWithRequest::from(input);
 
-        assert_eq!(request.layout, "truth");
         assert_eq!(request.words, vec!["a".to_owned(), "b".to_owned()]);
         assert!(request.recursive);
     }
@@ -1782,16 +1733,11 @@ mod cross_tests {
     }
 
     #[test]
-    fn a_word_is_read_as_a_hash_or_a_remote_name() {
+    fn a_word_is_read_as_a_hash_or_a_path() {
         assert!(reads_as_hash(&"a".repeat(64)));
         assert!(reads_as_hash(&"a".repeat(12)));
         assert!(!reads_as_hash("not a hash"));
-
-        assert!(is_remote("truth@vault"));
-        assert!(is_remote("a@b"));
-        assert!(!is_remote("a"));
-        assert!(!is_remote("@b"));
-        assert!(!is_remote("a@"));
+        assert!(!reads_as_hash("truth@vault"));
     }
 
     #[test]

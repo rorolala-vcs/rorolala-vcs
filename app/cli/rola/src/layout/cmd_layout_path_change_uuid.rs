@@ -30,8 +30,8 @@ use crate::complete::{
 use crate::exit_codes::{EC_ALREADY_EXIST, EC_ERR_LAYOUT_ARGUMENT, EC_NOT_EXIST};
 use crate::failure::failure;
 use crate::layout::{
-    ErrorLayoutArgument, ErrorLayoutMissing, LayoutDid, ResultLayoutContent, chosen_writable,
-    failed_write, path_of, uuid_of,
+    ErrorLayoutArgument, ErrorLayoutMissing, LayoutDid, ResultLayoutContent, chosen, failed_write,
+    path_of, uuid_of,
 };
 
 /// Error: the `Uuid` given is the one the path already names.
@@ -243,7 +243,12 @@ pub fn handle_layout_path_change_uuid(
         Ok(path) => path,
         Err(next) => return next,
     };
-    let layout = match chosen_writable(workspace.get_ref(), vault.get_ref(), layout.as_deref()) {
+    let layout = match chosen(
+        workspace.get_ref(),
+        vault.get_ref(),
+        layout.as_deref(),
+        None,
+    ) {
         Ok(layout) => layout,
         Err(next) => return next,
     };

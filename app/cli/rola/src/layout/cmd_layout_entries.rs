@@ -8,23 +8,23 @@ use mingling::{
         r_println, render_each, renderer, suggest,
     },
     metadata::Description,
-    picker::{EntryPicker, PickerArg},
+    picker::{EntryPicker, PickerArg, value::Flag},
     res::ResExitCode,
 };
-use rorolala_cli_setups::{ResVault, ResWorkspace};
+use rorolala_cli_setups::{ResCurrentRemoteVault, ResVault, ResWorkspace};
 use rorolala_utils_cli_theme::{Column, Role, Table, err_line, trd};
 use rust_i18n::t;
 use serde::Serialize;
 
 use crate::Next;
 use crate::complete::{
-    chosen_layout, filling_flag, flag_value, layout_names, layout_uuids, offer, strip_written,
-    typing_flag,
+    cached_layout_uuids, chosen_layout, filling_flag, flag_value, is_flag, layout_uuids, offer,
+    strip_written, typing_flag, workspace_layout_names,
 };
 use crate::exit_codes::{EC_ERR_FORMAT, EC_HELP};
 use crate::format::ResFormat;
 use crate::hash::{UuidMiss, hash_head, resolve_uuid_among, uuid_head};
-use crate::layout::{ErrorLayoutUuid, chosen};
+use crate::layout::{ARG_REMOTE, ErrorLayoutArgument, ErrorLayoutUuid, chosen, tracked_vault};
 use crate::table;
 
 /// The prefix a remote path carries when the file has been deprecated.
@@ -36,8 +36,8 @@ const REMOVED_PREFIX: &str = "@/removed/";
 
 /// The Layout to work on; the one being worked in when none is named.
 ///
-/// A name written `NAME@VAULT` names the Vault's own Layout instead of one of the Workspace's:
-/// what is read is the copy a `rola layout fetch` brought here.
+/// It names a Layout of the Workspace's. A Vault's own Layout is read with `--remote` instead,
+/// which names no Layout at all.
 const ARG_LAYOUT: PickerArg<'static, Option<String>> = arg![layout: Option<String>];
 
 /// The `Uuid` to list alone; every entry when none is named.
@@ -63,19 +63,34 @@ pub fn desc_layout_entries() -> Description {
 
 /// Completes what `rola layout entries` can be given next.
 ///
-/// Both words answer flags: `--layout` names a Layout a run can work on, and `--uuid` names an entry
-/// of the Layout already named beside it, or of the one being worked in when none was.
+/// Both words answer flags: `--layout` names a Layout a run can work on, `--remote` reads the
+/// Vault's own instead, and `--uuid` names an entry of whichever of the two the line already
+/// asked for, or of the one being worked in when it asked for neither.
 #[completion(EntryLayoutEntries)]
 pub fn complete_layout_entries(
     ctx: ShellContext,
     workspace: &mut LazyRes<ResWorkspace>,
     vault: &mut LazyRes<ResVault>,
+    remote: &mut LazyRes<ResCurrentRemoteVault>,
 ) -> Suggest {
     if filling_flag(&ctx, &ARG_LAYOUT) {
-        return offer(&ctx, layout_names(workspace.get_ref()));
+        return offer(&ctx, workspace_layout_names(workspace.get_ref()));
     }
 
     if filling_flag(&ctx, &ARG_UUID) {
+        // `--remote` may be written before or after `--uuid`, so the line is read whole rather
+        // than only for the word beside the one being filled.
+        if ctx.all_words.iter().any(|word| is_flag(word, &ARG_REMOTE)) {
+            let Ok(vault_name) = tracked_vault(workspace.get_ref(), remote.get_ref()) else {
+                return suggest!();
+            };
+
+            return offer(
+                &ctx,
+                cached_layout_uuids(workspace.get_ref(), remote.get_ref(), &vault_name),
+            );
+        }
+
         let named = flag_value(&ctx, &ARG_LAYOUT);
         let Some(layout) = chosen_layout(workspace.get_ref(), vault.get_ref(), named.as_deref())
         else {
@@ -90,6 +105,7 @@ pub fn complete_layout_entries(
             &ctx,
             suggest! {
                 ARG_LAYOUT: t!("cmd_layout_entries.complete.layout"),
+                ARG_REMOTE: t!("cmd_layout.complete.remote"),
                 ARG_UUID: t!("cmd_layout_entries.complete.uuid"),
             },
         );
@@ -105,17 +121,39 @@ pub fn complete_layout_entries(
 /// placeholder when nobody does. `--uuid` lists one of them alone, which is how a file is asked
 /// after: `deprecated` says whether the Vault has moved it under `@/removed/`.
 ///
+/// `--remote` reads the Vault's own Layout instead of the one being worked in, and cannot be
+/// written beside `--layout`: both name which Layout is read, so a run that wrote both is refused
+/// rather than answered with either.
+///
 /// # Errors
 ///
 /// Renders the run-not-in-a-place failure when the run is in neither a Workspace nor a Vault,
-/// [`ErrorLayoutUuid`] when the `Uuid` given does not read, and the argument or not-there
-/// failures when the Layout named could not be read.
+/// [`ErrorLayoutUuid`] when the `Uuid` given does not read, [`ErrorLayoutArgument`] when `--remote`
+/// is written beside `--layout`, and the argument or not-there failures when the Layout named could
+/// not be read.
 #[command(node = "layout.entries", entry = EntryLayoutEntries)]
 pub fn layout_entries(args: EntryLayoutEntries) -> Next {
     // UNWRAP: Picking flags cannot fail: a flag that is absent is `None`, not an error.
-    let (layout, uuid) = args.pick(ARG_LAYOUT).pick(ARG_UUID).unwrap();
+    let (layout, remote, uuid) = args
+        .pick(ARG_LAYOUT)
+        .pick(ARG_REMOTE)
+        .pick(ARG_UUID)
+        .unwrap();
+    let remote = matches!(remote, Flag::Active);
 
-    StateLayoutEntries { layout, id: uuid }.into()
+    // Two answers to one question: `--layout` names a Layout and `--remote` names the Vault's own,
+    // so a run that wrote both asked for two of them.
+    if remote && layout.is_some() {
+        return ErrorLayoutArgument.into();
+    }
+
+    StateLayoutEntries {
+        layout,
+        remote,
+        vault: None,
+        id: uuid,
+    }
+    .into()
 }
 
 /// The state a listing of the entries starts in.
@@ -123,6 +161,10 @@ pub fn layout_entries(args: EntryLayoutEntries) -> Next {
 pub struct StateLayoutEntries {
     /// The Layout to read, when one was named.
     layout: Option<String>,
+    /// Whether the Vault's own Layout is read rather than the one being worked in.
+    remote: bool,
+    /// The Vault whose own Layout is read, when the caller has already worked out which.
+    vault: Option<String>,
     /// The entry to read alone, when one was named.
     id: Option<String>,
 }
@@ -135,7 +177,26 @@ impl StateLayoutEntries {
     /// which Layout is read without keeping a second reading of its own.
     #[must_use]
     pub fn every(layout: Option<String>) -> Self {
-        Self { layout, id: None }
+        Self {
+            layout,
+            remote: false,
+            vault: None,
+            id: None,
+        }
+    }
+
+    /// The state that lists every entry of the Vault `vault`'s own Layout.
+    ///
+    /// It is what a caller that has already resolved the Vault says, so that the reading of which
+    /// Vault a Layout tracks is not made twice.
+    #[must_use]
+    pub fn every_remote(vault: String) -> Self {
+        Self {
+            layout: None,
+            remote: true,
+            vault: Some(vault),
+            id: None,
+        }
     }
 }
 
@@ -144,11 +205,36 @@ pub fn handle_layout_entries(
     state: StateLayoutEntries,
     workspace: &mut LazyRes<ResWorkspace>,
     vault: &mut LazyRes<ResVault>,
+    remote: &mut LazyRes<ResCurrentRemoteVault>,
     format: &mut ResFormat,
 ) -> Next {
-    let StateLayoutEntries { layout, id } = state;
+    let StateLayoutEntries {
+        layout,
+        remote: asked,
+        vault: resolved,
+        id,
+    } = state;
 
-    let layout = match chosen(workspace.get_ref(), vault.get_ref(), layout.as_deref()) {
+    let remote = if asked {
+        let vault = match resolved {
+            Some(vault) => vault,
+            None => match tracked_vault(workspace.get_ref(), remote.get_ref()) {
+                Ok(vault) => vault,
+                Err(next) => return next,
+            },
+        };
+
+        Some(vault)
+    } else {
+        None
+    };
+
+    let layout = match chosen(
+        workspace.get_ref(),
+        vault.get_ref(),
+        layout.as_deref(),
+        remote.as_deref(),
+    ) {
         Ok(layout) => layout,
         Err(next) => return next,
     };

@@ -895,8 +895,7 @@ internal struct RolaWriteError
 ///
 /// A `RolaWriteFetchRequest` the caller fills. Every `const char *` is borrowed for the call and
 /// released by the caller, so nothing here is freed when the call returns. `words` is a
-/// `RolaStrSpan` of the paths, directories, `Uuid`s and hashes whose content comes, and an empty
-/// `layout` reads the one being worked in.
+/// `RolaStrSpan` of the paths, directories, `Uuid`s and hashes whose content comes.
 /// </summary>
 [StructLayout(LayoutKind.Sequential)]
 internal struct RolaWriteFetchRequest
@@ -905,10 +904,6 @@ internal struct RolaWriteFetchRequest
     /// The fields every write request carries.
     /// </summary>
     public RolaWriteCommon common;
-    /// <summary>
-    /// The Layout the words are read in, empty for the one being worked in.
-    /// </summary>
-    public nint layout;
     /// <summary>
     /// The paths, directories, `Uuid`s and hashes whose content comes.
     /// </summary>
@@ -4687,6 +4682,20 @@ internal static partial class RorolalaBinding
     internal static extern RorolalaResult rola_layout_entries(nint directory, nint layout);
 
     /// <summary>
+    /// What the copy of the Vault `vault`'s own Layout holds, as `rola layout entries --remote` shows it.
+    ///
+    /// A `RolaLayoutEntries *` the caller releases with `free_rola_layout_entries`, holding what the
+    /// copy holds in path order and then `Uuid` order, with the same fields `rola_layout_entries`
+    /// answers. A failure is a `RolaLayoutError *` the caller releases with `free_rola_layout_error`.
+    ///
+    /// Returns a result:
+    /// - `Ok`: `RolaLayoutEntries *`, owned; release it with `free_rola_layout_entries`
+    /// - `Err`: `RolaLayoutError *`, owned; release it with `free_rola_layout_error`
+    /// </summary>
+    [DllImport("rorolala", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+    internal static extern RorolalaResult rola_layout_entries_remote(nint directory, nint vault);
+
+    /// <summary>
     /// Every member whose public key `rule` finds, highest priority first.
     /// </summary>
     [DllImport("rorolala", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
@@ -5151,9 +5160,8 @@ internal static partial class RorolalaBinding
     /// `target` is the `Uuid` an entry is known by, a variant's hash, or a version's hash; `path` is
     /// `.` for anything that is not an entry; `version` is the version the content is of.
     ///
-    /// The copy of a Vault's Layout a path word reads is the one a fetch left, so a caller outside the
-    /// command line fetches that copy first, with `rola_daemon_action_fetch_layout`, and calls this
-    /// after it. A run that names only hashes reads no Layout.
+    /// A path word is read in the Layout the Workspace works in, so a caller outside the command line
+    /// opens that Layout first if it holds no work yet. A run that names only hashes reads no Layout.
     ///
     /// Returns a result:
     /// - `Ok`: `RolaWriteFetch *`, owned; release it with `free_rola_write_fetch`
@@ -5372,45 +5380,45 @@ internal static partial class RorolalaBinding
     /// Moves a path in the fetched copy of a Vault's own Layout.
     ///
     /// An empty string on success, or a `RolaWriteError *` the caller releases with
-    /// `free_rola_write_error`. `layout` is `truth@VAULT`, the name a fetch left the copy under. The
-    /// Vault is asked first, and the copy follows only what it answered; a failure leaves the copy as
-    /// it was.
+    /// `free_rola_write_error`. `vault` names the Vault whose own Layout is changed, not a Layout of the
+    /// Workspace's. The Vault is asked first, and the copy follows only what it answered; a failure
+    /// leaves the copy as it was.
     ///
     /// Returns a result:
     /// - `Ok`: nothing; the payload is null
     /// - `Err`: `RolaWriteError *`, owned; release it with `free_rola_write_error`
     /// </summary>
     [DllImport("rorolala", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
-    internal static extern RorolalaResult rola_write_layout_move_fetched(nint directory, nint layout, nint from, nint to);
+    internal static extern RorolalaResult rola_write_layout_move_fetched(nint directory, nint vault, nint from, nint to);
 
     /// <summary>
     /// Moves a path of the fetched copy of a Vault's own Layout under `@/removed/&lt;date&gt;/`.
     ///
     /// An empty string on success, or a `RolaWriteError *` the caller releases with
-    /// `free_rola_write_error`. `layout` is `truth@VAULT`, the name a fetch left the copy under, and
-    /// `path` is the path the entry is at now.
+    /// `free_rola_write_error`. `vault` names the Vault whose own Layout is changed, and `path` is the
+    /// path the entry is at now.
     ///
     /// Returns a result:
     /// - `Ok`: nothing; the payload is null
     /// - `Err`: `RolaWriteError *`, owned; release it with `free_rola_write_error`
     /// </summary>
     [DllImport("rorolala", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
-    internal static extern RorolalaResult rola_write_layout_soft_delete_fetched(nint directory, nint layout, nint path);
+    internal static extern RorolalaResult rola_write_layout_soft_delete_fetched(nint directory, nint vault, nint path);
 
     /// <summary>
     /// Removes the entry a fetched copy names, path and all.
     ///
     /// An empty string on success, or a `RolaWriteError *` the caller releases with
-    /// `free_rola_write_error`. `layout` is `truth@VAULT`, the name a fetch left the copy under, and
-    /// `uuid` is the entry as the copy names it. The Vault is asked first, and the copy follows only
-    /// what it answered; a failure leaves the copy as it was.
+    /// `free_rola_write_error`. `vault` names the Vault whose own Layout is changed, and `uuid` is the
+    /// entry as the copy names it. The Vault is asked first, and the copy follows only what it answered;
+    /// a failure leaves the copy as it was.
     ///
     /// Returns a result:
     /// - `Ok`: nothing; the payload is null
     /// - `Err`: `RolaWriteError *`, owned; release it with `free_rola_write_error`
     /// </summary>
     [DllImport("rorolala", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
-    internal static extern RorolalaResult rola_write_layout_remove_fetched_entry(nint directory, nint layout, nint uuid);
+    internal static extern RorolalaResult rola_write_layout_remove_fetched_entry(nint directory, nint vault, nint uuid);
 
     /// <summary>
     /// Plans the ownership moves a request names, without moving any.

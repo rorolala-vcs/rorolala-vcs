@@ -14,7 +14,7 @@ namespace RorolalaVCSPlugin;
 /// <para>
 /// The Layout is named rather than left to be resolved, because what the place shows is the one the address names: a run
 /// without the name would move a path of the Layout being worked in, which is a different write to a different file. A
-/// Vault's own Layout is named <c>truth@VAULT</c>; one of the Workspace's by its name alone.
+/// Vault's own Layout is named by the Vault it belongs to; one of the Workspace's by its name alone.
 /// </para>
 /// <para>
 /// A Layout of the Workspace's own is moved by <see cref="LayoutWriter.MovePath"/>, over the Workspace and the Layout
@@ -24,23 +24,6 @@ namespace RorolalaVCSPlugin;
 /// </remarks>
 internal static class LayoutPathMoveCommand
 {
-    /// <summary>The name a Vault's single Layout is known by.</summary>
-    /// <remarks>
-    /// It is the command line's <c>VAULT_LAYOUT_NAME</c>, stated here because no header is shared: the name is the
-    /// contract across the boundary, and a Vault keeps one Layout, so there is nothing for this side to find out.
-    /// </remarks>
-    public const string VaultLayout = "truth";
-
-    /// <summary>The name of the Vault's Layout as the command line reads it: <c>truth@VAULT</c>.</summary>
-    /// <param name="vault">The Vault, by the name the Workspace bound it under.</param>
-    /// <returns>The Layout's name.</returns>
-    public static string Named(string vault)
-    {
-        ArgumentNullException.ThrowIfNull(vault);
-
-        return VaultLayout + "@" + vault;
-    }
-
     /// <summary>Moves a path through the writer, answering whether it ended well and what it said.</summary>
     /// <remarks>
     /// The writer opens the Workspace itself, so a move of the Layout being worked in needs nothing of the command line
@@ -49,7 +32,11 @@ internal static class LayoutPathMoveCommand
     /// </remarks>
     /// <param name="directory">Where the work is rooted, and where the run is made.</param>
     /// <param name="layout">
-    /// The Layout to move in, as the command line names it, or nothing for the one being worked in.
+    /// The Layout of the Workspace's own to move in, as the command line names it, or nothing for the one being worked
+    /// in or for a Vault's copy.
+    /// </param>
+    /// <param name="vault">
+    /// The Vault whose own Layout is changed, or nothing for a Layout of the Workspace's.
     /// </param>
     /// <param name="from">The path it is at.</param>
     /// <param name="to">The path it is to be at.</param>
@@ -57,6 +44,7 @@ internal static class LayoutPathMoveCommand
     public static (bool Done, string Said) Move(
         string directory,
         string? layout,
+        string? vault,
         string from,
         string to
     )
@@ -72,15 +60,16 @@ internal static class LayoutPathMoveCommand
 
             // A Layout the caller names is opened by that name; one it does not is the one being worked in, which is
             // what the writer reads from the Workspace's own scope.
-            var target = layout is { Length: > 0 }
-                ? new LayoutScope(workspace.Root.FullName, layout)
-                : (LayoutScope)workspace.Layout;
+            var target = vault is { Length: > 0 }
+                ? new LayoutScope(workspace.Root.FullName, vault: vault)
+                : layout is { Length: > 0 }
+                    ? new LayoutScope(workspace.Root.FullName, layout)
+                    : (LayoutScope)workspace.Layout;
 
-            // A name carrying `@` is a fetched copy of a Vault's Layout, which the Vault itself is asked to move. Every
-            // other name is a Layout of the Workspace's own, moved in place.
-            if (layout is { Length: > 0 } && layout.Contains('@', StringComparison.Ordinal))
+            // A Vault's copy is changed by the Vault it belongs to; every other Layout is changed in place.
+            if (vault is { Length: > 0 })
             {
-                new LayoutWriter(target).MoveFetched(from, to);
+                new LayoutWriter(target).MoveFetched(vault, from, to);
             }
             else
             {

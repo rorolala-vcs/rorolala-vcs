@@ -14,9 +14,8 @@ namespace RorolalaVCSPlugin;
 /// it, or one that administrates the Vault, is allowed to, which is the Vault's to say, what this owns
 /// is the question, and the answer read back from the copy the writer followed.
 /// <para>
-/// The Layout is named rather than left to be resolved, because what the place shows is the one the
-/// address names: a run without the name would unbind a path of the Layout being worked in, which is a
-/// different write to a different file. A Vault's own Layout is named <c>truth@VAULT</c>.
+/// The Vault is named rather than left to be resolved, because what the place shows is the one the address names: a run
+/// without the name would unbind a path of the Layout being worked in, which is a different write to a different file.
 /// </para>
 /// </remarks>
 internal static class LayoutEntryRemoveCommand
@@ -28,13 +27,13 @@ internal static class LayoutEntryRemoveCommand
     /// that waits.
     /// </remarks>
     /// <param name="directory">Where the work is rooted, and where the run is made.</param>
-    /// <param name="layout">The fetched copy to remove from, as <c>truth@VAULT</c>.</param>
+    /// <param name="vault">The Vault whose own Layout is changed.</param>
     /// <param name="uuid">The entry, as the copy names it.</param>
     /// <returns>Whether it ended well, and what to say when it did not.</returns>
-    public static (bool Done, string Said) Run(string directory, string layout, string uuid)
+    public static (bool Done, string Said) Run(string directory, string vault, string uuid)
     {
         ArgumentNullException.ThrowIfNull(directory);
-        ArgumentNullException.ThrowIfNull(layout);
+        ArgumentNullException.ThrowIfNull(vault);
         ArgumentNullException.ThrowIfNull(uuid);
 
         try
@@ -42,7 +41,8 @@ internal static class LayoutEntryRemoveCommand
             using var workspace = WorkspaceScope.Open(directory);
             workspace.Read();
 
-            new LayoutWriter(new LayoutScope(workspace.Root.FullName, layout)).RemoveFetchedEntry(
+            new LayoutWriter(new LayoutScope(workspace.Root.FullName, vault: vault)).RemoveFetchedEntry(
+                vault,
                 Guid.Parse(uuid)
             );
 

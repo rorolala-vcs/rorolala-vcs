@@ -22,10 +22,7 @@ use mingling::{
     },
 };
 use rorolala_cli_setups::{ResCurrentRemoteVault, ResVault, ResWorkspace};
-use rorolala_utils_constants::{
-    DEFAULT_LAYOUT_NAME, VAULT_LAYOUT_NAME, WORKSPACE_READONLY_LAYOUTS_DIR,
-};
-use rorolala_utils_location::Locate as _;
+use rorolala_utils_constants::{DEFAULT_LAYOUT_NAME, VAULT_LAYOUT_NAME};
 
 use crate::layout::{chosen, readonly_layout_copy};
 
@@ -202,39 +199,6 @@ pub fn workspace_layout_names(workspace: &ResWorkspace) -> Vec<String> {
         .map_or_default(|_| vec![DEFAULT_LAYOUT_NAME.to_owned()])
 }
 
-/// The Layouts a run can name, in name order.
-///
-/// The Workspace's own Layout is named by the label it is listed under; a Vault's Layout, once
-/// fetched, is named `NAME@VAULT`, which is how a query reaches the read-only copy. A Vault's
-/// Layout is known by one name, so it is that one that stands before the `@`.
-#[must_use]
-pub fn layout_names(workspace: &ResWorkspace) -> Vec<String> {
-    let Some(held) = workspace.as_ref() else {
-        return Vec::new();
-    };
-
-    let mut names = workspace_layout_names(workspace);
-
-    // A fetched copy is what makes `NAME@VAULT` a name that resolves, so it is offered only
-    // when the copy is there; the cache is a directory per Vault under the Workspace's root.
-    if let Ok(vaults) = std::fs::read_dir(held.get_root().join(WORKSPACE_READONLY_LAYOUTS_DIR)) {
-        for vault in vaults.flatten() {
-            let Some(name) = vault.file_name().to_str().map(str::to_owned) else {
-                continue;
-            };
-
-            if readonly_layout_copy(held, &name, VAULT_LAYOUT_NAME).is_some() {
-                names.push(format!("{VAULT_LAYOUT_NAME}@{name}"));
-            }
-        }
-    }
-
-    names.sort();
-    names.dedup();
-
-    names
-}
-
 /// The Layout a run would work on, opened for reading, or nothing when there is none.
 ///
 /// It is [`chosen`] with its failures dropped: a completion has no caller to report to, and a
@@ -245,7 +209,7 @@ pub fn chosen_layout(
     vault: &ResVault,
     named: Option<&str>,
 ) -> Option<Layout> {
-    chosen(workspace, vault, named).ok()
+    chosen(workspace, vault, named, None).ok()
 }
 
 /// The paths the Layout names, in the Layout's own order.

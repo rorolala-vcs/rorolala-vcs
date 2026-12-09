@@ -9,6 +9,7 @@ use librorolala::daemon::{
     EntryRemove, PathMove, RemoveRemotePathRequest, action_move_remote_path,
     action_remove_remote_path,
 };
+use librorolala::layout::LayoutPath;
 use mingling::{
     Grouped, LazyRes, Routable, ShellContext, Suggest,
     consts::UNMATCHED,
@@ -28,16 +29,16 @@ use rust_i18n::t;
 use crate::Next;
 use crate::account::ResCurrentAccount;
 use crate::complete::{
-    chosen_layout, filling_flag, flag_value, layout_names, layout_paths, layout_uuids, offer,
-    positional, strip_written, typing_flag, workspace_layout_names,
+    chosen_layout, filling_flag, flag_value, layout_paths, layout_uuids, offer, positional,
+    strip_written, typing_flag, workspace_layout_names,
 };
 use crate::error::ErrorOffline;
 use crate::exit_codes::EC_HELP;
 use crate::keys::account_named;
 use crate::layout::{
-    ErrorLayoutArgument, ErrorLayoutFailed, ErrorLayoutHeld, ErrorLayoutMissing,
-    ErrorLayoutPathTaken, LayoutDid, ResultLayoutContent, chosen_writable, failed_write, path_of,
-    remote_spec, set_cached_path, set_cached_removed, uuid_of,
+    ARG_REMOTE, ErrorLayoutArgument, ErrorLayoutFailed, ErrorLayoutHeld, ErrorLayoutMissing,
+    ErrorLayoutPathTaken, LayoutDid, ResultLayoutContent, chosen, failed_write, path_of,
+    set_cached_path, set_cached_removed, tracked_vault, uuid_of,
 };
 
 dispatcher!("layout.path", EntryLayoutPath);
@@ -197,7 +198,12 @@ pub fn handle_layout_path_create(
         Ok(path) => path,
         Err(next) => return next,
     };
-    let layout = match chosen_writable(workspace.get_ref(), vault.get_ref(), layout.as_deref()) {
+    let layout = match chosen(
+        workspace.get_ref(),
+        vault.get_ref(),
+        layout.as_deref(),
+        None,
+    ) {
         Ok(layout) => layout,
         Err(next) => return next,
     };
@@ -280,41 +286,50 @@ pub fn complete_layout_path_remove(
 /// reads as deprecated rather than gone. The path it moves to may not already name anything. A path
 /// already under `@/removed/` is refused, since archiving it again would nest the marker.
 ///
-/// `--layout truth@VAULT` removes the entry the path names from the Vault's own Layout instead: a
-/// Vault's entry is a file the Vault holds, and letting one go is the entry going, path and all,
-/// rather than the path being unbound. Only the account that holds the entry, or one that
-/// administrates the Vault, may remove it, while a soft delete asks only that the Vault's Layout be
-/// one the account may write. What the Vault agreed to is written into the copy kept here as well,
-/// so the places that read it see the file gone.
+/// `--remote` removes the entry the path names from the Vault's own Layout instead: a Vault's
+/// entry is a file the Vault holds, and letting one go is the entry going, path and all, rather
+/// than the path being unbound. Only the account that holds the entry, or one that administrates
+/// the Vault, may remove it, while a soft delete asks only that the Vault's Layout be one the
+/// account may write. What the Vault agreed to is written into the copy kept here as well, so the
+/// places that read it see the file gone.
 ///
 /// # Errors
 ///
-/// Renders [`ErrorLayoutArgument`] when an argument is missing or does not read, or the path is
-/// already archived, [`ErrorLayoutMissing`] when the path names nothing, [`ErrorLayoutPathTaken`]
-/// when the archive of the day already names something at the target, [`ErrorLayoutHeld`] when
-/// another account holds the entry and this one does not administrate the Vault, [`ErrorOffline`]
-/// when the Vault's Layout is to be written and the run may not reach it, and the run-not-in-a-place
-/// or failed failures otherwise.
+/// Renders [`ErrorLayoutArgument`] when an argument is missing or does not read, when `--remote` is
+/// written beside `--layout`, or when the path is already archived, [`ErrorLayoutMissing`] when the
+/// path names nothing, [`ErrorLayoutPathTaken`] when the archive of the day already names something
+/// at the target, [`ErrorLayoutHeld`] when another account holds the entry and this one does not
+/// administrate the Vault, [`ErrorOffline`] when the Vault's Layout is to be written and the run may
+/// not reach it, and the run-not-in-a-place or failed failures otherwise.
 #[command(node = "layout.path.remove", entry = EntryLayoutPathRemove)]
 pub fn layout_path_remove(args: EntryLayoutPathRemove) -> Next {
     let picked = args
         .pick(crate::layout::ARG_LAYOUT)
+        .pick(ARG_REMOTE)
         .pick(ARG_SOFT)
         .pick_or_route(arg![String], || ErrorLayoutArgument.to_chain())
         .pick(&UNMATCHED)
         .to_result();
-    let (layout, soft, path, unmatched) = match picked {
+    let (layout, remote, soft, path, unmatched) = match picked {
         Ok(picked) => picked,
         Err(next) => return next,
     };
+    let remote = matches!(remote, Flag::Active);
 
     if let Some(next) = crate::unmatched::refused(&unmatched, "layout path remove") {
         return next;
     }
 
+    // Two answers to one question: `--layout` names a Layout and `--remote` names the Vault's own,
+    // so a run that wrote both asked for two of them.
+    if remote && layout.is_some() {
+        return ErrorLayoutArgument.into();
+    }
+
     StateLayoutPathRemove {
         path,
         layout,
+        remote,
         soft: matches!(soft, Flag::Active),
     }
     .into()
@@ -327,6 +342,8 @@ pub struct StateLayoutPathRemove {
     path: String,
     /// The Layout to work on, when one was named.
     layout: Option<String>,
+    /// Whether the Vault's own Layout is changed rather than the one being worked in.
+    remote: bool,
     /// Whether the path is archived rather than unbound.
     soft: bool,
 }
@@ -340,7 +357,12 @@ pub fn handle_layout_path_remove(
     current: &mut LazyRes<ResCurrentAccount>,
     offline: &ResOffline,
 ) -> Next {
-    let StateLayoutPathRemove { path, layout, soft } = state;
+    let StateLayoutPathRemove {
+        path,
+        layout,
+        remote: asked,
+        soft,
+    } = state;
 
     let path = match path_of(&path) {
         Ok(path) => path,
@@ -352,13 +374,13 @@ pub fn handle_layout_path_remove(
         return ErrorLayoutArgument.into();
     }
 
-    // A Vault keeps one Layout, so a name written `NAME@VAULT` names that one only when `NAME` is
-    // the name it is known by; it is written by asking the Vault rather than by opening anything
+    // A Vault keeps one Layout, and it is the one `--remote` names; it is asked rather than opened
     // here, since the copy kept here is read and never the truth.
-    if let Some((named, vault_name)) = layout.as_deref().and_then(remote_spec) {
-        if named != VAULT_LAYOUT_NAME {
-            return ErrorLayoutArgument.into();
-        }
+    if asked {
+        let vault_name = match tracked_vault(workspace.get_ref(), remote.get_ref()) {
+            Ok(vault) => vault,
+            Err(next) => return next,
+        };
 
         workspace.get_ref().check()?;
 
@@ -366,15 +388,14 @@ pub fn handle_layout_path_remove(
         // did not fail, so there is a Workspace here to hand on.
         let held = workspace.get_ref().as_ref().unwrap();
 
-        let name = remote.get_ref().name_or_default(vault_name)?;
-        let target = remote.get_ref().vault_or_default(name.clone())?;
+        let target = remote.get_ref().vault_or_default(vault_name.clone())?;
 
         let account_name = current.get_ref().must_bind()?;
         let account = account_named(&account_name, Some(held), None)?;
 
         // Removing a path in the Vault's own Layout is the only part of this command that leaves
-        // the machine, and only a Layout named `NAME@VAULT` reaches it: an offline run may not make
-        // that removal, and the local unbindings are none of its business.
+        // the machine, and only `--remote` reaches it: an offline run may not make that removal,
+        // and the local unbindings are none of its business.
         if **offline {
             return ErrorOffline.into();
         }
@@ -396,7 +417,9 @@ pub fn handle_layout_path_remove(
                 PathMove::Moved => {
                     // What the Vault agreed to is written into the copy as well, so a reader here
                     // sees the entry under the marker rather than where it was.
-                    if let Err(error) = set_cached_path(held, &name, named, &path, &to) {
+                    if let Err(error) =
+                        set_cached_path(held, &vault_name, VAULT_LAYOUT_NAME, &path, &to)
+                    {
                         return ErrorLayoutFailed::new(error.to_string()).into();
                     }
 
@@ -426,7 +449,8 @@ pub fn handle_layout_path_remove(
             EntryRemove::Removed => {
                 // What the Vault agreed to is written into the copy as well, so reading it next
                 // does not show an entry the Vault no longer holds.
-                if let Err(error) = set_cached_removed(held, &name, named, &path) {
+                if let Err(error) = set_cached_removed(held, &vault_name, VAULT_LAYOUT_NAME, &path)
+                {
                     return ErrorLayoutFailed::new(error.to_string()).into();
                 }
 
@@ -442,13 +466,33 @@ pub fn handle_layout_path_remove(
         };
     }
 
-    let layout = match chosen_writable(workspace.get_ref(), vault.get_ref(), layout.as_deref()) {
+    unbind_here(
+        workspace.get_ref(),
+        vault.get_ref(),
+        layout.as_deref(),
+        &path,
+        soft,
+    )
+}
+
+/// Unbinds the path in the Layout being worked in, which is what a run without `--remote` does.
+///
+/// It is [`handle_layout_path_remove`]'s tail, kept apart because the branch that asks the Vault is
+/// the longer of the two and neither is the other's to read.
+fn unbind_here(
+    workspace: &ResWorkspace,
+    vault: &ResVault,
+    layout: Option<&str>,
+    path: &LayoutPath,
+    soft: bool,
+) -> Next {
+    let layout = match chosen(workspace, vault, layout, None) {
         Ok(layout) => layout,
         Err(next) => return next,
     };
 
     if soft {
-        let to = librorolala::write::layout::soft_delete_target(&path);
+        let to = librorolala::write::layout::soft_delete_target(path);
 
         // The day's archive may already hold the path, which is a refusal rather than a second
         // archive under a name nobody would find.
@@ -457,7 +501,7 @@ pub fn handle_layout_path_remove(
         }
 
         if let Err(error) =
-            librorolala::write::layout::move_path(&layout, workspace.get_ref().as_ref(), &path, &to)
+            librorolala::write::layout::move_path(&layout, workspace.as_ref(), path, &to)
         {
             return failed_write(error);
         }
@@ -469,7 +513,7 @@ pub fn handle_layout_path_remove(
         .into();
     }
 
-    if let Err(error) = librorolala::write::layout::remove_path(&layout, &path) {
+    if let Err(error) = librorolala::write::layout::remove_path(&layout, path) {
         return failed_write(error);
     }
 
@@ -508,7 +552,7 @@ pub fn complete_layout_path_move(
     vault: &mut LazyRes<ResVault>,
 ) -> Suggest {
     if filling_flag(&ctx, &crate::layout::ARG_LAYOUT) {
-        return offer(&ctx, layout_names(workspace.get_ref()));
+        return offer(&ctx, workspace_layout_names(workspace.get_ref()));
     }
 
     if typing_flag(&ctx) {
@@ -544,33 +588,48 @@ fn entry_layout(
 
 /// Moves the entry at one path to another
 ///
-/// `--layout truth@VAULT` moves the path in the Vault's own Layout rather than one of the
-/// Workspace's: an entry an older run submitted under `@/new/` is located by moving it where it
-/// belongs, and deprecating one is moving it under `@/removed/`. A move changes where an entry is
-/// rather than who holds it, so any account that may write the Vault's Layout may make one.
+/// `--remote` moves the path in the Vault's own Layout rather than one of the Workspace's: an entry
+/// an older run submitted under `@/new/` is located by moving it where it belongs, and deprecating
+/// one is moving it under `@/removed/`. A move changes where an entry is rather than who holds it,
+/// so any account that may write the Vault's Layout may make one.
 ///
 /// # Errors
 ///
-/// Renders [`ErrorLayoutArgument`] when an argument is missing or does not read, and the
-/// path-not-there or path-already-taken failures otherwise.
+/// Renders [`ErrorLayoutArgument`] when an argument is missing or does not read, or `--remote` is
+/// written beside `--layout`, [`ErrorOffline`] when the Vault's Layout is to be written and the run
+/// may not reach it, and the path-not-there or path-already-taken failures otherwise.
 #[command(node = "layout.path.move", entry = EntryLayoutPathMove)]
 pub fn layout_path_move(args: EntryLayoutPathMove) -> Next {
     let picked = args
         .pick(crate::layout::ARG_LAYOUT)
+        .pick(ARG_REMOTE)
         .pick_or_route(arg![String], || ErrorLayoutArgument.to_chain())
         .pick_or_route(arg![String], || ErrorLayoutArgument.to_chain())
         .pick(&UNMATCHED)
         .to_result();
-    let (layout, from, to, unmatched) = match picked {
+    let (layout, remote, from, to, unmatched) = match picked {
         Ok(picked) => picked,
         Err(next) => return next,
     };
+    let remote = matches!(remote, Flag::Active);
 
     if let Some(next) = crate::unmatched::refused(&unmatched, "layout path move") {
         return next;
     }
 
-    StateLayoutPathMove { from, to, layout }.into()
+    // Two answers to one question: `--layout` names a Layout and `--remote` names the Vault's own,
+    // so a run that wrote both asked for two of them.
+    if remote && layout.is_some() {
+        return ErrorLayoutArgument.into();
+    }
+
+    StateLayoutPathMove {
+        from,
+        to,
+        layout,
+        remote,
+    }
+    .into()
 }
 
 /// The state of moving an entry between paths.
@@ -582,6 +641,8 @@ pub struct StateLayoutPathMove {
     to: String,
     /// The Layout to work on, when one was named.
     layout: Option<String>,
+    /// Whether the Vault's own Layout is changed rather than the one being worked in.
+    remote: bool,
 }
 
 #[chain(routeify)]
@@ -593,7 +654,12 @@ pub fn handle_layout_path_move(
     current: &mut LazyRes<ResCurrentAccount>,
     offline: &ResOffline,
 ) -> Next {
-    let StateLayoutPathMove { from, to, layout } = state;
+    let StateLayoutPathMove {
+        from,
+        to,
+        layout,
+        remote: asked,
+    } = state;
 
     let from = match path_of(&from) {
         Ok(path) => path,
@@ -604,13 +670,14 @@ pub fn handle_layout_path_move(
         Err(next) => return next,
     };
 
-    // A Vault keeps one Layout, so a name written `NAME@VAULT` names that one only when `NAME` is
-    // the name it is known by; it is moved by asking the Vault rather than by opening anything
-    // here, since the copy kept here is read and never written.
-    if let Some((named, vault_name)) = layout.as_deref().and_then(remote_spec) {
-        if named != VAULT_LAYOUT_NAME {
-            return ErrorLayoutArgument.into();
-        }
+    // A Vault keeps one Layout, and it is the one `--remote` names; it is moved by asking the
+    // Vault rather than by opening anything here, since the copy kept here is read and never
+    // written.
+    if asked {
+        let vault_name = match tracked_vault(workspace.get_ref(), remote.get_ref()) {
+            Ok(vault) => vault,
+            Err(next) => return next,
+        };
 
         workspace.get_ref().check()?;
 
@@ -618,15 +685,14 @@ pub fn handle_layout_path_move(
         // did not fail, so there is a Workspace here to hand on.
         let held = workspace.get_ref().as_ref().unwrap();
 
-        let name = remote.get_ref().name_or_default(vault_name)?;
-        let target = remote.get_ref().vault_or_default(name.clone())?;
+        let target = remote.get_ref().vault_or_default(vault_name.clone())?;
 
         let account_name = current.get_ref().must_bind()?;
         let account = account_named(&account_name, Some(held), None)?;
 
         // A move in the Vault's own Layout is the only part of this command that leaves the
-        // machine, and only a Layout named `NAME@VAULT` reaches it: an offline run may not make
-        // that move, and the local moves are none of its business.
+        // machine, and only `--remote` reaches it: an offline run may not make that move, and the
+        // local moves are none of its business.
         if **offline {
             return ErrorOffline.into();
         }
@@ -644,7 +710,9 @@ pub fn handle_layout_path_move(
             PathMove::Moved => {
                 // What the Vault agreed to is written into the copy as well, so reading it next
                 // does not show a path the Vault no longer has.
-                if let Err(error) = set_cached_path(held, &name, named, &from, &to) {
+                if let Err(error) =
+                    set_cached_path(held, &vault_name, VAULT_LAYOUT_NAME, &from, &to)
+                {
                     return ErrorLayoutFailed::new(error.to_string()).into();
                 }
 
@@ -660,7 +728,12 @@ pub fn handle_layout_path_move(
         };
     }
 
-    let layout = match chosen_writable(workspace.get_ref(), vault.get_ref(), layout.as_deref()) {
+    let layout = match chosen(
+        workspace.get_ref(),
+        vault.get_ref(),
+        layout.as_deref(),
+        None,
+    ) {
         Ok(layout) => layout,
         Err(next) => return next,
     };

@@ -4,16 +4,17 @@
 //! each entry holds. The reading is already the layout module's; what is added here is the resolving
 //! of a *name* to a Layout, which is a Workspace's or a Vault's to answer rather than the record's.
 //!
-//! A name is one of four things. Nothing names the Layout being worked in, `main` names a
-//! Workspace's, `truth` names a Vault's, and `NAME@VAULT` names the read-only copy a fetch left of
-//! a Vault's Layout. The last is why this lives in the crate that ties the modules together: only a
+//! A name is one of three things. Nothing names the Layout being worked in, `main` names a
+//! Workspace's, and `truth` names a Vault's. The read-only copy a fetch left of a Vault's Layout is
+//! not a name: it has a call of its own, [`layout_entries_remote`], which takes the Vault rather
+//! than a compound name. That is why this lives in the crate that ties the modules together: only a
 //! Workspace knows where it keeps its fetched copies, and only it can say one was never fetched.
 //!
 //! What crosses is what `rola layout ls` and `rola layout entries` already write, as handles a C
 //! caller reads field by field: the Layouts a place holds, and the entries of one Layout.
 
 use std::fmt;
-use std::path::{Component, Path};
+use std::path::Path;
 
 use rorolala_layout::{Layout as LayoutRecord, LayoutError};
 use rorolala_storage::Key;
@@ -258,8 +259,9 @@ impl LayoutEntry {
 /// What a Layout's entries hold, as `rola layout entries` shows them.
 ///
 /// `layout` names which Layout to read. An empty string or `main` reads the one a Workspace is
-/// working in, `truth` reads a Vault's own, `NAME@VAULT` reads the copy a fetch left in the
-/// Workspace, and a name that is none of those is [`LayoutReadError::Missing`].
+/// working in, `truth` reads a Vault's own, and a name that is either of those nowhere is
+/// [`LayoutReadError::Missing`]. The copy of a Vault's Layout a fetch left is read by
+/// [`layout_entries_remote`] instead, which takes the Vault rather than a name.
 ///
 /// # FFI
 ///
@@ -274,13 +276,17 @@ impl LayoutEntry {
 ///
 /// Returns [`LayoutReadError::NoWorkspace`] when neither a Workspace nor a Vault holds `directory`,
 /// [`LayoutReadError::NoLayout`] when the Workspace works in no Layout,
-/// [`LayoutReadError::NotCached`] when `NAME@VAULT` names a copy that was never fetched,
 /// [`LayoutReadError::Missing`] when the name is not one the place has a Layout under, and
 /// [`LayoutReadError::Read`] when the Layout could not be read.
 #[lazyffi(export = rola_layout_entries)]
 pub fn layout_entries(directory: &Path, layout: &str) -> Result<LayoutEntries, LayoutReadError> {
     let layout = chosen(directory, layout.trim())?;
 
+    Ok(entries_of(&layout))
+}
+
+/// What the entries of `layout` hold, in path order and then `Uuid` order.
+fn entries_of(layout: &LayoutRecord) -> LayoutEntries {
     let mut entries: Vec<LayoutEntry> = layout
         .entries()
         .into_iter()
@@ -310,28 +316,41 @@ pub fn layout_entries(directory: &Path, layout: &str) -> Result<LayoutEntries, L
             .then_with(|| left.uuid.cmp(&right.uuid))
     });
 
-    Ok(LayoutEntries { entries })
+    LayoutEntries { entries }
+}
+
+/// What the copy of the Vault `vault`'s own Layout holds, as `rola layout entries --remote` shows it.
+///
+/// It is the same reading as [`layout_entries`] with the Vault named rather than a Layout: a fetched
+/// copy is not a name a Layout goes by, so a caller that wants one says which Vault's it is.
+///
+/// # FFI
+///
+/// A `RolaLayoutEntries *` the caller releases with `free_rola_layout_entries`, holding what the
+/// copy holds in path order and then `Uuid` order, with the same fields `rola_layout_entries`
+/// answers. A failure is a `RolaLayoutError *` the caller releases with `free_rola_layout_error`.
+///
+/// # Errors
+///
+/// Returns [`LayoutReadError::NoWorkspace`] when `directory` is in no Workspace,
+/// [`LayoutReadError::NotCached`] when no copy of that Vault's own Layout was fetched here, and
+/// [`LayoutReadError::Read`] when a copy that is there cannot be read.
+#[lazyffi(export = rola_layout_entries_remote)]
+pub fn layout_entries_remote(
+    directory: &Path,
+    vault: &str,
+) -> Result<LayoutEntries, LayoutReadError> {
+    let layout = chosen_remote(directory, vault.trim())?;
+
+    Ok(entries_of(&layout))
 }
 
 /// The Layout `name` resolves to in the place holding `directory`.
 ///
-/// It is the one reading of a Layout's name: a Layout command reaches a copy through it, and so
-/// does the content fetch that reads its words, see [`crate::write::fetch_with`]. A second reading
+/// It is the one reading of a Layout's name: a name is nothing, `main` or `truth`, and a fetched
+/// copy of a Vault's own Layout has its own call, see [`layout_entries_remote`]. A second reading
 /// would be a second set of names to keep right.
 pub(crate) fn chosen(directory: &Path, name: &str) -> Result<LayoutRecord, LayoutReadError> {
-    if let Some((layout, vault)) = remote_spec(name) {
-        let workspace = Workspace::locate(directory).ok_or(LayoutReadError::NoWorkspace)?;
-        let Some(copy) = workspace.readonly_layout_copy(vault, layout) else {
-            return Err(LayoutReadError::NotCached);
-        };
-
-        return match LayoutRecord::open_existing(&copy) {
-            Ok(copy) => Ok(copy),
-            Err(error) if error.is_not_found() => Err(LayoutReadError::NotCached),
-            Err(error) => Err(read(&error)),
-        };
-    }
-
     if let Some(workspace) = Workspace::locate(directory) {
         if !matches!(name, "" | DEFAULT_LAYOUT_NAME) {
             return Err(LayoutReadError::Missing);
@@ -357,23 +376,28 @@ pub(crate) fn chosen(directory: &Path, name: &str) -> Result<LayoutRecord, Layou
     Err(LayoutReadError::NoWorkspace)
 }
 
-/// The Vault and the Layout a name written `NAME@VAULT` names, when it is written that way with two
-/// names a Layout can have.
-pub(crate) fn remote_spec(name: &str) -> Option<(&str, &str)> {
-    let (layout, vault) = name.split_once('@')?;
-
-    (is_plain_name(layout) && is_plain_name(vault)).then_some((layout, vault))
-}
-
-/// Whether `name` is one path component and nothing else.
+/// The copy of the Vault `vault`'s own Layout, opened for reading.
 ///
-/// It is the check `rola layout entries` makes: a name carrying a separator or a step would reach
-/// outside the directory a Workspace keeps its copies in, which is not where a name of a Layout
-/// goes.
-fn is_plain_name(name: &str) -> bool {
-    let mut components = Path::new(name).components();
+/// A copy is kept under the Workspace, keyed by the Vault's name, so the reading is the Workspace's
+/// answer rather than a name a Layout goes by. A directory that holds none of the Layout's own files
+/// is not a copy, which is why it is opened as something that has to be there.
+///
+/// # Errors
+///
+/// Returns [`LayoutReadError::NoWorkspace`] when `directory` is in no Workspace,
+/// [`LayoutReadError::NotCached`] when no copy was fetched, and [`LayoutReadError::Read`] when a
+/// copy that is there cannot be read.
+fn chosen_remote(directory: &Path, vault: &str) -> Result<LayoutRecord, LayoutReadError> {
+    let workspace = Workspace::locate(directory).ok_or(LayoutReadError::NoWorkspace)?;
+    let Some(copy) = workspace.readonly_layout_copy(vault, VAULT_LAYOUT_NAME) else {
+        return Err(LayoutReadError::NotCached);
+    };
 
-    matches!(components.next(), Some(Component::Normal(_))) && components.next().is_none()
+    match LayoutRecord::open_existing(&copy) {
+        Ok(copy) => Ok(copy),
+        Err(error) if error.is_not_found() => Err(LayoutReadError::NotCached),
+        Err(error) => Err(read(&error)),
+    }
 }
 
 /// What a Layout that could not be read is reported as.
@@ -394,7 +418,7 @@ mod tests {
     use rorolala_workspace::Workspace;
     use uuid::Uuid;
 
-    use super::{LayoutReadError, is_plain_name, layout_entries, layouts, remote_spec};
+    use super::{LayoutReadError, layout_entries, layout_entries_remote, layouts};
 
     /// A directory of its own, emptied first so a rerun starts clean.
     fn scratch(label: &str) -> PathBuf {
@@ -542,8 +566,15 @@ mod tests {
     fn a_copy_that_was_never_fetched_is_not_cached() {
         let dir = recorded("not-cached");
 
+        // A compound name is no name a Layout goes by, so it names nothing at all.
         assert!(matches!(
             layout_entries(&dir, "truth@studio"),
+            Err(LayoutReadError::Missing)
+        ));
+
+        // The copy has a call of its own, and it is the one that says nothing was fetched.
+        assert!(matches!(
+            layout_entries_remote(&dir, "studio"),
             Err(LayoutReadError::NotCached)
         ));
 
@@ -560,17 +591,5 @@ mod tests {
         ));
 
         let _ = fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn a_remote_name_is_two_plain_names() {
-        assert_eq!(remote_spec("truth@studio"), Some(("truth", "studio")));
-        assert_eq!(remote_spec("studio"), None);
-        assert_eq!(remote_spec("@studio"), None);
-        assert_eq!(remote_spec("truth@"), None);
-        assert_eq!(remote_spec("../truth@studio"), None);
-        assert!(is_plain_name("truth"));
-        assert!(!is_plain_name(""));
-        assert!(!is_plain_name("a/b"));
     }
 }

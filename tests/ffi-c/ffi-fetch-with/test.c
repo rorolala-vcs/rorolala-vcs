@@ -77,7 +77,6 @@ int main(void) {
   request.common.account = "alice";
   request.common.target.tag = RolaWriteTarget_Named;
   request.common.target.payload.Named.name = "origin";
-  request.layout = "truth@origin";
   request.words.items = words;
   request.words.count = 1;
 

@@ -54,7 +54,7 @@ use serde::Serialize;
 
 use crate::Next;
 use crate::account::{ErrorNoAccount, ResCurrentAccount};
-use crate::complete::{filling_flag, layout_names, offer, positional, typing_flag, vault_names};
+use crate::complete::{filling_flag, offer, positional, typing_flag, vault_names};
 use crate::error::ErrorOffline;
 use crate::exit_codes::{
     EC_CANCELLED, EC_ERR_FETCH_WITH_CHAIN, EC_ERR_FETCH_WITH_FAILED, EC_ERR_FETCH_WITH_HASH,
@@ -64,7 +64,7 @@ use crate::failure::failure;
 use crate::hash::HashMiss;
 use crate::keys::account_named;
 use crate::layout::{
-    ErrorLayoutFailed, ErrorLayoutMissing, ErrorLayoutNoCurrent, ErrorLayoutNotCached, remote_spec,
+    ErrorLayoutFailed, ErrorLayoutMissing, ErrorLayoutNoCurrent, ErrorLayoutNotCached,
 };
 use crate::progress::Reporting;
 use crate::vcs_index::ErrorVcsIndexNoIndex;
@@ -94,7 +94,6 @@ pub fn desc_layout_fetch() -> Description {
 #[completion(EntryLayoutFetch)]
 pub fn complete_layout_fetch(
     ctx: ShellContext,
-    workspace: &mut LazyRes<ResWorkspace>,
     remote: &mut LazyRes<ResCurrentRemoteVault>,
 ) -> Suggest {
     if typing_flag(&ctx) {
@@ -102,7 +101,6 @@ pub fn complete_layout_fetch(
             &ctx,
             suggest! {
                 ARG_WITH: t!("fetch.complete.with"),
-                crate::layout::ARG_LAYOUT: t!("fetch.complete.layout"),
                 ARG_RECURSIVE: t!("fetch.complete.recursive"),
                 ARG_SHALLOW: t!("fetch.complete.shallow"),
                 ARG_NO_IGNORE_RULES: t!("fetch.complete.no_ignore_rules"),
@@ -115,10 +113,6 @@ pub fn complete_layout_fetch(
     // comes to is read later, by the command itself, and a shell cannot know it.
     if filling_flag(&ctx, &ARG_WITH) {
         return Suggest::file_comp();
-    }
-
-    if filling_flag(&ctx, &crate::layout::ARG_LAYOUT) {
-        return offer(&ctx, layout_names(workspace.get_ref()));
     }
 
     if positional(&ctx, "fetch") != 0 {
@@ -157,8 +151,8 @@ pub const ARG_SHALLOW: PickerArg<'static, Flag> = arg![shallow: Flag];
 /// (the default) taking the version each entry is at or the content each variant points at, and
 /// `--recursive` the whole chain behind either. A word that names no entry and no directory holding
 /// one is passed over, and a word written as a hash is refused when it names no variant or version.
-/// `--layout` names the Layout the path words are read in, and a run that names `truth@VAULT` there
-/// need not name the Vault again.
+/// The path words are read in the Layout being worked in, which is the copy this fetch has just
+/// written when they name the Vault's own entries.
 ///
 /// The Vault's whole version control index is brought down into `.rola/index/` after the Layout and
 /// its ignore rules, so the copy's versions are readable here; `--no-index` leaves the index as it
@@ -171,8 +165,7 @@ pub const ARG_SHALLOW: PickerArg<'static, Flag> = arg![shallow: Flag];
 /// Workspace has no Vault to hand it ([`ErrorRemoteVault`]), the run acts as no account or as one
 /// no scope holds ([`ErrorNoAccount`], [`ErrorAccountUnknown`]), or the exchange itself failed
 /// ([`ActionError`]). A fetch of content adds [`ErrorFetchWithMode`] when `--recursive` and
-/// `--shallow` are both given, [`ErrorFetchWithVault`] when the Layout's Vault and the one named are
-/// two answers, [`ErrorFetchWithHash`] when a hash names no variant or version,
+/// `--shallow` are both given, [`ErrorFetchWithHash`] when a hash names no variant or version,
 /// [`ErrorFetchWithChain`] when the index holds no chain for a target,
 /// [`ErrorFetchWithIncomplete`] when the content did not all arrive, and [`ErrorFetchWithFailed`]
 /// for the rest.
@@ -185,10 +178,9 @@ pub const ARG_SHALLOW: PickerArg<'static, Flag> = arg![shallow: Flag];
 pub fn layout_fetch(args: EntryLayoutFetch) -> Next {
     // UNWRAP: Picking cannot fail: a flag is a flag and a positional that is absent is `None`, and
     // naming none is what lets the Workspace's own choice be the one that is reached for.
-    let (no_ignore_rules, no_index, layout, with, recursive, shallow, named, unmatched): (
+    let (no_ignore_rules, no_index, with, recursive, shallow, named, unmatched): (
         Flag,
         Flag,
-        Option<String>,
         Vec<String>,
         Flag,
         Flag,
@@ -197,7 +189,6 @@ pub fn layout_fetch(args: EntryLayoutFetch) -> Next {
     ) = args
         .pick(ARG_NO_IGNORE_RULES)
         .pick(ARG_NO_INDEX)
-        .pick(crate::layout::ARG_LAYOUT)
         .pick(ARG_WITH)
         .pick(ARG_RECURSIVE)
         .pick(ARG_SHALLOW)
@@ -209,15 +200,7 @@ pub fn layout_fetch(args: EntryLayoutFetch) -> Next {
         return next;
     }
 
-    match state(
-        named,
-        no_ignore_rules,
-        no_index,
-        layout,
-        with,
-        recursive,
-        shallow,
-    ) {
+    match state(named, no_ignore_rules, no_index, with, recursive, shallow) {
         Ok(state) => state.into(),
         Err(next) => next,
     }
@@ -231,7 +214,6 @@ pub fn state(
     vault: Option<String>,
     no_ignore_rules: Flag,
     no_index: Flag,
-    layout: Option<String>,
     with: Vec<String>,
     recursive: Flag,
     shallow: Flag,
@@ -240,31 +222,10 @@ pub fn state(
         return Err(ErrorFetchWithMode.into());
     }
 
-    // A Layout named `NAME@VAULT` already says which Vault the words and the versions are of, so
-    // naming another beside it is two answers to one question.
-    let from_layout = layout
-        .as_deref()
-        .and_then(remote_spec)
-        .map(|(_, vault)| vault.to_owned());
-
-    if let (Some(named), Some(from_layout)) = (&vault, &from_layout)
-        && named != from_layout
-    {
-        return Err(ErrorFetchWithVault {
-            layout: layout.unwrap_or_default(),
-            layout_vault: from_layout.clone(),
-            named: named.clone(),
-        }
-        .into());
-    }
-
-    let vault = vault.or(from_layout);
-
     Ok(StateLayoutFetch::new(
         vault,
         matches!(no_ignore_rules, Flag::Active),
         matches!(no_index, Flag::Active),
-        layout,
         with,
         matches!(recursive, Flag::Active),
     ))
@@ -272,10 +233,9 @@ pub fn state(
 
 /// The state of fetching a Vault's Layout.
 ///
-/// Which Vault is reached, whether its ignore rules and its index come with it, which Layout the
-/// words are read in, and what content comes beside it is the whole of what is said: naming none
-/// reaches for the one the Workspace reaches for by default, and the rules and the index are
-/// fetched unless the run said not to.
+/// Which Vault is reached, whether its ignore rules and its index come with it, and what content
+/// comes beside it is the whole of what is said: naming none reaches for the one the Workspace
+/// reaches for by default, and the rules and the index are fetched unless the run said not to.
 #[derive(Grouped)]
 pub struct StateLayoutFetch {
     /// The Vault to reach, or nothing when the Workspace's own choice is reached for.
@@ -284,8 +244,6 @@ pub struct StateLayoutFetch {
     no_ignore_rules: bool,
     /// Whether the Vault's index is left unfetched.
     no_index: bool,
-    /// The Layout the words are read in, or nothing for the one being worked in.
-    layout: Option<String>,
     /// The entries whose content comes with the copy.
     with: Vec<String>,
     /// Whether each version comes with its whole chain.
@@ -301,7 +259,6 @@ impl StateLayoutFetch {
         vault: Option<String>,
         no_ignore_rules: bool,
         no_index: bool,
-        layout: Option<String>,
         with: Vec<String>,
         recursive: bool,
     ) -> Self {
@@ -309,7 +266,6 @@ impl StateLayoutFetch {
             vault,
             no_ignore_rules,
             no_index,
-            layout,
             with,
             recursive,
         }
@@ -413,7 +369,6 @@ pub fn handle_layout_fetch(
             concurrency: **concurrency,
             labels: Labels::default(),
         },
-        layout: state.layout.unwrap_or_default(),
         words: state.with,
         recursive: state.recursive,
     };
@@ -561,42 +516,6 @@ failure!(ErrorFetchWithMode);
 
 #[renderer(buffer)]
 pub fn render_error_fetch_with_mode(error: ErrorFetchWithMode, ec: &mut ResExitCode) {
-    r_eprintln!("{}", err_line!(error.reason()));
-    ec.exit_code = EC_ERR_LAYOUT_ARGUMENT;
-}
-
-/// Error: the Layout's Vault and the Vault named are two answers.
-#[derive(Grouped)]
-pub struct ErrorFetchWithVault {
-    /// The Layout named, as it was written.
-    layout: String,
-    /// The Vault it belongs to.
-    layout_vault: String,
-    /// The Vault the run named beside it.
-    named: String,
-}
-
-impl Failure for ErrorFetchWithVault {
-    fn name(&self) -> &'static str {
-        "error_fetch_with_vault"
-    }
-
-    fn reason(&self) -> String {
-        t!(
-            "fetch.with_vault",
-            layout = self.layout,
-            layout_vault = self.layout_vault,
-            named = self.named
-        )
-        .trim()
-        .to_owned()
-    }
-}
-
-failure!(ErrorFetchWithVault);
-
-#[renderer(buffer)]
-pub fn render_error_fetch_with_vault(error: ErrorFetchWithVault, ec: &mut ResExitCode) {
     r_eprintln!("{}", err_line!(error.reason()));
     ec.exit_code = EC_ERR_LAYOUT_ARGUMENT;
 }

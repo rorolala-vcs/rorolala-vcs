@@ -4565,7 +4565,7 @@ fn uuid_switch(rola: &Rola, dir: &Path, checked: &mut Checked) {
             "truth@origin",
         ],
     );
-    checked.exits("a fetched copy is not a Layout to change", &ran, 190);
+    checked.exits("a name no Layout goes by is not a Layout to change", &ran, 11);
 
     // What a target refuses before anything is read: an entry another path records, an entry nothing
     // holds, and a fork given a target as well.
@@ -4783,19 +4783,29 @@ fn copy_into(from: &Path, to: &Path) {
 /// A directory in the cache is not a fetched copy.
 ///
 /// A fetch that failed part of the way through used to leave an empty directory where the copy had
-/// been, and every reader opened it as a Layout holding nothing: `layout entries --layout
-/// truth@vault` printed an empty list and exited 0, which reads as "the Vault's Layout is empty"
-/// rather than "nothing was fetched". What is checked is that a directory with none of the Layout's
-/// own files in it is refused as nothing fetched, and that reading it made nothing in it.
+/// been, and every reader opened it as a Layout holding nothing: `layout entries --remote` printed
+/// an empty list and exited 0, which reads as "the Vault's Layout is empty" rather than "nothing was
+/// fetched". What is checked is that a directory with none of the Layout's own files in it is
+/// refused as nothing fetched, and that reading it made nothing in it.
 fn empty_cache(rola: &Rola, dir: &Path, checked: &mut Checked) {
     let ran = rola.run(dir, &["init"]);
     checked.exits("a Workspace is made where the cache is read", &ran, 0);
+
+    // `--remote` reads the Vault the Layout being worked in tracks, so that is the Vault whose copy
+    // the cache has to hold. Binding names it without reaching it, which is all a read needs.
+    let ran = rola.run(
+        dir,
+        &["vault", "bind", "vault", "rola://127.0.0.1:1/vault"],
+    );
+    checked.exits("the Vault is bound", &ran, 0);
+    let ran = rola.run(dir, &["layout", "set-track", "vault"]);
+    checked.exits("the Layout tracks the Vault", &ran, 0);
 
     // The shape a fetch that was cut short leaves: the copy's own directory, and nothing in it.
     let cache = dir.join(".rola/cache/readonly-layouts/vault/truth");
     fs::create_dir_all(&cache).expect("an empty cache directory");
 
-    let ran = rola.run(dir, &["layout", "entries", "--layout", "truth@vault"]);
+    let ran = rola.run(dir, &["layout", "entries", "--remote"]);
     checked.exits("a directory with no Layout in it is not a copy", &ran, 192);
     checked.stderr_has(
         "the run says the copy was not fetched",
@@ -4820,7 +4830,7 @@ fn empty_cache(rola: &Rola, dir: &Path, checked: &mut Checked) {
     // Layout is not all of it, and a Layout opened from it would hold some of what the Vault holds and none of
     // the rest, which is worse than saying nothing was fetched.
     fs::write(cache.join("log-0"), "half\n").expect("part of a copy");
-    let ran = rola.run(dir, &["layout", "entries", "--layout", "truth@vault"]);
+    let ran = rola.run(dir, &["layout", "entries", "--remote"]);
     checked.exits("a half-written copy is not a copy either", &ran, 192);
 }
 

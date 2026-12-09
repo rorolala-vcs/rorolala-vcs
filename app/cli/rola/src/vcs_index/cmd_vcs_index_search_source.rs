@@ -161,7 +161,7 @@ pub fn handle_vcs_index_search_source(
 
     // The Layout is read before the Workspace is held: both come out of the same resource, and the
     // reading of one is what the second borrow would have to wait for.
-    let layout = chosen(workspace.get_ref(), vault.get_ref(), None)?;
+    let layout = chosen(workspace.get_ref(), vault.get_ref(), None, None)?;
     workspace.get_ref().check()?;
 
     // UNWRAP: `check` above is exactly what a run without a Workspace fails with, and this run did

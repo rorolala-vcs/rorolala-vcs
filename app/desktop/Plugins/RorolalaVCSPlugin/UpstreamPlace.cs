@@ -12,17 +12,14 @@ namespace RorolalaVCSPlugin;
 /// <summary>Which Layout a level of the place shows: the domain it is listed under, and its name.</summary>
 /// <remarks>
 /// The two domains are two ways of naming one thing: <c>vaults/origin</c> is the Layout the Vault <c>origin</c> keeps,
-/// and <c>layouts/main</c> is the one Layout the Workspace works in. What differs is what a run is told, since the command
-/// line writes a Vault's Layout as <c>truth@VAULT</c> and the Workspace's as its label alone, and whether an entry of it can
+/// and <c>layouts/main</c> is the one Layout the Workspace works in. What differs is how a run names it, since a Vault's
+/// Layout is named by the Vault it belongs to and the Workspace's by its label alone, and whether an entry of it can
 /// be brought into the work, which is only ever from the Vault the work tracks.
 /// </remarks>
 /// <param name="Domain">The domain it is listed under: <c>vaults</c> or <c>layouts</c>.</param>
 /// <param name="Name">The Vault's name, or the Layout's.</param>
 internal sealed record UpstreamSource(string Domain, string Name)
 {
-    /// <summary>What a run names the Layout by: <c>truth@VAULT</c> for a Vault's own, the name alone for the Workspace's.</summary>
-    public string Layout => Domain == UpstreamPlace.Vaults ? LayoutPathMoveCommand.Named(Name) : Name;
-
     /// <summary>The Vault whose copy it is, or empty for a Layout of the Workspace's own.</summary>
     public string Vault => Domain == UpstreamPlace.Vaults ? Name : string.Empty;
 
@@ -2609,7 +2606,8 @@ internal sealed class UpstreamPlace
             {
                 var (done, said) = LayoutPathMoveCommand.Move(
                     directory,
-                    source.Layout,
+                    layout: null,
+                    vault: source.Vault,
                     from,
                     to
                 );
@@ -2626,8 +2624,8 @@ internal sealed class UpstreamPlace
                 .Where(outcome =>
                     !outcome.Done
                     || (
-                        after is { Done: true } copy
-                        && copy.Entries.Any(entry =>
+                        after is { } copy
+                        && copy.Any(entry =>
                             string.Equals(entry.Path, outcome.From, StringComparison.Ordinal)
                         )
                     )
@@ -2702,7 +2700,7 @@ internal sealed class UpstreamPlace
 
             foreach (var (uuid, path) in entries)
             {
-                var (done, said) = LayoutEntryRemoveCommand.Run(directory, source.Layout, uuid);
+                var (done, said) = LayoutEntryRemoveCommand.Run(directory, source.Vault, uuid);
 
                 outcomes.Add((path, said, done));
             }
@@ -2716,8 +2714,8 @@ internal sealed class UpstreamPlace
                 .Where(outcome =>
                     !outcome.Done
                     || (
-                        after is { Done: true } copy
-                        && copy.Entries.Any(entry =>
+                        after is { } copy
+                        && copy.Any(entry =>
                             string.Equals(entry.Path, outcome.Path, StringComparison.Ordinal)
                         )
                     )
@@ -2787,7 +2785,7 @@ internal sealed class UpstreamPlace
 
             foreach (var path in paths)
             {
-                var (done, said) = LayoutPathSoftDeleteCommand.Run(directory, source.Layout, path);
+                var (done, said) = LayoutPathSoftDeleteCommand.Run(directory, source.Vault, path);
 
                 outcomes.Add((path, said, done));
             }
@@ -2798,8 +2796,8 @@ internal sealed class UpstreamPlace
                 .Where(outcome =>
                     !outcome.Done
                     || (
-                        after is { Done: true } copy
-                        && copy.Entries.Any(entry =>
+                        after is { } copy
+                        && copy.Any(entry =>
                             string.Equals(entry.Path, outcome.Path, StringComparison.Ordinal)
                         )
                     )
@@ -2835,11 +2833,25 @@ internal sealed class UpstreamPlace
     /// </summary>
     /// <param name="source">The Layout to read.</param>
     /// <param name="directory">Where the work is rooted.</param>
-    /// <returns>What the copy says.</returns>
-    private static EntriesAnswer Reads(UpstreamSource source, string directory) =>
-        source.Vault.Length > 0
-            ? LayoutEntriesCommand.Upstream(directory, source.Vault)
-            : LayoutEntriesCommand.Layout(directory, source.Name);
+    /// <returns>What the copy says, or nothing when it cannot be read.</returns>
+    private static IReadOnlyList<LayoutEntry>? Reads(UpstreamSource source, string directory)
+    {
+        if (source.Vault.Length == 0)
+        {
+            var answer = LayoutEntriesCommand.Layout(directory, source.Name);
+
+            return answer.Done ? answer.Entries : null;
+        }
+
+        try
+        {
+            return UpstreamEntriesReading.Copy(directory, source.Vault);
+        }
+        catch (RolaSharp.RolaReadError)
+        {
+            return null;
+        }
+    }
 
     /// <summary>Fetches the Vault's Layout, which is what a copy that was never brought here needs.</summary>
     private void Fetch()

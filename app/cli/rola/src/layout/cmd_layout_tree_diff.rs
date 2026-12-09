@@ -3,6 +3,9 @@
 // The handler reads the Layout, the working tree, and the trees inside it in one answer, so its length is
 // the questions the comparison answers rather than one step written long.
 #![allow(clippy::too_many_lines)]
+// A handler takes one resource per question the comparison asks of the run, and there are more than
+// seven of them; they are read where they are asked rather than gathered into a struct of their own.
+#![allow(clippy::too_many_arguments)]
 
 use librorolala::layout::EntryKind;
 use librorolala::tree::Tree;
@@ -18,22 +21,23 @@ use mingling::{
     picker::{EntryPicker, PickerArg, value::Flag},
     res::ResExitCode,
 };
-use rorolala_cli_setups::{ResStorageSet, ResVCSIndex, ResWorkspace};
+use rorolala_cli_setups::{
+    ResCurrentRemoteVault, ResStorageSet, ResVCSIndex, ResVault, ResWorkspace,
+};
 use rorolala_utils_cli_theme::{err_line, trd};
-use rorolala_utils_constants::DEFAULT_LAYOUT_NAME;
 use rorolala_utils_location::Locate as _;
 use rust_i18n::t;
 use serde::Serialize;
 
 use crate::Next;
 use crate::account::ResCurrentAccount;
-use crate::complete::{filling_flag, layout_names, offer, positional, strip_written, typing_flag};
+use crate::complete::{
+    filling_flag, is_flag, offer, positional, strip_written, typing_flag, workspace_layout_names,
+};
 use crate::exit_codes::{EC_ERR_FORMAT, EC_HELP};
 use crate::format::ResFormat;
 use crate::layout::ErrorLayoutShouldInWorkspace as ErrorShouldInWorkspace;
-use crate::layout::{
-    ErrorLayoutFailed, ErrorLayoutMissing, ErrorLayoutNoCurrent, cached_layout, failed, remote_spec,
-};
+use crate::layout::{ARG_REMOTE, ErrorLayoutArgument, ErrorLayoutFailed, chosen, tracked_vault};
 
 /// How alike two text files have to be to count as the same file moved, when nothing is said.
 const DEFAULT_ALIKE: f32 = 0.6;
@@ -73,6 +77,7 @@ pub fn complete_layout_tree_diff(
             &ctx,
             suggest! {
                 ARG_ALIKE: t!("cmd_layout_tree_diff.complete.alike"),
+                ARG_REMOTE: t!("cmd_layout.complete.remote"),
                 crate::ignore::ARG_INCLUDE_IGNORED: t!("ignore.complete.include_ignored"),
             },
         );
@@ -82,8 +87,14 @@ pub fn complete_layout_tree_diff(
         return suggest!();
     }
 
+    // A run that asked for the Vault's own Layout names no Layout of the Workspace's, so there is
+    // no name to offer for the word after it.
+    if ctx.all_words.iter().any(|word| is_flag(word, &ARG_REMOTE)) {
+        return suggest!();
+    }
+
     if positional(&ctx, "tree-diff") == 0 {
-        offer(&ctx, layout_names(workspace.get_ref()))
+        offer(&ctx, workspace_layout_names(workspace.get_ref()))
     } else {
         suggest!()
     }
@@ -96,35 +107,47 @@ pub fn complete_layout_tree_diff(
 /// the Layout does not name, `modified` for one that stayed and changed, `rename` for one that
 /// moved, and `failed` for one that could not be read.
 ///
+/// `--remote` reads the Vault's own Layout instead, and cannot be written beside a name: both say
+/// which Layout is compared, so a run that wrote both is refused rather than answered with either.
+///
 /// `--alike` is how alike two text files have to be to count as the same file moved, from `0` to
 /// `1`; it is `0.6` when nothing is said. A binary file is the same file moved only when its
 /// content is unchanged.
 ///
 /// # Errors
 ///
-/// Renders [`ErrorShouldInWorkspace`] when the run is not inside a Workspace,
-/// [`ErrorLayoutNoCurrent`] when there is no Layout being worked in and none was named,
-/// [`ErrorLayoutMissing`] when the one named is not there, and [`ErrorLayoutFailed`] when the tree
-/// or the Layout could not be read.
+/// Renders [`ErrorShouldInWorkspace`] when the run is not inside a Workspace, [`ErrorLayoutArgument`]
+/// when `--remote` is written beside a name, [`ErrorLayoutMissing`](crate::layout::ErrorLayoutMissing)
+/// when the one named is not there, and [`ErrorLayoutFailed`] when the tree or the Layout could not
+/// be read.
 #[command(node = "layout.tree-diff", entry = EntryLayoutTreeDiff)]
 pub fn layout_tree_diff(args: EntryLayoutTreeDiff) -> Next {
     let picked = args
         .pick(ARG_ALIKE)
+        .pick(ARG_REMOTE)
         .pick(crate::ignore::ARG_INCLUDE_IGNORED)
         .pick(arg![Option<String>])
         .pick(&UNMATCHED)
         .to_result();
-    let (alike, include_ignored, name, unmatched) = match picked {
+    let (alike, remote, include_ignored, name, unmatched) = match picked {
         Ok(picked) => picked,
         Err(next) => return next,
     };
+    let remote = matches!(remote, Flag::Active);
 
     if let Some(next) = crate::unmatched::refused(&unmatched, "layout tree-diff") {
         return next;
     }
 
+    // Two answers to one question: a name points at a Layout and `--remote` at the Vault's own, so
+    // a run that wrote both asked for two of them.
+    if remote && name.is_some() {
+        return ErrorLayoutArgument.into();
+    }
+
     StateLayoutTreeDiff {
         name,
+        remote,
         alike: alike.unwrap_or(DEFAULT_ALIKE),
         include_ignored: matches!(include_ignored, Flag::Active),
     }
@@ -136,6 +159,8 @@ pub fn layout_tree_diff(args: EntryLayoutTreeDiff) -> Next {
 pub struct StateLayoutTreeDiff {
     /// The Layout to read beside, when one was named.
     name: Option<String>,
+    /// Whether the Vault's own Layout is read rather than the one being worked in.
+    remote: bool,
     /// How alike two text files have to be to count as moved.
     alike: f32,
     /// Whether what the ignore rules govern is read too rather than left out.
@@ -146,6 +171,8 @@ pub struct StateLayoutTreeDiff {
 pub fn handle_layout_tree_diff(
     state: StateLayoutTreeDiff,
     workspace: &mut LazyRes<ResWorkspace>,
+    vault: &mut LazyRes<ResVault>,
+    remote: &mut LazyRes<ResCurrentRemoteVault>,
     account: &mut LazyRes<ResCurrentAccount>,
     index: &mut LazyRes<ResVCSIndex>,
     storage: &mut LazyRes<ResStorageSet>,
@@ -153,6 +180,7 @@ pub fn handle_layout_tree_diff(
 ) -> Next {
     let StateLayoutTreeDiff {
         name,
+        remote: asked,
         alike,
         include_ignored,
     } = state;
@@ -162,35 +190,20 @@ pub fn handle_layout_tree_diff(
         return ErrorShouldInWorkspace.into();
     };
 
-    // The Vault and Layout a `NAME@VAULT` name holds are read out of the name before it is used as
-    // a local one, so the two branches never disagree about what was named.
-    let remote = name
-        .as_deref()
-        .and_then(remote_spec)
-        .map(|(layout, vault)| (layout.to_owned(), vault.to_owned()));
-
-    // A Vault's Layout is read the same way whether it is being listed or read beside the tree, so
-    // what `entries` answers for a name written `NAME@VAULT`, this answers for it too.
-    let layout = if let Some((layout, vault)) = remote {
-        match cached_layout(res, &layout, &vault) {
-            Ok(layout) => layout,
+    let remote = if asked {
+        match tracked_vault(res, remote.get_ref()) {
+            Ok(vault_name) => Some(vault_name),
             Err(next) => return next,
         }
     } else {
-        // The one Layout a Workspace has is the one this reads beside, so the only name that can
-        // resolve here is the label it is listed under.
-        if name
-            .as_deref()
-            .is_some_and(|name| name != DEFAULT_LAYOUT_NAME)
-        {
-            return ErrorLayoutMissing.into();
-        }
+        None
+    };
 
-        match held.layout_if_there() {
-            Ok(Some(layout)) => layout,
-            Ok(None) => return ErrorLayoutNoCurrent.into(),
-            Err(error) => return failed(&error),
-        }
+    // A Vault's Layout is read the same way whether it is being listed or read beside the tree, so
+    // `chosen` answers for `--remote` here and for a name written `NAME@VAULT` there.
+    let layout = match chosen(res, vault.get_ref(), name.as_deref(), remote.as_deref()) {
+        Ok(layout) => layout,
+        Err(next) => return next,
     };
 
     let rules = crate::ignore::rules(held, include_ignored);

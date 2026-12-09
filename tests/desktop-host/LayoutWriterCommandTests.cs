@@ -82,7 +82,8 @@ public sealed class LayoutWriterCommandTests
 
         var (done, said) = LayoutPathMoveCommand.Move(
             directory,
-            LayoutPathMoveCommand.Named("origin"),
+            layout: null,
+            vault: "origin",
             "a.psd",
             "b.psd"
         );
@@ -101,7 +102,7 @@ public sealed class LayoutWriterCommandTests
 
         var (done, said) = LayoutEntryRemoveCommand.Run(
             directory,
-            LayoutPathMoveCommand.Named("origin"),
+            "origin",
             Guid.NewGuid().ToString()
         );
 

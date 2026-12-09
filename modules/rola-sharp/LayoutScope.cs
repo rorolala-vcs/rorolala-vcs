@@ -7,6 +7,7 @@ public class LayoutScope : Scope
 {
     private readonly string _root;
     private readonly string? _name;
+    private readonly string? _vault;
     private IReadOnlyList<LayoutEntry> _entries = [];
 
     /// <summary>Makes a scope over a Layout a place holds.</summary>
@@ -14,16 +15,21 @@ public class LayoutScope : Scope
     /// <param name="name">
     /// The Layout's name as the command line names it, or nothing for the one being worked in.
     /// </param>
-    public LayoutScope(string root, string? name = null)
+    /// <param name="vault">
+    /// The Vault whose own Layout is read instead, or nothing for a Layout the place holds. A copy
+    /// is read by the Vault it belongs to rather than by a compound name.
+    /// </param>
+    public LayoutScope(string root, string? name = null, string? vault = null)
     {
         _root = Path.GetFullPath(root);
         _name = name;
+        _vault = vault;
     }
 
     /// <summary>The directory the Layout's place is rooted in.</summary>
     public DirectoryInfo Root => new(_root);
 
-    /// <summary>The name the Layout is read by, or nothing for the one being worked in.</summary>
+    /// <summary>The name the Layout is read by, or nothing for the one being worked in or a copy.</summary>
     public string? Name => _name;
 
     /// <summary>What the Layout holds, in path order and then Uuid order.</summary>
@@ -69,10 +75,16 @@ public class LayoutScope : Scope
         cancellationToken.ThrowIfCancellationRequested();
 
         var directory = Utf8(_root);
-        var name = _name is null ? 0 : Utf8(_name);
+        // A copy is read by the Vault it belongs to, so a name beside one would be a second answer
+        // to the same question.
+        var name = _vault is null && _name is not null ? Utf8(_name) : 0;
+        var vault = _vault is null ? 0 : Utf8(_vault);
         try
         {
-            var answer = RorolalaBinding.rola_layout_entries(directory, name);
+            var answer =
+                vault != 0
+                    ? RorolalaBinding.rola_layout_entries_remote(directory, vault)
+                    : RorolalaBinding.rola_layout_entries(directory, name);
             if (answer.tag is RorolalaResultTag.RorolalaResult_Err)
             {
                 throw ReadResults.Layout(answer.payload);
@@ -100,6 +112,10 @@ public class LayoutScope : Scope
             if (name != 0)
             {
                 Marshal.FreeCoTaskMem(name);
+            }
+            if (vault != 0)
+            {
+                Marshal.FreeCoTaskMem(vault);
             }
         }
     }
@@ -161,9 +177,9 @@ public sealed class LocalLayoutScope : LayoutScope
 /// <summary>A Vault's truth Layout, or the copy a fetch left beside a Workspace.</summary>
 public sealed class TruthLayoutScope : LayoutScope
 {
-    /// <summary>Makes a scope over a truth Layout.</summary>
+    /// <summary>Makes a scope over a truth Layout, or over a Vault's copy.</summary>
     /// <param name="root">A directory inside the Vault, or the Workspace holding a copy.</param>
     /// <param name="vault">The Vault whose copy is read, or nothing for the Vault itself.</param>
     public TruthLayoutScope(string root, string? vault = null)
-        : base(root, vault is null ? "truth" : $"truth@{vault}") { }
+        : base(root, vault is null ? "truth" : null, vault) { }
 }

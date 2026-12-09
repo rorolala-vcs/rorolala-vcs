@@ -709,6 +709,7 @@ internal sealed class BringFlow
                 var (done, said) = LayoutPathMoveCommand.Move(
                     directory,
                     layout: null,
+                    vault: null,
                     from,
                     step.Landing
                 );

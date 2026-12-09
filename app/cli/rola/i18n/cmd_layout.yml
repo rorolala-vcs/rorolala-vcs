@@ -98,9 +98,9 @@ cmd_layout:
 
   err_layout_missing_help:
     en: |
-      A Workspace's own Layout is the one it works in; a fetched copy of a Vault's is named `truth@VAULT`
+      A Workspace has one Layout, and it is the one being worked in; a Vault's own Layout is read with `--remote`
     zh-CN: |
-      工作区自身的布局就是它在使用的布局；保险库布局的取回副本写作 `truth@保险库`
+      一个工作区只有一个布局，就是当前使用的布局；保险库自己的布局用 `--remote` 读取
 
   err_track_not_bound:
     en: "`%{track}` is not a Vault this Workspace has bound"
@@ -112,6 +112,19 @@ cmd_layout:
     zh-CN: |
       请先用 `rola vault bind` 绑定它
 
+  err_no_track:
+    en: The Layout being worked in tracks no Vault
+    zh-CN: 当前使用的布局没有追踪任何保险库
+
+  err_no_track_help:
+    en: Name the Vault it tracks with `rola layout set-track <VAULT>`, then try again
+    zh-CN: 请用 `rola layout set-track <保险库>` 指定它所追踪的保险库，然后重试
+
+  complete:
+    remote:
+      en: Read the Vault's own Layout instead of the one being worked in
+      zh-CN: 读取保险库自己的布局，而非当前工作的布局
+
   err_not_cached:
     en: "The Layout `%{layout}` of `%{vault}` has not been fetched here"
     zh-CN: "尚未在此取回 `%{vault}` 的布局 `%{layout}`"
@@ -119,14 +132,6 @@ cmd_layout:
   err_not_cached_help:
     en: Run `rola fetch %{vault}` to bring it down, then try again
     zh-CN: 请运行 `rola fetch %{vault}` 将其取回，然后重试
-
-  err_read_only:
-    en: "The Layout `%{layout}` is a fetched copy of a Vault's Layout, and cannot be changed"
-    zh-CN: "布局 `%{layout}` 是保险库布局的取回副本，无法修改"
-
-  err_read_only_help:
-    en: Work on the Workspace's own Layout, since a `NAME@VAULT` name reads the fetched copy alone
-    zh-CN: 请改为操作工作区自身的布局，`NAME@VAULT` 读到的是取回的只读副本
 
   err_path_taken:
     en: That path already names an entry of the Vault's Layout
@@ -243,12 +248,14 @@ cmd_layout_tree_diff:
       {tree-diff} [LAYOUT]
       :FLAGS
       (--alike <RANGE>) "How alike two text files must be to count as the same move, from `0.0` to `1.0`, `0.6` by default"
+      (--remote) "Read the Vault's own Layout instead of the one being worked in"
       (--include-ignored) "Show what the ignore rules govern as well"
     zh-CN: |
       "# 展示工作树相对于布局的内容"
       {tree-diff} [布局]
       :FLAGS
       (--alike <范围>) "两个文本文件要多相似才算作同一次移动，取值 `0.0` 到 `1.0`，默认为 `0.6`"
+      (--remote) "读取保险库自己的布局，而非当前工作的布局"
       (--include-ignored) "连被忽略规则管辖的条目一并显示"
   description:
     en: Show what the working tree holds beside a Layout
@@ -411,7 +418,8 @@ cmd_layout_path:
       {remove} <PATH>
       :FLAGS
       (--soft) "Move the path under `@/removed/<date>/` rather than removing it"
-      (--layout <NAME>) "Remove the path in that Layout, writing `truth@VAULT` to point at the Vault's Layout"
+      (--remote) "Ask the Vault to take the entry out of its own Layout instead of unbinding a path here"
+      (--layout <NAME>) "Remove the path in the Layout listed under this name"
       (--vault | -v) "Switch to editing the Vault's Layout"
       (--offline) "Do not reach the Vault, using only what was fetched locally"
       "> [!Note]"
@@ -422,7 +430,8 @@ cmd_layout_path:
       {remove} <路径>
       :FLAGS
       (--soft) "把路径移到 `@/removed/<日期>/` 下，而非删除"
-      (--layout <名称>) "在指定布局中删除路径，用 `truth@VAULT` 指向保险库布局"
+      (--remote) "请保险库从其自身布局中删除该条目，而非在此解除路径"
+      (--layout <名称>) "在以此名称列出的布局中删除路径"
       (--vault | -v) "切换为编辑保险库的布局"
       (--offline) "不访问保险库，仅使用本地已取回的内容"
       "> [!Note]"
@@ -438,14 +447,16 @@ cmd_layout_path:
       "# Move the entry at one path to another"
       {move} <FROM> <TO>
       :FLAGS
-      (--layout <NAME>) "Move the path in that Layout, writing `truth@VAULT` to point at the Vault's Layout"
+      (--remote) "Ask the Vault to move the path in its own Layout instead of moving one here"
+      (--layout <NAME>) "Move the path in the Layout listed under this name"
       (--vault | -v) "Switch to editing the Vault's Layout"
       (--offline) "Do not reach the Vault when moving, using only what was fetched locally"
     zh-CN: |
       "# 把条目从旧路径移到新路径"
       {move} <源路径> <目标路径>
       :FLAGS
-      (--layout <名称>) "在指定布局中移动路径，用 `truth@VAULT` 指向保险库布局"
+      (--remote) "请保险库在其自身布局中移动该路径，而非在此移动"
+      (--layout <名称>) "在以此名称列出的布局中移动路径"
       (--vault | -v) "切换为编辑保险库的布局"
       (--offline) "移动时不连接保险库，仅使用本地已取回的内容"
 
@@ -567,14 +578,16 @@ cmd_layout_entries:
       {entries}
       :FLAGS
       (--vault | -v) "List the Vault's Layout, rather than the Workspace's"
-      (--layout <NAME>) "List that Layout, writing `truth@VAULT` to point at the Vault's Layout"
+      (--remote) "Read the Vault's own Layout instead of the one being worked in"
+      (--layout <NAME>) "Read the Layout listed under this name"
       (--uuid <UUID>) "List only the entry with this UUID"
     zh-CN: |
       "# 列出布局中各条目所持有的内容"
       {entries}
       :FLAGS
       (--vault | -v) "列出保险库的布局，而非工作区的布局"
-      (--layout <名称>) "列出指定布局，用 `truth@VAULT` 指向保险库布局"
+      (--remote) "读取保险库自己的布局，而非当前工作的布局"
+      (--layout <名称>) "读取以此名称列出的布局"
       (--uuid <UUID>) "只列出该 UUID 的条目"
   description:
     en: List what a Layout's entries hold

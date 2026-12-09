@@ -12,29 +12,20 @@
 
 use mingling::{
     Grouped, LazyRes, ShellContext, Suggest,
-    macros::{
-        arg, buffer, chain, command, completion, help, metadata, r_eprintln, renderer, routeify,
-        suggest,
-    },
+    macros::{buffer, chain, command, completion, help, metadata, r_eprintln, routeify, suggest},
     metadata::Description,
-    picker::{EntryPicker, PickerArg, value::Flag},
+    picker::{EntryPicker, value::Flag},
     res::ResExitCode,
 };
 use rorolala_cli_setups::{ResCurrentRemoteVault, ResWorkspace};
-use rorolala_errors::Failure;
-use rorolala_utils_cli_theme::{err_line, help_line, trd};
-use rorolala_utils_constants::VAULT_LAYOUT_NAME;
+use rorolala_utils_cli_theme::trd;
 use rust_i18n::t;
 
 use crate::Next;
 use crate::complete::{strip_written, typing_flag};
-use crate::exit_codes::{EC_ERR_LAYOUT, EC_HELP};
-use crate::failure::failure;
+use crate::exit_codes::EC_HELP;
 use crate::layout::cmd_layout_entries::StateLayoutEntries;
-use crate::layout::{ErrorLayoutFailed, ErrorLayoutNoCurrent};
-
-/// Read the Vault's own Layout instead of the one being worked in.
-const ARG_REMOTE: PickerArg<'static, Flag> = arg![remote: Flag];
+use crate::layout::{ARG_REMOTE, tracked_vault};
 
 #[help(buffer)]
 pub fn help_entries(_: EntryEntries, ec: &mut ResExitCode) {
@@ -81,12 +72,10 @@ pub fn complete_entries(ctx: ShellContext) -> Suggest {
 ///
 /// # Errors
 ///
-/// Renders the run-not-in-a-workspace failure when the run is not inside a Workspace,
-/// [`ErrorLayoutNoCurrent`] when there is no Layout to read, [`ErrorEntriesNoTrack`] when the
-/// Layout being worked in tracks no Vault, [`ErrorLayoutNotCached`] when the Vault's Layout has not
-/// been fetched here, and [`ErrorLayoutFailed`] when what is there cannot be read.
-///
-/// [`ErrorLayoutNotCached`]: crate::layout::ErrorLayoutNotCached
+/// Renders the run-not-in-a-workspace failure when the run is not inside a Workspace, and the
+/// failures [`tracked_vault`] and
+/// [`chosen`](crate::layout::chosen) answer with: no Layout to read, no Vault tracked, the Vault's
+/// Layout not fetched here, and a Layout that is there but cannot be read.
 #[command(node = "entries", entry = EntryEntries)]
 pub fn entries(args: EntryEntries) -> Next {
     // UNWRAP: Picking flags cannot fail: a flag that is absent is `None`, not an error.
@@ -112,7 +101,9 @@ pub struct StateEntries {
 ///
 /// The listing itself is [`rola layout entries`](crate::layout::cmd_layout_entries)'s, reached by
 /// handing it the state it starts from: what is settled here is only which Layout that is, so the
-/// two commands cannot drift apart in what they list or in how a template draws it.
+/// two commands cannot drift apart in what they list or in how a template draws it. Which Vault
+/// `--remote` names is [`tracked_vault`]'s to answer, so the reading
+/// of that is made once for both commands.
 #[chain(routeify)]
 pub fn handle_entries(
     state: StateEntries,
@@ -125,51 +116,7 @@ pub fn handle_entries(
         return StateLayoutEntries::every(None).into();
     }
 
-    workspace.get_ref().check()?;
+    let vault = tracked_vault(workspace.get_ref(), remote.get_ref())?;
 
-    // UNWRAP: `check` above is exactly what a run without a Workspace fails with, and this run did
-    // not fail, so there is a Workspace here to hand on.
-    let held = workspace.get_ref().as_ref().unwrap();
-
-    match held.layout_if_there() {
-        Ok(Some(_)) => {}
-        Ok(None) => return ErrorLayoutNoCurrent.into(),
-        Err(error) => return ErrorLayoutFailed::new(error.to_string()).into(),
-    }
-
-    let Some(track) = (match held.layout_track() {
-        Ok(track) => track,
-        Err(error) => return ErrorLayoutFailed::new(error.to_string()).into(),
-    }) else {
-        return ErrorEntriesNoTrack.into();
-    };
-
-    // The name is checked against what the Workspace has bound, so a Vault that was renamed out
-    // from under the Layout is said rather than read as a copy that happens to be keyed by it.
-    let vault = remote.get_ref().name_or_default(track)?;
-
-    StateLayoutEntries::every(Some(format!("{VAULT_LAYOUT_NAME}@{vault}"))).into()
-}
-
-/// Error: the Layout being worked in tracks no Vault.
-#[derive(Grouped)]
-pub struct ErrorEntriesNoTrack;
-
-impl Failure for ErrorEntriesNoTrack {
-    fn name(&self) -> &'static str {
-        "error_entries_no_track"
-    }
-
-    fn reason(&self) -> String {
-        t!("entries.err_no_track").trim().to_string()
-    }
-}
-
-failure!(ErrorEntriesNoTrack);
-
-#[renderer(buffer)]
-pub fn render_error_entries_no_track(error: ErrorEntriesNoTrack, ec: &mut ResExitCode) {
-    r_eprintln!("{}", err_line!(error.reason()));
-    r_eprintln!("{}", help_line!(t!("entries.err_no_track_help").trim()));
-    ec.exit_code = EC_ERR_LAYOUT;
+    StateLayoutEntries::every_remote(vault).into()
 }

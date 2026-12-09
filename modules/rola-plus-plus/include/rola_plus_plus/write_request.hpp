@@ -96,11 +96,10 @@ struct BringVariantRequest {
     bool tree_merge = false;
 };
 
-// Fetches the content of paths, directories, Uuids and hashes. An empty
-// `layout` reads the one being worked in.
+// Fetches the content of paths, directories, Uuids and hashes. Paths are read in
+// the Layout the Workspace works in.
 struct FetchRequest {
     WriteCommon common;
-    std::string layout;
     std::vector<std::string> words;
     bool recursive = false;
 };

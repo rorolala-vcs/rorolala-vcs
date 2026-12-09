@@ -154,6 +154,33 @@ int main(void) {
         }
     }
 
+    /* The copy of a Vault's own Layout is read by naming the Vault, not by a compound name. */
+    RorolalaResult copy_entries = rola_layout_entries_remote(workspace, "studio");
+    want(copy_entries.tag == RorolalaResult_Ok, "a fetched copy answers");
+    if (copy_entries.tag == RorolalaResult_Ok) {
+        RolaLayoutEntries *list = copy_entries.payload;
+        want(list != NULL, "the copy has a list");
+        if (list != NULL) {
+            int copied = 0;
+            for (uintptr_t index = 0; index < rola_layout_entries_count(list); index++) {
+                RolaLayoutEntry *entry = rola_layout_entries_at(list, index);
+                if (entry == NULL) {
+                    continue;
+                }
+
+                char *path = rola_layout_entry_path(entry);
+                if (path != NULL && strcmp(path, "copied.psd") == 0) {
+                    copied = 1;
+                }
+                free_string(path);
+                free_rola_layout_entry(entry);
+            }
+
+            want(copied, "the copy's entry is listed");
+            free_rola_layout_entries(list);
+        }
+    }
+
     /* A name the place has no Layout under is missing, not an empty Layout. */
     RorolalaResult missing = rola_layout_entries(workspace, "nowhere");
     want(missing.tag == RorolalaResult_Err, "a name no place has is a failure");
@@ -163,8 +190,18 @@ int main(void) {
         free_rola_layout_error(missing.payload);
     }
 
+    /* A compound name names no Layout at all: the copy is read by the Vault it belongs to, and the
+       copy of that Vault being here makes no difference to what the name answers. */
+    RorolalaResult compound = rola_layout_entries(workspace, "truth@studio");
+    want(compound.tag == RorolalaResult_Err, "a compound name is a failure");
+    if (compound.tag == RorolalaResult_Err) {
+        const RolaLayoutError *error = compound.payload;
+        want(error->tag == RolaLayoutError_Missing, "it is reported as Missing");
+        free_rola_layout_error(compound.payload);
+    }
+
     /* A copy that was never fetched is told apart from one that is there. */
-    RorolalaResult not_cached = rola_layout_entries(workspace, "truth@studio");
+    RorolalaResult not_cached = rola_layout_entries_remote(workspace, "alpha");
     want(not_cached.tag == RorolalaResult_Err, "an unfetched copy is a failure");
     if (not_cached.tag == RorolalaResult_Err) {
         const RolaLayoutError *error = not_cached.payload;
@@ -238,17 +275,17 @@ int main(void) {
     want(rola_vault_config_read("/nonexistent/rola/vault") == NULL,
          "a directory outside every Vault has no configuration");
 
-    /* The two writes a fetched copy uses exist, and a Layout that is not a copy is refused as an
+    /* The two writes a fetched copy uses exist, and a Vault that is not named one is refused as an
        argument rather than answered as one. */
-    RorolalaResult moved = rola_write_layout_move_fetched(workspace, "main", "a.psd", "b.psd");
-    want(moved.tag == RorolalaResult_Err, "a move in a Layout that is not a fetched copy is a failure");
+    RorolalaResult moved = rola_write_layout_move_fetched(workspace, "", "a.psd", "b.psd");
+    want(moved.tag == RorolalaResult_Err, "a move with no Vault named is a failure");
     if (moved.tag == RorolalaResult_Err) {
         const RolaWriteError *error = moved.payload;
         want(error->tag == RolaWriteError_InvalidPath, "it is reported as InvalidPath");
         free_rola_write_error(moved.payload);
     }
 
-    RorolalaResult removed = rola_write_layout_remove_fetched_entry(workspace, "truth@studio", "not-a-uuid");
+    RorolalaResult removed = rola_write_layout_remove_fetched_entry(workspace, "studio", "not-a-uuid");
     want(removed.tag == RorolalaResult_Err, "a removal of a Uuid that does not read is a failure");
     if (removed.tag == RorolalaResult_Err) {
         const RolaWriteError *error = removed.payload;
@@ -257,11 +294,10 @@ int main(void) {
     }
 
     /* A soft delete works out the archive's path itself, so what it is told is the path the entry is at
-       now: a Layout that is not a fetched copy is refused as an argument, as a move is, and a path
-       already under `@/removed/` is refused rather than archived under a second marker. */
-    RorolalaResult archived = rola_write_layout_soft_delete_fetched(workspace, "main", "a.psd");
-    want(archived.tag == RorolalaResult_Err,
-         "an archive in a Layout that is not a fetched copy is a failure");
+       now: a Vault that is not named one is refused as an argument, as a move is, and a path already
+       under `@/removed/` is refused rather than archived under a second marker. */
+    RorolalaResult archived = rola_write_layout_soft_delete_fetched(workspace, "", "a.psd");
+    want(archived.tag == RorolalaResult_Err, "an archive with no Vault named is a failure");
     if (archived.tag == RorolalaResult_Err) {
         const RolaWriteError *error = archived.payload;
         want(error->tag == RolaWriteError_InvalidPath, "it is reported as InvalidPath");

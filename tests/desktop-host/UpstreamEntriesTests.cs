@@ -152,12 +152,12 @@ public sealed class UpstreamEntriesTests
         Assert.Null(UpstreamPlace.Target(UpstreamPlace.Of(UpstreamPlace.Vaults)));
 
         // A Layout of the Workspace's own is a level of its own, and what a run is told differs by domain: the Vault's is
-        // named `truth@VAULT` and the Workspace's by its name alone.
+        // named by the Vault it belongs to and the Workspace's by its name alone.
         var layout = UpstreamPlace.Target(UpstreamPlace.Of(UpstreamPlace.Layouts, "work", "Assets"));
 
         Assert.Equal((new UpstreamSource(UpstreamPlace.Layouts, "work"), "Assets"), layout);
-        Assert.Equal("truth@origin", new UpstreamSource(UpstreamPlace.Vaults, "origin").Layout);
-        Assert.Equal("work", new UpstreamSource(UpstreamPlace.Layouts, "work").Layout);
+        Assert.Equal("origin", new UpstreamSource(UpstreamPlace.Vaults, "origin").Vault);
+        Assert.Equal(string.Empty, new UpstreamSource(UpstreamPlace.Layouts, "work").Vault);
 
         // The slashes a path is written with are not part of the segments.
         Assert.Equal(["vaults", "origin"], UpstreamPlace.Segments(UpstreamPlace.Of("/vaults/origin/")));
@@ -264,20 +264,6 @@ public sealed class UpstreamEntriesTests
 
         // No destination is no operand: a run that lands where upstream names it has nothing asserted after the references.
         Assert.Equal("Assets/hero.psd", BringCommand.Arguments(["Assets/hero.psd"])[^1]);
-    }
-
-    /// <summary>A Vault's Layout is named for the writer as <c>truth@VAULT</c>, and one of the Workspace's by its name.</summary>
-    /// <remarks>
-    /// The name is what tells the writer a fetched copy from a Layout of the Workspace's own: a copy is
-    /// moved by asking the Vault, and the Layout being worked in is moved in place. Both are writes the
-    /// library makes, so no arguments are built and nothing of the command line is run.
-    /// </remarks>
-    [Fact]
-    public void ALayoutIsNamedForTheWriter()
-    {
-        Assert.Equal("truth", LayoutPathMoveCommand.VaultLayout);
-        Assert.Equal("truth@origin", LayoutPathMoveCommand.Named("origin"));
-        Assert.Throws<ArgumentNullException>(() => LayoutPathMoveCommand.Named(null!));
     }
 
     /// <summary>A Layout of the Workspace's own is listed by the name the place opened it under.</summary>
