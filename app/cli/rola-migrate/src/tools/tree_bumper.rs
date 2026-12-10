@@ -897,6 +897,9 @@ mod legacy {
 
                 Ok((TreeEntry::symlink(path, target), rest))
             }
+            // The earlier version this reading is for wrote no positions, so bytes naming one are
+            // not a structure it wrote.
+            EntryKind::Entry => Err(short()),
         }
     }
 
@@ -991,6 +994,9 @@ mod tests {
                 }
                 EntryKind::Directory => {}
                 EntryKind::Symlink => text(&mut bytes, entry.target().unwrap_or_default()),
+                // PANIC: the format this test writes is the one the earlier version wrote, which
+                // held no positions, and the sample it writes holds none either.
+                EntryKind::Entry => unreachable!("the earlier format has no position"),
             }
         }
 

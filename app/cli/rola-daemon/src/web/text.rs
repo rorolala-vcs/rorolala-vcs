@@ -84,6 +84,7 @@ web_text! {
     kind_tree = "web.kind.tree",
     kind_directory = "web.kind.directory",
     kind_symlink = "web.kind.symlink",
+    kind_entry = "web.kind.entry",
     owner_all = "web.owner.all",
     owner_free = "web.owner.free",
     orphans = "web.orphans",

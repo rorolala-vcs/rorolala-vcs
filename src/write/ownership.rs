@@ -1205,7 +1205,7 @@ fn tree_changed(
     let Ok(rules) = tree.rules(rules.clone()) else {
         return true;
     };
-    let Ok(scanned) = tree.scan(&rules, false) else {
+    let Ok(scanned) = tree.scan_pinned(&recorded, &rules, false) else {
         return true;
     };
 

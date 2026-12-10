@@ -344,6 +344,20 @@ async fn expand(
                             Box::pin(expand(stores, *storage.digest(), EntryKind::File, live))
                                 .await?;
                         }
+                        NodeEntryKind::Entry { record } if record.is_tree() => {
+                            // What a position pinning a tree projects to is another node tree, so
+                            // its nodes are walked the way this tree's own are.
+                            stack.push(*record.projection());
+                        }
+                        NodeEntryKind::Entry { record } => {
+                            Box::pin(expand(
+                                stores,
+                                *record.projection().digest(),
+                                EntryKind::File,
+                                live,
+                            ))
+                            .await?;
+                        }
                         NodeEntryKind::Directory { node } => stack.push(*node),
                         NodeEntryKind::Symlink { .. } => {}
                     }

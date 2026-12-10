@@ -316,6 +316,9 @@ impl<'a> Sources<'a> {
                     NodeEntryKind::Symlink { target } => {
                         entries.push(TreeEntry::symlink(at, target.clone()));
                     }
+                    NodeEntryKind::Entry { record } => {
+                        entries.push(TreeEntry::entry(at, record.clone()));
+                    }
                     NodeEntryKind::Directory { node } => {
                         entries.push(TreeEntry::directory(at.clone()));
                         stack.push((*node, at, depth + 1));

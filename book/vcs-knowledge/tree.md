@@ -10,8 +10,9 @@ A tree is a directory versioned as one file. What that version is written as is 
 per directory, holding the names directly under it and what each name leads to.
 
 A node entry is one local name, not a path. A file entry holds its mode and the key of its content, a
-directory entry holds the key of the child node, and a symbolic link entry holds its target. The root
-node alone carries the description of the version.
+directory entry holds the key of the child node, and a symbolic link entry holds its target. A
+**position** holds the record of one version it pins, which is how a tree records a `Uuid` without a
+Layout entry of its own. The root node alone carries the description of the version.
 
 Because a directory entry names a child node by key, two directories with the same names and the same
 content under them are **one node**: the same key names both, and a store keeps one copy.
@@ -32,7 +33,21 @@ magic "RLTN" | version u8 | flags u8 | [description key 32] | count u64
 entry: kind u8 | name u32+utf8 | file: mode u8 + content key 32
                               | directory: child node key 32
                               | symlink: target u32+utf8
+                              | position: target kind u8 | flags u8 | uuid 16 | version 32
+                                          | projection key 32 | [pinned description key 32]
+                                          | [owner u32+utf8] | description u32+utf8
+                                          | [preference u32+utf8]
 ```
+
+A position's target kind is the Layout's own number, `file` or `tree`, and its projection is what the
+pinned version projects to: a file's content key, or the root node key of a tree. The flags say which
+of the three optional parts follow, so a position no account holds and one that prefers nothing are
+the same bytes as any other of their shape. Its version is never the root version, and its projection
+is never no key at all: neither is content a position could stand for.
+
+A pinned tree version's root node names the version's description, which is not in the work. The
+position keeps that key so a reading of the work rebuilds the root the version names and compares the
+two: a file version's description is not a node, so only a position pinning a tree carries one.
 
 The keys of a node are canonical. Names are one path component each, normalized, ordered by name,
 and never repeated, and a node that is not canonical is refused rather than read. A reader also

@@ -943,7 +943,17 @@ fn remove_stale(root: &Path, previous: &TreeStructure, structure: &TreeStructure
             TreeEntryKind::Directory => {
                 let _ = std::fs::remove_dir(&at);
             }
-            TreeEntryKind::File | TreeEntryKind::Symlink => {
+            // A position pinning a tree stands where a directory stood, and one pinning a file where
+            // a file stood. Neither goes before what it holds is gone, which is why the deeper path
+            // is taken first.
+            TreeEntryKind::Entry
+                if entry
+                    .record()
+                    .is_some_and(rorolala_tree::EntryRecord::is_tree) =>
+            {
+                let _ = std::fs::remove_dir(&at);
+            }
+            TreeEntryKind::File | TreeEntryKind::Symlink | TreeEntryKind::Entry => {
                 let _ = std::fs::remove_file(&at);
                 prune_empty(root, at.parent());
             }

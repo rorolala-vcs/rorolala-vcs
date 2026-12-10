@@ -81,8 +81,10 @@ fn by_path(structure: &TreeStructure) -> BTreeMap<String, TreeEntry> {
 #[cfg(test)]
 mod tests {
     use super::merge;
-    use crate::structure::{FileMode, TreeEntry, TreeStructure};
+    use crate::structure::{EntryRecord, FileMode, TreeEntry, TreeStructure};
+    use rorolala_layout::{EntryKind as TargetKind, MutableData};
     use rorolala_storage::Key;
+    use uuid::Uuid;
 
     fn key(seed: u8) -> Key {
         Key::new([seed; 32])
@@ -94,6 +96,19 @@ mod tests {
 
     fn file(path: &str, seed: u8) -> TreeEntry {
         TreeEntry::file(path, FileMode::Regular, key(seed))
+    }
+
+    /// A position at `path` pinning the version `version`, which a test moves to see a merge decide.
+    fn position(path: &str, version: u8) -> TreeEntry {
+        let data = MutableData::new(
+            Some("alice".to_owned()),
+            [version; 32],
+            "a scene".to_owned(),
+        )
+        .with_kind(TargetKind::File);
+        let record = EntryRecord::of(Uuid::from_u128(7), &data, key(9)).expect("a record");
+
+        TreeEntry::entry(path, record)
     }
 
     /// A path one side changed and the other left alone is the changed one.
@@ -170,6 +185,40 @@ mod tests {
         assert_eq!(
             merged.structure.entry("c.psd").unwrap().storage(),
             Some(&key(5))
+        );
+    }
+
+    /// A position is decided by the record it holds: the side that moved it is the side the merge
+    /// keeps, and both sides moving it to another version each is a conflict.
+    #[test]
+    fn a_position_is_merged_by_the_version_it_pins() {
+        let base = structure([position("scene.psd", 1)]);
+        let ours = structure([position("scene.psd", 2)]);
+        let theirs = structure([position("scene.psd", 1)]);
+
+        let merged = merge(&base, &ours, &theirs);
+
+        assert_eq!(merged.conflicts, Vec::<String>::new());
+        assert_eq!(
+            merged
+                .structure
+                .entry("scene.psd")
+                .and_then(TreeEntry::record)
+                .map(EntryRecord::version),
+            Some([2; 32])
+        );
+
+        let theirs = structure([position("scene.psd", 3)]);
+        let merged = merge(&base, &ours, &theirs);
+
+        assert_eq!(merged.conflicts, vec!["scene.psd".to_owned()]);
+        assert_eq!(
+            merged
+                .structure
+                .entry("scene.psd")
+                .and_then(TreeEntry::record)
+                .map(EntryRecord::version),
+            Some([2; 32])
         );
     }
 }

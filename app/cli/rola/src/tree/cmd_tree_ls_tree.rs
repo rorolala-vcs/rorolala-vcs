@@ -6,7 +6,7 @@
 
 use librorolala::layout::Layout;
 use librorolala::storage::{Key, StorageSet};
-use librorolala::tree::{EntryKind, TreeReader, TreeStructure, read_structure};
+use librorolala::tree::{EntryKind, TreeEntry, TreeReader, TreeStructure, read_structure};
 use librorolala::vcs::{VCSIndex, VCSIndexObject};
 use librorolala::workspace::Workspace;
 use mingling::{
@@ -263,6 +263,7 @@ fn row_values(structure: &TreeStructure) -> Vec<serde_json::Value> {
                     "link",
                     entry.target().unwrap_or_default().to_owned(),
                 ),
+                EntryKind::Entry => ("160000", "entry", entry_point(entry)),
             };
 
             serde_json::json!({
@@ -300,8 +301,22 @@ pub fn rows(structure: &TreeStructure) -> Vec<String> {
                 entry.target().unwrap_or_default(),
                 entry.path()
             ),
+            EntryKind::Entry => format!("160000 entry {}\t{}", entry_point(entry), entry.path()),
         })
         .collect()
+}
+
+/// The identity and version a position pins, as `ls-tree` names them: `<uuid>@<version>`.
+fn entry_point(entry: &TreeEntry) -> String {
+    let Some(record) = entry.record() else {
+        return String::new();
+    };
+
+    format!(
+        "{}@{}",
+        record.id(),
+        librorolala::storage::Key::new(record.version()).hex()
+    )
 }
 
 /// Error: a tree's entries could not be listed.

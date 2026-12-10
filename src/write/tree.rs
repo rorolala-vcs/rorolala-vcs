@@ -412,7 +412,9 @@ fn stage_entry(
 
     let disk = tree_root.join(entry.path());
     let result = match entry.kind() {
-        EntryKind::File => runtime.block_on(staging.stage_file_batch(
+        // A position that was changed in the work is staged as the file the work now holds, which
+        // is what detaches it: whoever wanted the position kept it as it was.
+        EntryKind::File | EntryKind::Entry => runtime.block_on(staging.stage_file_batch(
             staging_store,
             staging_batch,
             &disk,
@@ -645,8 +647,12 @@ pub(crate) fn put_back(
             EntryKind::Directory => {
                 fs::create_dir_all(&disk).map_err(|error| io(&disk, &error))?;
             }
-            EntryKind::File => {
-                let Some(storage) = entry.storage() else {
+            EntryKind::File | EntryKind::Entry => {
+                // A position pinning a file puts that file's content where it stands.
+                // WORKAROUND: a position pinning a tree puts a tree rather than content, which waits
+                // for the transfer and refresh work that writes a pinned tree; it can go once that
+                // work lands.
+                let Some(storage) = entry.content() else {
                     continue;
                 };
                 if let Some(parent) = disk.parent() {
@@ -696,7 +702,11 @@ pub(crate) fn put_back(
             EntryKind::Directory => {
                 let _ = fs::remove_dir(&disk);
             }
-            EntryKind::File | EntryKind::Symlink => {
+            // A position pinning a tree leaves a directory, which only goes when it is empty.
+            EntryKind::Entry if disk.is_dir() => {
+                let _ = fs::remove_dir(&disk);
+            }
+            EntryKind::File | EntryKind::Symlink | EntryKind::Entry => {
                 let _ = fs::remove_file(&disk);
             }
         }

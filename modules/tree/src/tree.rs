@@ -319,13 +319,36 @@ impl Tree {
 
     /// Reads the work the tree holds, as the structure it would be recorded as.
     ///
+    /// The positions are the staged structure's: what a commit would record is the base the work is
+    /// read against, and a reader whose base is another structure asks [`scan_pinned`](Self::scan_pinned).
+    ///
+    /// # Errors
+    ///
+    /// Returns what [`scan_pinned`](Self::scan_pinned) does, and [`TreeError::Malformed`] or
+    /// [`TreeError::Io`] when the staged structure cannot be read.
+    pub fn scan(&self, rules: &TreeRules, include_ignored: bool) -> Result<Scanned, TreeError> {
+        let pinned = self
+            .staging()
+            .structure()?
+            .unwrap_or_else(TreeStructure::empty);
+
+        self.scan_pinned(&pinned, rules, include_ignored)
+    }
+
+    /// Reads the work the tree holds against the positions `pinned` holds.
+    ///
     /// # Errors
     ///
     /// Returns what [`scan`] does.
-    pub fn scan(&self, rules: &TreeRules, include_ignored: bool) -> Result<Scanned, TreeError> {
+    pub fn scan_pinned(
+        &self,
+        pinned: &TreeStructure,
+        rules: &TreeRules,
+        include_ignored: bool,
+    ) -> Result<Scanned, TreeError> {
         let previous = self.baseline().entries();
 
-        scan(&self.root, rules, &previous, include_ignored)
+        scan(&self.root, rules, &previous, pinned, include_ignored)
     }
 
     /// How the tree stands: what is staged, what changed and was not staged, and what is in conflict.
@@ -353,7 +376,7 @@ impl Tree {
         } else {
             self.rules(workspace)?
         };
-        let scanned = self.scan(&rules, include_ignored)?;
+        let scanned = self.scan_pinned(&staged, &rules, include_ignored)?;
 
         // The digest cache is the reading's memory rather than a record of the work, so a cache
         // that cannot be written leaves the reading it came from standing.

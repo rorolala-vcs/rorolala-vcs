@@ -220,6 +220,22 @@ fn compare_nodes(
 
         match (left.entry(name), right.entry(name)) {
             (Some(one), Some(other)) => {
+                // A path that is a position on either side is compared as a position, which keeps
+                // what the work a position pins may be, a file or a directory, from being read as a
+                // change of what the path is.
+                if one.entry_kind() == EntryKind::Entry || other.entry_kind() == EntryKind::Entry {
+                    if position_changed(one, other) {
+                        changes.push(Change {
+                            path: at,
+                            kind: EntryKind::Entry,
+                            change: ChangeKind::Modified,
+                            old_path: None,
+                        });
+                    }
+
+                    continue;
+                }
+
                 if one.entry_kind() != other.entry_kind() {
                     changes.push(Change {
                         path: at,
@@ -286,6 +302,20 @@ fn compare_nodes(
             (None, None) => {}
         }
     }
+}
+
+/// Whether the position `one` became something else at `other`.
+///
+/// A position is what it records: the version it pins and what it says about it. One side that is not
+/// a position at all is a change too, since the work there is no longer what the position pins.
+fn position_changed(one: &NodeEntry, other: &NodeEntry) -> bool {
+    !matches!(
+        (one.kind(), other.kind()),
+        (
+            NodeEntryKind::Entry { record: was },
+            NodeEntryKind::Entry { record: now }
+        ) if was == now
+    )
 }
 
 /// Adds every path `entry` holds to `changes` as deleted.
@@ -460,14 +490,30 @@ fn by_path(structure: &TreeStructure) -> BTreeMap<&str, &TreeEntry> {
 
 #[cfg(test)]
 mod tests {
+    use rorolala_layout::EntryKind as TargetKind;
+    use rorolala_layout::MutableData;
     use rorolala_storage::Key;
+    use uuid::Uuid;
 
     use super::{ChangeKind, compare, conflict_copy};
-    use crate::structure::{FileMode, TreeEntry, TreeStructure};
+    use crate::structure::{EntryKind, EntryRecord, FileMode, TreeEntry, TreeStructure};
 
     /// A key standing for content a test does not need to store.
     fn key(seed: u8) -> Key {
         Key::new([seed; 32])
+    }
+
+    /// A position at `path` pinning the version `version`.
+    fn position(path: &str, version: u8) -> TreeEntry {
+        let data = MutableData::new(
+            Some("alice".to_owned()),
+            [version; 32],
+            "a scene".to_owned(),
+        )
+        .with_kind(TargetKind::File);
+        let record = EntryRecord::of(Uuid::from_u128(7), &data, key(version)).unwrap();
+
+        TreeEntry::entry(path, record)
     }
 
     /// A structure of files, each holding the content its seed names.
@@ -588,6 +634,49 @@ mod tests {
             status.staged[0].kind,
             crate::structure::EntryKind::Directory
         );
+    }
+
+    /// What a position pins changing is a modification of the position, not a change of what the
+    /// path is: the work a position stands for may be a file or a directory, and neither says the
+    /// position became something else.
+    #[test]
+    fn a_position_whose_version_changed_is_a_modified_position() {
+        let recorded = TreeStructure::build(None, [position("scene.psd", 1)]).unwrap();
+        let staged = TreeStructure::build(None, [position("scene.psd", 2)]).unwrap();
+        let status = compare(&recorded, &staged, &staged, &[]);
+
+        assert_eq!(status.staged.len(), 1);
+        assert_eq!(status.staged[0].path, "scene.psd");
+        assert_eq!(status.staged[0].kind, EntryKind::Entry);
+        assert_eq!(status.staged[0].change, ChangeKind::Modified);
+    }
+
+    /// A position the work no longer holds reads as the work there instead, and the path is still
+    /// reported as the position it was.
+    #[test]
+    fn a_position_whose_work_changed_is_a_modified_position_too() {
+        let recorded = TreeStructure::build(None, [position("scene.psd", 1)]).unwrap();
+        let work = TreeStructure::build(
+            None,
+            [TreeEntry::file("scene.psd", FileMode::Regular, key(4))],
+        )
+        .unwrap();
+        let status = compare(&recorded, &recorded, &work, &[]);
+
+        assert_eq!(status.unstaged.len(), 1);
+        assert_eq!(status.unstaged[0].path, "scene.psd");
+        assert_eq!(status.unstaged[0].kind, EntryKind::Entry);
+        assert_eq!(status.unstaged[0].change, ChangeKind::Modified);
+    }
+
+    /// A position unchanged is no change at all, even though the work reads as the content it pins.
+    #[test]
+    fn a_position_that_still_holds_what_it_pins_is_no_change() {
+        let recorded = TreeStructure::build(None, [position("scene.psd", 1)]).unwrap();
+
+        let status = compare(&recorded, &recorded, &recorded, &[]);
+
+        assert!(status.is_clean());
     }
 }
 

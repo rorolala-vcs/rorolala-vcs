@@ -8,11 +8,13 @@
 use std::collections::BTreeMap;
 use std::future::Future;
 
+use rorolala_layout::{EntryKind as TargetKind, MutableData};
 use rorolala_storage::Key;
 use unicode_normalization::UnicodeNormalization as _;
+use uuid::Uuid;
 
 use crate::TreeError;
-use crate::structure::{EntryKind, FileMode, TreeEntry, TreeStructure};
+use crate::structure::{EntryKind, EntryRecord, FileMode, TreeEntry, TreeStructure};
 
 /// What a node object starts with, so one this build did not write is refused rather than misread.
 const MAGIC: &[u8; 4] = b"RLTN";
@@ -25,6 +27,15 @@ const VERSION: u8 = 1;
 
 /// The bit of the flags byte that says a description reference follows.
 const HAS_DESCRIPTION: u8 = 1;
+
+/// The bit of an entry's flags byte that says the holder's name follows.
+const HAS_OWNER: u8 = 1;
+
+/// The bit of an entry's flags byte that says a chunking preference follows.
+const HAS_PREFERENCE: u8 = 2;
+
+/// The bit of an entry's flags byte that says the pinned tree version's description key follows.
+const HAS_PINNED_DESCRIPTION: u8 = 4;
 
 /// The deepest chain of nodes a tree is read through.
 ///
@@ -52,6 +63,11 @@ pub enum NodeEntryKind {
     Symlink {
         /// What the link points at.
         target: String,
+    },
+    /// A position pinning one version of one `Uuid`.
+    Entry {
+        /// What the position records about the version it pins.
+        record: EntryRecord,
     },
 }
 
@@ -94,6 +110,15 @@ impl NodeEntry {
         }
     }
 
+    /// A position named `name`, pinning the version `record` names.
+    #[must_use]
+    pub fn entry(name: impl Into<String>, record: EntryRecord) -> Self {
+        Self {
+            name: name.into(),
+            kind: NodeEntryKind::Entry { record },
+        }
+    }
+
     /// The name, which is one path component.
     #[must_use]
     pub fn name(&self) -> &str {
@@ -113,6 +138,7 @@ impl NodeEntry {
             NodeEntryKind::File { .. } => EntryKind::File,
             NodeEntryKind::Directory { .. } => EntryKind::Directory,
             NodeEntryKind::Symlink { .. } => EntryKind::Symlink,
+            NodeEntryKind::Entry { .. } => EntryKind::Entry,
         }
     }
 
@@ -121,7 +147,9 @@ impl NodeEntry {
     pub const fn mode(&self) -> Option<FileMode> {
         match self.kind {
             NodeEntryKind::File { mode, .. } => Some(mode),
-            NodeEntryKind::Directory { .. } | NodeEntryKind::Symlink { .. } => None,
+            NodeEntryKind::Directory { .. }
+            | NodeEntryKind::Symlink { .. }
+            | NodeEntryKind::Entry { .. } => None,
         }
     }
 
@@ -130,7 +158,9 @@ impl NodeEntry {
     pub const fn storage(&self) -> Option<&Key> {
         match &self.kind {
             NodeEntryKind::File { storage, .. } => Some(storage),
-            NodeEntryKind::Directory { .. } | NodeEntryKind::Symlink { .. } => None,
+            NodeEntryKind::Directory { .. }
+            | NodeEntryKind::Symlink { .. }
+            | NodeEntryKind::Entry { .. } => None,
         }
     }
 
@@ -139,7 +169,9 @@ impl NodeEntry {
     pub const fn node(&self) -> Option<&Key> {
         match &self.kind {
             NodeEntryKind::Directory { node } => Some(node),
-            NodeEntryKind::File { .. } | NodeEntryKind::Symlink { .. } => None,
+            NodeEntryKind::File { .. }
+            | NodeEntryKind::Symlink { .. }
+            | NodeEntryKind::Entry { .. } => None,
         }
     }
 
@@ -148,7 +180,20 @@ impl NodeEntry {
     pub fn target(&self) -> Option<&str> {
         match &self.kind {
             NodeEntryKind::Symlink { target } => Some(target),
-            NodeEntryKind::File { .. } | NodeEntryKind::Directory { .. } => None,
+            NodeEntryKind::File { .. }
+            | NodeEntryKind::Directory { .. }
+            | NodeEntryKind::Entry { .. } => None,
+        }
+    }
+
+    /// What the position records, when this is an entry.
+    #[must_use]
+    pub const fn record(&self) -> Option<&EntryRecord> {
+        match &self.kind {
+            NodeEntryKind::Entry { record } => Some(record),
+            NodeEntryKind::File { .. }
+            | NodeEntryKind::Directory { .. }
+            | NodeEntryKind::Symlink { .. } => None,
         }
     }
 
@@ -158,6 +203,7 @@ impl NodeEntry {
             NodeEntryKind::File { mode, storage } => TreeEntry::file(path, mode, storage),
             NodeEntryKind::Directory { .. } => TreeEntry::directory(path),
             NodeEntryKind::Symlink { ref target } => TreeEntry::symlink(path, target.clone()),
+            NodeEntryKind::Entry { ref record } => TreeEntry::entry(path, record.clone()),
         }
     }
 }
@@ -547,6 +593,11 @@ enum Built {
         /// What the link points at.
         target: String,
     },
+    /// A position, holding the record of the version it pins.
+    Entry {
+        /// What the position records.
+        record: EntryRecord,
+    },
     /// A directory, holding the names under it.
     Directory(BTreeMap<String, Self>),
 }
@@ -656,7 +707,9 @@ impl<'a, S: NodeSource> TreeReader<'a, S> {
 
             match entry.kind() {
                 NodeEntryKind::Directory { node } => key = *node,
-                NodeEntryKind::File { .. } | NodeEntryKind::Symlink { .. } => return Ok(None),
+                NodeEntryKind::File { .. }
+                | NodeEntryKind::Symlink { .. }
+                | NodeEntryKind::Entry { .. } => return Ok(None),
             }
         }
 
@@ -746,7 +799,9 @@ impl<'a, S: NodeSource> TreeReader<'a, S> {
 
             match entry.kind() {
                 NodeEntryKind::Directory { node } => key = *node,
-                NodeEntryKind::File { .. } | NodeEntryKind::Symlink { .. } => {
+                NodeEntryKind::File { .. }
+                | NodeEntryKind::Symlink { .. }
+                | NodeEntryKind::Entry { .. } => {
                     return Ok(TreeStructure::empty());
                 }
             }
@@ -793,6 +848,9 @@ fn push_entries(
             NodeEntryKind::Symlink { target } => {
                 entries.push(TreeEntry::symlink(at, target.clone()));
             }
+            NodeEntryKind::Entry { record } => {
+                entries.push(TreeEntry::entry(at, record.clone()));
+            }
             NodeEntryKind::Directory { node } => {
                 if depth + 1 > MAX_DEPTH {
                     return Err(TreeError::Malformed);
@@ -835,7 +893,9 @@ fn child_map<'a>(
         .or_insert_with(|| Built::Directory(BTreeMap::new()))
     {
         Built::Directory(children) => Ok(children),
-        Built::File { .. } | Built::Symlink { .. } => Err(TreeError::Conflict(name.to_owned())),
+        Built::File { .. } | Built::Symlink { .. } | Built::Entry { .. } => {
+            Err(TreeError::Conflict(name.to_owned()))
+        }
     }
 }
 
@@ -856,13 +916,16 @@ fn insert_built(
                 .or_insert_with(|| Built::Directory(BTreeMap::new()))
             {
                 Built::Directory(_) => return Ok(()),
-                Built::File { .. } | Built::Symlink { .. } => {
+                Built::File { .. } | Built::Symlink { .. } | Built::Entry { .. } => {
                     return Err(TreeError::Conflict(entry.path().to_owned()));
                 }
             }
         }
         EntryKind::Symlink => Built::Symlink {
             target: entry.target().ok_or(TreeError::Malformed)?.to_owned(),
+        },
+        EntryKind::Entry => Built::Entry {
+            record: entry.record().cloned().ok_or(TreeError::Malformed)?,
         },
     };
 
@@ -893,6 +956,9 @@ fn build_node(
             },
             Built::Symlink { target } => NodeEntryKind::Symlink {
                 target: target.clone(),
+            },
+            Built::Entry { record } => NodeEntryKind::Entry {
+                record: record.clone(),
             },
             Built::Directory(children) => NodeEntryKind::Directory {
                 node: build_node(children, None, nodes, depth + 1)?,
@@ -949,6 +1015,45 @@ fn put_entry(out: &mut Vec<u8>, entry: &NodeEntry) {
         }
         NodeEntryKind::Directory { node } => out.extend_from_slice(node.digest()),
         NodeEntryKind::Symlink { target } => put_text(out, target),
+        NodeEntryKind::Entry { record } => put_record(out, record),
+    }
+}
+
+/// Writes what a position records: the version it pins, the content it projects to, and what it says
+/// about itself.
+///
+/// The target kind is the Layout's number rather than this crate's, because what a position holds is
+/// a Layout entry's kind: a file's content or a tree's structure. The flags say which of the two
+/// optional texts follow, so a position nothing holds is the same bytes whatever the holder left
+/// behind.
+fn put_record(out: &mut Vec<u8>, record: &EntryRecord) {
+    out.push(record.kind().id());
+
+    let mut flags = 0;
+    if record.owner().is_some() {
+        flags |= HAS_OWNER;
+    }
+    if record.preference().is_some() {
+        flags |= HAS_PREFERENCE;
+    }
+    if record.pinned_description().is_some() {
+        flags |= HAS_PINNED_DESCRIPTION;
+    }
+    out.push(flags);
+
+    out.extend_from_slice(record.id().as_bytes());
+    out.extend_from_slice(&record.version());
+    out.extend_from_slice(record.projection().digest());
+    if let Some(description) = record.pinned_description() {
+        out.extend_from_slice(description.digest());
+    }
+
+    if let Some(owner) = record.owner() {
+        put_text(out, owner);
+    }
+    put_text(out, record.description());
+    if let Some(preference) = record.preference() {
+        put_text(out, preference);
     }
 }
 
@@ -1011,9 +1116,85 @@ fn take_entry(bytes: &[u8]) -> Result<(NodeEntry, &[u8]), TreeError> {
                 rest,
             )
         }
+        EntryKind::Entry => {
+            let (record, rest) = take_record(rest)?;
+
+            (
+                NodeEntry {
+                    name,
+                    kind: NodeEntryKind::Entry { record },
+                },
+                rest,
+            )
+        }
     };
 
     Ok((entry, rest))
+}
+
+/// Reads what a position records, as [`put_record`] wrote it.
+///
+/// Every refusal here is a position this build did not write: a target kind this build does not know
+/// names content it cannot read, a flag outside the two it writes says bytes follow that it did not
+/// put there, and a root version or no key at all is no content a position could stand for.
+fn take_record(bytes: &[u8]) -> Result<(EntryRecord, &[u8]), TreeError> {
+    let (&target, rest) = bytes.split_first().ok_or(TreeError::Malformed)?;
+    let target = TargetKind::from_id(target).ok_or(TreeError::Malformed)?;
+
+    let (&flags, rest) = rest.split_first().ok_or(TreeError::Malformed)?;
+    if flags & !(HAS_OWNER | HAS_PREFERENCE | HAS_PINNED_DESCRIPTION) != 0 {
+        return Err(TreeError::Malformed);
+    }
+
+    let (id, rest) = rest.split_at_checked(16).ok_or(TreeError::Malformed)?;
+    let id: [u8; 16] = id.try_into().map_err(|_| TreeError::Malformed)?;
+
+    let (version, rest) = rest.split_at_checked(32).ok_or(TreeError::Malformed)?;
+    let version: [u8; 32] = version.try_into().map_err(|_| TreeError::Malformed)?;
+
+    let (projection, rest) = rest.split_at_checked(32).ok_or(TreeError::Malformed)?;
+    let projection: [u8; 32] = projection.try_into().map_err(|_| TreeError::Malformed)?;
+
+    let (pinned_description, rest) = if flags & HAS_PINNED_DESCRIPTION != 0 {
+        let (description, rest) = rest.split_at_checked(32).ok_or(TreeError::Malformed)?;
+        let description: [u8; 32] = description.try_into().map_err(|_| TreeError::Malformed)?;
+
+        (Some(Key::new(description)), rest)
+    } else {
+        (None, rest)
+    };
+
+    let (owner, rest) = if flags & HAS_OWNER != 0 {
+        let (owner, rest) = take_text(rest)?;
+
+        (Some(owner), rest)
+    } else {
+        (None, rest)
+    };
+
+    let (description, rest) = take_text(rest)?;
+
+    let (preference, rest) = if flags & HAS_PREFERENCE != 0 {
+        let (preference, rest) = take_text(rest)?;
+
+        (Some(preference), rest)
+    } else {
+        (None, rest)
+    };
+
+    // A file version's description is not a node, so a file target carrying one is a record this
+    // build did not write.
+    if matches!(target, TargetKind::File) && pinned_description.is_some() {
+        return Err(TreeError::Malformed);
+    }
+
+    let data = MutableData::new(owner, version, description).with_kind(target);
+    let data = data.with_preference(preference);
+
+    let record = EntryRecord::of(Uuid::from_bytes(id), &data, Key::new(projection))?
+        .with_pinned_description(pinned_description);
+
+    Ok((record, rest))
 }
 
 /// Reads a length and the UTF-8 bytes after it.
@@ -1032,11 +1213,17 @@ fn take_text(bytes: &[u8]) -> Result<(String, &[u8]), TreeError> {
 
 #[cfg(test)]
 mod tests {
+    use rorolala_layout::EntryKind as TargetKind;
+    use rorolala_layout::MutableData;
     use rorolala_storage::Key;
+    use uuid::Uuid;
+
+    // The flags a position may set, and one more than any of them, which nothing this build writes.
+    use super::{HAS_OWNER, HAS_PINNED_DESCRIPTION};
 
     use super::{NodeEntry, TreeNode, TreeNodes, TreeReader};
     use crate::TreeError;
-    use crate::structure::{FileMode, TreeEntry, TreeStructure};
+    use crate::structure::{EntryRecord, FileMode, TreeEntry, TreeStructure};
 
     /// A key of one repeated byte, so a test names the node it means.
     fn key(seed: u8) -> Key {
@@ -1054,9 +1241,28 @@ mod tests {
                 TreeEntry::directory("art/deep"),
                 TreeEntry::file("art/deep/c.psd", FileMode::Regular, key(3)),
                 TreeEntry::symlink("latest", "a.psd"),
+                TreeEntry::entry("pinned.psd", record(7, TargetKind::File, 4, 5)),
             ],
         )
         .unwrap()
+    }
+
+    /// What a position records, as the Layout data of `id` at the version `version` says.
+    fn record(id: u128, target: TargetKind, version: u8, projection: u8) -> EntryRecord {
+        let data = MutableData::new(
+            Some("alice".to_owned()),
+            [version; 32],
+            "a scene".to_owned(),
+        )
+        .with_kind(target)
+        .with_preference(Some("maya-binary".to_owned()));
+
+        EntryRecord::of(Uuid::from_u128(id), &data, key(projection)).unwrap()
+    }
+
+    /// A position pinning a tree version that says something, which the work cannot reproduce.
+    fn tree_record() -> EntryRecord {
+        record(8, TargetKind::Tree, 6, 7).with_pinned_description(Some(key(5)))
     }
 
     /// A node holding one file.
@@ -1072,18 +1278,124 @@ mod tests {
                 NodeEntry::file("a.psd", FileMode::Executable, key(1)),
                 NodeEntry::directory("art", key(2)),
                 NodeEntry::symlink("latest", "a.psd"),
+                NodeEntry::entry("pinned.psd", record(7, TargetKind::File, 4, 5)),
+                NodeEntry::entry("inner", tree_record()),
             ],
         )
         .unwrap();
 
         assert_eq!(TreeNode::decode(&node.encode()).unwrap(), node);
         assert_eq!(node.description(), Some(&key(4)));
-        assert_eq!(node.len(), 3);
+        assert_eq!(node.len(), 5);
         assert_eq!(node.entry("art").unwrap().node(), Some(&key(2)));
         assert_eq!(node.entry("latest").unwrap().target(), Some("a.psd"));
         assert_eq!(
             node.entry("a.psd").unwrap().mode(),
             Some(FileMode::Executable)
+        );
+        assert_eq!(
+            node.entry("pinned.psd").unwrap().record(),
+            Some(&record(7, TargetKind::File, 4, 5))
+        );
+        assert_eq!(node.entry("inner").unwrap().record(), Some(&tree_record()));
+        assert_eq!(
+            node.entry("pinned.psd").unwrap().entry_kind(),
+            crate::structure::EntryKind::Entry
+        );
+        assert_eq!(node.entry("pinned.psd").unwrap().mode(), None);
+        assert_eq!(node.entry("pinned.psd").unwrap().node(), None);
+        assert_eq!(node.entry("pinned.psd").unwrap().target(), None);
+    }
+
+    /// A position nothing holds and one whose holder prefers nothing are both positions, and each is
+    /// written without the optional text it does not have.
+    #[test]
+    fn a_position_without_a_holder_or_a_preference_round_trips() {
+        let bare = EntryRecord::of(
+            Uuid::from_u128(9),
+            &MutableData::new(None, [2; 32], String::new()).with_kind(TargetKind::Tree),
+            key(3),
+        )
+        .unwrap();
+        let node = TreeNode::new(None, [NodeEntry::entry("inner", bare.clone())]).unwrap();
+
+        let bytes = node.encode();
+        let read = TreeNode::decode(&bytes).unwrap();
+
+        assert_eq!(read.entry("inner").unwrap().record(), Some(&bare));
+        assert_eq!(read.entry("inner").unwrap().record().unwrap().owner(), None);
+        assert_eq!(
+            read.entry("inner").unwrap().record().unwrap().preference(),
+            None
+        );
+    }
+
+    /// A position is written by this build only: what it does not write is refused, not guessed at.
+    #[test]
+    fn a_position_this_build_did_not_write_is_refused() {
+        let encoded = |target: u8, flags: u8, version: u8, projection: u8, pinned: Option<u8>| {
+            let mut bytes = Vec::new();
+            bytes.extend_from_slice(b"RLTN");
+            bytes.push(1);
+            bytes.push(0);
+            bytes.extend_from_slice(&1_u64.to_be_bytes());
+            bytes.push(4);
+            bytes.extend_from_slice(&4_u32.to_be_bytes());
+            bytes.extend_from_slice(b"held");
+            bytes.push(target);
+            bytes.push(flags);
+            bytes.extend_from_slice(&[7; 16]);
+            bytes.extend_from_slice(&[version; 32]);
+            bytes.extend_from_slice(&[projection; 32]);
+            if let Some(pinned) = pinned {
+                bytes.extend_from_slice(&[pinned; 32]);
+            }
+            bytes.extend_from_slice(&0_u32.to_be_bytes());
+
+            bytes
+        };
+
+        // A target kind outside the two the Layout has names content this build cannot read.
+        assert_eq!(
+            TreeNode::decode(&encoded(2, 0, 1, 1, None)),
+            Err(TreeError::Malformed)
+        );
+        // A flag outside the three it writes says bytes follow that it did not put there.
+        assert_eq!(
+            TreeNode::decode(&encoded(0, 8, 1, 1, None)),
+            Err(TreeError::Malformed)
+        );
+        // The root version names no content, and no key at all is no content either.
+        assert_eq!(
+            TreeNode::decode(&encoded(0, 0, 0, 1, None)),
+            Err(TreeError::Malformed)
+        );
+        assert_eq!(
+            TreeNode::decode(&encoded(0, 0, 1, 0, None)),
+            Err(TreeError::Malformed)
+        );
+        // A file version's description is not a node, so a file target carrying one is not a record
+        // this build wrote.
+        assert_eq!(
+            TreeNode::decode(&encoded(
+                0,
+                HAS_OWNER | HAS_PINNED_DESCRIPTION,
+                1,
+                1,
+                Some(2)
+            )),
+            Err(TreeError::Malformed)
+        );
+        // The shape it does write is read back, with and without the description a tree names.
+        assert!(TreeNode::decode(&encoded(1, 0, 1, 1, None)).is_ok());
+        let read = TreeNode::decode(&encoded(1, HAS_PINNED_DESCRIPTION, 1, 1, Some(2))).unwrap();
+        assert_eq!(
+            read.entry("held")
+                .unwrap()
+                .record()
+                .unwrap()
+                .pinned_description(),
+            Some(&key(2))
         );
     }
 

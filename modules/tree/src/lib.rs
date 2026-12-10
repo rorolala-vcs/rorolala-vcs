@@ -28,7 +28,7 @@ pub use staging::Staging;
 pub use status::{
     Change, ChangeKind, Conflict, TreeStatus, Untracked, compare, conflict_copy, diff,
 };
-pub use structure::{EntryKind, FileMode, TreeEntry, TreeStructure};
+pub use structure::{EntryKind, EntryRecord, FileMode, TreeEntry, TreeStructure};
 pub use tree::{
     Recorded, Tree, is_control_file, marked, read_description, read_storage, read_structure, rekey,
     version_of,

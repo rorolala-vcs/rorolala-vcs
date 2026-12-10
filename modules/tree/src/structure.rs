@@ -1,7 +1,10 @@
 //! The structure a tree version names: its paths, what each is, and the content each stands for.
 
-use rorolala_storage::Key;
+use rorolala_layout::{EntryKind as TargetKind, MutableData};
+use rorolala_storage::{Blake3Hash, Key};
+use serde::Serialize as _;
 use std::collections::BTreeMap;
+use uuid::Uuid;
 
 use crate::TreeError;
 use unicode_normalization::UnicodeNormalization as _;
@@ -9,7 +12,8 @@ use unicode_normalization::UnicodeNormalization as _;
 /// What one entry of a tree is.
 ///
 /// The numbers are the ones the structure is written down by, and they are this crate's own: a tree
-/// entry's file, directory and link are not the file and tree a Layout entry names.
+/// entry's file, directory and link are not the file and tree a Layout entry names. An entry is not
+/// a file either: it is a position that pins a version of its own, see [`EntryRecord`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "snake_case")]
 #[repr(u8)]
@@ -20,6 +24,8 @@ pub enum EntryKind {
     Directory = 2,
     /// A symbolic link, whose target is written down rather than followed.
     Symlink = 3,
+    /// A position pinning one version of one `Uuid`.
+    Entry = 4,
 }
 
 impl EntryKind {
@@ -36,9 +42,177 @@ impl EntryKind {
             1 => Some(Self::File),
             2 => Some(Self::Directory),
             3 => Some(Self::Symlink),
+            4 => Some(Self::Entry),
             _ => None,
         }
     }
+}
+
+/// What a tree entry records about the version it pins.
+///
+/// A Layout entry records this much about a `Uuid`, and a tree entry has no Layout entry of its own,
+/// so the record travels with the position. It is the whole of what a version command needs: the
+/// identity to follow, the version to start from, and what says what the position holds.
+///
+/// The record is what a command writes back, so any field of it changing makes another tree version:
+/// a description or an owner is part of what the tree records, not a note beside it.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct EntryRecord {
+    /// The entry identity this position follows.
+    #[serde(rename = "uuid")]
+    id: Uuid,
+    /// What the entry is: a file or a tree.
+    #[serde(rename = "target_kind", serialize_with = "serialize_target_kind")]
+    kind: TargetKind,
+    /// Who holds it, when an account does.
+    owner: Option<String>,
+    /// The version this position pins.
+    #[serde(serialize_with = "serialize_version")]
+    version: Blake3Hash,
+    /// What it says about itself.
+    description: String,
+    /// The chunking policy this position prefers.
+    preference: Option<String>,
+    /// The content the version projects to: a file's storage key, or a tree's root node key.
+    projection: Key,
+    /// The description object the pinned tree version names, when it pins a tree that has one.
+    ///
+    /// A version's words are not in the work, so the work cannot rebuild the root node of a tree
+    /// version that says something. The key is kept here so the work's nodes are built with it and
+    /// the two roots compare: without it a pinned tree would read as changed from the moment it was
+    /// recorded.
+    pinned_description: Option<Key>,
+}
+
+impl EntryRecord {
+    /// The record of `id`, as `data` describes it, projecting to `projection`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`TreeError::Malformed`] when the version is the root version or `projection` is no
+    /// key: neither names content a position could stand for.
+    pub fn of(id: Uuid, data: &MutableData, projection: Key) -> Result<Self, TreeError> {
+        let version = data.version();
+        if version == [0; 32] || *projection.digest() == [0; 32] {
+            return Err(TreeError::Malformed);
+        }
+
+        Ok(Self {
+            id,
+            kind: data.kind(),
+            owner: data.owner().map(str::to_owned),
+            version,
+            description: data.description().to_owned(),
+            preference: data.preference().map(str::to_owned),
+            projection,
+            pinned_description: None,
+        })
+    }
+
+    /// This record with `description` as the description object the pinned tree version names.
+    ///
+    /// Only a position pinning a tree has one, and a version that says nothing has none. A file
+    /// version's description is not a node, so a file target never carries it.
+    #[must_use]
+    pub const fn with_pinned_description(mut self, description: Option<Key>) -> Self {
+        self.pinned_description = description;
+
+        self
+    }
+
+    /// The entry identity this position follows.
+    #[must_use]
+    pub const fn id(&self) -> Uuid {
+        self.id
+    }
+
+    /// What the entry is: a file or a tree.
+    #[must_use]
+    pub const fn kind(&self) -> TargetKind {
+        self.kind
+    }
+
+    /// Whether the version this position pins is a tree rather than a file.
+    ///
+    /// It is the question a caller that only cares where the content is asks, and it keeps the
+    /// Layout's own kind out of the answer.
+    #[must_use]
+    pub const fn is_tree(&self) -> bool {
+        matches!(self.kind, TargetKind::Tree)
+    }
+
+    /// Who holds it, when an account does.
+    #[must_use]
+    pub fn owner(&self) -> Option<&str> {
+        self.owner.as_deref()
+    }
+
+    /// The version this position pins.
+    #[must_use]
+    pub const fn version(&self) -> Blake3Hash {
+        self.version
+    }
+
+    /// What it says about itself.
+    #[must_use]
+    pub fn description(&self) -> &str {
+        &self.description
+    }
+
+    /// The chunking policy this position prefers.
+    #[must_use]
+    pub fn preference(&self) -> Option<&str> {
+        self.preference.as_deref()
+    }
+
+    /// The content the version projects to.
+    #[must_use]
+    pub const fn projection(&self) -> &Key {
+        &self.projection
+    }
+
+    /// The description object the pinned tree version names, when it pins a tree that has one.
+    #[must_use]
+    pub const fn pinned_description(&self) -> Option<&Key> {
+        self.pinned_description.as_ref()
+    }
+
+    /// This record as the Layout data it holds, which is every field but the identity and the
+    /// projection: a Layout entry is named by its path and says nothing about content keys.
+    #[must_use]
+    pub fn data(&self) -> MutableData {
+        MutableData::new(self.owner.clone(), self.version, self.description.clone())
+            .with_kind(self.kind)
+            .with_preference(self.preference.clone())
+    }
+}
+
+/// Writes a target kind as the word the structured output names it by.
+// Serde hands a `serialize_with` function the field by reference whatever the field is, so the
+// reference is what the signature must take rather than what this function would prefer.
+#[allow(
+    clippy::trivially_copy_pass_by_ref,
+    reason = "the signature is serde's, which passes every field by reference"
+)]
+fn serialize_target_kind<S: serde::Serializer>(
+    kind: &TargetKind,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    serializer.serialize_str(match kind {
+        TargetKind::File => "file",
+        TargetKind::Tree => "tree",
+    })
+}
+
+/// Writes a version the way every other key is written, `blake3:<hex>`.
+///
+/// The digest as thirty-two numbers would be unreadable on its own; read back it is the same key a
+/// version sits under.
+fn serialize_version<S: serde::Serializer>(
+    version: &Blake3Hash,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    Key::new(*version).serialize(serializer)
 }
 
 /// Whether a file is executable.
@@ -86,6 +260,9 @@ pub struct TreeEntry {
     storage: Option<Key>,
     /// What a symbolic link points at. Only a link has one.
     target: Option<String>,
+    /// The version this position pins. Only an entry has one.
+    #[serde(flatten)]
+    record: Option<EntryRecord>,
 }
 
 impl TreeEntry {
@@ -98,6 +275,7 @@ impl TreeEntry {
             mode: Some(mode),
             storage: Some(storage),
             target: None,
+            record: None,
         }
     }
 
@@ -110,6 +288,7 @@ impl TreeEntry {
             mode: None,
             storage: None,
             target: None,
+            record: None,
         }
     }
 
@@ -122,6 +301,20 @@ impl TreeEntry {
             mode: None,
             storage: None,
             target: Some(target.into()),
+            record: None,
+        }
+    }
+
+    /// A position at `path` pinning the version `record` names.
+    #[must_use]
+    pub fn entry(path: impl Into<String>, record: EntryRecord) -> Self {
+        Self {
+            path: path.into(),
+            kind: EntryKind::Entry,
+            mode: None,
+            storage: None,
+            target: None,
+            record: Some(record),
         }
     }
 
@@ -162,6 +355,30 @@ impl TreeEntry {
     #[must_use]
     pub fn target(&self) -> Option<&str> {
         self.target.as_deref()
+    }
+
+    /// The version this position pins, when this is an entry.
+    #[must_use]
+    pub const fn record(&self) -> Option<&EntryRecord> {
+        self.record.as_ref()
+    }
+
+    /// The content this path stands for, when it stands for file content.
+    ///
+    /// A file stands for the content it holds; a position stands for the content it projects to when
+    /// what it pins is a file. A directory, a link and a position pinning a tree stand for no file
+    /// content, since what a position pinning a tree stands for is a node tree rather than content.
+    #[must_use]
+    pub fn content(&self) -> Option<&Key> {
+        match self.kind {
+            EntryKind::File => self.storage.as_ref(),
+            EntryKind::Entry => self
+                .record
+                .as_ref()
+                .filter(|record| !record.is_tree())
+                .map(EntryRecord::projection),
+            EntryKind::Directory | EntryKind::Symlink => None,
+        }
     }
 }
 
@@ -268,6 +485,10 @@ impl TreeStructure {
     /// A version's structure object names the keys its files hold and, when it has one, the key of
     /// its description. Transferring a tree's content is transferring these: what the structure
     /// itself is carried as is the version's storage key, and what the entries hold is this list.
+    ///
+    /// An entry that pins a file names its projection here, since that is the file's content. An
+    /// entry that pins a tree does not: its projection is the root of another node tree, which is
+    /// followed the way this structure's own nodes are, not carried as content.
     #[must_use]
     pub fn content_keys(&self) -> Vec<Key> {
         let mut keys: Vec<Key> = Vec::new();
@@ -276,10 +497,10 @@ impl TreeStructure {
         }
 
         for entry in &self.entries {
-            if let Some(storage) = entry.storage()
-                && !keys.contains(storage)
+            if let Some(held) = entry.content()
+                && !keys.contains(held)
             {
-                keys.push(*storage);
+                keys.push(*held);
             }
         }
 
@@ -405,6 +626,30 @@ fn validate_entry(entry: &TreeEntry) -> Result<(), TreeError> {
                 return Err(TreeError::Malformed);
             }
         }
+        EntryKind::Entry => {
+            let Some(record) = &entry.record else {
+                return Err(TreeError::Malformed);
+            };
+            if entry.storage.is_some() || entry.mode.is_some() || entry.target.is_some() {
+                return Err(TreeError::Malformed);
+            }
+            // A position pins a version, and the version it pins is what it projects to. The root
+            // version names nothing, and no key at all is not content a position could stand for.
+            if record.version() == [0; 32] || *record.projection().digest() == [0; 32] {
+                return Err(TreeError::Malformed);
+            }
+            // A file version's description is not a node, so only a position pinning a tree carries
+            // one: a file target holding one is a record this build does not write.
+            if !record.is_tree() && record.pinned_description().is_some() {
+                return Err(TreeError::Malformed);
+            }
+        }
+    }
+
+    // A record is an entry's own: a file, a directory or a link that carries one is a structure this
+    // build did not write.
+    if entry.kind != EntryKind::Entry && entry.record.is_some() {
+        return Err(TreeError::Malformed);
     }
 
     Ok(())
@@ -412,14 +657,37 @@ fn validate_entry(entry: &TreeEntry) -> Result<(), TreeError> {
 
 #[cfg(test)]
 mod tests {
+    use rorolala_layout::{EntryKind as TargetKind, MutableData};
     use rorolala_storage::Key;
+    use uuid::Uuid;
 
-    use super::{EntryKind, FileMode, TreeEntry, TreeStructure, validate_entry};
+    use super::{EntryKind, EntryRecord, FileMode, TreeEntry, TreeStructure, validate_entry};
     use crate::TreeError;
 
     /// A key standing for content a test does not need.
     fn key(seed: u8) -> Key {
         Key::new([seed; 32])
+    }
+
+    /// The data a position of the Layout would carry, at `version` and described by `description`.
+    fn data(version: u8, description: &str) -> MutableData {
+        MutableData::new(
+            Some("alice".to_owned()),
+            [version; 32],
+            description.to_owned(),
+        )
+    }
+
+    /// An entry at `path` pinning `id` at the version its data names.
+    fn entry(path: &str, id: u128, version: u8, target: TargetKind, projection: u8) -> TreeEntry {
+        let record = EntryRecord::of(
+            Uuid::from_u128(id),
+            &data(version, "a scene").with_kind(target),
+            key(projection),
+        )
+        .unwrap();
+
+        TreeEntry::entry(path, record)
     }
 
     /// A structure with one of everything, a description included.
@@ -589,6 +857,13 @@ mod tests {
 
             self
         }
+
+        /// The same entry carrying `record`, for a test that wants one entry to be wrong.
+        fn with_record(mut self, record: Option<EntryRecord>) -> Self {
+            self.record = record;
+
+            self
+        }
     }
 
     /// The keys a structure names are its description and what its files hold, each once.
@@ -611,6 +886,155 @@ mod tests {
         assert!(keys.contains(&description));
         assert!(keys.contains(&key(1)));
         assert!(keys.contains(&key(2)));
+    }
+
+    /// An entry pins a version rather than holding content, and the record is the whole of it.
+    #[test]
+    fn an_entry_holds_the_version_it_pins() {
+        let structure =
+            TreeStructure::build(None, [entry("scene.psd", 7, 3, TargetKind::File, 4)]).unwrap();
+
+        let held = structure.entry("scene.psd").unwrap();
+
+        assert_eq!(held.kind(), EntryKind::Entry);
+        assert_eq!(held.mode(), None);
+        assert_eq!(held.storage(), None);
+        assert_eq!(held.target(), None);
+
+        let record = held.record().unwrap();
+        assert_eq!(record.id(), Uuid::from_u128(7));
+        assert_eq!(record.kind(), TargetKind::File);
+        assert_eq!(record.version(), [3; 32]);
+        assert_eq!(record.owner(), Some("alice"));
+        assert_eq!(record.description(), "a scene");
+        assert_eq!(record.preference(), None);
+        assert_eq!(record.projection(), &key(4));
+        assert_eq!(record.data().version(), [3; 32]);
+    }
+
+    /// An entry is a leaf: a path below one is a conflict, as it is below a file.
+    #[test]
+    fn a_path_under_an_entry_is_refused() {
+        let error = TreeStructure::build(
+            None,
+            [
+                entry("scene.psd", 7, 3, TargetKind::File, 4),
+                TreeEntry::directory("scene.psd/held"),
+            ],
+        )
+        .unwrap_err();
+
+        assert_eq!(error, TreeError::Conflict("scene.psd".to_owned()));
+    }
+
+    /// The root version names nothing, and no key at all is no content: a position pinning either
+    /// is not a position.
+    #[test]
+    fn an_entry_pinning_no_version_or_no_content_is_refused() {
+        let root = EntryRecord::of(Uuid::from_u128(1), &data(0, ""), key(1));
+        assert_eq!(root, Err(TreeError::Malformed));
+
+        let none = EntryRecord::of(Uuid::from_u128(1), &data(1, ""), Key::new([0; 32]));
+        assert_eq!(none, Err(TreeError::Malformed));
+
+        // A whole entry's own record is what it is made of, and a file's is a shape this build does
+        // not write.
+        let held = entry("scene.psd", 7, 3, TargetKind::File, 4);
+        assert!(validate_entry(&held).is_ok());
+        assert_eq!(
+            validate_entry(&TreeEntry::directory("scene.psd").with_record(held.record().cloned())),
+            Err(TreeError::Malformed)
+        );
+    }
+
+    /// The same `Uuid` may be pinned twice, each position with its own version and record.
+    #[test]
+    fn one_uuid_may_be_pinned_at_more_than_one_path() {
+        let structure = TreeStructure::build(
+            None,
+            [
+                entry("a/scene.psd", 7, 3, TargetKind::File, 4),
+                entry("b/scene.psd", 7, 5, TargetKind::File, 6),
+            ],
+        )
+        .unwrap();
+
+        assert_eq!(structure.len(), 4);
+        assert_eq!(
+            structure
+                .entry("a/scene.psd")
+                .unwrap()
+                .record()
+                .unwrap()
+                .version(),
+            [3; 32]
+        );
+        assert_eq!(
+            structure
+                .entry("b/scene.psd")
+                .unwrap()
+                .record()
+                .unwrap()
+                .version(),
+            [5; 32]
+        );
+    }
+
+    /// A position that pins a file names that file's content; one that pins a tree names a node
+    /// tree, which is followed rather than carried.
+    #[test]
+    fn content_keys_names_what_an_entry_projects_to_a_file() {
+        let structure = TreeStructure::build(
+            None,
+            [
+                TreeEntry::file("plain.psd", FileMode::Regular, key(1)),
+                entry("pinned.psd", 7, 3, TargetKind::File, 2),
+                entry("inner", 8, 4, TargetKind::Tree, 3),
+            ],
+        )
+        .unwrap();
+
+        let keys = structure.content_keys();
+
+        // The positions come in path order, and the one pinning a tree names no content.
+        assert_eq!(keys, [key(2), key(1)]);
+    }
+
+    /// The record is part of what a tree says, so any field of it changing makes another structure.
+    #[test]
+    fn a_record_is_what_makes_one_position_another() {
+        let one = TreeStructure::build(None, [entry("a.psd", 7, 3, TargetKind::File, 4)]).unwrap();
+        let other =
+            TreeStructure::build(None, [entry("a.psd", 7, 5, TargetKind::File, 4)]).unwrap();
+
+        assert_ne!(one, other);
+    }
+
+    /// The structured shape of an entry is flat: the path and the kind, then the record's fields.
+    #[test]
+    fn an_entry_serializes_with_its_record_beside_its_path() {
+        let structure =
+            TreeStructure::build(None, [entry("a.psd", 7, 3, TargetKind::Tree, 4)]).unwrap();
+
+        let value = serde_json::to_value(structure.entry("a.psd").unwrap()).unwrap();
+
+        assert_eq!(value["path"], "a.psd");
+        assert_eq!(value["kind"], "entry");
+        assert_eq!(value["uuid"], Uuid::from_u128(7).to_string());
+        assert_eq!(value["target_kind"], "tree");
+        assert_eq!(value["owner"], "alice");
+        assert_eq!(value["description"], "a scene");
+        assert_eq!(value["projection"], key(4).to_string());
+        assert!(
+            value["version"]
+                .as_str()
+                .is_some_and(|text| text.starts_with("blake3:"))
+        );
+
+        // A file says nothing about a record, since it has none.
+        let plain =
+            serde_json::to_value(TreeEntry::file("b.psd", FileMode::Regular, key(1))).unwrap();
+        assert!(plain.get("uuid").is_none());
     }
 
     /// A subtree holds what a directory held, with the paths taken relative to it.

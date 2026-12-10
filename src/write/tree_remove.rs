@@ -391,7 +391,12 @@ fn take_work(root: &Path, path: &str, kind: EntryKind) {
         EntryKind::Directory => {
             let _ = std::fs::remove_dir(&disk);
         }
-        EntryKind::File | EntryKind::Symlink => {
+        // A position pinning a tree leaves a directory, which only goes when it is empty; one
+        // pinning a file leaves a file.
+        EntryKind::Entry if disk.is_dir() => {
+            let _ = std::fs::remove_dir(&disk);
+        }
+        EntryKind::File | EntryKind::Symlink | EntryKind::Entry => {
             let _ = std::fs::remove_file(&disk);
             prune_empty(root, disk.parent());
         }

@@ -10,7 +10,7 @@ use rorolala_workspace_analyze::{Cache, Entry, FailedPath, Stamp, fingerprint};
 use crate::TreeError;
 use crate::consts::{CONFLICT_MARK, DATA, MARK};
 use crate::rules::TreeRules;
-use crate::structure::{FileMode, TreeEntry, TreeStructure};
+use crate::structure::{EntryRecord, FileMode, TreeEntry, TreeStructure};
 
 /// What one reading of a tree found.
 pub struct Scanned {
@@ -34,6 +34,11 @@ pub struct Scanned {
 /// Workspace's own data, are never read: a nested tree is one entry of its own, and a conflict copy
 /// is what a merge left behind rather than work.
 ///
+/// `pinned` is the structure whose positions the work is read against: a path it holds as a position
+/// is read as one when the work there is the content that position pins, and as a plain file
+/// otherwise. A position the work no longer holds the content of is a plain file, which is what says
+/// the position was changed and lets a run detach or record it.
+///
 /// A file whose time and length are what the cache holds is not read again; the rest are read, and
 /// what was read is the cache a caller writes back. A file that cannot be read is recorded rather
 /// than failing the whole reading.
@@ -49,11 +54,16 @@ pub fn scan(
     root: &Path,
     rules: &TreeRules,
     previous: &Cache,
+    pinned: &TreeStructure,
     include_ignored: bool,
 ) -> Result<Scanned, TreeError> {
     let mut entries: Vec<TreeEntry> = Vec::new();
     let mut cache = Cache::empty();
     let mut failed: Vec<FailedPath> = Vec::new();
+
+    // The positions pinning a tree, whose place the walk reads as an ordinary directory until it is
+    // known whether the work under it is that tree.
+    let mut pinning: Vec<(String, EntryRecord)> = Vec::new();
 
     let mut stack = vec![(root.to_path_buf(), String::new())];
 
@@ -128,6 +138,14 @@ pub fn scan(
                     continue;
                 }
 
+                // A position pinning a tree holds the work of that tree, so the directory is read
+                // as one when what it holds is that tree, and as a directory otherwise.
+                if let Some(record) = pinned.entry(&path).and_then(TreeEntry::record)
+                    && record.is_tree()
+                {
+                    pinning.push((path.clone(), record.clone()));
+                }
+
                 entries.push(TreeEntry::directory(path.clone()));
                 stack.push((disk, path));
                 continue;
@@ -164,7 +182,15 @@ pub fn scan(
 
             match read_file(&disk, &path, previous, &mut cache) {
                 Ok((mode, digest)) => {
-                    entries.push(TreeEntry::file(path, mode, Key::new(digest)));
+                    let key = Key::new(digest);
+                    match pinned.entry(&path).and_then(TreeEntry::record) {
+                        // The work here is the content the position pins, so the path is the
+                        // position it was rather than a file that happens to hold that content.
+                        Some(record) if !record.is_tree() && *record.projection() == key => {
+                            entries.push(TreeEntry::entry(path, record.clone()));
+                        }
+                        _ => entries.push(TreeEntry::file(path, mode, key)),
+                    }
                 }
                 Err(error) => failed.push(FailedPath::new(path, error)),
             }
@@ -173,6 +199,8 @@ pub fn scan(
 
     // The reading is sorted and its directories are made entries of their own by the structure
     // itself, so what comes back is one shape however the filesystem handed the paths over.
+    collapse(&mut entries, &pinning);
+
     let structure = TreeStructure::build(None, entries)?;
     let cache_changed = !cache.same_entries(previous);
 
@@ -182,6 +210,45 @@ pub fn scan(
         cache_changed,
         failed,
     })
+}
+
+/// Replaces every directory holding a pinned tree with the position that pins it.
+///
+/// A position is decided from the inside out: the deepest one first, so that a position held inside
+/// another is the one the outer reading sees, exactly as the outer tree version records it. What
+/// decides it is the root node of the work under the path, built with the description the pinned
+/// version names and compared with the key that position projects to.
+///
+/// A directory whose work is not that tree stays the directory and the entries under it, which is
+/// what says the position was changed.
+fn collapse(entries: &mut Vec<TreeEntry>, pinning: &[(String, EntryRecord)]) {
+    let mut deepest: Vec<&(String, EntryRecord)> = pinning.iter().collect();
+    deepest.sort_by_key(|(path, _)| std::cmp::Reverse(path.len()));
+
+    for (path, record) in deepest {
+        let prefix = format!("{path}/");
+        let inner: Vec<TreeEntry> = entries
+            .iter()
+            .filter(|entry| entry.path().starts_with(&prefix))
+            .map(|entry| entry.rebased(&entry.path()[prefix.len()..]))
+            .collect();
+
+        let Ok(structure) = TreeStructure::build(None, inner) else {
+            continue;
+        };
+        let structure = structure.with_description(record.pinned_description().copied());
+        let Ok(nodes) = crate::node::TreeNodes::from_structure(&structure) else {
+            continue;
+        };
+        if nodes.root() != *record.projection() {
+            continue;
+        }
+
+        entries.retain(|entry| !entry.path().starts_with(&prefix));
+        if let Some(at) = entries.iter().position(|entry| entry.path() == path) {
+            entries[at] = TreeEntry::entry(path.clone(), record.clone());
+        }
+    }
 }
 
 /// What one file holds: its mode, and the digest of its content.
@@ -254,11 +321,13 @@ mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     use rorolala_ignore::IgnoreRuleSet;
+    use rorolala_layout::{EntryKind as TargetKind, MutableData};
     use rorolala_workspace_analyze::Cache;
+    use uuid::Uuid;
 
     use super::scan;
     use crate::rules::TreeRules;
-    use crate::structure::EntryKind;
+    use crate::structure::{EntryKind, EntryRecord, TreeEntry, TreeStructure};
 
     /// A directory of its own, emptied first so a rerun starts clean.
     fn scratch(label: &str) -> PathBuf {
@@ -278,9 +347,14 @@ mod tests {
 
     /// What reading the tree at `root` with no rules finds.
     fn read(root: &Path) -> crate::Scanned {
+        read_pinned(root, &TreeStructure::empty())
+    }
+
+    /// What reading the tree at `root` finds, with the positions `pinned` holds.
+    fn read_pinned(root: &Path, pinned: &TreeStructure) -> crate::Scanned {
         let rules = TreeRules::load(root, IgnoreRuleSet::empty()).unwrap();
 
-        scan(root, &rules, &Cache::empty(), false).unwrap()
+        scan(root, &rules, &Cache::empty(), pinned, false).unwrap()
     }
 
     #[test]
@@ -371,8 +445,128 @@ mod tests {
         fs::write(root.join("scene.mb"), b"ignored").unwrap();
 
         let rules = TreeRules::load(&root, IgnoreRuleSet::empty()).unwrap();
-        let scanned = scan(&root, &rules, &Cache::empty(), true).unwrap();
+        let scanned = scan(
+            &root,
+            &rules,
+            &Cache::empty(),
+            &TreeStructure::empty(),
+            true,
+        )
+        .unwrap();
 
         assert!(scanned.structure.entry("scene.mb").is_some());
+    }
+
+    /// A directory whose work is the tree a position pins is that position, and the same directory
+    /// holding other work is a directory again.
+    #[test]
+    fn a_path_pinning_the_tree_it_holds_is_read_as_the_position() {
+        let root = scratch("pinned-tree");
+        fs::create_dir_all(root.join("pinned")).unwrap();
+        fs::write(root.join("pinned/a.psd"), b"a scene").unwrap();
+
+        let plain = read(&root);
+        let description = rorolala_storage::Key::new([9; 32]);
+        let subtree = plain
+            .structure
+            .subtree("pinned")
+            .with_description(Some(description));
+        let projection = crate::node::TreeNodes::from_structure(&subtree)
+            .unwrap()
+            .root();
+
+        let data = MutableData::new(Some("alice".to_owned()), [3; 32], "a scene".to_owned())
+            .with_kind(TargetKind::Tree);
+        let record = EntryRecord::of(Uuid::from_u128(8), &data, projection)
+            .unwrap()
+            .with_pinned_description(Some(description));
+        let pinned = TreeStructure::build(None, [TreeEntry::entry("pinned", record)]).unwrap();
+
+        let scanned = read_pinned(&root, &pinned);
+        assert_eq!(
+            scanned
+                .structure
+                .entries()
+                .iter()
+                .map(TreeEntry::path)
+                .collect::<Vec<_>>(),
+            ["pinned"]
+        );
+        assert_eq!(
+            scanned.structure.entry("pinned").map(TreeEntry::kind),
+            Some(EntryKind::Entry)
+        );
+
+        // The work under the position changed, so the place is a directory holding what it holds:
+        // the position no longer names it.
+        fs::write(root.join("pinned/a.psd"), b"another scene").unwrap();
+        let scanned = read_pinned(&root, &pinned);
+        assert_eq!(
+            scanned
+                .structure
+                .entries()
+                .iter()
+                .map(TreeEntry::path)
+                .collect::<Vec<_>>(),
+            ["pinned", "pinned/a.psd"]
+        );
+        assert_eq!(
+            scanned.structure.entry("pinned").map(TreeEntry::kind),
+            Some(EntryKind::Directory)
+        );
+
+        // The description the pinned version names is what makes the root compare: without it the
+        // work could never rebuild a tree version that says anything.
+        let without = TreeStructure::build(
+            None,
+            [TreeEntry::entry(
+                "pinned",
+                EntryRecord::of(Uuid::from_u128(8), &data, projection).unwrap(),
+            )],
+        )
+        .unwrap();
+        let scanned = read_pinned(&root, &without);
+        assert_eq!(
+            scanned.structure.entry("pinned").map(TreeEntry::kind),
+            Some(EntryKind::Directory)
+        );
+    }
+
+    /// A path whose work is the content a position pins is that position; the same path holding
+    /// other content is a plain file, which is what says the position was changed.
+    #[test]
+    fn a_path_pinning_the_content_it_holds_is_read_as_the_position() {
+        let root = scratch("pinned-file");
+        fs::write(root.join("a.psd"), b"a scene").unwrap();
+
+        let plain = read(&root);
+        let held = plain
+            .structure
+            .entry("a.psd")
+            .and_then(TreeEntry::storage)
+            .copied()
+            .unwrap();
+
+        let data = MutableData::new(Some("alice".to_owned()), [3; 32], "a scene".to_owned())
+            .with_kind(TargetKind::File);
+        let record = EntryRecord::of(Uuid::from_u128(7), &data, held).unwrap();
+        let pinned = TreeStructure::build(None, [TreeEntry::entry("a.psd", record)]).unwrap();
+
+        let scanned = read_pinned(&root, &pinned);
+        assert_eq!(
+            scanned.structure.entry("a.psd").map(TreeEntry::kind),
+            Some(EntryKind::Entry)
+        );
+        assert_eq!(
+            scanned.structure.entry("a.psd").and_then(TreeEntry::record),
+            pinned.entry("a.psd").and_then(TreeEntry::record)
+        );
+
+        fs::write(root.join("a.psd"), b"another scene").unwrap();
+        let scanned = read_pinned(&root, &pinned);
+        assert_eq!(
+            scanned.structure.entry("a.psd").map(TreeEntry::kind),
+            Some(EntryKind::File)
+        );
     }
 }

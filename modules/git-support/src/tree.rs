@@ -83,6 +83,17 @@ pub fn structure(source: &dyn ContentSource, content: ContentHash) -> Result<Tre
                 NodeEntryKind::Symlink { target } => {
                     entries.push(TreeEntry::symlink(at, target.clone()));
                 }
+                NodeEntryKind::Entry { record } if !record.is_tree() => {
+                    entries.push(TreeEntry::entry(at, record.clone()));
+                }
+                // A position pinning a tree names another tree's root node, which this reading does
+                // not walk: what a placement would put under the path is that tree, and a flat
+                // structure of this one cannot say it.
+                NodeEntryKind::Entry { .. } => {
+                    return Err(Error::Structure {
+                        content: content.to_token(),
+                    });
+                }
                 NodeEntryKind::Directory { node } => {
                     entries.push(TreeEntry::directory(at.clone()));
                     stack.push((ContentHash::from_digest(*node.digest()), at, depth + 1));
@@ -118,14 +129,16 @@ pub fn differences(root: &Path, structure: &TreeStructure) -> Result<Vec<Differe
                 Err(error) if error.kind() == io::ErrorKind::NotFound => DifferenceKind::Missing,
                 Err(error) => return Err(Error::Io(error)),
             },
-            EntryKind::File => {
-                let Some(storage) = entry.storage() else {
+            EntryKind::File | EntryKind::Entry => {
+                // A position pinning a file stands for that file's content, the same way a file
+                // entry does: what a position adds above the content is the version it pins.
+                let Some(content) = entry.content() else {
                     continue;
                 };
 
                 match fs::symlink_metadata(&at) {
                     Ok(metadata) if metadata.is_file() => {
-                        if digest_of(&at)? == ContentHash::from_digest(*storage.digest()) {
+                        if digest_of(&at)? == ContentHash::from_digest(*content.digest()) {
                             continue;
                         }
 
@@ -188,8 +201,8 @@ pub fn write(
             EntryKind::Directory => {
                 fs::create_dir_all(&at).map_err(Error::Io)?;
             }
-            EntryKind::File => {
-                let Some(storage) = entry.storage() else {
+            EntryKind::File | EntryKind::Entry => {
+                let Some(content) = entry.content() else {
                     continue;
                 };
 
@@ -202,7 +215,7 @@ pub fn write(
                 // would put it somewhere else.
                 remove_place(&at)?;
 
-                source.write(ContentHash::from_digest(*storage.digest()), &at)?;
+                source.write(ContentHash::from_digest(*content.digest()), &at)?;
             }
             EntryKind::Symlink => {
                 let Some(target) = entry.target() else {
@@ -262,8 +275,8 @@ pub fn replace(
 
                 fs::create_dir_all(&at).map_err(Error::Io)?;
             }
-            EntryKind::File => {
-                let Some(storage) = entry.storage() else {
+            EntryKind::File | EntryKind::Entry => {
+                let Some(content) = entry.content() else {
                     continue;
                 };
 
@@ -279,7 +292,7 @@ pub fn replace(
 
                 remove_place(&at)?;
 
-                source.write(ContentHash::from_digest(*storage.digest()), &at)?;
+                source.write(ContentHash::from_digest(*content.digest()), &at)?;
             }
             EntryKind::Symlink => {
                 let Some(target) = entry.target() else {

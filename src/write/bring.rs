@@ -2281,8 +2281,12 @@ pub(super) fn write_worktree(
             TreeKind::Directory => {
                 std::fs::create_dir_all(&at).map_err(|error| error.to_string())?;
             }
-            TreeKind::File => {
-                let Some(storage) = entry.storage() else {
+            TreeKind::File | TreeKind::Entry => {
+                // A position pinning a file writes that file's content where it stands.
+                // WORKAROUND: a position pinning a tree writes a tree rather than content, which
+                // waits for the transfer work that asks for a pinned tree's nodes; it can go once
+                // that work lands.
+                let Some(storage) = entry.content() else {
                     continue;
                 };
                 if let Some(parent) = at.parent() {

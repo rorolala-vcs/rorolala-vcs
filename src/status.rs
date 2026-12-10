@@ -368,6 +368,7 @@ fn kind_word(kind: EntryKind) -> String {
         EntryKind::File => "file",
         EntryKind::Directory => "directory",
         EntryKind::Symlink => "symlink",
+        EntryKind::Entry => "entry",
     }
     .to_owned()
 }
@@ -590,6 +591,7 @@ mod tests {
         assert_eq!(kind_word(EntryKind::File), "file");
         assert_eq!(kind_word(EntryKind::Directory), "directory");
         assert_eq!(kind_word(EntryKind::Symlink), "symlink");
+        assert_eq!(kind_word(EntryKind::Entry), "entry");
     }
 
     #[test]

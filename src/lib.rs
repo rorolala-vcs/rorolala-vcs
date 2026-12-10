@@ -311,13 +311,14 @@ impl TreeEntry {
         self.entry.path().to_owned()
     }
 
-    /// What the path is: `file`, `directory` or `symlink`.
+    /// What the path is: `file`, `directory`, `symlink` or `entry`.
     #[must_use]
     pub fn kind(&self) -> String {
         match self.entry.kind() {
             tree::EntryKind::File => "file",
             tree::EntryKind::Directory => "directory",
             tree::EntryKind::Symlink => "symlink",
+            tree::EntryKind::Entry => "entry",
         }
         .to_owned()
     }

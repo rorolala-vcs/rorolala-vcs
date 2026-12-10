@@ -1724,9 +1724,11 @@ fn write_tree_entry(
     }
 
     match entry.kind() {
-        TreeEntryKind::File => {
-            let Some(key) = entry.storage() else {
-                return Err(unsupported().into());
+        TreeEntryKind::File | TreeEntryKind::Entry => {
+            // A position pinning a file puts that file's content where it is; one pinning a tree
+            // puts a tree, which this path does not write.
+            let Some(key) = entry.content() else {
+                return Err(Refusal::TreeUnsupported.into());
             };
             if target.is_dir() {
                 return Err(unsupported().into());
@@ -1813,8 +1815,10 @@ fn restore_tree(
             TreeEntryKind::Directory => {
                 fs::create_dir_all(&disk).map_err(internal)?;
             }
-            TreeEntryKind::File => {
-                let Some(storage_key) = entry.storage() else {
+            TreeEntryKind::File | TreeEntryKind::Entry => {
+                // A position pinning a file holds that file's content; one pinning a tree holds a
+                // tree, which this loop does not write.
+                let Some(storage_key) = entry.content() else {
                     continue;
                 };
                 if let Some(parent) = disk.parent() {
@@ -1855,7 +1859,16 @@ fn restore_tree(
                 TreeEntryKind::Directory => {
                     let _ = fs::remove_dir(&disk);
                 }
-                TreeEntryKind::File | TreeEntryKind::Symlink => {
+                // A position pinning a file stands where a file stood; one pinning a tree stands
+                // where a directory stood, and only an empty one goes, as a directory does here.
+                TreeEntryKind::Entry
+                    if entry
+                        .record()
+                        .is_some_and(rorolala_tree::EntryRecord::is_tree) =>
+                {
+                    let _ = fs::remove_dir(&disk);
+                }
+                TreeEntryKind::File | TreeEntryKind::Symlink | TreeEntryKind::Entry => {
                     let _ = fs::remove_file(&disk);
                 }
             }

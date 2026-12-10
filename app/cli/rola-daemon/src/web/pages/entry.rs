@@ -578,6 +578,17 @@ async fn write_tree(out: &mut String, view: &VaultView, text: &WebText, data: &M
                 ),
             ),
             NodeEntryKind::Symlink { target } => (text.kind_symlink.as_str(), escape(target)),
+            NodeEntryKind::Entry { record } => (
+                text.kind_entry.as_str(),
+                hash_link(
+                    &record.projection().hex(),
+                    Some(&format!(
+                        "/{}/index/#{}",
+                        query_escape(&view.namespace),
+                        if record.is_tree() { "trees" } else { "storage" }
+                    )),
+                ),
+            ),
         };
 
         let _ = write!(

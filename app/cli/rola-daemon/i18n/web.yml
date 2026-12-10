@@ -171,6 +171,9 @@ web:
     symlink:
       en: symlink
       zh-CN: 符号链接
+    entry:
+      en: entry
+      zh-CN: 条目
 
   owner:
     all:
