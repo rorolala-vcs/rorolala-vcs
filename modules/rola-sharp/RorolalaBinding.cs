@@ -6632,7 +6632,7 @@ internal static partial class RorolalaBinding
     internal static extern nint rola_tree_entry_path(nint self);
 
     /// <summary>
-    /// What the path is: `file`, `directory` or `symlink`.
+    /// What the path is: `file`, `directory`, `symlink` or `entry`.
     /// </summary>
     [DllImport("rorolala", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
     internal static extern nint rola_tree_entry_kind(nint self);
