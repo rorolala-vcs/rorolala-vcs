@@ -66,3 +66,11 @@ A variant file is not a path the Layout names. It is something waiting to become
 Ownership is not a filesystem lock, a permission, or a key. It does not prevent an edit on disk, and it does not decide whether a session is allowed to speak. A session can be properly authenticated and still be refused a claim, because the holder is someone else.
 
 It is also not the version. Holding an entry says who is accountable for it, not which version it is at. The two are separate fields of the same entry, and a claim can be made about an entry whose content has moved on.
+
+## Moving a version back
+
+A sync moves the version an entry is at. By default it moves it up: a version behind the Vault's is pulled down, never sent. `rola sync --rewind-path <PATH>` and `rola sync --rewind-all` are the run that publishes this side's version over the Vault's instead, which is how a reset made with `rola retrack` reaches the Vault.
+
+Two things gate it. Only the account holding the entry may move it back, the same rule a claim and a release obey. And this side's version has to be provably on the chain below the Vault's: a Vault version the Workspace's index does not hold cannot be compared, so that entry is pulled down as it always was rather than overwritten.
+
+The versions above the one moved back are not removed. They stay in the Vault's index and store, so a later `bring` or `retrack` reaches them: a rewind changes what the Vault holds now, and is not a deletion.

@@ -39,14 +39,15 @@ This document records all Changelog entries for Rorolala VCS starting from 0.1.0
 9. [`app`] [`rola`] [`skills`] Add `rola skills` to install and remove the bundled skills. [See details](dev/CHANGELOG-DETAILS.md#9-app-rola-skills-add-rola-skills-to-install-and-remove-the-bundled-skills)
 10. [`app`] [`rola`] [`status`] Draw `rola status` findings with bright symbols and whole-line merge errors. [See details](dev/CHANGELOG-DETAILS.md#10-app-rola-status-draw-rola-status-findings-with-bright-symbols-and-whole-line-merge-errors)
 11. [`app`] [`rola`] [`support`] Add `rola support` to print what this build reads and what the place states. [See details](dev/CHANGELOG-DETAILS.md#11-app-rola-support-add-rola-support-to-print-what-this-build-reads-and-what-the-place-states)
-12. [`app`] [`rola`] [`tree`] Draw `rola tree status` with the symbols, counts and hints of `rola status`. [See details](dev/CHANGELOG-DETAILS.md#12-app-rola-tree-draw-rola-tree-status-with-the-symbols-counts-and-hints-of-rola-status)
-13. [`app`] [`rola-daemon`] [`cfg`] Add `rola-daemon cfg` to read and change the machine's preferences. [See details](dev/CHANGELOG-DETAILS.md#13-app-rola-daemon-cfg-add-rola-daemon-cfg-to-read-and-change-the-machines-preferences)
-14. [`app`] [`rola-daemon`] [`web`] Serve a read-only web view of the registered Vaults. [See details](dev/CHANGELOG-DETAILS.md#14-app-rola-daemon-web-serve-a-read-only-web-view-of-the-registered-vaults)
-15. [`app`] [`rola-daemon-gui`] [`preferences`] Add a Preferences page to the window over the daemon. [See details](dev/CHANGELOG-DETAILS.md#15-app-rola-daemon-gui-preferences-add-a-preferences-page-to-the-window-over-the-daemon)
-16. [`app`] [`rola-migrate`] Add `rola-migrate`, the program a migration tool ships as. [See details](dev/CHANGELOG-DETAILS.md#16-app-rola-migrate-add-rola-migrate-the-program-a-migration-tool-ships-as)
-17. [`modules`] [`chunking`] [`policies`] Add the maya-binary-basic chunking policy. [See details](dev/CHANGELOG-DETAILS.md#17-modules-chunking-policies-add-the-maya-binary-basic-chunking-policy)
-18. [`modules`] [`daemon`] [`preference`] Give the daemon a preference schema, a default localhost Vault and automatic creation. [See details](dev/CHANGELOG-DETAILS.md#18-modules-daemon-preference-give-the-daemon-a-preference-schema-a-default-localhost-vault-and-automatic-creation)
-19. [`utils`] [`cli-theme`] Add semantic roles and a table drawing to the CLI theme. [See details](dev/CHANGELOG-DETAILS.md#19-utils-cli-theme-add-semantic-roles-and-a-table-drawing-to-the-cli-theme)
+12. [`app`] [`rola`] [`sync`] Publish a version behind the Vault's with `rola sync --rewind-path` and `--rewind-all`. [See details](dev/CHANGELOG-DETAILS.md#12-app-rola-sync-publish-a-version-behind-the-vaults-with-rola-sync---rewind-path-and---rewind-all)
+13. [`app`] [`rola`] [`tree`] Draw `rola tree status` with the symbols, counts and hints of `rola status`. [See details](dev/CHANGELOG-DETAILS.md#13-app-rola-tree-draw-rola-tree-status-with-the-symbols-counts-and-hints-of-rola-status)
+14. [`app`] [`rola-daemon`] [`cfg`] Add `rola-daemon cfg` to read and change the machine's preferences. [See details](dev/CHANGELOG-DETAILS.md#14-app-rola-daemon-cfg-add-rola-daemon-cfg-to-read-and-change-the-machines-preferences)
+15. [`app`] [`rola-daemon`] [`web`] Serve a read-only web view of the registered Vaults. [See details](dev/CHANGELOG-DETAILS.md#15-app-rola-daemon-web-serve-a-read-only-web-view-of-the-registered-vaults)
+16. [`app`] [`rola-daemon-gui`] [`preferences`] Add a Preferences page to the window over the daemon. [See details](dev/CHANGELOG-DETAILS.md#16-app-rola-daemon-gui-preferences-add-a-preferences-page-to-the-window-over-the-daemon)
+17. [`app`] [`rola-migrate`] Add `rola-migrate`, the program a migration tool ships as. [See details](dev/CHANGELOG-DETAILS.md#17-app-rola-migrate-add-rola-migrate-the-program-a-migration-tool-ships-as)
+18. [`modules`] [`chunking`] [`policies`] Add the maya-binary-basic chunking policy. [See details](dev/CHANGELOG-DETAILS.md#18-modules-chunking-policies-add-the-maya-binary-basic-chunking-policy)
+19. [`modules`] [`daemon`] [`preference`] Give the daemon a preference schema, a default localhost Vault and automatic creation. [See details](dev/CHANGELOG-DETAILS.md#19-modules-daemon-preference-give-the-daemon-a-preference-schema-a-default-localhost-vault-and-automatic-creation)
+20. [`utils`] [`cli-theme`] Add semantic roles and a table drawing to the CLI theme. [See details](dev/CHANGELOG-DETAILS.md#20-utils-cli-theme-add-semantic-roles-and-a-table-drawing-to-the-cli-theme)
 
 ## Refactor
 

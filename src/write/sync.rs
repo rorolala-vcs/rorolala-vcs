@@ -116,6 +116,39 @@ pub enum Direction {
     Both,
 }
 
+/// Which entries a run may move back to a version below the Vault's.
+///
+/// A rewind is a direction of its own rather than a stronger `--force`: what it publishes is the
+/// version the default sync would pull down. It is named apart from [`Direction`] because it is one
+/// answer to a direction rather than a narrowing of one: a run may send what it is ahead on and move
+/// one entry back in the same pass.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum Rewind {
+    /// Nothing is moved back, which is what a run that said nothing gets.
+    #[default]
+    Off,
+    /// Every entry this account holds whose local version is proven below the Vault's.
+    Every,
+    /// The one path named, when its local version is proven below the Vault's.
+    ///
+    /// The path is the one this Layout names it by. An entry only the Vault names has no local
+    /// version to send, so no path of the Vault's own can move anything back.
+    Only(LayoutPath),
+}
+
+impl Rewind {
+    /// Whether `path` is the entry this names, or every entry when it names them all.
+    ///
+    /// A root tree has no path of its own, so it is named by the empty path that `.` parses to.
+    fn names(&self, path: Option<&LayoutPath>) -> bool {
+        match self {
+            Self::Off => false,
+            Self::Every => true,
+            Self::Only(named) => path == Some(named),
+        }
+    }
+}
+
 /// What a plan means to do with one entry.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -126,6 +159,9 @@ pub enum Kind {
     Send,
     /// This Layout is behind, so the Vault's version comes down.
     Receive,
+    /// This Layout is behind, and the run was told to publish its version over the Vault's, so the
+    /// Vault's entry moves back. No content moves: the version below the Vault's is already there.
+    Rewind,
     /// The two moved apart, so only `--force` may send this one.
     Diverged,
     /// The Vault holds it and this account does not, so it is not sent.
@@ -148,6 +184,7 @@ impl Kind {
             Self::Create => "create",
             Self::Send => "send",
             Self::Receive => "receive",
+            Self::Rewind => "rewind",
             Self::Diverged => "diverged",
             Self::Refused => "refused",
             Self::Blocked => "blocked",
@@ -163,6 +200,7 @@ impl Kind {
             "create" => Self::Create,
             "send" => Self::Send,
             "receive" => Self::Receive,
+            "rewind" => Self::Rewind,
             "diverged" => Self::Diverged,
             "refused" => Self::Refused,
             "blocked" => Self::Blocked,
@@ -219,16 +257,19 @@ pub struct Plan {
 /// Builds the plan for `local` beside `remote`, both read against `index` and the tree under
 /// `workspace`.
 ///
+/// `rewind` says which entries may be published over the Vault's rather than pulled down, and is
+/// [`Rewind::Off`] for a run that said nothing, which is what keeps the default sync one way.
+///
 /// # Errors
 ///
 /// Returns [`WriteError::Layout`] when the tree or a Layout cannot be read,
 /// [`WriteError::Internal`] when the index cannot be read, and [`WriteError::Cancelled`] when
 /// `cancellation` was set before the plan or between two of its entries.
-// The plan reads through the Workspace, both Layouts, the index and the caller's flag, and its
+// The plan reads through the Workspace, both Layouts, the index and the caller's flags, and its
 // callers hold exactly those; grouping them into a struct here would only move the same list.
 #[allow(
     clippy::too_many_arguments,
-    reason = "the plan reads through the Workspace, both Layouts, the index and the caller's flag, which every caller holds side by side"
+    reason = "the plan reads through the Workspace, both Layouts, the index and the caller's flags, which every caller holds side by side"
 )]
 pub async fn plan(
     workspace: &Workspace,
@@ -238,6 +279,7 @@ pub async fn plan(
     me: &str,
     direction: Direction,
     forced: bool,
+    rewind: Rewind,
     cancellation: &Cancellation,
 ) -> Result<Plan, WriteError> {
     // A run asked to stop before it began reads nothing: the tree and the index below are the
@@ -264,6 +306,7 @@ pub async fn plan(
         &mut Relations::new(index, cancellation),
         me,
         direction,
+        rewind,
         &modified,
         root_name.as_ref(),
         cancellation,
@@ -302,11 +345,63 @@ const fn failed(reason: String) -> WriteError {
     WriteError::Internal { reason }
 }
 
+/// What is to be done with one `Uuid` both Layouts hold, once the chain below it is read.
+///
+/// A run that named the entry may publish this side's version over the Vault's, so the chain is
+/// asked whether this side is really below it: the relation alone answers that the Vault is ahead
+/// or that the Vault's version is not here to compare, and only the first may be overwritten.
+///
+/// # Errors
+///
+/// Returns [`WriteError::Internal`] when the index cannot be read, and [`WriteError::Cancelled`]
+/// when `cancellation` was set between two steps of the walk.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the decision reads the two versions, the holder, the account, the rewind, the path and the change, each of which the caller already holds"
+)]
+async fn held_kind(
+    relations: &mut Relations<'_>,
+    local_version: &[u8; 32],
+    remote_version: &[u8; 32],
+    owner: Option<&str>,
+    me: &str,
+    rewind: &Rewind,
+    path: Option<&LayoutPath>,
+    changed: bool,
+) -> Result<Kind, WriteError> {
+    if local_version == remote_version {
+        return Ok(Kind::UpToDate);
+    }
+
+    let named = rewind.names(path);
+    let relation = relations.relation(local_version, remote_version).await?;
+    let below = named
+        && relation.is_remote_ahead()
+        && relations.descends(remote_version, local_version).await?;
+    let kind = decide(local_version, remote_version, owner, me, relation, below);
+
+    // An entry named by its path that this account does not hold is said to be another account's
+    // rather than pulled down: the run pointed at that one entry, and what it asked is not this. A
+    // run that named every entry is not about one of them, so an entry it may not move back comes
+    // down as it would have without the flag. A file changed here is refused either way, since the
+    // record would then name a version the file does not hold.
+    Ok(match kind {
+        Kind::Receive | Kind::Rewind if changed => Kind::Blocked,
+        Kind::Receive if named && matches!(rewind, Rewind::Only(_)) => Kind::Refused,
+        other => other,
+    })
+}
+
 /// What this Layout holds, read against the Vault's copy and the index.
 ///
 /// `modified` is the set of paths the tree has changed, so an entry the Vault is ahead on and that
 /// was changed here is [`Kind::Blocked`] rather than [`Kind::Receive`]: bringing the Vault's
-/// version down would overwrite the change.
+/// version down would overwrite the change, and moving the Vault's entry back would leave the record
+/// naming a version the file does not hold, which is a state only `track` may make.
+///
+/// `rewind` says which entries the run may move back. An entry it names is asked one more question,
+/// whether this side's version is proven to be on the chain under the Vault's, because a relation
+/// that could not be read is not a version this run may publish.
 ///
 /// # Errors
 ///
@@ -314,7 +409,7 @@ const fn failed(reason: String) -> WriteError {
 /// when `cancellation` was set between two entries.
 #[allow(
     clippy::too_many_arguments,
-    reason = "the plan reads both Layouts, the relations, the account, the direction, the changes, the root name and the stop"
+    reason = "the plan reads both Layouts, the relations, the account, the direction, the rewind, the changes, the root name and the stop"
 )]
 async fn local_entries(
     local: &Layout,
@@ -322,6 +417,7 @@ async fn local_entries(
     relations: &mut Relations<'_>,
     me: &str,
     direction: Direction,
+    rewind: Rewind,
     modified: &BTreeSet<LayoutPath>,
     root_name: Option<&RefName>,
     cancellation: &Cancellation,
@@ -386,16 +482,17 @@ async fn local_entries(
             .as_ref()
             .is_some_and(|path| path.as_str().starts_with(REMOVED_PREFIX));
 
-        let kind = if data.version() == held.version() {
-            Kind::UpToDate
-        } else {
-            let relation = relations.relation(&data.version(), &held.version()).await?;
-            decide(&data.version(), &held.version(), held.owner(), me, relation)
-        };
-        let kind = match kind {
-            Kind::Receive if changed => Kind::Blocked,
-            other => other,
-        };
+        let kind = held_kind(
+            relations,
+            &data.version(),
+            &held.version(),
+            held.owner(),
+            me,
+            &rewind,
+            local_path.as_ref(),
+            changed,
+        )
+        .await?;
 
         // A path the two name as different things is not one either side may take: a file and a tree
         // are not two shapes of one thing, and a transfer would write one over the other.
@@ -506,7 +603,12 @@ const fn kept(kind: Kind, direction: Direction) -> bool {
         Direction::Both => true,
         Direction::Up => matches!(
             kind,
-            Kind::Create | Kind::Send | Kind::Diverged | Kind::Refused | Kind::Mismatched
+            Kind::Create
+                | Kind::Send
+                | Kind::Rewind
+                | Kind::Diverged
+                | Kind::Refused
+                | Kind::Mismatched
         ),
         Direction::Down => matches!(
             kind,
@@ -516,12 +618,17 @@ const fn kept(kind: Kind, direction: Direction) -> bool {
 }
 
 /// What to do with one `Uuid` both Layouts hold, once the versions are known.
+///
+/// `below` is whether this Layout's version was proven to be on the chain under the Vault's. Only a
+/// proven one may be published over the Vault's, so an entry whose relation could not be read is
+/// pulled down as it always was rather than overwriting what this side cannot compare.
 fn decide(
     local_version: &[u8; 32],
     remote_version: &[u8; 32],
     owner: Option<&str>,
     me: &str,
     relation: Relation,
+    below: bool,
 ) -> Kind {
     if local_version == remote_version {
         return Kind::UpToDate;
@@ -535,7 +642,13 @@ fn decide(
                 Kind::Refused
             }
         }
-        Relation::RemoteAhead => Kind::Receive,
+        Relation::RemoteAhead => {
+            if below && owner == Some(me) {
+                Kind::Rewind
+            } else {
+                Kind::Receive
+            }
+        }
         Relation::Apart => {
             if owner == Some(me) {
                 Kind::Diverged
@@ -555,6 +668,17 @@ enum Relation {
     RemoteAhead,
     /// Neither is below the other.
     Apart,
+}
+
+impl Relation {
+    /// Whether the Vault's side is the one ahead or is unread, which is the only case a rewind
+    /// could speak about.
+    ///
+    /// It is not the same question as whether this side's version is below the Vault's: that one is
+    /// only answered by walking the chain, which is what the plan does for an entry it named.
+    const fn is_remote_ahead(self) -> bool {
+        matches!(self, Self::RemoteAhead)
+    }
 }
 
 /// The relations between versions, read once and remembered for the whole plan.
@@ -832,12 +956,16 @@ fn hex(digest: [u8; 32]) -> String {
 ///
 /// [`Common`] comes flattened, so the workspace, the account, the Vault, the offline flag, the
 /// concurrency and the labels are the fields every write request carries. `direction`, `forced`,
-/// `storage`, `index` and `layout` are the sync's own choices, and the defaults are the ones a run
-/// that said nothing makes: both directions, a run that may not change history, and every side
-/// moving.
+/// `rewind_all`, `rewind_path`, `storage`, `index` and `layout` are the sync's own choices, and the
+/// defaults are the ones a run that said nothing makes: both directions, a run that may not change
+/// history, a run that moves nothing back, and every side moving.
 ///
 /// `forced` is the sync's own gate. The shared `force` field is not read here, because what a sync
 /// forces is a version whose chain moved apart rather than the gates the other workflows open.
+///
+/// `rewind_all` and `rewind_path` are the one choice the command line has and a C caller does not:
+/// [`SyncInput`] carries neither, so a rewind is only reachable from the command line until the
+/// export grows the field, which would change `RolaWriteSyncRequest` for every caller.
 // The struct is the command line's flags as a document, and each one is a switch a caller sets:
 // folding them into a state machine would make the wire shape a program has to read harder, not
 // easier, and the command line's own result struct is spelled the same way.
@@ -856,6 +984,12 @@ pub struct SyncRequest {
     /// Whether a version whose chain moved apart may go up anyway.
     #[serde(default)]
     pub(crate) forced: bool,
+    /// Whether every entry this account holds may be moved back to a version below the Vault's.
+    #[serde(default)]
+    pub(crate) rewind_all: bool,
+    /// The one path that may be moved back, when the run names one rather than every entry.
+    #[serde(default)]
+    pub(crate) rewind_path: Option<String>,
     /// Whether the store moves.
     #[serde(default = "yes")]
     pub(crate) storage: bool,
@@ -907,6 +1041,10 @@ impl From<SyncInput> for SyncRequest {
             common: input.common.into(),
             direction: input.direction,
             forced: input.forced,
+            // A C caller cannot name a rewind: the export carries no field for one, so a request it
+            // fills moves nothing back, which is what every caller of this shape asked for.
+            rewind_all: false,
+            rewind_path: None,
             storage: input.storage,
             index: input.index,
             layout: input.layout,
@@ -1207,6 +1345,30 @@ pub(crate) struct Prepared {
 }
 
 impl SyncRequest {
+    /// The rewind the request names, as the plan reads it.
+    ///
+    /// A path that is not one a Layout may hold is refused before anything is planned: a run that
+    /// named a path this cannot read would otherwise quieten into a run that named none, which moves
+    /// nothing back and says nothing about why.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`WriteError::InvalidPath`] when `rewind_path` is not a path a Layout may hold.
+    fn rewind(&self) -> Result<Rewind, WriteError> {
+        if self.rewind_all {
+            return Ok(Rewind::Every);
+        }
+
+        self.rewind_path.as_deref().map_or(Ok(Rewind::Off), |text| {
+            LayoutPath::new(text)
+                .map(Rewind::Only)
+                .map_err(|error| WriteError::InvalidPath {
+                    path: text.to_owned(),
+                    reason: error.to_string(),
+                })
+        })
+    }
+
     /// Builds the plan the request is about.
     ///
     /// The order is the one a sync takes whichever caller asked for it: the Workspace, the Layout,
@@ -1226,7 +1388,8 @@ impl SyncRequest {
     /// [`WriteError::NoLayout`], [`WriteError::NoTrack`], [`WriteError::NoAccount`] or
     /// [`WriteError::NoIndex`] when a part is missing, [`WriteError::Action`] when the fetch fails,
     /// [`WriteError::NotCached`] when no copy of the Vault's Layout is here, and
-    /// [`WriteError::Layout`] or [`WriteError::Internal`] when the plan cannot be made.
+    /// [`WriteError::Layout`] or [`WriteError::Internal`] when the plan cannot be made, and
+    /// [`WriteError::InvalidPath`] when a rewind names a path a Layout cannot hold.
     /// [`WriteError::Cancelled`] when `cancellation` was set before the run or between two of its
     /// steps.
     pub fn request_plan(
@@ -1274,7 +1437,8 @@ impl SyncRequest {
     ///
     /// Returns what [`request_plan`](Self::request_plan) names, without the refusal about a request
     /// that leaves the Vault's Layout alone: `plan` is `None` for such a request rather than a
-    /// failure, so an apply can carry it out.
+    /// failure, so an apply can carry it out. Adds [`WriteError::InvalidPath`] when a rewind names a
+    /// path a Layout cannot hold.
     pub(crate) fn prepare(
         &self,
         progress: &Progress,
@@ -1349,6 +1513,7 @@ impl SyncRequest {
                 &account.name(),
                 self.direction,
                 self.forced,
+                self.rewind()?,
                 cancellation,
             ))?;
             planned.vault.clone_from(&reached.name);
@@ -1421,8 +1586,8 @@ mod tests {
     use rorolala_workspace::Workspace;
 
     use super::{
-        Direction, Kind, Relation, Relations, chain_store_keys, create_remote_path, decide, kept,
-        plan, split_extension, store_of,
+        Direction, Kind, Relation, Relations, Rewind, chain_store_keys, create_remote_path, decide,
+        kept, plan, split_extension, store_of,
     };
 
     const UUID: &str = "1a2b3c4d-0000-0000-0000-000000000000";
@@ -1619,13 +1784,39 @@ mod tests {
     }
 
     #[test]
+    fn a_path_is_named_by_the_selector_that_names_it() {
+        let path = LayoutPath::new("art/hero.psd").unwrap();
+        let root = LayoutPath::root();
+
+        // A run that said nothing names no entry, whatever the Layout holds.
+        assert!(!Rewind::Off.names(Some(&path)));
+        assert!(!Rewind::Off.names(Some(&root)));
+
+        // Every entry is every entry, root included: a root tree has no path of its own.
+        assert!(Rewind::Every.names(Some(&path)));
+        assert!(Rewind::Every.names(Some(&root)));
+
+        // One path is that path, and nothing an entry does not name.
+        assert!(Rewind::Only(path.clone()).names(Some(&path)));
+        assert!(!Rewind::Only(path.clone()).names(Some(&root)));
+        assert!(!Rewind::Only(path).names(None));
+    }
+
+    #[test]
     fn which_side_is_ahead_decides_what_an_entry_is() {
         let local = [1; 32];
         let remote = [2; 32];
 
         // The same version is nothing to do, whatever either side is at.
         assert_eq!(
-            decide(&local, &local, Some("alice"), "alice", Relation::Apart),
+            decide(
+                &local,
+                &local,
+                Some("alice"),
+                "alice",
+                Relation::Apart,
+                false
+            ),
             Kind::UpToDate
         );
 
@@ -1636,25 +1827,115 @@ mod tests {
                 &remote,
                 Some("alice"),
                 "alice",
-                Relation::LocalAhead
+                Relation::LocalAhead,
+                false
             ),
             Kind::Send
         );
         assert_eq!(
-            decide(&local, &remote, Some("bob"), "alice", Relation::LocalAhead),
+            decide(
+                &local,
+                &remote,
+                Some("bob"),
+                "alice",
+                Relation::LocalAhead,
+                false
+            ),
             Kind::Refused
         );
         assert_eq!(
-            decide(&local, &remote, Some("bob"), "alice", Relation::RemoteAhead),
+            decide(
+                &local,
+                &remote,
+                Some("bob"),
+                "alice",
+                Relation::RemoteAhead,
+                false
+            ),
             Kind::Receive
         );
         assert_eq!(
-            decide(&local, &remote, Some("alice"), "alice", Relation::Apart),
+            decide(
+                &local,
+                &remote,
+                Some("alice"),
+                "alice",
+                Relation::Apart,
+                false
+            ),
             Kind::Diverged
         );
         assert_eq!(
-            decide(&local, &remote, Some("bob"), "alice", Relation::Apart),
+            decide(
+                &local,
+                &remote,
+                Some("bob"),
+                "alice",
+                Relation::Apart,
+                false
+            ),
             Kind::Refused
+        );
+    }
+
+    #[test]
+    fn only_a_proven_holder_moves_an_entry_back() {
+        let local = [1; 32];
+        let remote = [2; 32];
+
+        // Proven below and held here: the run may publish what this side is at.
+        assert_eq!(
+            decide(
+                &local,
+                &remote,
+                Some("alice"),
+                "alice",
+                Relation::RemoteAhead,
+                true
+            ),
+            Kind::Rewind
+        );
+
+        // Proven below, but held by someone else: it comes down as it would have anyway. A run that
+        // named every entry is not about this one, and refusing the whole run because a Vault is
+        // shared is not what the run asked for.
+        assert_eq!(
+            decide(
+                &local,
+                &remote,
+                Some("bob"),
+                "alice",
+                Relation::RemoteAhead,
+                true
+            ),
+            Kind::Receive
+        );
+
+        // Not proven below, which is an entry whose relation could not be read: it comes down as it
+        // always did, since overwriting a version this side cannot compare is not a rewind.
+        assert_eq!(
+            decide(
+                &local,
+                &remote,
+                Some("alice"),
+                "alice",
+                Relation::RemoteAhead,
+                false
+            ),
+            Kind::Receive
+        );
+
+        // A version this side is ahead on is sent, never moved back.
+        assert_eq!(
+            decide(
+                &local,
+                &remote,
+                Some("alice"),
+                "alice",
+                Relation::LocalAhead,
+                true
+            ),
+            Kind::Send
         );
     }
 
@@ -1669,10 +1950,11 @@ mod tests {
         let text = serde_json::json!({"workspace": dir.display().to_string()}).to_string();
         let request: super::SyncRequest = serde_json::from_str(&text).unwrap();
 
-        // A request that said nothing moves every side and both directions.
+        // A request that said nothing moves every side and both directions, and moves nothing back.
         assert_eq!(request.direction, Direction::Both);
         assert!(request.storage && request.index && request.layout);
         assert!(!request.forced);
+        assert!(!request.rewind_all && request.rewind_path.is_none());
 
         let progress = rorolala_utils_progress::Progress::silent();
         let live = crate::write::Cancellation::new();
@@ -1775,7 +2057,13 @@ mod tests {
 
     #[test]
     fn a_direction_keeps_only_the_actions_it_names() {
-        for up in [Kind::Create, Kind::Send, Kind::Diverged, Kind::Refused] {
+        for up in [
+            Kind::Create,
+            Kind::Send,
+            Kind::Rewind,
+            Kind::Diverged,
+            Kind::Refused,
+        ] {
             assert!(kept(up, Direction::Up), "{up:?}");
             assert!(!kept(up, Direction::Down), "{up:?}");
         }
@@ -1796,6 +2084,7 @@ mod tests {
             Kind::Create,
             Kind::Send,
             Kind::Receive,
+            Kind::Rewind,
             Kind::Diverged,
             Kind::Refused,
             Kind::Blocked,
@@ -2023,6 +2312,7 @@ mod tests {
                 "alice",
                 Direction::Both,
                 false,
+                Rewind::Off,
                 &Cancellation::new(),
             ))
             .unwrap();
@@ -2094,6 +2384,7 @@ mod tests {
                 "alice",
                 Direction::Both,
                 false,
+                Rewind::Off,
                 &Cancellation::new(),
             ))
             .unwrap();
@@ -2116,6 +2407,7 @@ mod tests {
                 "alice",
                 Direction::Both,
                 false,
+                Rewind::Off,
                 &Cancellation::new(),
             ))
             .unwrap();

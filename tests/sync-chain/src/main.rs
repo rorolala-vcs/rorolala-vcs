@@ -22,7 +22,7 @@ use std::time::Duration;
 
 use librorolala::vault::{KEYS_DIR, Vault};
 use librorolala::workspace::Workspace;
-use rorolala_utils_sandbox::{Guard, Serving, command, run, serve};
+use rorolala_utils_sandbox::{Guard, Ran, Serving, command, run, serve};
 
 /// The port the Vault serves on.
 const PORT: u16 = 7943;
@@ -51,6 +51,8 @@ fn main() {
     let root = sandbox.join("root");
     let first = sandbox.join("ws1");
     let second = sandbox.join("ws2");
+    let third = sandbox.join("ws3");
+    let stranger = sandbox.join("ws4");
 
     let mut checked = Checked::default();
 
@@ -179,6 +181,11 @@ fn main() {
         "the file the pointer was moved to is not what the version below the top stored",
     );
 
+    // The version the second Workspace moved back to is one the Vault is ahead on, so publishing it
+    // is a rewind: the default direction pulls it down instead, and only a run that says so moves
+    // the Vault's entry back.
+    rewind(&second, &third, &data, &older, &mut checked);
+
     // A tree is one entry whose version names a structure, and the structure names its files. The
     // same chain question applies to it: every version of the tree uploaded, every version's inside
     // has to cross, or a new Workspace can see an older version and not put its content back.
@@ -190,8 +197,153 @@ fn main() {
     // itself does with content that is gone is covered by the store's own tests, where a chunk can
     // be taken away directly.
 
+    // An entry another account holds is one this run may not move back. The account is chosen for
+    // the machine rather than for one Workspace, so this runs last: every run after it would act as
+    // the other member.
+    if let Some(said) = held_by_another(&stranger, &root, &data) {
+        checked.wants(
+            "a path this account does not hold is refused rather than moved back",
+            said.code == Some(230),
+            &format!(
+                "it ended with {:?}: {} / {}",
+                said.code,
+                said.stdout.trim(),
+                said.stderr.trim()
+            ),
+        );
+    }
+
     serving.stop();
     checked.report();
+}
+
+/// A version the Vault is ahead on is published over it, and what it stored is still there after.
+///
+/// The second Workspace holds the version below the top, which is the direction a sync pulls down by
+/// default. `--rewind-path` is the run that says to publish it instead: the plan is shown first, a
+/// run nothing answers writes nothing, and the forced run moves the Vault's entry back. A third
+/// Workspace, holding nothing, is what proves the Vault really is at the older version: what it
+/// brings is what that version stored.
+fn rewind(second: &Path, third: &Path, data: &Path, older: &[u8], checked: &mut Checked) {
+    // What would move back is drawn before it is asked about, and a dry run writes nothing.
+    let said = run(&mut client(
+        second,
+        data,
+        &["sync", "--rewind-path", LOCAL_PATH, "--dry-run", "--json"],
+    ));
+    checked.wants(
+        "the dry run names the entry as a rewind",
+        said.success() && said.stdout.contains("rewind"),
+        &format!(
+            "it ended with {:?}: {} / {}",
+            said.code,
+            said.stdout.trim(),
+            said.stderr.trim()
+        ),
+    );
+
+    // A rewind asks before it moves shared history back, and a run nothing can answer is declined
+    // rather than guessed at. A suite hands its runs no input, so this is a run with no one there.
+    let said = run(&mut client(
+        second,
+        data,
+        &["sync", "--rewind-path", LOCAL_PATH],
+    ));
+    checked.wants(
+        "a rewind nothing answered is declined and writes nothing",
+        said.code == Some(3),
+        &format!(
+            "it ended with {:?}: {} / {}",
+            said.code,
+            said.stdout.trim(),
+            said.stderr.trim()
+        ),
+    );
+
+    // `--force` is what answers the question the way it answers every other.
+    let said = run(&mut client(
+        second,
+        data,
+        &["sync", "--rewind-path", LOCAL_PATH, "--force"],
+    ));
+    checked.wants(
+        "the run moves the Vault's entry back to this Workspace's version",
+        said.success(),
+        &format!(
+            "it ended with {:?}: {} / {}",
+            said.code,
+            said.stdout.trim(),
+            said.stderr.trim()
+        ),
+    );
+
+    // Nothing is behind the Vault any more, so a run that names every entry finds none. It is a sync
+    // with no rewind in it rather than a failure, and it says so.
+    let said = run(&mut client(second, data, &["sync", "--rewind-all"]));
+    checked.wants(
+        "a run that names every entry finds nothing behind and says so",
+        said.success() && !said.stderr.trim().is_empty(),
+        &format!(
+            "it ended with {:?}: {} / {}",
+            said.code,
+            said.stdout.trim(),
+            said.stderr.trim()
+        ),
+    );
+
+    // The Vault now holds the version the second Workspace published, which is only true if the
+    // content of that version is what a Workspace with none of it gets.
+    Workspace::create(third)
+        .unwrap_or_else(|error| panic!("making {}: {error:?}", third.display()));
+    copy_identity(
+        &second.join(".rola").join("auth"),
+        &third.join(".rola").join("auth"),
+    );
+
+    run(&mut client(third, data, &["account", NAME])).expect_success();
+    run(&mut client(third, data, &["bind", &link()])).expect_success();
+    run(&mut client(third, data, &["fetch"])).expect_success();
+
+    let said = run(&mut client(third, data, &["bring", REMOTE_PATH, "."]));
+    checked.wants(
+        "a Workspace holding none of it brings the version the Vault was moved back to",
+        said.success() && fs::read(third.join(LOCAL_PATH)).is_ok_and(|bytes| bytes == older),
+        &format!(
+            "it ended with {:?}: {} / {}",
+            said.code,
+            said.stdout.trim(),
+            said.stderr.trim()
+        ),
+    );
+}
+
+/// A second member of the same Vault, standing at the version below the top in a Workspace of its
+/// own, and told to publish over an entry the first member holds.
+///
+/// It answers what that run said, or nothing when the Workspace could not be made ready: a member
+/// the Vault does not admit fails for a reason this is not about.
+fn held_by_another(workspace: &Path, root: &Path, data: &Path) -> Option<Ran> {
+    const OTHER: &str = "other";
+
+    Workspace::create(workspace).ok()?;
+    let auth = workspace.join(".rola").join("auth");
+    pair(&auth, OTHER);
+    publish(&auth, root, OTHER);
+
+    run(&mut client(workspace, data, &["account", OTHER])).expect_success();
+    run(&mut client(workspace, data, &["bind", &link()])).expect_success();
+    run(&mut client(workspace, data, &["fetch"])).expect_success();
+    run(&mut client(workspace, data, &["bring", REMOTE_PATH, "."])).expect_success();
+
+    // One version back, so this entry is one a rewind could speak about, and the run that names it
+    // is asking for somebody else's.
+    run(&mut client(workspace, data, &["retrack", LOCAL_PATH, "~1"])).expect_success();
+
+    Some(run(&mut client(
+        workspace,
+        data,
+        &["sync", "--rewind-path", LOCAL_PATH, "--force"],
+    )))
 }
 
 /// Two versions of a tree are recorded, uploaded, brought into a new Workspace, and one is put back.

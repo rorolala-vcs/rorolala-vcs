@@ -23,6 +23,12 @@ sync:
     no_layout:
       en: Leave the Vault's Layout alone; exchange the index and upload the store
       zh-CN: 不动保险库的布局，只双向交换索引并上传存储
+    rewind_all:
+      en: Move back every entry this account holds that is behind the Vault
+      zh-CN: 回退本账号持有的、落后于保险库的所有条目
+    rewind_path:
+      en: Move back the entry at this path when it is behind the Vault
+      zh-CN: 回退该路径的条目，当它落后于保险库时
   help:
     en: |
       "# Bring the local Layout and the Vault it tracks into agreement"
@@ -37,6 +43,8 @@ sync:
       (--no-storage) "Leave the store alone; only the Layout and the index move"
       (--no-layout) "Do not read or write the Vault's Layout; exchange the index both ways and upload storage"
       (--force) "Go on uploading when the version chain has moved apart"
+      (--rewind-all) "Move back every entry this account holds whose local version is below the Vault's"
+      (--rewind-path <PATH>) "Move back the entry at PATH when its local version is below the Vault's"
       (--concurrency <N>) "Carry the content N units at a time (default 4)"
     zh-CN: |
       "# 让本地布局与它所追踪的保险库保持一致"
@@ -51,6 +59,8 @@ sync:
       (--no-storage) "不动仓库，只移动布局和索引"
       (--no-layout) "不读写保险库布局；索引双向交换，存储只上传"
       (--force) "版本链已分叉时仍然上传"
+      (--rewind-all) "把本账号持有的、本地版本位于保险库版本之下的所有条目回退"
+      (--rewind-path <路径>) "回退该路径的条目，当它的本地版本位于保险库版本之下时"
       (--concurrency <N>) "每次同时搬运 N 份内容（默认 4）"
   description:
     en: Bring the local Layout and the Vault it tracks into agreement
@@ -100,6 +110,18 @@ sync:
     en: Leave out the direction, or drop `--no-layout` so the Layout is carried
     zh-CN: 请去掉方向标识，或去掉 `--no-layout` 以同步布局
 
+  err_rewind_argument:
+    en: "`--rewind-all` and `--rewind-path` cannot be used with the arguments named"
+    zh-CN: "`--rewind-all` 与 `--rewind-path` 不能与已给出的参数同时使用"
+
+  err_rewind_argument_help:
+    en: |
+      Name at most one of `--rewind-all` and `--rewind-path`, not beside `--down-only`, and drop
+      `--no-layout` so the Vault's Layout is read
+    zh-CN: |
+      请只给出 `--rewind-all` 与 `--rewind-path` 中的一个，不要与 `--down-only` 同时使用，
+      并去掉 `--no-layout` 以读取保险库的布局
+
   write_written:
     en: written
     zh-CN: 已写入
@@ -131,6 +153,10 @@ sync:
   write_refused:
     en: held by another account
     zh-CN: 由其他账户持有
+
+  write_rewind:
+    en: the version is below the Vault's, so only --rewind-path or --rewind-all moves it back
+    zh-CN: 该版本位于保险库版本之下，只有 --rewind-path 或 --rewind-all 能把它回退
 
   write_force:
     en: the versions moved apart; `--force` is needed
@@ -194,3 +220,19 @@ sync:
   kind_mismatch:
     en: the two Layouts name it as different things, a file and a tree
     zh-CN: 两侧把它记成不同的东西，一个是文件，一个是树
+
+  confirm_rewind:
+    en: "%{count} entries would move back in the Vault, and their newer versions stay in its history. Continue? [y/n] "
+    zh-CN: "%{count} 个条目将在保险库中被回退，它们更新的版本会留在保险库的历史里。是否继续？[y/n] "
+
+  result_declined:
+    en: Nothing was written
+    zh-CN: 没有写入任何内容
+
+  hint_no_rewind:
+    en: Nothing behind the Vault was named, so no entry was moved back
+    zh-CN: 没有指名任何落后于保险库的条目，因此没有条目被回退
+
+  hint_no_rewind_help:
+    en: Run `rola sync --dry-run` to read what the Vault holds beside this Layout
+    zh-CN: 运行 `rola sync --dry-run` 查看保险库与本布局各自持有的内容

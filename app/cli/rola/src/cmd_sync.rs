@@ -19,10 +19,17 @@
 
 // `#[chain]` copies the attributes of the function it is given onto the struct it generates,
 // so a lint allowed on the handler below is reported as defined twice. The allows live here, where
-// they cover the one signature that needs them: the progress setting is a resource the injection
-// gives by reference, and a sync makes the plan, stops where a dry run or a blocked entry asks it
-// to, and carries the plan out in one pass read in the order the steps happen.
-#![allow(clippy::too_many_lines, clippy::trivially_copy_pass_by_ref)]
+// they cover the one signature that needs them: the progress setting and the confirmation are
+// resources the injection gives by reference, so the count is the run's rather than a shape this
+// program wrote, and a sync makes the plan, stops where a dry run or a blocked entry asks it to,
+// asks before a rewind, and carries the plan out in one pass read in the order the steps happen.
+// The state is read rather than consumed: the plan and the carry are told what it chose.
+#![allow(
+    clippy::too_many_lines,
+    clippy::trivially_copy_pass_by_ref,
+    clippy::too_many_arguments,
+    clippy::needless_pass_by_value
+)]
 
 use librorolala::daemon::{FetchLayoutRequest, action_fetch_layout};
 use librorolala::layout::Layout;
@@ -31,6 +38,7 @@ use librorolala::vcs::VCSIndex;
 use librorolala::write::{Journal, LayoutSnapshot};
 use mingling::{
     Grouped, LazyRes, ShellContext, StructuralData, Suggest,
+    confirm::YesConfirm,
     consts::UNMATCHED,
     macros::{
         arg, buffer, chain, command, completion, help, metadata, r_eprintln, r_println, renderer,
@@ -38,7 +46,7 @@ use mingling::{
     },
     metadata::Description,
     picker::{EntryPicker, PickerArg, value::Flag},
-    res::ResExitCode,
+    res::{ResConfirm, ResExitCode},
 };
 use rorolala_cli_setups::{
     ResConcurrency, ResCurrentRemoteVault, ResForce, ResOffline, ResProgressSetting, ResStorageSet,
@@ -53,9 +61,9 @@ use serde::Serialize;
 
 use crate::Next;
 use crate::account::ResCurrentAccount;
-use crate::complete::{strip_written, typing_flag};
+use crate::complete::{filling_flag, offer, strip_written, typing_flag};
 use crate::error::ErrorOffline;
-use crate::exit_codes::{EC_ERR_SYNC, EC_ERR_SYNC_ARGUMENT, EC_HELP};
+use crate::exit_codes::{EC_CANCELLED, EC_ERR_SYNC, EC_ERR_SYNC_ARGUMENT, EC_HELP};
 use crate::failure::failure;
 use crate::fetch;
 use crate::keys::account_named;
@@ -63,7 +71,7 @@ use crate::layout::{
     ErrorLayoutFailed, ErrorLayoutNoCurrent, ErrorLayoutNotCached, failed, readonly_layout_copy,
 };
 use crate::progress::Reporting;
-use crate::sync::{self, Direction, Entry, Kind};
+use crate::sync::{self, Direction, Entry, Kind, Rewind};
 use crate::table;
 use crate::vcs_index::{ErrorVcsIndexNoIndex, runtime as index_runtime};
 
@@ -88,6 +96,16 @@ const ARG_NO_STORAGE: PickerArg<'static, Flag> = arg![no_storage: Flag];
 /// Leave the Vault's Layout alone; only the index and the store move.
 const ARG_NO_LAYOUT: PickerArg<'static, Flag> = arg![no_layout: Flag];
 
+/// Move back every entry this account holds that is behind the Vault.
+const ARG_REWIND_ALL: PickerArg<'static, Flag> = arg![rewind_all: Flag];
+
+/// Move back the entry at this path, when it is behind the Vault.
+///
+/// One name cannot be both a switch and a value: a flag read for a value answers the same nothing
+/// whether it was named alone or not named at all, so `--rewind-all` carries the switch and this
+/// carries the path.
+const ARG_REWIND_PATH: PickerArg<'static, Option<String>> = arg![rewind_path: Option<String>];
+
 #[help(buffer)]
 pub fn help_sync(_: EntrySync, ec: &mut ResExitCode) {
     r_eprintln!(
@@ -104,10 +122,12 @@ pub fn desc_sync() -> Description {
 
 /// Completes what `rola sync` can be given next.
 ///
-/// The command names nothing: what moves is decided by the plan the Layout and the Vault make, and
-/// the whole of what a caller chooses is which parts of it are left alone.
+/// The command names nothing to move: what moves is decided by the plan the Layout and the Vault
+/// make, and the whole of what a caller chooses is which parts of it are left alone, and which
+/// entries it may move back. A rewind names one path, and the paths a Layout holds are what answers
+/// it.
 #[completion(EntrySync)]
-pub fn complete_sync(ctx: ShellContext) -> Suggest {
+pub fn complete_sync(ctx: ShellContext, workspace: &mut LazyRes<ResWorkspace>) -> Suggest {
     if typing_flag(&ctx) {
         return strip_written(
             &ctx,
@@ -119,11 +139,27 @@ pub fn complete_sync(ctx: ShellContext) -> Suggest {
                 ARG_NO_INDEX: t!("sync.complete.no_index"),
                 ARG_NO_STORAGE: t!("sync.complete.no_storage"),
                 ARG_NO_LAYOUT: t!("sync.complete.no_layout"),
+                ARG_REWIND_ALL: t!("sync.complete.rewind_all"),
+                ARG_REWIND_PATH: t!("sync.complete.rewind_path"),
             },
         );
     }
 
+    if filling_flag(&ctx, &ARG_REWIND_PATH) {
+        // The path a rewind names is one this Layout holds, so the answer is the Layout's own paths
+        // rather than the filesystem's: a file the Layout never recorded has no version to move back.
+        return workspace_layout(workspace.get_ref()).map_or_else(
+            || suggest!(),
+            |layout| offer(&ctx, crate::complete::layout_paths(&layout)),
+        );
+    }
+
     suggest!()
+}
+
+/// The Layout being worked in, opened for reading, or nothing when there is none to read.
+fn workspace_layout(workspace: &ResWorkspace) -> Option<Layout> {
+    workspace.as_ref().and_then(|held| held.layout().ok())
 }
 
 /// Brings the Layout being worked in together with the Vault it tracks
@@ -165,7 +201,18 @@ pub fn sync(
 
     // UNWRAP: Picking cannot fail: a positional that is absent is `None` and a flag that is absent
     // is `Inactive`, neither of them an error.
-    let (up_only, down_only, both, dry_run, no_index, no_storage, no_layout, unmatched) = args
+    let (
+        up_only,
+        down_only,
+        both,
+        dry_run,
+        no_index,
+        no_storage,
+        no_layout,
+        rewind_all,
+        rewind_path,
+        unmatched,
+    ) = args
         .pick(ARG_UP_ONLY)
         .pick(ARG_DOWN_ONLY)
         .pick(ARG_BOTH)
@@ -173,6 +220,8 @@ pub fn sync(
         .pick(ARG_NO_INDEX)
         .pick(ARG_NO_STORAGE)
         .pick(ARG_NO_LAYOUT)
+        .pick(ARG_REWIND_ALL)
+        .pick(ARG_REWIND_PATH)
         .pick(&UNMATCHED)
         .unwrap();
 
@@ -202,8 +251,33 @@ pub fn sync(
         return ErrorSyncNoLayoutDirection.into();
     }
 
+    let rewind_all = matches!(rewind_all, Flag::Active);
+
+    // A rewind is a move of the Vault's Layout, so it needs the plan a run that reads no Layout
+    // does not make. The two scopes are one answer each, and a run that named both has not said
+    // which of them it meant. A rewind is an up move, so it has no meaning beside `--down-only`.
+    // Only a run that named a rewind is refused for the other three: `--no-layout` alone is the
+    // run that moves the index and the store, and it says nothing about a rewind.
+    if (rewind_all && rewind_path.is_some())
+        || ((rewind_all || rewind_path.is_some()) && (no_layout || down))
+    {
+        return ErrorSyncRewindArgument.into();
+    }
+
+    let rewind = match rewind_path.as_deref() {
+        // The path is read here rather than later, so a word a Layout cannot name is refused with
+        // the other arguments, before anything is fetched.
+        Some(text) => match crate::layout::path_of(text) {
+            Ok(path) => Rewind::Only(path),
+            Err(next) => return next,
+        },
+        None if rewind_all => Rewind::Every,
+        None => Rewind::Off,
+    };
+
     StateSync {
         direction,
+        rewind,
         forced: **force,
         dry_run: matches!(dry_run, Flag::Active),
         concurrency: **concurrency,
@@ -217,10 +291,12 @@ pub fn sync(
 }
 
 /// The state a sync starts in.
-#[derive(Grouped, Clone, Copy)]
+#[derive(Grouped, Clone)]
 pub struct StateSync {
     /// How far the run is to go.
     direction: Direction,
+    /// Which entries may be published over the Vault's rather than pulled down.
+    rewind: Rewind,
     /// Whether a version whose chain moved apart may go up anyway.
     forced: bool,
     /// How many connections the content is carried over when there is more than one key to move.
@@ -250,6 +326,7 @@ pub fn handle_sync(
     current: &mut LazyRes<ResCurrentAccount>,
     index: &mut LazyRes<ResVCSIndex>,
     storage: &mut LazyRes<ResStorageSet>,
+    confirm: &ResConfirm,
     progress: &ResProgressSetting,
 ) -> Next {
     workspace.get_ref().check()?;
@@ -317,7 +394,7 @@ pub fn handle_sync(
         match plan_with(
             &reporting.progress(),
             &carry,
-            state,
+            &state,
             &account_name,
             &vault_name,
         ) {
@@ -343,12 +420,13 @@ pub fn handle_sync(
     if state.dry_run {
         let next = planned(
             plan.as_ref(),
-            state,
+            &state,
             DEFAULT_LAYOUT_NAME.to_owned(),
             vault_name,
         );
 
         reporting.finish();
+        hint_no_rewind(&state, plan.as_ref());
 
         return next;
     }
@@ -363,15 +441,40 @@ pub fn handle_sync(
         return ErrorSyncBlocked.into();
     }
 
+    // A rewind moves shared history back, which is the one thing a reader should see before it
+    // happens rather than after: what is to move back is drawn, and the run asks once. `--force`
+    // answers the question the way it answers every other, and a dry run has already answered by
+    // printing the plan and writing nothing.
+    let rewinds: Vec<Entry> = plan.as_ref().map_or_else(Vec::new, |plan| {
+        plan.entries
+            .iter()
+            .filter(|entry| entry.kind == Kind::Rewind)
+            .cloned()
+            .collect()
+    });
+    if !rewinds.is_empty() && !state.forced {
+        if let Some(drawn) = drawn_entries(&rewinds) {
+            eprintln!("{drawn}");
+        }
+
+        let question = t!("sync.confirm_rewind", count = rewinds.len());
+        if !confirm.ask::<YesConfirm>(&question) {
+            reporting.finish();
+
+            return ResultSyncDeclined.into();
+        }
+    }
+
     let outcome = carry_with(
         &reporting.progress(),
         plan.as_ref(),
-        state,
+        &state,
         &carry,
         &vault_name,
         &account_name,
     );
     reporting.finish();
+    hint_no_rewind(&state, plan.as_ref());
 
     match outcome {
         Ok(carried) => {
@@ -393,6 +496,26 @@ pub fn handle_sync(
         }
         Err(error) => error.into(),
     }
+}
+
+/// Says on stderr that a run asked for a rewind and found nothing to move back.
+///
+/// A run that named one of the two flags and got a plan without a rewind has nothing wrong to
+/// report: the work is what it is. What it would otherwise miss is that the flag did nothing, which
+/// is the one thing a reader who asked for a rewind is looking for.
+fn hint_no_rewind(state: &StateSync, plan: Option<&sync::Plan>) {
+    if state.rewind == Rewind::Off {
+        return;
+    }
+    let Some(plan) = plan else {
+        return;
+    };
+    if plan.entries.iter().any(|entry| entry.kind == Kind::Rewind) {
+        return;
+    }
+
+    eprintln!("{}", warn_line!(t!("sync.hint_no_rewind").trim()));
+    eprintln!("{}", help_line!(t!("sync.hint_no_rewind_help").trim()));
 }
 
 /// What a run that was carried out answers with.
@@ -417,7 +540,7 @@ fn done(plan: Option<&sync::Plan>, layout: String, vault: String, carried: Carri
 }
 
 /// What a run that only wants to know asks for: the plan, and nothing done.
-fn planned(plan: Option<&sync::Plan>, state: StateSync, layout: String, vault: String) -> Next {
+fn planned(plan: Option<&sync::Plan>, state: &StateSync, layout: String, vault: String) -> Next {
     let (entries, up_to_date, forced) = plan.map_or_else(
         || (Vec::new(), 0, state.forced),
         |plan| (plan.entries.clone(), plan.up_to_date, plan.forced),
@@ -449,7 +572,7 @@ fn planned(plan: Option<&sync::Plan>, state: StateSync, layout: String, vault: S
 fn plan_with(
     progress: &Progress,
     carry: &Carry<'_>,
-    state: StateSync,
+    state: &StateSync,
     account_name: &str,
     vault_name: &str,
 ) -> Result<Option<sync::Plan>, PlanRefusal> {
@@ -487,6 +610,7 @@ fn plan_with(
             account_name,
             state.direction,
             state.forced,
+            state.rewind.clone(),
             // The command has no way to stop a run, so the token it hands the library is never
             // set: a `rola sync` runs to its end, exactly as it did before it was cancellable.
             &librorolala::write::Cancellation::new(),
@@ -552,7 +676,7 @@ struct Carried {
 fn carry_with(
     progress: &Progress,
     plan: Option<&sync::Plan>,
-    state: StateSync,
+    state: &StateSync,
     carry: &Carry<'_>,
     vault_name: &str,
     account_name: &str,
@@ -562,6 +686,7 @@ fn carry_with(
         no_content: t!("sync.write_no_content").trim().to_owned(),
         missing: t!("sync.write_missing").trim().to_owned(),
         force: t!("sync.write_force").trim().to_owned(),
+        rewind: t!("sync.write_rewind").trim().to_owned(),
         refused: t!("sync.write_refused").trim().to_owned(),
         kind_mismatch: t!("sync.kind_mismatch").trim().to_owned(),
         written: t!("sync.write_written").trim().to_owned(),
@@ -579,6 +704,7 @@ fn carry_with(
     };
     let options = librorolala::write::sync_apply::Options {
         forced: state.forced,
+        rewind: !matches!(state.rewind, Rewind::Off),
         concurrency: state.concurrency,
         skip,
     };
@@ -774,6 +900,44 @@ pub fn render_error_sync_no_layout_direction(
     ec.exit_code = EC_ERR_SYNC_ARGUMENT;
 }
 
+/// Error: a rewind was named beside something that leaves it no meaning.
+///
+/// A rewind is a move of the Vault's Layout, so `--no-layout` has no plan for it. The two scopes are
+/// one answer each, so naming both says nothing about which was meant. It is an up move, so
+/// `--down-only` contradicts it. Each of the three is refused rather than quietly resolved, since
+/// the run would otherwise do something other than what was asked.
+#[derive(Grouped)]
+pub struct ErrorSyncRewindArgument;
+
+impl Failure for ErrorSyncRewindArgument {
+    fn name(&self) -> &'static str {
+        "error_sync_rewind_argument"
+    }
+
+    fn reason(&self) -> String {
+        t!("sync.err_rewind_argument").trim().to_string()
+    }
+}
+
+failure!(ErrorSyncRewindArgument);
+
+#[renderer(buffer)]
+pub fn render_error_sync_rewind_argument(error: ErrorSyncRewindArgument, ec: &mut ResExitCode) {
+    r_eprintln!("{}", err_line!(error.reason()));
+    r_eprintln!("{}", help_line!(t!("sync.err_rewind_argument_help").trim()));
+    ec.exit_code = EC_ERR_SYNC_ARGUMENT;
+}
+
+/// Result: a run was declined, so nothing was written.
+#[derive(Grouped)]
+pub struct ResultSyncDeclined;
+
+#[renderer(buffer)]
+pub fn render_result_sync_declined(_: ResultSyncDeclined, ec: &mut ResExitCode) {
+    r_eprintln!("{}", help_line!(t!("sync.result_declined").trim()));
+    ec.exit_code = EC_CANCELLED;
+}
+
 /// Result: a plan was made.
 // What a plan says of each part is a flag, and `--json` writes the four by name: grouping them
 // would change what a program reads for no gain a reader of the plan would see.
@@ -808,36 +972,8 @@ pub struct ResultSyncPlan {
 
 #[renderer(buffer)]
 pub fn render_result_sync_plan(result: ResultSyncPlan) {
-    if !result.entries.is_empty() {
-        let mut drawn = Table::new([
-            Column::auto(t!("common.table.kind")),
-            Column::auto(t!("common.table.path")),
-            Column::auto(t!("common.table.remote")),
-            Column::auto(t!("common.table.uuid")),
-        ]);
-
-        for entry in &result.entries {
-            let path = entry
-                .local_path
-                .as_deref()
-                .or(entry.remote_path.as_deref())
-                .unwrap_or("-");
-            let path = if path.is_empty() { "." } else { path };
-            let remote = entry
-                .remote_path
-                .as_deref()
-                .or(entry.planned_path.as_deref())
-                .unwrap_or("-");
-
-            drawn.row([
-                Cell::text(kind_token(entry.kind)),
-                table::path(path),
-                table::path(remote),
-                table::identity(&entry.uuid),
-            ]);
-        }
-
-        r_println!("{}", drawn.render());
+    if let Some(drawn) = drawn_entries(&result.entries) {
+        r_println!("{drawn}");
     }
 
     // A plan of nothing is not what a run that read no Layout would do, it moves the index and the
@@ -877,6 +1013,47 @@ pub fn render_result_sync_plan(result: ResultSyncPlan) {
     }) {
         r_eprintln!("{}", warn_line!(t!("sync.hint_root_name").trim()));
     }
+}
+
+/// What a plan's entries look like as a table, or nothing when the plan names none.
+///
+/// The plan a dry run prints and the rows a rewind shows before it is confirmed are the same table,
+/// drawn the same way: a reader who was shown one and asked about the other must be looking at the
+/// same picture.
+fn drawn_entries(entries: &[Entry]) -> Option<String> {
+    if entries.is_empty() {
+        return None;
+    }
+
+    let mut drawn = Table::new([
+        Column::auto(t!("common.table.kind")),
+        Column::auto(t!("common.table.path")),
+        Column::auto(t!("common.table.remote")),
+        Column::auto(t!("common.table.uuid")),
+    ]);
+
+    for entry in entries {
+        let path = entry
+            .local_path
+            .as_deref()
+            .or(entry.remote_path.as_deref())
+            .unwrap_or("-");
+        let path = if path.is_empty() { "." } else { path };
+        let remote = entry
+            .remote_path
+            .as_deref()
+            .or(entry.planned_path.as_deref())
+            .unwrap_or("-");
+
+        drawn.row([
+            Cell::text(kind_token(entry.kind)),
+            table::path(path),
+            table::path(remote),
+            table::identity(&entry.uuid),
+        ]);
+    }
+
+    Some(drawn.render())
 }
 
 /// What a run that read no Layout would move, in words.
@@ -985,6 +1162,7 @@ fn kind_token(kind: Kind) -> &'static str {
         Kind::Create => "create",
         Kind::Send => "send",
         Kind::Receive => "receive",
+        Kind::Rewind => "rewind",
         Kind::Diverged => "diverged",
         Kind::Refused => "refused",
         Kind::Blocked => "blocked",

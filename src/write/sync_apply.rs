@@ -131,6 +131,12 @@ pub struct Skip {
 pub struct Options {
     /// Whether a version whose chain moved apart may go up anyway.
     pub forced: bool,
+    /// Whether a version below the Vault's may be published over it.
+    ///
+    /// A plan names a [`Kind::Rewind`] only for a run that asked for one, so this is what refuses a
+    /// plan handed back by a run that did not: the plan already says what it moves, and what it may
+    /// not do is decided here rather than trusted from the caller.
+    pub rewind: bool,
     /// How many connections the content is carried over.
     pub concurrency: usize,
     /// What the run leaves alone.
@@ -148,6 +154,8 @@ pub struct Messages {
     pub missing: String,
     /// A version the run may force.
     pub force: String,
+    /// A version below the Vault's that the run was not asked to publish.
+    pub rewind: String,
     /// An entry the account does not hold.
     pub refused: String,
     /// A file and a tree named by one Uuid.
@@ -171,6 +179,7 @@ impl Default for Messages {
             no_content: "the entry's content is not here".to_owned(),
             missing: "the entry is missing".to_owned(),
             force: "the version moved apart, so only --force sends it".to_owned(),
+            rewind: "the version is below the Vault's, so only --rewind-path or --rewind-all moves it back".to_owned(),
             refused: "another account holds the entry".to_owned(),
             kind_mismatch: "a file and a tree share the Uuid".to_owned(),
             written: "written".to_owned(),
@@ -363,6 +372,7 @@ pub fn apply(
     apply_entries(
         &ups,
         options.forced,
+        options.rewind,
         carry,
         vault_name,
         account_name,
@@ -635,6 +645,9 @@ fn content_of(
         }
 
         let pull = entry.kind == Kind::Receive;
+        // A rewind names a version below the Vault's, which the Vault already holds: it is on the
+        // chain under the version it is at, so the Vault's index and its store both have it. There
+        // is nothing to ask the store for, so a rewind is not a push.
         let push = match entry.kind {
             Kind::Create | Kind::Send => true,
             Kind::Diverged => options.forced,
@@ -951,11 +964,12 @@ fn remove_stale(root: &Path, previous: &TreeStructure, structure: &TreeStructure
 /// Returns the exchange's own failure, or the outcomes that will not read.
 #[allow(
     clippy::too_many_arguments,
-    reason = "the apply answers into the run's counter, the refs it wrote and the failures it gathered, which the caller holds"
+    reason = "the apply answers into the run's counter, the refs it wrote and the failures it gathered, which the caller holds, beside the two switches it reads"
 )]
 fn apply_entries(
     ups: &[&Entry],
     forced: bool,
+    rewind: bool,
     carry: &Carry<'_>,
     vault_name: &str,
     account_name: &str,
@@ -989,9 +1003,14 @@ fn apply_entries(
                 });
                 create_entries.push(entry);
             }
-            Kind::Send | Kind::Diverged => {
+            Kind::Send | Kind::Diverged | Kind::Rewind => {
                 if entry.kind == Kind::Diverged && !forced {
                     failed.push(format!("{}: {}", entry.uuid, carry.messages.force));
+
+                    continue;
+                }
+                if entry.kind == Kind::Rewind && !rewind {
+                    failed.push(format!("{}: {}", entry.uuid, carry.messages.rewind));
 
                     continue;
                 }
@@ -1234,7 +1253,7 @@ fn remember_written(
             )
             .map_err(|error| error.to_string())
         }
-        Kind::Send | Kind::Diverged => {
+        Kind::Send | Kind::Diverged | Kind::Rewind => {
             set_cached_version(copy, id, *version.digest()).map_err(|error| error.to_string())
         }
         _ => Ok(()),
@@ -1325,6 +1344,9 @@ pub fn sync_at(
             account,
             direction,
             forced,
+            // The one-shot export carries no rewind: a C caller names one direction and whether it
+            // may change history, and moving an entry back is only reachable through the request.
+            sync::Rewind::Off,
             // A one-shot export has no handle to be cancelled by, so the run it makes is
             // never stopped. The request-shaped entries take the caller's own flag.
             &Cancellation::new(),
@@ -1347,6 +1369,8 @@ pub fn sync_at(
     };
     let options = Options {
         forced,
+        // The one-shot export cannot ask for a rewind, and its plan never names one.
+        rewind: false,
         concurrency: 1,
         skip: Skip {
             index: !index,
@@ -1608,6 +1632,10 @@ impl SyncRequest {
         };
         let options = Options {
             forced: self.forced,
+            // The plan is made from this same request just above, so a rewind in it is one this run
+            // asked for. `prepare` has already refused a path that does not read, which is why the
+            // switch is the flag rather than a second read of it.
+            rewind: self.rewind_all || self.rewind_path.is_some(),
             concurrency: self.common.concurrency,
             skip: Skip {
                 index: !self.index,
@@ -2138,6 +2166,7 @@ mod carry_tests {
         fn skipped() -> Options {
             Options {
                 forced: false,
+                rewind: false,
                 concurrency: 1,
                 skip: Skip {
                     index: true,
@@ -2250,6 +2279,37 @@ mod carry_tests {
         assert_eq!(applied.failed.len(), 3);
     }
 
+    /// A rewind the run was not asked for is reported rather than written.
+    ///
+    /// The plan a caller hands back may have been made by a run that asked for a rewind, so what the
+    /// request allows is read here rather than trusted from the plan.
+    #[test]
+    fn a_rewind_without_the_run_that_asked_for_it_is_reported() {
+        let fixture = Fixture::new("rewind-gate");
+        let carry = fixture.carry();
+        let plan = Plan {
+            layout: "main".to_owned(),
+            vault: "vault".to_owned(),
+            forced: false,
+            entries: vec![entry(1, Kind::Rewind)],
+            up_to_date: 0,
+        };
+
+        let applied = apply(
+            &Progress::silent(),
+            Some(&plan),
+            Fixture::skipped(),
+            &carry,
+            "vault",
+            "alice",
+            &Cancellation::new(),
+        )
+        .unwrap();
+
+        assert_eq!(applied.applied, 0);
+        assert_eq!(applied.failed.len(), 1);
+    }
+
     /// Content is named only for entries that move, and only when the index holds the version.
     #[test]
     fn only_a_moving_entry_names_content() {
@@ -2265,7 +2325,14 @@ mod carry_tests {
             remote_version: Some(Key::new([8_u8; 32]).hex()),
             ..entry(4, Kind::Receive)
         };
-        let entries: Vec<&Entry> = vec![&still, &broken, &unheld, &pulling];
+        // A rewind names a version below the Vault's, which the Vault already holds, so it asks for
+        // no content either way.
+        let back = Entry {
+            local_version: Some(Key::new([9_u8; 32]).hex()),
+            remote_version: Some(Key::new([8_u8; 32]).hex()),
+            ..entry(5, Kind::Rewind)
+        };
+        let entries: Vec<&Entry> = vec![&still, &broken, &unheld, &pulling, &back];
 
         let (receive, send) =
             content_of(&entries, Fixture::skipped(), &carry, &Cancellation::new()).unwrap();
