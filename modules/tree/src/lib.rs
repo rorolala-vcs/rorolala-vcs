@@ -24,7 +24,7 @@ pub use merge::{Merged, merge};
 pub use node::{MAX_DEPTH, NodeEntry, NodeEntryKind, NodeSource, TreeNode, TreeNodes, TreeReader};
 pub use rules::TreeRules;
 pub use scan::{Scanned, scan};
-pub use staging::Staging;
+pub use staging::{EntryUpdate, Staging, updates_between};
 pub use status::{
     Change, ChangeKind, Conflict, TreeStatus, Untracked, compare, conflict_copy, diff,
 };

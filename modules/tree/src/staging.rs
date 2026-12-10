@@ -2,19 +2,102 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::str::FromStr as _;
 
 use rorolala_storage::{
-    Batch, LockError, Lockable, LockingGuard, RorolalaStorage, StorageBackend as _, store_file,
+    Batch, Blake3Hash, Key, LockError, Lockable, LockingGuard, RorolalaStorage,
+    StorageBackend as _, store_file,
 };
 use rorolala_utils_location::mark_hidden;
 use rorolala_utils_mapped::Mapped;
+use uuid::Uuid;
 
 use crate::TreeError;
-use crate::consts::{CONFLICTS, DESCRIPTION, LOCK, MARK, STAGED_TREE, STAGING};
+use crate::consts::{CONFLICTS, DESCRIPTION, LOCK, MARK, STAGED_ENTRIES, STAGED_TREE, STAGING};
 use crate::files;
 use crate::node::TreeNodes;
 use crate::scan::mode_of;
 use crate::structure::{TreeEntry, TreeStructure};
+
+/// One change to a position that the staged structure cannot say by itself.
+///
+/// A tree version records the positions it holds; it does not record that one of them came from
+/// another `Uuid` or moved to another version. A commit names those, so the staging area keeps them
+/// beside the structure until the commit writes them into the version.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum EntryUpdate {
+    /// The `Uuid` at `path` became another one, or a path that held no position became one.
+    Uuid {
+        /// The tree-root relative path.
+        path: String,
+        /// What the path held before, or nothing when it held no position.
+        old: Option<Uuid>,
+        /// What it holds now.
+        new: Uuid,
+    },
+    /// The `Uuid` at `path` stayed the same and the version it pins moved.
+    Version {
+        /// The tree-root relative path.
+        path: String,
+        /// The `Uuid` the path pins.
+        id: Uuid,
+        /// The version it pinned.
+        old: Blake3Hash,
+        /// The version it pins now.
+        new: Blake3Hash,
+    },
+}
+
+impl EntryUpdate {
+    /// The path the update is about.
+    #[must_use]
+    pub fn path(&self) -> &str {
+        match self {
+            Self::Uuid { path, .. } | Self::Version { path, .. } => path,
+        }
+    }
+}
+
+/// The updates that take `recorded` to `staged`, for the positions they hold.
+///
+/// A path that stopped being a position says nothing: the structure's own difference already says it,
+/// and a removal has no `Uuid` to name. A path that became one names no `Uuid` before it, which is
+/// written as `-`.
+#[must_use]
+pub fn updates_between(recorded: &TreeStructure, staged: &TreeStructure) -> Vec<EntryUpdate> {
+    let mut updates = Vec::new();
+
+    for entry in staged.entries() {
+        let Some(record) = entry.record() else {
+            continue;
+        };
+
+        match recorded.entry(entry.path()).and_then(TreeEntry::record) {
+            Some(was) if was.id() == record.id() => {
+                if was.version() != record.version() {
+                    updates.push(EntryUpdate::Version {
+                        path: entry.path().to_owned(),
+                        id: record.id(),
+                        old: was.version(),
+                        new: record.version(),
+                    });
+                }
+            }
+            Some(was) => updates.push(EntryUpdate::Uuid {
+                path: entry.path().to_owned(),
+                old: Some(was.id()),
+                new: record.id(),
+            }),
+            None => updates.push(EntryUpdate::Uuid {
+                path: entry.path().to_owned(),
+                old: None,
+                new: record.id(),
+            }),
+        }
+    }
+
+    updates
+}
 
 /// The staging area of the tree at one root.
 ///
@@ -92,8 +175,87 @@ impl Staging {
         self.ensure_store()?;
 
         let nodes = TreeNodes::from_structure(structure)?;
+        files::write(&self.structure_path(), &nodes.encode())?;
 
-        files::write(&self.structure_path(), &nodes.encode())
+        // A record of what changed describes the structure it was staged with, so a structure
+        // written on its own leaves none: a reader that finds no record reads the difference it can
+        // see, while a record left beside another structure would name changes this one does not
+        // hold.
+        files::remove(&self.entry_updates_path())?;
+
+        Ok(())
+    }
+
+    /// Writes `staged` down as what is staged, beside the changes that take `recorded` to it.
+    ///
+    /// Every run that stages a position writes through this, so the structure and the record of what
+    /// changed cannot come to name different things.
+    ///
+    /// # Errors
+    ///
+    /// Returns what [`write_structure`](Self::write_structure) does, and [`TreeError::Io`] when the
+    /// record cannot be written.
+    pub fn write_staged(
+        &self,
+        recorded: &TreeStructure,
+        staged: &TreeStructure,
+    ) -> Result<(), TreeError> {
+        self.write_structure(staged)?;
+
+        self.write_entry_updates(&updates_between(recorded, staged))
+    }
+
+    /// The entry changes staged here, in path order.
+    ///
+    /// A record this build did not write is answered as no record rather than as a failure: it is
+    /// what a commit names beyond the structure, and a run that cannot read it falls back to the
+    /// structure's own difference instead of refusing to commit.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`TreeError::Io`] when the file is there and cannot be read.
+    pub fn entry_updates(&self) -> Result<Vec<EntryUpdate>, TreeError> {
+        let Some(text) = files::read_text(&self.entry_updates_path())? else {
+            return Ok(Vec::new());
+        };
+
+        Ok(parse_updates(&text).unwrap_or_default())
+    }
+
+    /// Writes `updates` as the entry changes staged here, or clears the record when there are none.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`TreeError::Io`] when the file cannot be written or removed.
+    pub fn write_entry_updates(&self, updates: &[EntryUpdate]) -> Result<(), TreeError> {
+        if updates.is_empty() {
+            files::remove(&self.entry_updates_path())?;
+
+            return Ok(());
+        }
+
+        let mut ordered: Vec<&EntryUpdate> = updates.iter().collect();
+        ordered.sort_by(|left, right| left.path().cmp(right.path()));
+
+        let mut text = String::new();
+        for update in ordered {
+            text.push_str(&format_update(update));
+        }
+
+        files::write(&self.entry_updates_path(), text.as_bytes())
+    }
+
+    /// Records `update` as one change, replacing what the same path said before.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`TreeError::Io`] when the record cannot be read or written.
+    pub fn record_entry_update(&self, update: &EntryUpdate) -> Result<(), TreeError> {
+        let mut updates = self.entry_updates()?;
+        updates.retain(|held| held.path() != update.path());
+        updates.push(update.clone());
+
+        self.write_entry_updates(&updates)
     }
 
     /// The description staged for the next version, when one is.
@@ -288,6 +450,12 @@ impl Staging {
         self.directory().join(STAGED_TREE)
     }
 
+    /// The file the entry changes are kept in.
+    #[must_use]
+    pub fn entry_updates_path(&self) -> PathBuf {
+        self.directory().join(STAGED_ENTRIES)
+    }
+
     /// The file the description is kept in.
     #[must_use]
     pub fn description_path(&self) -> PathBuf {
@@ -317,16 +485,123 @@ impl Lockable for Staging {
     }
 }
 
+/// Writes one entry change as a line of the record.
+fn format_update(update: &EntryUpdate) -> String {
+    match update {
+        EntryUpdate::Uuid { path, old, new } => {
+            let old = old.map_or_else(|| "-".to_owned(), |id| id.to_string());
+
+            format!("U\t{}\t{old}\t{new}\n", escape(path))
+        }
+        EntryUpdate::Version { path, id, old, new } => {
+            format!(
+                "V\t{}\t{id}\t{}\t{}\n",
+                escape(path),
+                Key::new(*old).hex(),
+                Key::new(*new).hex()
+            )
+        }
+    }
+}
+
+/// The entry changes `text` names, or nothing when it is not a record this build wrote.
+fn parse_updates(text: &str) -> Option<Vec<EntryUpdate>> {
+    let mut updates = Vec::new();
+
+    for line in text.lines() {
+        if line.is_empty() {
+            continue;
+        }
+
+        let mut fields = line.split('\t');
+        let update = match fields.next()? {
+            "U" => {
+                let path = unescape(fields.next()?)?;
+                let old = match fields.next()? {
+                    "-" => None,
+                    text => Some(Uuid::from_str(text).ok()?),
+                };
+                let new = Uuid::from_str(fields.next()?).ok()?;
+
+                EntryUpdate::Uuid { path, old, new }
+            }
+            "V" => {
+                let path = unescape(fields.next()?)?;
+                let id = Uuid::from_str(fields.next()?).ok()?;
+                let old = Key::from_str(fields.next()?).ok()?;
+                let new = Key::from_str(fields.next()?).ok()?;
+
+                EntryUpdate::Version {
+                    path,
+                    id,
+                    old: *old.digest(),
+                    new: *new.digest(),
+                }
+            }
+            _ => return None,
+        };
+
+        if fields.next().is_some() {
+            return None;
+        }
+
+        updates.push(update);
+    }
+
+    Some(updates)
+}
+
+/// Writes a path so that a tab, a newline or a backslash in it stays part of the path.
+fn escape(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+
+    for character in text.chars() {
+        match character {
+            '\\' => out.push_str("\\\\"),
+            '\t' => out.push_str("\\t"),
+            '\n' => out.push_str("\\n"),
+            other => out.push(other),
+        }
+    }
+
+    out
+}
+
+/// The path `text` writes, or nothing when its escapes are not ones this build writes.
+fn unescape(text: &str) -> Option<String> {
+    let mut out = String::with_capacity(text.len());
+    let mut characters = text.chars();
+
+    while let Some(character) = characters.next() {
+        if character != '\\' {
+            out.push(character);
+
+            continue;
+        }
+
+        match characters.next()? {
+            '\\' => out.push('\\'),
+            't' => out.push('\t'),
+            'n' => out.push('\n'),
+            _ => return None,
+        }
+    }
+
+    Some(out)
+}
+
 #[cfg(test)]
 mod tests {
     use std::fs;
     use std::path::PathBuf;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
+    use rorolala_layout::{EntryKind as TargetKind, MutableData};
     use rorolala_storage::{Key, LockError, Lockable as _};
+    use uuid::Uuid;
 
-    use super::Staging;
-    use crate::structure::{FileMode, TreeEntry, TreeStructure};
+    use super::{EntryUpdate, Staging, updates_between};
+    use crate::structure::{EntryRecord, FileMode, TreeEntry, TreeStructure};
 
     /// A directory of its own, emptied first so a rerun starts clean.
     fn scratch(label: &str) -> PathBuf {
@@ -406,5 +681,181 @@ mod tests {
 
         drop(guard);
         assert!(!staging.is_locking());
+    }
+
+    /// A position at `path` pinning `id` at the version `version`.
+    fn position(path: &str, id: u128, version: u8) -> TreeEntry {
+        let data = MutableData::new(Some("alice".to_owned()), [version; 32], String::new())
+            .with_kind(TargetKind::File);
+        let record =
+            EntryRecord::of(Uuid::from_u128(id), &data, Key::new([version.max(1); 32])).unwrap();
+
+        TreeEntry::entry(path, record)
+    }
+
+    /// What one staging run names beyond the structure is what took it there.
+    #[test]
+    fn the_record_of_a_run_is_the_difference_from_what_it_records() {
+        let recorded = TreeStructure::build(
+            None,
+            [
+                position("kept.psd", 1, 1),
+                position("moved.psd", 2, 1),
+                position("gone.psd", 3, 1),
+                TreeEntry::file("plain.psd", FileMode::Regular, Key::new([9; 32])),
+            ],
+        )
+        .unwrap();
+        let staged = TreeStructure::build(
+            None,
+            [
+                position("kept.psd", 1, 2),
+                position("moved.psd", 4, 1),
+                position("plain.psd", 5, 1),
+                TreeEntry::directory("fresh"),
+            ],
+        )
+        .unwrap();
+
+        let updates = updates_between(&recorded, &staged);
+
+        // One version moved, one `Uuid` changed, one plain file became a position, and the position
+        // that is gone says nothing: the structure already does.
+        assert_eq!(
+            updates,
+            [
+                EntryUpdate::Version {
+                    path: "kept.psd".to_owned(),
+                    id: Uuid::from_u128(1),
+                    old: [1; 32],
+                    new: [2; 32],
+                },
+                EntryUpdate::Uuid {
+                    path: "moved.psd".to_owned(),
+                    old: Some(Uuid::from_u128(2)),
+                    new: Uuid::from_u128(4),
+                },
+                EntryUpdate::Uuid {
+                    path: "plain.psd".to_owned(),
+                    old: None,
+                    new: Uuid::from_u128(5),
+                },
+            ]
+        );
+    }
+
+    /// A record written is read back, one path keeping the last word about it.
+    #[test]
+    fn an_entry_change_is_written_and_read_back() {
+        let root = scratch("updates");
+        let staging = Staging::new(&root);
+
+        assert_eq!(staging.entry_updates().unwrap(), Vec::new());
+
+        let first = EntryUpdate::Uuid {
+            path: "a.psd".to_owned(),
+            old: None,
+            new: Uuid::from_u128(1),
+        };
+        let second = EntryUpdate::Version {
+            path: "a.psd".to_owned(),
+            id: Uuid::from_u128(1),
+            old: [1; 32],
+            new: [2; 32],
+        };
+
+        staging.record_entry_update(&first).unwrap();
+        staging.record_entry_update(&second).unwrap();
+
+        assert_eq!(staging.entry_updates().unwrap(), vec![second]);
+
+        staging.write_entry_updates(&[]).unwrap();
+        assert_eq!(staging.entry_updates().unwrap(), Vec::new());
+        assert!(!staging.entry_updates_path().exists());
+    }
+
+    /// A path holding a tab or a newline keeps it as part of the path.
+    #[test]
+    fn a_path_that_holds_a_separator_is_written_down_and_read_back() {
+        let root = scratch("escape");
+        let staging = Staging::new(&root);
+        let update = EntryUpdate::Uuid {
+            path: "odd\tname\nwith\\marks".to_owned(),
+            old: None,
+            new: Uuid::from_u128(7),
+        };
+
+        staging.record_entry_update(&update).unwrap();
+
+        assert_eq!(staging.entry_updates().unwrap(), vec![update]);
+        let text = fs::read_to_string(staging.entry_updates_path()).unwrap();
+        assert_eq!(text.lines().count(), 1);
+    }
+
+    /// A record this build did not write is no record, so a commit falls back to the structure.
+    #[test]
+    fn a_record_this_build_did_not_write_is_no_record() {
+        let root = scratch("garbage");
+        let staging = Staging::new(&root);
+        staging.ensure_store().unwrap();
+
+        fs::write(staging.entry_updates_path(), "X\tnonsense\n").unwrap();
+        assert_eq!(staging.entry_updates().unwrap(), Vec::new());
+
+        fs::write(staging.entry_updates_path(), "U\ta.psd\t-\n").unwrap();
+        assert_eq!(staging.entry_updates().unwrap(), Vec::new());
+    }
+
+    /// A run that stages writes the structure and what took it there in one go.
+    #[test]
+    fn a_staged_structure_is_written_with_its_entry_changes() {
+        let root = scratch("staged");
+        let staging = Staging::new(&root);
+        let recorded = TreeStructure::build(
+            None,
+            [TreeEntry::file(
+                "a.psd",
+                FileMode::Regular,
+                Key::new([1; 32]),
+            )],
+        )
+        .unwrap();
+        let staged = TreeStructure::build(None, [position("a.psd", 2, 3)]).unwrap();
+
+        staging.write_staged(&recorded, &staged).unwrap();
+
+        assert_eq!(staging.structure().unwrap(), Some(staged));
+        assert_eq!(
+            staging.entry_updates().unwrap(),
+            [EntryUpdate::Uuid {
+                path: "a.psd".to_owned(),
+                old: None,
+                new: Uuid::from_u128(2),
+            }]
+        );
+    }
+
+    /// A structure written without its changes leaves none: the changes name the structure they
+    /// were staged with, and a record left beside another one would name what it does not hold.
+    #[test]
+    fn a_structure_written_alone_leaves_no_record() {
+        let root = scratch("alone");
+        let staging = Staging::new(&root);
+        let recorded = TreeStructure::build(
+            None,
+            [TreeEntry::file(
+                "a.psd",
+                FileMode::Regular,
+                Key::new([1; 32]),
+            )],
+        )
+        .unwrap();
+        let staged = TreeStructure::build(None, [position("a.psd", 2, 3)]).unwrap();
+
+        staging.write_staged(&recorded, &staged).unwrap();
+        assert_eq!(staging.entry_updates().unwrap().len(), 1);
+
+        staging.write_structure(&recorded).unwrap();
+        assert_eq!(staging.entry_updates().unwrap(), Vec::new());
     }
 }

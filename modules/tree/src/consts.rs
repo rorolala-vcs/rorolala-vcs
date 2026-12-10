@@ -18,6 +18,13 @@ pub const STAGING: &str = "staging";
 /// The staged tree structure, inside the staging store.
 pub const STAGED_TREE: &str = "tree";
 
+/// The entry changes a commit would carry, inside the staging store.
+///
+/// It is what the structure cannot say on its own: the structure names the positions a tree holds,
+/// but a commit also has to say which of them came from another `Uuid` and which moved to another
+/// version, which is what a reader of the version history asks for.
+pub const STAGED_ENTRIES: &str = "entries";
+
 /// The tree's baseline, inside the mark.
 pub const BASELINE: &str = "base";
 
