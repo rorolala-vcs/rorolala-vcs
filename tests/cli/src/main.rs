@@ -59,6 +59,7 @@ fn main() {
     let copying = sandbox.join("copying");
     let records = sandbox.join("records");
     let undone = sandbox.join("undone");
+    let entries = sandbox.join("entries");
 
     for dir in [
         &home,
@@ -88,6 +89,7 @@ fn main() {
         &copying,
         &records,
         &undone,
+        &entries,
     ] {
         fs::create_dir_all(dir).expect("a sandbox directory");
     }
@@ -122,6 +124,7 @@ fn main() {
     git_rola_tree(&rola, &tree_project, &mut checked);
     accounts(&rola, &plain, &ws, &mut checked);
     lookback(&rola, &ws, &mut checked);
+    tree_entries(&rola, &entries, &mut checked);
     merging(&rola, &ws, &files, &mut checked);
     shared_history(&rola, &joining, &files, &mut checked);
     ignore_rules(&rola, &ignoreme, &mut checked);
@@ -2446,6 +2449,110 @@ fn lookback(rola: &Rola, ws: &Path, checked: &mut Checked) {
     // so it still reads when a run beside the file names it that way.
     let ran = rola.run(&models, &["status", "models/hero.psd"]);
     checked.exits("a path written from the root still reads", &ran, 0);
+}
+
+/// Recording a place inside a tree: a plain file becomes a position the tree's staging area holds,
+/// and the Layout records the tree rather than the place.
+fn tree_entries(rola: &Rola, dir: &Path, checked: &mut Checked) {
+    let ran = rola.run(dir, &["init"]);
+    checked.exits("a Workspace is made to record tree places in", &ran, 0);
+
+    let ran = rola.run(dir, &["key", "generate", "--install", "treekeeper"]);
+    checked.exits("a key pair is made for the tree's work", &ran, 0);
+    let ran = rola.run(dir, &["account", "treekeeper"]);
+    checked.exits("the tree's work acts as that account", &ran, 0);
+
+    // A tree recorded as one entry of the Layout.
+    fs::create_dir_all(dir.join("tree")).expect("a tree to record");
+    fs::write(dir.join("tree/a.psd"), b"one").expect("a file in the tree");
+    let ran = rola.run(dir, &["tree", "init", "tree"]);
+    checked.exits("the directory becomes a tree", &ran, 0);
+    let ran = rola.run(dir, &["tree", "add", "tree"]);
+    checked.exits("the tree's work is staged", &ran, 0);
+    let ran = rola.run(
+        dir,
+        &["track", "tree", "--message", "the tree", "--no-editor"],
+    );
+    checked.exits("the tree is recorded", &ran, 0);
+
+    // A plain file inside the tree is a place of it, not a path of the Layout.
+    fs::write(dir.join("tree/plain.txt"), b"plain").expect("a file inside the tree");
+    let ran = rola.run(
+        dir,
+        &[
+            "track",
+            "tree/plain.txt",
+            "--message",
+            "a place",
+            "--no-editor",
+        ],
+    );
+    checked.exits("a file inside a tree is recorded", &ran, 0);
+
+    let updates = fs::read_to_string(dir.join("tree/.rola-tree/staging/entries"))
+        .expect("the entry changes the tree staged");
+    checked.wants(
+        "the staged place names the uuid it came from",
+        updates
+            .lines()
+            .any(|line| line.starts_with("U\tplain.txt\t-\t")),
+        &updates,
+    );
+
+    let ran = rola.run(dir, &["tree", "status", "tree"]);
+    checked.exits("the tree's reading is drawn", &ran, 0);
+    checked.stdout_has("the staged place is a change", &ran, "plain.txt");
+
+    let ran = rola.run(dir, &["layout", "entries", "--json"]);
+    checked.exits("the Layout is read after the place", &ran, 0);
+    checked.wants(
+        "the place adds no Layout entry",
+        entry_of(&ran, "tree/plain.txt").is_none(),
+        &said(&ran),
+    );
+
+    // The tree's own run records the place as the position it is.
+    let ran = rola.run(
+        dir,
+        &["track", "tree", "--message", "the place", "--no-editor"],
+    );
+    checked.exits("the tree records the place", &ran, 0);
+    let ran = rola.run(dir, &["tree", "ls-tree", "tree"]);
+    checked.exits("the tree version is listed", &ran, 0);
+    checked.stdout_has(
+        "the place is a position the version records",
+        &ran,
+        "160000 entry",
+    );
+    checked.stdout_has("the place is named by the version", &ran, "plain.txt");
+
+    // A second change to the same place moves the version it pins, not the `Uuid` it follows.
+    fs::write(dir.join("tree/plain.txt"), b"changed").expect("the place's new content");
+    let ran = rola.run(
+        dir,
+        &[
+            "track",
+            "tree/plain.txt",
+            "--message",
+            "a change",
+            "--no-editor",
+        ],
+    );
+    checked.exits("a changed place is recorded", &ran, 0);
+
+    let updates = fs::read_to_string(dir.join("tree/.rola-tree/staging/entries"))
+        .expect("the entry changes the tree staged again");
+    checked.wants(
+        "the place keeps its uuid and moves its version",
+        updates
+            .lines()
+            .any(|line| line.starts_with("V\tplain.txt\t")),
+        &updates,
+    );
+
+    // Later runs act as the account the machine had before this one.
+    let ran = rola.run(dir, &["account", "bob"]);
+    checked.exits("the work acts as the account it did before", &ran, 0);
 }
 
 /// A variant waiting to be joined into a file, and the merge that records it.

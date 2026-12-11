@@ -527,6 +527,7 @@ pub mod batch {
     use super::{WriteTrackApply, WriteTrackPlan};
 
     use crate::tree_refs;
+    use crate::write::entry::{self, Scope, locate};
     use crate::write::request::{Common, WriteCommon};
     use crate::write::{Cancellation, WriteError};
 
@@ -987,7 +988,6 @@ pub mod batch {
             &file_names,
             &diff.renamed,
             &ignored,
-            carry.rules,
             options.include_ignored,
             options.policy,
             cancellation,
@@ -1043,7 +1043,10 @@ pub mod batch {
         let candidates: Vec<Changed> = prepared
             .into_iter()
             .filter(|file| {
+                // The workspace reading does not read inside a tree, so a place of one is never in
+                // what it says changed; what `prepare` found there is the only word on it.
                 options.replace
+                    || file.entry.is_some()
                     || recordable.contains(&file.path)
                     || unreadable.contains(file.path.as_str())
             })
@@ -1184,7 +1187,7 @@ pub mod batch {
                 .into());
             }
 
-            let Ok(relative) = disk.strip_prefix(root) else {
+            let Ok(relative) = disk.strip_prefix(&root) else {
                 return Err(Refusal::File {
                     path: given.clone(),
                     kind: FileKind::OutsideWorkspace,
@@ -1244,7 +1247,7 @@ pub mod batch {
                     // A walk started inside the tree does not see the directories above it, so whether
                     // the whole-tree walk would have descended into this one is told here; a directory
                     // it would not have reached holds work that is not this Workspace's.
-                    if !reachable(root, &disk) {
+                    if !reachable(root.as_path(), &disk) {
                         continue;
                     }
 
@@ -1255,7 +1258,7 @@ pub mod batch {
                         // expanding a directory over it turns it into one entry elsewhere.
                         .filter(|found| found.kind == EntryKind::File)
                         .filter_map(|found| {
-                            let relative = found.disk.strip_prefix(root).ok()?;
+                            let relative = found.disk.strip_prefix(&root).ok()?;
                             let path = LayoutPath::from_relative(relative).ok()?;
 
                             if ignored.contains(&path) {
@@ -1762,6 +1765,7 @@ pub mod batch {
         )?;
 
         let mut committed = Vec::with_capacity(staged.len());
+        let mut placed: Vec<(EntryPlace, Uuid, MutableData, String)> = Vec::new();
 
         // A version is one thing made per file, so the bar for making them counts files rather than the
         // bytes the content above was measured in.
@@ -1789,7 +1793,7 @@ pub mod batch {
             // once it is: what the merge was is read here, where the version is made.
             let pending = merging.at(file.file.id);
 
-            commit(
+            let written = commit(
                 carry.layout,
                 carry.index,
                 &runtime,
@@ -1803,6 +1807,17 @@ pub mod batch {
                 &merging,
                 &root,
             )?;
+
+            if let Some(data) = written {
+                let Some(place) = file.file.entry.clone() else {
+                    return Err(WriteError::Internal {
+                        reason: "a place of a tree was recorded with no tree".to_owned(),
+                    }
+                    .into());
+                };
+
+                placed.push((place, file.file.id, data, text.to_owned()));
+            }
 
             if let Some(pending) = pending {
                 if let Some(path) = merging.variant_path(carry.layout, pending) {
@@ -1821,11 +1836,15 @@ pub mod batch {
                 merging.remove(file.file.id);
             }
 
-            committed.push((
-                file.file.path.clone(),
-                file.file.disk.clone(),
-                *file.storage.digest(),
-            ));
+            // A place of a tree is not a path of the Layout, so the cache the workspace reading
+            // keeps has nothing to record for it; the tree's own reading is what holds it.
+            if file.file.entry.is_none() {
+                committed.push((
+                    file.file.path.clone(),
+                    file.file.disk.clone(),
+                    *file.storage.digest(),
+                ));
+            }
             item_slots[file_slots[at]] = Some(Item {
                 path: file.file.path.as_str().to_owned(),
                 action: if options.replace {
@@ -1850,6 +1869,10 @@ pub mod batch {
             .map_err(|error| WriteError::Internal {
                 reason: error.to_string(),
             })?;
+
+        // A place of a tree is written once the versions the run made are readable, and before the
+        // Layout is committed, so a failure here leaves the Layout as it was.
+        write_places(carry, &runtime, carry.creator, &placed)?;
 
         // What was recorded is what the tree and the Layout now agree on, so the reading is told so
         // before the whole cache is written below: a path recorded here must keep the digest just
@@ -1879,7 +1902,7 @@ pub mod batch {
 
         // What the run wrote into the index is laid out with it, so a Workspace does not gather a loose
         // object per version it records. A run that recorded nothing has nothing to lay out.
-        if !committed.is_empty() {
+        if !committed.is_empty() || !placed.is_empty() {
             pack_index(carry.index, &runtime);
         }
 
@@ -2010,7 +2033,7 @@ pub mod batch {
         pending: Option<&Pending>,
         merging: &Merging,
         root: &Path,
-    ) -> Result<(), Stop> {
+    ) -> Result<Option<MutableData>, Stop> {
         if replace && pending.is_some() {
             return Err(Refusal::Merging {
                 path: file.file.path.as_str().to_owned(),
@@ -2096,6 +2119,15 @@ pub mod batch {
         )
         .with_preference(file.file.policy.map(str::to_owned));
 
+        // A place of a tree is recorded by the tree's staging area rather than by the Layout. The
+        // version the run made is readable only once the caller publishes the index, so the record
+        // is handed over here and written when it is.
+        if file.file.entry.is_some() {
+            info!(target: "rola::track", "Recorded `{}`.", file.file.path.as_str());
+
+            return Ok(Some(data));
+        }
+
         // A moved file is brought to where it is now: the move is the last thing done, so that a failure
         // before it, writing the version the change is, leaves the Layout as it was. The variant file
         // waiting for it, if there is one, moves with it.
@@ -2118,7 +2150,7 @@ pub mod batch {
 
             info!(target: "rola::track", "Recorded `{}`.", file.file.path.as_str());
 
-            return Ok(());
+            return Ok(None);
         }
 
         batch
@@ -2126,6 +2158,51 @@ pub mod batch {
             .map_err(|error| Stop::Refused(layout_refusal(error)))?;
 
         info!(target: "rola::track", "Recorded `{}`.", file.file.path.as_str());
+
+        Ok(None)
+    }
+
+    /// Writes the places of trees the run recorded into the staging areas that hold them.
+    ///
+    /// Each version is in the index by now, which is what lets a place held inside a position the
+    /// tree pins become a version of that pinned tree. A place the tree holds itself is replaced
+    /// where it is, or added where the path held no position before.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`WriteError::Tree`] when a structure, a node or the staging area cannot be read or
+    /// written, [`WriteError::Storage`] or [`WriteError::Index`] when a version on the way cannot be
+    /// made, and [`WriteError::Precondition`] when a place is not one the tree holds.
+    fn write_places(
+        carry: &Carry<'_>,
+        runtime: &tokio::runtime::Runtime,
+        creator: &str,
+        placed: &[(EntryPlace, Uuid, MutableData, String)],
+    ) -> Result<(), Stop> {
+        if placed.is_empty() {
+            return Ok(());
+        }
+
+        let scope = Scope {
+            workspace: carry.workspace,
+            layout: carry.layout,
+            index: carry.index,
+            store: carry.store,
+            runtime,
+        };
+
+        for (place, id, data, message) in placed {
+            entry::write_position(
+                &scope,
+                &place.tree,
+                &place.path,
+                *id,
+                data,
+                creator,
+                message,
+            )
+            .map_err(Stop::Failed)?;
+        }
 
         Ok(())
     }
@@ -2247,9 +2324,11 @@ pub mod batch {
 
     /// The trees the run named, directly or under a directory it named.
     ///
-    /// A tree named as a path is that tree. A directory brings every tree the Layout records under it,
-    /// and every directory holding a tree mark that the workspace reading finds under it; what is under
-    /// a tree is that tree's own work, so a nested tree is recorded by naming it or its tree.
+    /// A tree named as a path is that tree. A path inside one is not: what it names is a place of
+    /// that tree's work, recorded as a position of it rather than as the tree. A directory brings
+    /// every tree the Layout records under it, and every directory holding a tree mark that the
+    /// workspace reading finds under it; what is under a tree is that tree's own work, so a nested
+    /// tree is recorded by naming it or its tree.
     fn trees_named(
         named: &[String],
         workspace: &Workspace,
@@ -2267,7 +2346,9 @@ pub mod batch {
 
             let resolved = resolve(cwd, given);
 
-            if let Ok(tree) = Tree::locate(root, &resolved) {
+            if let Ok(tree) = Tree::locate(root, &resolved)
+                && normalize(tree.root()) == normalize(&resolved)
+            {
                 trees
                     .entry(tree.root().to_path_buf())
                     .or_insert_with(|| (at, tree));
@@ -3474,6 +3555,11 @@ mod tests {
     use std::fs;
 
     use rorolala_layout::{EntryKind, Layout, LayoutPath, MutableData};
+    use rorolala_storage::{Codec, Key, StorageSet};
+    use rorolala_tree::{
+        EntryRecord, EntryUpdate, FileMode, Staging, TreeEntry, TreeNodes, TreeReader,
+        TreeStructure,
+    };
     use rorolala_utils_location::Locate as _;
     use rorolala_utils_progress::Progress;
     use rorolala_vault::Vault;
@@ -3483,6 +3569,33 @@ mod tests {
 
     use super::batch::{Carry, Messages, Options, apply, plan};
     use super::{TrackOptions, track_file, track_vault_file, trees_held_elsewhere};
+
+    /// Writes `structure` into the store as a tree version, answering the version, the key of its
+    /// root node and the key of the description it names.
+    fn hold_tree(
+        index: &VCSIndex,
+        store: &StorageSet,
+        runtime: &tokio::runtime::Runtime,
+        structure: &TreeStructure,
+        text: &str,
+    ) -> ([u8; 32], Key, Key) {
+        let description = runtime
+            .block_on(store.write_object(text.as_bytes(), Codec::Raw))
+            .unwrap();
+        let rooted = structure.clone().with_description(Some(description));
+        let nodes = TreeNodes::from_structure(&rooted).unwrap();
+
+        for (_, bytes) in nodes.encoded() {
+            runtime.block_on(store.write_tree(&bytes)).unwrap();
+        }
+
+        let root = nodes.root();
+        let written =
+            crate::write::index::write_file_version(index, &root, &[0; 32], 0, None, "alice", text)
+                .unwrap();
+
+        (*written.version.digest(), root, description)
+    }
 
     /// A Layout holding one tree entry at `path`, held by `owner`.
     fn tree_entry(dir: &std::path::Path, path: &str, owner: &str) -> Layout {
@@ -3957,6 +4070,131 @@ mod tests {
         let again =
             super::track_plan_at(&request, &progress, &cancellation).expect("the plan reads");
         assert_eq!(again.subject_count(), 0, "{again:?}");
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// A place inside a tree a position pins is recorded as a version of that tree, and the position
+    /// pinning it moves to the version made.
+    #[test]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "one scenario: the trees it pins, the run, and the two readings of what it wrote"
+    )]
+    fn a_place_inside_a_pinned_tree_is_recorded_as_a_version_of_it() {
+        let dir =
+            std::env::temp_dir().join(format!("rola-write-track-inside-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        Workspace::create(&dir).unwrap();
+        let workspace = Workspace::locate(&dir).unwrap();
+        let layout = workspace.layout().unwrap();
+        let store = workspace.storage_set().unwrap();
+        let index = VCSIndex::locate(&dir).unwrap();
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+
+        let tree_root = dir.join("tree");
+        fs::create_dir_all(&tree_root).unwrap();
+
+        let inner = TreeStructure::build(
+            None,
+            [TreeEntry::file(
+                "a.psd",
+                FileMode::Regular,
+                Key::new([1; 32]),
+            )],
+        )
+        .unwrap();
+        let (inner_version, inner_root, inner_description) =
+            hold_tree(&index, &store, &runtime, &inner, "the inner tree");
+
+        let pinned = EntryRecord::of(
+            Uuid::from_u128(7),
+            &MutableData::new(Some("alice".to_owned()), inner_version, String::new())
+                .with_kind(EntryKind::Tree),
+            inner_root,
+        )
+        .unwrap()
+        .with_pinned_description(Some(inner_description));
+        let outer = TreeStructure::build(None, [TreeEntry::entry("inner", pinned)]).unwrap();
+        let (outer_version, _, _) = hold_tree(&index, &store, &runtime, &outer, "the outer tree");
+
+        let mut batch = layout.batch();
+        batch
+            .create_file(
+                Uuid::from_u128(11),
+                MutableData::new(Some("alice".to_owned()), outer_version, String::new())
+                    .with_kind(EntryKind::Tree),
+                &LayoutPath::new("tree").unwrap(),
+            )
+            .unwrap();
+        batch.commit().unwrap();
+
+        Staging::new(&tree_root).write_structure(&outer).unwrap();
+        fs::create_dir_all(tree_root.join("inner")).unwrap();
+        fs::write(tree_root.join("inner/new.txt"), b"new").unwrap();
+
+        let rules = rorolala_ignore::IgnoreRuleSet::empty();
+        let messages = Messages::default();
+        let carry = Carry {
+            workspace: &workspace,
+            layout: &layout,
+            store: &store,
+            index: &index,
+            creator: "alice",
+            rules: &rules,
+            messages: &messages,
+        };
+        let cancellation = crate::write::Cancellation::new();
+        let planned = plan(
+            &carry,
+            &dir,
+            &["tree/inner/new.txt".to_owned()],
+            Options::default(),
+            &Progress::silent(),
+            &cancellation,
+        )
+        .unwrap();
+
+        assert!(planned.refused().is_none(), "{:?}", planned.refused());
+        assert_eq!(planned.changed(), 1);
+
+        let outcome = apply(
+            &carry,
+            planned,
+            &["a new file".to_owned()],
+            Options::default(),
+            &Progress::silent(),
+            &cancellation,
+        )
+        .unwrap();
+        assert!(outcome.refused.is_empty(), "{:?}", outcome.refused);
+
+        let staged = Staging::new(&tree_root).structure().unwrap().unwrap();
+        let moved = staged.entry("inner").unwrap().record().unwrap();
+        assert_ne!(moved.version(), inner_version);
+        assert_ne!(moved.projection(), &inner_root);
+
+        let inside = runtime
+            .block_on(TreeReader::new(&store, *moved.projection()).structure())
+            .unwrap();
+        let written = inside.entry("new.txt").unwrap().record().unwrap();
+        assert_eq!(
+            written.projection(),
+            &rorolala_storage::key_of_file(tree_root.join("inner/new.txt")).unwrap()
+        );
+
+        // Only the position that pins the tree changed: the place inside it is the version made.
+        let updates = Staging::new(&tree_root).entry_updates().unwrap();
+        assert_eq!(
+            updates,
+            [EntryUpdate::Version {
+                path: "inner".to_owned(),
+                id: Uuid::from_u128(7),
+                old: inner_version,
+                new: moved.version(),
+            }]
+        );
 
         let _ = fs::remove_dir_all(&dir);
     }
