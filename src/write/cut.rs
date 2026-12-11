@@ -9,6 +9,7 @@
 use std::fmt;
 use std::str::FromStr as _;
 
+use rorolala_auth::Account;
 use rorolala_layout::LayoutPath;
 use rorolala_storage::Key;
 use rorolala_utils_lazyffi::lazyffi;
@@ -19,12 +20,12 @@ use rorolala_version_search::TargetMiss;
 use uuid::Uuid;
 
 use crate::status::upstream_version;
+use crate::write::entry::{self, Located, Position, Scope};
 use crate::write::journal::{Effect, EntryState, Journal};
 use crate::write::layout::switch_entry;
 use crate::write::path::{PathRefusal, local_path};
 use crate::write::progress::{WriteProgress, watching};
 use crate::write::request::{Common, WriteCommon};
-use crate::write::retrack::tree_above;
 use crate::write::tweak::{self, ApplyOptions, Request, Row, Sheet, TweakRefusal};
 use crate::write::{Cancellation, WriteError};
 
@@ -133,7 +134,7 @@ impl From<WriteError> for CutRefusal {
 /// to be merged, or the store, the index or the Layout refuses.
 pub fn cut(
     request: &Request<'_>,
-    id: Uuid,
+    located: &Located,
     path: &LayoutPath,
     options: &CutOptions,
     progress: &Progress,
@@ -143,7 +144,8 @@ pub fn cut(
     let Some(index) = request.index else {
         return Err(WriteError::NoIndex.into());
     };
-    let chain = tweak::chain_of(index, request.layout, path)?;
+    let chain = tweak::chain_of(index, located)?;
+    let id = located.id;
     let upstream = upstream_version(request.workspace, id);
     let origin = upstream.and_then(|upstream| tweak::origin_number(&chain, &upstream));
     let top = chain.top()?;
@@ -168,12 +170,13 @@ pub fn cut(
     let root = *Version::root().hash().digest();
     let outcome = tweak::apply_with(
         request,
-        id,
+        located,
         path,
         &sheet,
         &ApplyOptions {
             base: Some(root),
             replay_based: !options.strip_join,
+            message: "cut entry".to_owned(),
         },
         progress,
         cancellation,
@@ -198,16 +201,43 @@ pub fn cut(
             reason: error.to_string(),
         })?
         .digest();
-    let entry = request.layout.entry(id).ok_or(CutRefusal::NotRecorded)?;
-    let data = entry.renewed(entry.owner().map(str::to_owned), version);
-    journal.record(Effect::Uuid {
-        from: id,
-        to: new_id,
-        path: Some(path.as_str().to_owned()),
-        before: EntryState::of(&entry),
-        after: EntryState::of(&data),
-    });
-    switch_entry(request.layout, path, new_id, data)?;
+    let data = located
+        .data
+        .renewed(located.data.owner().map(str::to_owned), version);
+
+    match &located.position {
+        Position::Layout(_) => {
+            journal.record(Effect::Uuid {
+                from: id,
+                to: new_id,
+                path: Some(path.as_str().to_owned()),
+                before: EntryState::of(&located.data),
+                after: EntryState::of(&data),
+            });
+            switch_entry(request.layout, path, new_id, data)?;
+        }
+        Position::Entry { tree, path: at } => {
+            let Some(index) = request.index else {
+                return Err(WriteError::NoIndex.into());
+            };
+            let Some(store) = request.store else {
+                return Err(WriteError::NoStore.into());
+            };
+            let runtime = tokio::runtime::Runtime::new().map_err(|error| WriteError::Internal {
+                reason: error.to_string(),
+            })?;
+            let scope = Scope {
+                workspace: request.workspace,
+                layout: request.layout,
+                index,
+                store,
+                runtime: &runtime,
+            };
+            let creator = request.account.map_or_else(String::new, Account::name);
+
+            entry::write_position(&scope, tree, at, new_id, &data, &creator, "cut entry")?;
+        }
+    }
 
     Ok(CutOutcome {
         from: outcome.from,
@@ -294,13 +324,8 @@ impl CutRequest {
         let root = normalize(workspace.get_root());
         let path = local_path(&root, &root, &self.file)
             .map_err(|refusal| path_refused(&self.file, refusal))?;
-        let path = tree_above(&layout, &path).unwrap_or(path);
-        let Some(id) = layout.id_of(&path) else {
-            return Err(precondition(
-                &self.file,
-                "the Layout records no entry there",
-            ));
-        };
+        let located = tweak::place_of(&workspace, &layout, index.as_ref(), store.as_ref(), &path)
+            .map_err(|refusal| self.refused(refusal.into()))?;
         let options = CutOptions {
             target: (!self.target.is_empty()).then(|| self.target.clone()),
             keep_uuid: self.keep_uuid,
@@ -319,7 +344,7 @@ impl CutRequest {
         let mut journal = Journal::open(&workspace, "cut");
         let outcome = cut(
             &request,
-            id,
+            &located,
             &path,
             &options,
             progress,
@@ -502,6 +527,7 @@ mod tests {
     use super::{CutOptions, CutOutcome, cut};
     use crate::write::Cancellation;
     use crate::write::Journal;
+    use crate::write::entry::Located;
     use crate::write::track::{TrackOptions, track_file};
     use crate::write::tweak::{Chain, Request};
 
@@ -585,7 +611,7 @@ mod tests {
     ) -> Result<CutOutcome, super::CutRefusal> {
         let layout = workspace.layout().unwrap();
         let path = LayoutPath::from_relative("a.txt".as_ref()).unwrap();
-        let id = layout.id_of(&path).unwrap();
+        let located = Located::of_layout(&layout, &path).unwrap();
         let index = VCSIndex::locate(workspace.get_root()).unwrap();
         let store = workspace.storage_set().unwrap();
         let candidates: Vec<(String, rorolala_protocol::VaultAddress)> = Vec::new();
@@ -602,7 +628,7 @@ mod tests {
 
         cut(
             &request,
-            id,
+            &located,
             &path,
             options,
             &Progress::silent(),

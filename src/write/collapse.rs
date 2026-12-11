@@ -13,14 +13,13 @@ use rorolala_utils_lazyffi::{StrSpan, lazyffi};
 use rorolala_utils_location::{Locate as _, normalize};
 use rorolala_utils_progress::Progress;
 use rorolala_version_search::{TargetMiss, short};
-use uuid::Uuid;
 
 use crate::status::upstream_version;
+use crate::write::entry::Located;
 use crate::write::journal::Journal;
 use crate::write::path::{PathRefusal, local_path};
 use crate::write::progress::{WriteProgress, watching};
 use crate::write::request::{Common, WriteCommon};
-use crate::write::retrack::tree_above;
 use crate::write::tweak::{self, Chain, Mark, Request, Row, Sheet, TweakRefusal};
 use crate::write::{Cancellation, WriteError};
 
@@ -125,7 +124,7 @@ impl From<WriteError> for CollapseRefusal {
 /// waits to be merged, or the store, the index or the Layout refuses.
 pub fn collapse(
     request: &Request<'_>,
-    id: Uuid,
+    located: &Located,
     path: &LayoutPath,
     options: &CollapseOptions,
     progress: &Progress,
@@ -135,7 +134,8 @@ pub fn collapse(
     let Some(index) = request.index else {
         return Err(WriteError::NoIndex.into());
     };
-    let chain = tweak::chain_of(index, request.layout, path)?;
+    let chain = tweak::chain_of(index, located)?;
+    let id = located.id;
     let upstream = upstream_version(request.workspace, id);
     let origin = upstream.and_then(|upstream| tweak::origin_number(&chain, &upstream));
     let top = chain.top()?;
@@ -157,10 +157,13 @@ pub fn collapse(
         .count();
     let outcome = tweak::apply_with(
         request,
-        id,
+        located,
         path,
         &sheet,
-        &tweak::ApplyOptions::default(),
+        &tweak::ApplyOptions {
+            message: "collapse entry".to_owned(),
+            ..tweak::ApplyOptions::default()
+        },
         progress,
         cancellation,
         Some(journal),
@@ -328,13 +331,8 @@ impl CollapseRequest {
         let root = normalize(workspace.get_root());
         let path = local_path(&root, &root, &self.file)
             .map_err(|refusal| path_refused(&self.file, refusal))?;
-        let path = tree_above(&layout, &path).unwrap_or(path);
-        let Some(id) = layout.id_of(&path) else {
-            return Err(precondition(
-                &self.file,
-                "the Layout records no entry there",
-            ));
-        };
+        let located = tweak::place_of(&workspace, &layout, index.as_ref(), store.as_ref(), &path)
+            .map_err(|refusal| self.refused(refusal.into()))?;
         let options = CollapseOptions {
             target: (!self.target.is_empty()).then(|| self.target.clone()),
             keep: self.keep.clone(),
@@ -353,7 +351,7 @@ impl CollapseRequest {
         let mut journal = Journal::open(&workspace, "collapse");
         let outcome = collapse(
             &request,
-            id,
+            &located,
             &path,
             &options,
             progress,
@@ -514,7 +512,7 @@ mod tests {
     use rorolala_vcs::{VCSIndex, VCSWrite as _};
     use rorolala_workspace::Workspace;
 
-    use super::{CollapseOptions, CollapseOutcome, collapse};
+    use super::{CollapseOptions, CollapseOutcome, Located, collapse};
     use crate::write::Cancellation;
     use crate::write::Journal;
     use crate::write::track::{TrackOptions, track_file};
@@ -592,7 +590,7 @@ mod tests {
     ) -> Result<CollapseOutcome, super::CollapseRefusal> {
         let layout = workspace.layout().unwrap();
         let path = LayoutPath::from_relative("a.txt".as_ref()).unwrap();
-        let id = layout.id_of(&path).unwrap();
+        let located = Located::of_layout(&layout, &path).unwrap();
         let index = VCSIndex::locate(workspace.get_root()).unwrap();
         let store = workspace.storage_set().unwrap();
         let candidates: Vec<(String, rorolala_protocol::VaultAddress)> = Vec::new();
@@ -609,7 +607,7 @@ mod tests {
 
         collapse(
             &request,
-            id,
+            &located,
             &path,
             options,
             &Progress::silent(),

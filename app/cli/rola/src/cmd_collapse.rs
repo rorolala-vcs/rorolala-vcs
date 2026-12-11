@@ -19,8 +19,8 @@
 use librorolala::layout::LayoutPath;
 use librorolala::status::tracked_vault;
 use librorolala::write::collapse::{self, CollapseOptions, CollapseRefusal};
+use librorolala::write::entry::Located;
 use librorolala::write::path::local_path;
-use librorolala::write::retrack::tree_above;
 use librorolala::write::tweak::{self, Chain, Request as TweakRequest, TargetMiss, TweakRefusal};
 use mingling::{
     Grouped, LazyRes, Routable, ShellContext, Suggest,
@@ -41,7 +41,6 @@ use rorolala_errors::Failure;
 use rorolala_utils_cli_theme::{err_line, help_line, trd};
 use rorolala_utils_location::Locate as _;
 use rust_i18n::t;
-use uuid::Uuid;
 
 use crate::Next;
 use crate::account::ResCurrentAccount;
@@ -215,10 +214,16 @@ pub fn handle_collapse(
         let last = files.last().cloned().unwrap_or_default();
 
         if let Ok(path) = local_path(&root, &cwd, &first) {
-            let path = tree_above(&layout, &path).unwrap_or(path);
+            let place = tweak::place_of(
+                held,
+                &layout,
+                Some(index),
+                storage.get_ref().storage(),
+                &path,
+            );
 
-            if layout.id_of(&path).is_some()
-                && let Ok(chain) = tweak::chain_of(index, &layout, &path)
+            if let Ok(located) = place
+                && let Ok(chain) = tweak::chain_of(index, &located)
                 && tweak::resolve(&chain, Some(&last)).is_ok()
             {
                 target = files.pop();
@@ -234,21 +239,26 @@ pub fn handle_collapse(
 
     // Every path is read before any is written, so a file the run cannot fold stops it before an
     // earlier one has moved.
-    let mut targets: Vec<(String, LayoutPath, Uuid, Chain)> = Vec::new();
+    let mut targets: Vec<(String, LayoutPath, Located, Chain)> = Vec::new();
     for file in &files {
         let Ok(path) = local_path(&root, &cwd, file) else {
             return ErrorCollapseFile { file: file.clone() }.into();
         };
-        let path = tree_above(&layout, &path).unwrap_or(path);
-
-        let Some(id) = layout.id_of(&path) else {
-            return ErrorCollapseNotRecorded { file: file.clone() }.into();
+        let located = match tweak::place_of(
+            held,
+            &layout,
+            Some(index),
+            storage.get_ref().storage(),
+            &path,
+        ) {
+            Ok(located) => located,
+            Err(TweakRefusal::NotRecorded | TweakRefusal::Nothing) => {
+                return ErrorCollapseNotRecorded { file: file.clone() }.into();
+            }
+            Err(refusal) => return failed(file, refusal.to_string()),
         };
-        if layout.entry(id).is_none() {
-            return ErrorCollapseNotRecorded { file: file.clone() }.into();
-        }
 
-        let chain = match tweak::chain_of(index, &layout, &path) {
+        let chain = match tweak::chain_of(index, &located) {
             Ok(chain) => chain,
             Err(TweakRefusal::NotRecorded | TweakRefusal::Nothing) => {
                 return ErrorCollapseNotRecorded { file: file.clone() }.into();
@@ -266,7 +276,7 @@ pub fn handle_collapse(
             Err(refusal) => return failed(file, refusal.to_string()),
         };
 
-        targets.push((file.clone(), path, id, chain));
+        targets.push((file.clone(), path, located, chain));
     }
 
     let tracked = tracked_vault(held);
@@ -301,11 +311,11 @@ pub fn handle_collapse(
     let mut journal = librorolala::write::Journal::open(held, "collapse");
     let cancellation = crate::cancel::on_ctrl_c();
 
-    for (file, path, id, chain) in targets {
+    for (file, path, located, chain) in targets {
         let reporting = Reporting::start(*progress);
         let outcome = collapse::collapse(
             &request,
-            id,
+            &located,
             &path,
             &options,
             &reporting.progress(),

@@ -27,7 +27,7 @@ use std::str::FromStr as _;
 
 use rorolala_auth::Account;
 use rorolala_ignore::IgnoreRuleSet;
-use rorolala_layout::{EntryKind, Layout, LayoutPath};
+use rorolala_layout::{EntryKind, Layout, LayoutPath, MutableData};
 use rorolala_protocol::VaultAddress;
 use rorolala_status::Relation;
 use rorolala_storage::{Blake3Hash, Key, StorageSet, key_of_file};
@@ -42,13 +42,16 @@ use rorolala_version_search::{
 };
 pub use rorolala_version_search::{Level, TargetMiss};
 use rorolala_workspace::{Merging, Workspace};
+use rorolala_workspace_analyze::Cache;
 use uuid::Uuid;
 
 use crate::fetch::Sources;
-use crate::tree::{Tree, TreeStructure, compare, conflict_copy, read_structure};
+use crate::tree::{
+    Tree, TreeRules, TreeStructure, compare, conflict_copy, read_storage, read_structure, scan,
+};
 use crate::write::checkout::remember;
+use crate::write::entry::{self, Located, Position, Scope};
 use crate::write::journal::{Effect, EntryState, Journal};
-use crate::write::layout::set_version;
 use crate::write::path::{PathRefusal, local_path};
 use crate::write::progress::{WriteProgress, watching};
 use crate::write::request::{Common, WriteCommon};
@@ -1483,7 +1486,51 @@ pub fn anchor_at_origin(
     origin_number(chain, &upstream)
 }
 
-/// Reads the chain a path's entry records.
+/// The place a path names for a command that adjusts a chain.
+///
+/// The Layout is read first, since a path it names is an entry of its own even when a tree stands
+/// over the directory. A path inside a tree is read against that tree's structure, and an ordinary
+/// file inside one names the tree the Layout records above it, which is the entry a chain operation
+/// can move.
+///
+/// # Errors
+///
+/// Returns [`TweakRefusal::NotRecorded`] when the path names nothing a chain can be moved at, and
+/// [`TweakRefusal::Failed`] when a tree or the Layout cannot be read.
+pub fn place_of(
+    workspace: &Workspace,
+    layout: &Layout,
+    index: Option<&VCSIndex>,
+    store: Option<&StorageSet>,
+    path: &LayoutPath,
+) -> Result<Located, TweakRefusal> {
+    if let Some(place) = Located::of_layout(layout, path) {
+        return Ok(place);
+    }
+
+    if let (Some(index), Some(store)) = (index, store) {
+        let runtime = runtime()?;
+        let scope = Scope {
+            workspace,
+            layout,
+            index,
+            store,
+            runtime: &runtime,
+        };
+
+        match entry::locate(&scope, path) {
+            Ok(Some(place)) => return Ok(place),
+            Ok(None) => {}
+            Err(error) => return Err(TweakRefusal::Failed(error)),
+        }
+    }
+
+    let tree = tree_above(layout, path).ok_or(TweakRefusal::NotRecorded)?;
+
+    Located::of_layout(layout, &tree).ok_or(TweakRefusal::NotRecorded)
+}
+
+/// Reads the chain a place records.
 ///
 /// A tree records a version the same way a file does, and the chain above it is read here without
 /// asking what the entry holds: a tree's history is one chain like any other.
@@ -1492,13 +1539,8 @@ pub fn anchor_at_origin(
 ///
 /// Returns [`TweakRefusal::NotRecorded`] when the path names no entry, [`TweakRefusal::Nothing`]
 /// when it records no version, and [`TweakRefusal::Failed`] when the index cannot be read.
-pub fn chain_of(
-    index: &VCSIndex,
-    layout: &Layout,
-    path: &LayoutPath,
-) -> Result<Chain, TweakRefusal> {
-    let id = layout.id_of(path).ok_or(TweakRefusal::NotRecorded)?;
-    let data = layout.entry(id).ok_or(TweakRefusal::NotRecorded)?;
+pub fn chain_of(index: &VCSIndex, located: &Located) -> Result<Chain, TweakRefusal> {
+    let data = &located.data;
     if data.version() == [0; 32] {
         return Err(TweakRefusal::Nothing);
     }
@@ -1520,6 +1562,8 @@ pub struct ApplyOptions {
     pub base: Option<Blake3Hash>,
     /// Whether the variants based on a version of the range are replayed beside it.
     pub replay_based: bool,
+    /// What a version made under a place held inside a pinned tree says.
+    pub message: String,
 }
 
 impl Default for ApplyOptions {
@@ -1527,6 +1571,7 @@ impl Default for ApplyOptions {
         Self {
             base: None,
             replay_based: true,
+            message: "adjust entry".to_owned(),
         }
     }
 }
@@ -1550,7 +1595,7 @@ impl Default for ApplyOptions {
 /// inside [`TweakRefusal::Failed`] when `cancellation` was set.
 pub fn apply(
     request: &Request<'_>,
-    id: Uuid,
+    located: &Located,
     path: &LayoutPath,
     sheet: &Sheet,
     progress: &Progress,
@@ -1558,13 +1603,10 @@ pub fn apply(
 ) -> Result<TweakOutcome, TweakRefusal> {
     apply_with(
         request,
-        id,
+        located,
         path,
         sheet,
-        &ApplyOptions {
-            base: None,
-            replay_based: true,
-        },
+        &ApplyOptions::default(),
         progress,
         cancellation,
         None,
@@ -1582,7 +1624,7 @@ pub fn apply(
 )]
 pub fn apply_with(
     request: &Request<'_>,
-    id: Uuid,
+    located: &Located,
     path: &LayoutPath,
     sheet: &Sheet,
     options: &ApplyOptions,
@@ -1593,23 +1635,25 @@ pub fn apply_with(
     let Some(index) = request.index else {
         return Err(WriteError::NoIndex.into());
     };
-    let Some(data) = request.layout.entry(id) else {
-        return Err(TweakRefusal::NotRecorded);
-    };
+    let id = located.id;
+    let data = &located.data;
     if data.version() == [0; 32] {
         return Err(TweakRefusal::Nothing);
     }
 
     let root = request.workspace.get_root();
-    if let Some(pending) = Merging::read(root).at(id) {
+    if matches!(located.position, Position::Layout(_))
+        && let Some(pending) = Merging::read(root).at(id)
+    {
         return Err(TweakRefusal::Merging {
             variant: Key::new(*pending.variant()).hex(),
         });
     }
 
     // A tree's work is read and written through its directory, so a tree that is not here stops the
-    // run before the chain has moved rather than after.
-    if data.kind() == EntryKind::Tree {
+    // run before the chain has moved rather than after. A place pinning a tree has no mark of its
+    // own: its work is the directory at its path, and no tree is opened for it.
+    if data.kind() == EntryKind::Tree && matches!(located.position, Position::Layout(_)) {
         Tree::open(root, &root.join(path.to_path_buf()))?;
     }
 
@@ -1705,36 +1749,57 @@ pub fn apply_with(
         index.write_version(version).map_err(index_failed)?;
     }
 
-    if let Some(journal) = journal.as_deref_mut() {
+    if let (Some(journal), Position::Layout(_)) = (journal.as_deref_mut(), &located.position) {
         let owner = data.owner().map(str::to_owned);
         journal.record(Effect::Entry {
             id,
             path: Some(path.as_str().to_owned()),
-            before: Some(EntryState::of(&data)),
+            before: Some(EntryState::of(data)),
             after: Some(EntryState::of(&data.renewed(owner, base))),
         });
     }
 
+    let owner = data.owner().map(str::to_owned);
+    let written = data.renewed(owner, base);
+
     // A tree is one entry whose work is many files, so what a file's bring-up reads in one content
-    // key is a structure and the files it names. It is brought up before the Layout names the new
+    // key is a structure and the files it names. It is brought up before the entry names the new
     // version, since a tree whose content does not decode as a structure must not be recorded.
-    let warnings = if data.kind() == EntryKind::Tree {
-        let warnings = bring_tree_up_to_date(
-            request,
-            path,
-            id,
-            data.version(),
-            base,
-            progress,
-            cancellation,
-        )?;
-        set_version(request.layout, id, base)?;
+    let warnings = match (data.kind(), &located.position) {
+        (EntryKind::Tree, Position::Layout(_)) => {
+            let warnings = bring_tree_up_to_date(
+                request,
+                path,
+                id,
+                data.version(),
+                base,
+                progress,
+                cancellation,
+            )?;
+            write_record(request, located, &written, &options.message)?;
 
-        warnings
-    } else {
-        set_version(request.layout, id, base)?;
+            warnings
+        }
+        (EntryKind::Tree, Position::Entry { .. }) => {
+            let warnings =
+                bring_entry_tree(request, path, data.version(), base, progress, cancellation)?;
+            write_record(request, located, &written, &options.message)?;
 
-        bring_up_to_date(request, path, &chain, base, progress, journal)?
+            warnings
+        }
+        (_, _) => {
+            write_record(request, located, &written, &options.message)?;
+
+            bring_up_to_date(
+                request,
+                path,
+                &chain,
+                base,
+                progress,
+                journal,
+                matches!(located.position, Position::Layout(_)),
+            )?
+        }
     };
 
     remove_plan(root, id, &data.version())?;
@@ -1745,6 +1810,45 @@ pub fn apply_with(
         rebuilt,
         warnings,
     })
+}
+
+/// Writes the record the place is at, making the versions a place held inside a pinned tree needs.
+fn write_record(
+    request: &Request<'_>,
+    located: &Located,
+    data: &MutableData,
+    message: &str,
+) -> Result<(), TweakRefusal> {
+    match &located.position {
+        Position::Layout(_) => request
+            .layout
+            .update_entry(located.id, data.clone())
+            .map_err(|error| {
+                TweakRefusal::Failed(WriteError::Layout {
+                    reason: error.to_string(),
+                })
+            }),
+        Position::Entry { tree, path } => {
+            let Some(index) = request.index else {
+                return Err(WriteError::NoIndex.into());
+            };
+            let Some(store) = request.store else {
+                return Err(WriteError::NoStore.into());
+            };
+            let runtime = runtime()?;
+            let scope = Scope {
+                workspace: request.workspace,
+                layout: request.layout,
+                index,
+                store,
+                runtime: &runtime,
+            };
+            let creator = request.account.map_or_else(String::new, Account::name);
+
+            entry::write_position(&scope, tree, path, located.id, data, &creator, message)
+                .map_err(TweakRefusal::Failed)
+        }
+    }
 }
 
 /// The hash a creator is named by, writing it when the row says something new.
@@ -1968,6 +2072,7 @@ fn bring_up_to_date(
     to: Blake3Hash,
     progress: &Progress,
     journal: Option<&mut Journal>,
+    remember_layout: bool,
 ) -> Result<Vec<TweakWarning>, TweakRefusal> {
     let Some(store) = request.store else {
         return Ok(Vec::new());
@@ -2025,7 +2130,9 @@ fn bring_up_to_date(
         .into());
     }
 
-    remember(request.layout, root, path.as_str())?;
+    if remember_layout {
+        remember(request.layout, root, path.as_str())?;
+    }
 
     Ok(Vec::new())
 }
@@ -2134,6 +2241,100 @@ fn bring_tree_up_to_date(
     tree.write_local_id(id)?;
 
     Ok(Vec::new())
+}
+
+/// Writes the version a tree a place pins now records over the place's work, when the work stood as
+/// recorded.
+///
+/// A place pinning a tree has no staging area and no mark of its own: what it records is the version
+/// it pins, and its work is the directory at the path. Work that does not build the structure the
+/// place records is the owner's and is left alone.
+fn bring_entry_tree(
+    request: &Request<'_>,
+    path: &LayoutPath,
+    before: Blake3Hash,
+    to: Blake3Hash,
+    progress: &Progress,
+    cancellation: &Cancellation,
+) -> Result<Vec<TweakWarning>, TweakRefusal> {
+    let Some(index) = request.index else {
+        return Err(WriteError::NoIndex.into());
+    };
+    let Some(store) = request.store else {
+        return Ok(vec![TweakWarning::ContentUnavailable]);
+    };
+    let runtime = runtime()?;
+    let disk = request.workspace.get_root().join(path.to_path_buf());
+
+    let Some(old) = structure_at(request, &runtime, index, store, before, progress)? else {
+        return Ok(vec![TweakWarning::ContentUnavailable]);
+    };
+    let was = stored_content(request, before)?;
+    let now = stored_content(request, to)?;
+    let new = if now == was {
+        old.clone()
+    } else {
+        match structure_at(request, &runtime, index, store, to, progress)? {
+            Some(new) => new,
+            None => return Ok(vec![TweakWarning::ContentUnavailable]),
+        }
+    };
+
+    let rules = TreeRules::empty(workspace_rules(request.workspace));
+    let scanned = scan(&disk, &rules, &Cache::empty(), &old, true)?;
+    if scanned.structure.entries() != old.entries() || old == new {
+        return Ok(Vec::new());
+    }
+
+    let keys: Vec<Key> = new
+        .entries()
+        .iter()
+        .filter(|entry| old.entry(entry.path()) != Some(entry))
+        .filter_map(|entry| entry.storage().copied())
+        .collect();
+    if !bring_keys(request, &runtime, store, &keys, progress)? {
+        return Ok(vec![TweakWarning::ContentUnavailable]);
+    }
+
+    put_back(&runtime, store, &disk, &new, &old, true, cancellation)
+        .map_err(TweakRefusal::Failed)?;
+
+    Ok(Vec::new())
+}
+
+/// The structure a version names, bringing its nodes from a Vault when the store is short of them.
+fn structure_at(
+    request: &Request<'_>,
+    runtime: &tokio::runtime::Runtime,
+    index: &VCSIndex,
+    store: &StorageSet,
+    version: Blake3Hash,
+    progress: &Progress,
+) -> Result<Option<TreeStructure>, TweakRefusal> {
+    if let Ok(structure) = runtime.block_on(read_structure(index, store, &version)) {
+        return Ok(Some(structure));
+    }
+
+    let Ok(root) = runtime.block_on(read_storage(index, &version)) else {
+        return Ok(None);
+    };
+    let Some(account) = request.account else {
+        return Ok(None);
+    };
+    let sources = Sources::new(
+        request.workspace,
+        account,
+        request.candidates.to_vec(),
+        request.offline,
+    )
+    .map_err(|reason| WriteError::Internal { reason })?
+    .reporting(progress.clone())
+    .with_concurrency(request.concurrency);
+
+    match sources.bring_tree(store, root) {
+        Ok(Some(structure)) => Ok(Some(structure)),
+        _ => Ok(None),
+    }
 }
 
 /// The structure the tree recorded at `version`, read from the baseline when it is the one held
@@ -2294,15 +2495,9 @@ impl TweakRequest {
         let root = normalize(workspace.get_root());
         let path = local_path(&root, &root, &self.file)
             .map_err(|refusal| path_refused(&self.file, refusal))?;
-        let path = tree_above(&layout, &path).unwrap_or(path);
-        let Some(id) = layout.id_of(&path) else {
-            return Err(precondition(
-                &self.file,
-                "the Layout records no entry there",
-            ));
-        };
-        let chain =
-            chain_of(vcs, &layout, &path).map_err(|refusal| refused(&self.file, refusal))?;
+        let located = place_of(&workspace, &layout, index.as_ref(), store.as_ref(), &path)
+            .map_err(|refusal| refused(&self.file, refusal))?;
+        let chain = chain_of(vcs, &located).map_err(|refusal| refused(&self.file, refusal))?;
         let sheet = Sheet::parse(&self.sheet)
             .map_err(|error| precondition(&self.file, error.to_string()))?;
         let listed = operations(&chain, &sheet).map_err(|refusal| refused(&self.file, refusal))?;
@@ -2311,13 +2506,9 @@ impl TweakRequest {
         // A sheet with nothing in it is an editor closed without an edit, which is a run with
         // nothing to write.
         if listed.is_empty() {
-            let version = layout
-                .entry(id)
-                .map_or_default(|data| Key::new(data.version()).hex());
-
             return Ok(Tweaked {
                 path: named,
-                version,
+                version: Key::new(located.data.version()).hex(),
                 rebuilt: 0,
             });
         }
@@ -2335,7 +2526,7 @@ impl TweakRequest {
         let mut journal = Journal::open(&workspace, "tweak");
         let outcome = apply_with(
             &request,
-            id,
+            &located,
             &path,
             &sheet,
             &ApplyOptions::default(),
@@ -2411,20 +2602,15 @@ impl TweakCancelRequest {
     pub fn run(&self) -> Result<(), WriteError> {
         let workspace = self.common.workspace()?;
         let layout = self.common.layout(&workspace)?;
+        let index = self.common.index(&workspace).ok();
+        let store = self.common.store(&workspace).ok();
         let root = normalize(workspace.get_root());
         let path = local_path(&root, &root, &self.file)
             .map_err(|refusal| path_refused(&self.file, refusal))?;
-        let path = tree_above(&layout, &path).unwrap_or(path);
-        let Some(id) = layout.id_of(&path) else {
-            return Err(precondition(
-                &self.file,
-                "the Layout records no entry there",
-            ));
-        };
-        let data = layout
-            .entry(id)
-            .ok_or_else(|| precondition(&self.file, "the Layout records no entry there"))?;
-        let local = data.version();
+        let located = place_of(&workspace, &layout, index.as_ref(), store.as_ref(), &path)
+            .map_err(|refusal| refused(&self.file, refusal))?;
+        let local = located.data.version();
+        let id = located.id;
 
         match read_plan(&root, id, &local) {
             Ok(Some(sheet)) if !sheet.is_empty() => {
@@ -2576,10 +2762,10 @@ mod tests {
     use uuid::Uuid;
 
     use super::{
-        Adjustment, ApplyOptions, Chain, Change, Mark, Operation, Request, Sheet, SheetError,
-        TargetMiss, TweakInput, TweakOutcome, TweakRefusal, TweakRequest, WriteCommon, adjust,
-        anchor_at_origin, apply, apply_with, cancel, operations, plan_dir, read_plan, remove_plan,
-        resolve, width, write_plan,
+        Adjustment, ApplyOptions, Chain, Change, Located, Mark, Operation, Request, Sheet,
+        SheetError, TargetMiss, TweakInput, TweakOutcome, TweakRefusal, TweakRequest, WriteCommon,
+        adjust, anchor_at_origin, apply, apply_with, cancel, operations, plan_dir, read_plan,
+        remove_plan, resolve, width, write_plan,
     };
     use crate::write::Cancellation;
     use crate::write::track::{TrackOptions, track_file};
@@ -2653,7 +2839,7 @@ mod tests {
     fn applied(workspace: &Workspace, sheet: &Sheet) -> TweakOutcome {
         let layout = workspace.layout().unwrap();
         let path = LayoutPath::from_relative("a.txt".as_ref()).unwrap();
-        let id = layout.id_of(&path).unwrap();
+        let located = Located::of_layout(&layout, &path).unwrap();
         let index = VCSIndex::locate(workspace.get_root()).unwrap();
         let store = workspace.storage_set().unwrap();
         let candidates: Vec<(String, rorolala_protocol::VaultAddress)> = Vec::new();
@@ -2670,7 +2856,7 @@ mod tests {
 
         apply(
             &request,
-            id,
+            &located,
             &path,
             sheet,
             &Progress::silent(),
@@ -2683,7 +2869,7 @@ mod tests {
     fn applied_with(workspace: &Workspace, sheet: &Sheet, options: &ApplyOptions) -> TweakOutcome {
         let layout = workspace.layout().unwrap();
         let path = LayoutPath::from_relative("a.txt".as_ref()).unwrap();
-        let id = layout.id_of(&path).unwrap();
+        let located = Located::of_layout(&layout, &path).unwrap();
         let index = VCSIndex::locate(workspace.get_root()).unwrap();
         let store = workspace.storage_set().unwrap();
         let candidates: Vec<(String, rorolala_protocol::VaultAddress)> = Vec::new();
@@ -2700,7 +2886,7 @@ mod tests {
 
         apply_with(
             &request,
-            id,
+            &located,
             &path,
             sheet,
             options,
@@ -2726,6 +2912,7 @@ mod tests {
             &ApplyOptions {
                 base: Some(root),
                 replay_based: true,
+                ..ApplyOptions::default()
             },
         );
 

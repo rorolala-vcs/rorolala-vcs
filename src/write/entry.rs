@@ -51,6 +51,24 @@ pub struct Located {
     pub position: Position,
 }
 
+impl Located {
+    /// The place a path of the Layout names, when the Layout holds it.
+    ///
+    /// It reads no tree: a path the Layout names is an entry of its own even when a tree stands over
+    /// the directory.
+    #[must_use]
+    pub fn of_layout(layout: &Layout, path: &LayoutPath) -> Option<Self> {
+        let id = layout.id_of(path)?;
+        let data = layout.entry(id)?;
+
+        Some(Self {
+            id,
+            data,
+            position: Position::Layout(path.clone()),
+        })
+    }
+}
+
 /// The reads a path resolution makes.
 ///
 /// It is one value rather than five arguments because every step of a resolution asks the same
@@ -241,6 +259,30 @@ pub fn write_position(
     let record = EntryRecord::of(id, data, projection).map_err(tree_failure)?;
 
     write_inside(scope, tree, at, &record, creator, message)
+}
+
+/// Writes `data` at the place `located` names, with the words a version made inside a pinned tree
+/// says.
+///
+/// A Layout entry is updated where it is. A place of a tree is written by [`write_position`], which
+/// makes the versions a place held inside a pinned tree needs.
+///
+/// # Errors
+///
+/// Returns what [`write_back`] and [`write_position`] do.
+pub fn write_located(
+    scope: &Scope<'_>,
+    located: &Located,
+    data: &MutableData,
+    creator: &str,
+    message: &str,
+) -> Result<(), WriteError> {
+    match &located.position {
+        Position::Layout(_) => write_back(scope, located, data),
+        Position::Entry { tree, path } => {
+            write_position(scope, tree, path, located.id, data, creator, message)
+        }
+    }
 }
 
 /// Writes `record` at `path` in the staging area, taking the lock the staging area is changed

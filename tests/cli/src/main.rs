@@ -60,6 +60,7 @@ fn main() {
     let records = sandbox.join("records");
     let undone = sandbox.join("undone");
     let entries = sandbox.join("entries");
+    let history = sandbox.join("history");
 
     for dir in [
         &home,
@@ -90,6 +91,7 @@ fn main() {
         &records,
         &undone,
         &entries,
+        &history,
     ] {
         fs::create_dir_all(dir).expect("a sandbox directory");
     }
@@ -125,6 +127,7 @@ fn main() {
     accounts(&rola, &plain, &ws, &mut checked);
     lookback(&rola, &ws, &mut checked);
     tree_entries(&rola, &entries, &mut checked);
+    tree_history(&rola, &history, &mut checked);
     merging(&rola, &ws, &files, &mut checked);
     shared_history(&rola, &joining, &files, &mut checked);
     ignore_rules(&rola, &ignoreme, &mut checked);
@@ -2600,6 +2603,106 @@ fn tree_entries(rola: &Rola, dir: &Path, checked: &mut Checked) {
     );
 
     // Later runs act as the account the machine had before this one.
+    let ran = rola.run(dir, &["account", "bob"]);
+    checked.exits("the work acts as the account it did before", &ran, 0);
+}
+
+/// Adjusting, cutting and folding the chain of a place inside a tree: the three history commands
+/// move the place's record and leave the Layout naming the tree alone.
+fn tree_history(rola: &Rola, dir: &Path, checked: &mut Checked) {
+    let ran = rola.run(dir, &["init"]);
+    checked.exits("a Workspace is made to adjust a place in", &ran, 0);
+
+    let ran = rola.run(dir, &["account", "treekeeper"]);
+    checked.exits("the place's history acts as that account", &ran, 0);
+
+    fs::create_dir_all(dir.join("tree")).expect("a tree to record");
+    fs::write(dir.join("tree/a.txt"), b"one").expect("a file in the tree");
+    let ran = rola.run(dir, &["tree", "init", "tree"]);
+    checked.exits("the directory becomes a tree", &ran, 0);
+    let ran = rola.run(dir, &["tree", "add", "tree"]);
+    checked.exits("the tree's work is staged", &ran, 0);
+    let ran = rola.run(
+        dir,
+        &["track", "tree", "--message", "the tree", "--no-editor"],
+    );
+    checked.exits("the tree is recorded", &ran, 0);
+
+    // Two versions of the place, each committed, so the chain has something to adjust.
+    for (content, text) in [("one", "first"), ("two", "second")] {
+        fs::write(dir.join("tree/a.txt"), content).expect("the place's content");
+        let ran = rola.run(
+            dir,
+            &["track", "tree/a.txt", "--message", text, "--no-editor"],
+        );
+        checked.exits("a place is recorded", &ran, 0);
+        let ran = rola.run(
+            dir,
+            &["track", "tree", "--message", text, "--no-editor"],
+        );
+        checked.exits("the tree records the place", &ran, 0);
+    }
+
+    // A tweak of the place's top version is staged on the place, not on the Layout.
+    let ran = rola.run(dir, &["tweak", "tree/a.txt", "-d", "adjusted", "--now"]);
+    checked.exits("a place's last version is adjusted", &ran, 0);
+    let updates = fs::read_to_string(dir.join("tree/.rola-tree/staging/entries"))
+        .expect("the tweak stages a version change");
+    checked.wants(
+        "the tweak is staged as a version change",
+        updates
+            .lines()
+            .any(|line| line.starts_with("V\ta.txt\t")),
+        &updates,
+    );
+    checked.wants(
+        "the tweak leaves the work as it stands",
+        fs::read_to_string(dir.join("tree/a.txt")).is_ok_and(|text| text == "two"),
+        &said(&ran),
+    );
+
+    // A cut keeps the versions it names and gives the place a fresh uuid by default.
+    let ran = rola.run(dir, &["cut", "tree/a.txt", "~1"]);
+    checked.exits("a place's history is cut", &ran, 0);
+    let updates = fs::read_to_string(dir.join("tree/.rola-tree/staging/entries"))
+        .expect("the cut stages a uuid change");
+    checked.wants(
+        "the cut is staged as a uuid change",
+        updates
+            .lines()
+            .any(|line| line.starts_with("U\ta.txt\t")),
+        &updates,
+    );
+
+    // The tree records the cut, so the fold that follows moves the version it keeps.
+    let ran = rola.run(
+        dir,
+        &["track", "tree", "--message", "the cut", "--no-editor"],
+    );
+    checked.exits("the tree records the cut", &ran, 0);
+
+    // A fold keeps one version of what the run folds, still under the place's uuid.
+    let ran = rola.run(dir, &["collapse", "tree/a.txt"]);
+    checked.exits("a place's history is folded", &ran, 0);
+    let updates = fs::read_to_string(dir.join("tree/.rola-tree/staging/entries"))
+        .expect("the fold stages a version change");
+    checked.wants(
+        "the fold is staged as a version change",
+        updates
+            .lines()
+            .any(|line| line.starts_with("V\ta.txt\t")),
+        &updates,
+    );
+
+    // The Layout names the tree and nothing under it, however the place's history moved.
+    let ran = rola.run(dir, &["layout", "entries", "--json"]);
+    checked.exits("the Layout is read after the history moves", &ran, 0);
+    checked.wants(
+        "the history moves add no Layout entry",
+        entry_of(&ran, "tree/a.txt").is_none(),
+        &said(&ran),
+    );
+
     let ran = rola.run(dir, &["account", "bob"]);
     checked.exits("the work acts as the account it did before", &ran, 0);
 }

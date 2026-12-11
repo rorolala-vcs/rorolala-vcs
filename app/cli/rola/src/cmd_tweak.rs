@@ -31,8 +31,8 @@ use librorolala::status::tracked_vault;
 use librorolala::storage::{Blake3Hash, StorageSet};
 use librorolala::vcs::VCSIndex;
 use librorolala::workspace::Workspace;
+use librorolala::write::entry::Located;
 use librorolala::write::path::local_path;
-use librorolala::write::retrack::tree_above;
 use librorolala::write::tweak::{
     self, Adjustment, Chain, Change, Found, Operation, Request as TweakRequest, Sheet, TargetMiss,
     TweakRefusal, TweakWarning,
@@ -326,20 +326,29 @@ pub fn handle_tweak(
     let Ok(path) = local_path(&root, &cwd, &state.file) else {
         return ErrorTweakFile { file: state.file }.into();
     };
-    // A path inside a tree names the tree's record, the same way `rola retrack` takes one: the
-    // Layout holds the tree as one entry, and the files under it are the tree's own. The Workspace
-    // root is where a tree covering the whole Workspace is recorded, so a root with no such tree
-    // names no file this command takes, rather than a file the Layout forgot.
-    let path = match tree_above(&layout, &path) {
-        Some(tree) => tree,
-        None if path.is_root() => return ErrorTweakFile { file: state.file }.into(),
-        None => path,
-    };
-
+    // A place a tree records is a chain of its own, so a path that names one is adjusted there
+    // rather than through the tree standing over it. A path inside a tree that names no place is
+    // still the tree's, which is the entry the Layout records. The Workspace root is where a tree
+    // covering the whole Workspace is recorded, so a root with no such tree names no file this
+    // command takes rather than a file the Layout forgot.
     let Some(index) = index.get_ref().as_ref() else {
         return failed(&state.file, t!("tweak.err_no_index").trim().to_owned());
     };
-    let chain = match tweak::chain_of(index, &layout, &path) {
+    let located = match tweak::place_of(
+        held,
+        &layout,
+        Some(index),
+        storage.get_ref().storage(),
+        &path,
+    ) {
+        Ok(located) => located,
+        Err(TweakRefusal::NotRecorded) if path.is_root() => {
+            return ErrorTweakFile { file: state.file }.into();
+        }
+        Err(refusal) => return refused(&state.file, refusal),
+    };
+
+    let chain = match tweak::chain_of(index, &located) {
         Ok(chain) => chain,
         Err(TweakRefusal::NotRecorded | TweakRefusal::Nothing) => {
             return ErrorTweakNotRecorded { file: state.file }.into();
@@ -348,13 +357,8 @@ pub fn handle_tweak(
         Err(refusal) => return refused(&state.file, refusal),
     };
 
-    let Some(id) = layout.id_of(&path) else {
-        return ErrorTweakNotRecorded { file: state.file }.into();
-    };
-    let Some(data) = layout.entry(id) else {
-        return ErrorTweakNotRecorded { file: state.file }.into();
-    };
-    let local = data.version();
+    let id = located.id;
+    let local = located.data.version();
 
     let plan = match tweak::read_plan(&root, id, &local) {
         Ok(Some(sheet)) if !sheet.is_empty() => Some(sheet),
@@ -414,8 +418,8 @@ pub fn handle_tweak(
                 **offline,
                 **concurrency,
                 progress,
+                &located,
                 &path,
-                id,
                 sheet,
             )
         });
@@ -487,8 +491,8 @@ pub fn handle_tweak(
             **offline,
             **concurrency,
             progress,
+            &located,
             &path,
-            id,
             &sheet,
         );
     }
@@ -511,8 +515,8 @@ pub fn handle_tweak(
             **offline,
             **concurrency,
             progress,
+            &located,
             &path,
-            id,
             &plan,
         );
     }
@@ -563,8 +567,8 @@ fn applied(
     offline: bool,
     concurrency: usize,
     progress: &ResProgressSetting,
+    located: &Located,
     path: &LayoutPath,
-    id: Uuid,
     sheet: &Sheet,
 ) -> Next {
     let tracked = tracked_vault(workspace);
@@ -596,7 +600,7 @@ fn applied(
     let mut journal = librorolala::write::Journal::open(workspace, "tweak");
     let outcome = tweak::apply_with(
         &request,
-        id,
+        located,
         path,
         sheet,
         &tweak::ApplyOptions::default(),
