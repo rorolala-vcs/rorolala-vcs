@@ -59,12 +59,14 @@ use crate::daemon::{
 use crate::fetch::Sources;
 use crate::status::variant_moves;
 use crate::tree::{
-    Staging, Tree, TreeStructure, compare, conflict_copy, read_storage, read_structure,
+    Staging, Tree, TreeRules, TreeStructure, compare, conflict_copy, read_storage, read_structure,
+    scan,
 };
 use crate::tree_refs::{self, TreeRef};
 use crate::write::checkout::{
     WriteRestore, forget, remember, restore as restore_path, restore_vault,
 };
+use crate::write::entry::{self, Located, Position, Scope};
 use crate::write::layout::{set_version, switch_entry};
 use crate::write::progress::{WriteProgress, watching};
 use crate::write::request::{Common, WriteCommon};
@@ -1413,6 +1415,50 @@ pub fn retrack_path(
         return Err(RetrackRefusal::Failed(WriteError::Cancelled));
     }
 
+    // A place a tree records is a version unit of its own, so a path that names one moves that
+    // place rather than the tree standing over it. It is read before the tree redirect: a path
+    // inside a tree that names no position still names the tree, which is what the Layout has.
+    if request.layout.id_of(path).is_none()
+        && let (Some(index), Some(store)) = (request.index, request.store)
+    {
+        let runtime =
+            tokio::runtime::Runtime::new().map_err(|error| internal(error.to_string()))?;
+        let scope = Scope {
+            workspace: request.workspace,
+            layout: request.layout,
+            index,
+            store,
+            runtime: &runtime,
+        };
+
+        match entry::locate(&scope, path) {
+            Ok(Some(located)) if matches!(located.position, Position::Entry { .. }) => {
+                let run = Run {
+                    workspace: request.workspace,
+                    layout: request.layout,
+                    index,
+                    store: Some(store),
+                    account: request.account,
+                    vault: request.vault,
+                    reach: request.reach,
+                    candidates: request.candidates,
+                    offline: request.offline,
+                    concurrency: request.concurrency,
+                    rules: &request.rules,
+                    messages: request.messages,
+                    runtime: &runtime,
+                    progress,
+                    cancellation,
+                    took: RefCell::new(Vec::new()),
+                };
+
+                return retrack_entry(&run, store, &located, path, recording, options);
+            }
+            Ok(_) => {}
+            Err(error) => return Err(RetrackRefusal::Failed(error)),
+        }
+    }
+
     // A tree is one Layout entry, so a path inside one names the tree's record: a retrack of a file
     // the tree holds is a retrack of the tree, which is the entry the Layout actually has.
     let path = tree_above(request.layout, path).unwrap_or_else(|| path.clone());
@@ -1838,6 +1884,424 @@ fn switch_uuid(
     })
 }
 
+/// The words a version made under a place says, when a run moves a place held inside a pinned tree.
+///
+/// A retrack names no message, and a place held inside another version's structure becomes a version
+/// of that structure when it moves: the words are the run's own constant rather than an editor's.
+const ENTRY_MESSAGE: &str = "retrack entry";
+
+/// One place of a tree, and the record the path holds.
+struct EntryRetrack<'a> {
+    /// The tree holding the place.
+    tree: &'a Tree,
+    /// The place, relative to the tree's root.
+    at: &'a str,
+    /// The path the run named, as the Layout spells paths.
+    path: &'a LayoutPath,
+    /// The entry the place follows.
+    id: Uuid,
+    /// What the place records.
+    data: &'a MutableData,
+}
+
+/// Moves the record a place of a tree holds, and its work with it.
+fn retrack_entry(
+    run: &Run<'_>,
+    store: &StorageSet,
+    located: &Located,
+    path: &LayoutPath,
+    recording: &Recording,
+    options: RetrackOptions,
+) -> Result<RetrackOutcome, RetrackRefusal> {
+    let Position::Entry { tree, path: at } = &located.position else {
+        return Err(internal(
+            "a path inside a tree was not read as a place of it",
+        ));
+    };
+    let place = EntryRetrack {
+        tree,
+        at,
+        path,
+        id: located.id,
+        data: &located.data,
+    };
+
+    match recording {
+        Recording::Fork => entry_fork(run, store, &place),
+        Recording::Version(level) => entry_version(run, store, &place, level, options),
+        Recording::Entry(entry) => entry_switch(run, store, &place, entry, options),
+    }
+}
+
+/// Gives the place a fresh `Uuid`, holding the version it records now.
+fn entry_fork(
+    run: &Run<'_>,
+    store: &StorageSet,
+    place: &EntryRetrack<'_>,
+) -> Result<RetrackOutcome, RetrackRefusal> {
+    let target = Uuid::new_v4();
+    write_entry(run, store, place.tree, place.at, target, place.data)?;
+
+    Ok(RetrackOutcome {
+        record: Recorded::Path(RetrackedPath {
+            path: place.path.as_str().to_owned(),
+            version: hex(place.data.version()),
+            number: version_number(run, place.data.version()),
+            previous_number: None,
+            on_chain: false,
+            changed: true,
+            switched: false,
+            from: Some(place.id.to_string()),
+            to: Some(target.to_string()),
+            forked: true,
+        }),
+        took: run.took(),
+    })
+}
+
+/// Moves the version the place pins to the one `level` names, and writes its work back.
+#[allow(
+    clippy::too_many_lines,
+    reason = "the steps are one ordered reading and one ordered writing, which is what it has to say"
+)]
+fn entry_version(
+    run: &Run<'_>,
+    store: &StorageSet,
+    place: &EntryRetrack<'_>,
+    level: &VersionTarget,
+    options: RetrackOptions,
+) -> Result<RetrackOutcome, RetrackRefusal> {
+    let here = read_version(run, place.data.version())?;
+    let chain = ancestors(run, &here)?;
+
+    // The version the place is to pin may be one this index never fetched. It is checked before the
+    // target is resolved, so a hash the Vault holds is a version to go to rather than one this side
+    // cannot name, and so the chain left behind is one that can be read.
+    if let VersionTarget::Hash(key) = level {
+        match presence(run, *key.digest()) {
+            Presence::Version => {}
+            Presence::Elsewhere => {
+                return Err(RetrackRefusal::Target(TargetRefusal::NotAVersion));
+            }
+            Presence::Missing => {
+                if run.offline {
+                    return Err(RetrackRefusal::Failed(WriteError::Offline));
+                }
+
+                bring(run, *key.digest())?;
+            }
+        }
+    }
+
+    let (target, number, on_chain) = resolve_target(
+        run,
+        &chain,
+        &Asked {
+            level,
+            path: place.path.as_str(),
+            deny_jump: options.deny_jump,
+        },
+    )?;
+    let previous_number = chain
+        .len()
+        .checked_sub(1)
+        .and_then(|top| u64::try_from(top).ok());
+
+    // What the run is to do to the work is decided before anything is written, so a run that is
+    // refused leaves the staging area and the work exactly as they were.
+    if !options.only_index && !options.force && entry_dirty(run, store, place)? {
+        return Err(RetrackRefusal::Modified {
+            path: place.path.as_str().to_owned(),
+        });
+    }
+
+    // The record keeps the key of the description a tree version names, so the nodes are read here
+    // even for a run that leaves the work alone.
+    if place.data.kind() == LayoutEntryKind::Tree {
+        let _ = structure_here(run, store, target)?;
+    }
+
+    let written = place
+        .data
+        .renewed(place.data.owner().map(str::to_owned), target);
+    write_entry(run, store, place.tree, place.at, place.id, &written)?;
+
+    let switched = if options.only_index {
+        false
+    } else {
+        write_entry_work(
+            run,
+            store,
+            place.path,
+            place.data.kind(),
+            place.data.version(),
+            target,
+            options.force,
+        )?;
+
+        true
+    };
+
+    Ok(RetrackOutcome {
+        record: Recorded::Path(RetrackedPath {
+            path: place.path.as_str().to_owned(),
+            version: hex(target),
+            number,
+            previous_number,
+            on_chain,
+            changed: target != place.data.version(),
+            switched,
+            from: None,
+            to: None,
+            forked: false,
+        }),
+        took: run.took(),
+    })
+}
+
+/// Records the entry a target names in place of the one the place holds, and writes its work back.
+#[allow(
+    clippy::too_many_lines,
+    reason = "the steps are one ordered reading and one ordered writing, which is what it has to say"
+)]
+fn entry_switch(
+    run: &Run<'_>,
+    store: &StorageSet,
+    place: &EntryRetrack<'_>,
+    target: &EntryTarget,
+    options: RetrackOptions,
+) -> Result<RetrackOutcome, RetrackRefusal> {
+    let source = entry_source(run, store, target, place.id)?;
+
+    if source.data.kind() != place.data.kind() {
+        return Err(RetrackRefusal::Failed(WriteError::Precondition {
+            what: place.path.as_str().to_owned(),
+            reason: "the target records another kind of thing".to_owned(),
+        }));
+    }
+
+    let relation = stand_of(run, place.data, &source.data)?;
+    let action = match switch_action(relation, options.only_index, options.deny_jump) {
+        Ok(action) => action,
+        Err(SwitchRefusal::NotOnChain) => {
+            return Err(RetrackRefusal::Jump {
+                path: place.path.as_str().to_owned(),
+            });
+        }
+    };
+
+    let version = match action {
+        SwitchAction::Keep => place.data.version(),
+        SwitchAction::Pointer | SwitchAction::Content => source.data.version(),
+    };
+    let written = switched_data(&source.data, place.data, version).with_kind(place.data.kind());
+
+    if action == SwitchAction::Content && !options.force && entry_dirty(run, store, place)? {
+        return Err(RetrackRefusal::Modified {
+            path: place.path.as_str().to_owned(),
+        });
+    }
+
+    if place.data.kind() == LayoutEntryKind::Tree && action != SwitchAction::Keep {
+        let _ = structure_here(run, store, version)?;
+    }
+
+    write_entry(run, store, place.tree, place.at, source.id, &written)?;
+
+    if action == SwitchAction::Content {
+        write_entry_work(
+            run,
+            store,
+            place.path,
+            place.data.kind(),
+            place.data.version(),
+            version,
+            options.force,
+        )?;
+    }
+
+    Ok(RetrackOutcome {
+        record: Recorded::Path(RetrackedPath {
+            path: place.path.as_str().to_owned(),
+            version: hex(version),
+            number: version_number(run, version),
+            previous_number: None,
+            on_chain: false,
+            changed: true,
+            switched: action == SwitchAction::Content,
+            from: Some(place.id.to_string()),
+            to: Some(source.id.to_string()),
+            forked: false,
+        }),
+        took: run.took(),
+    })
+}
+
+/// Writes `data` as the record of the place at `at`, in the staging area that holds it.
+fn write_entry(
+    run: &Run<'_>,
+    store: &StorageSet,
+    tree: &Tree,
+    at: &str,
+    id: Uuid,
+    data: &MutableData,
+) -> Result<(), RetrackRefusal> {
+    let scope = Scope {
+        workspace: run.workspace,
+        layout: run.layout,
+        index: run.index,
+        store,
+        runtime: run.runtime,
+    };
+
+    // A place the tree holds outright is replaced in the tree's own staging area, which needs no
+    // account. One held inside a tree the tree pins is another version's structure, and moving it
+    // makes a version, which is written as the account the run acts as.
+    let creator = if entry::holds(&scope, tree, at).map_err(RetrackRefusal::Failed)? {
+        String::new()
+    } else {
+        run.account
+            .ok_or(RetrackRefusal::Failed(WriteError::NoAccount))?
+            .name()
+    };
+
+    entry::write_position(&scope, tree, at, id, data, &creator, ENTRY_MESSAGE)
+        .map_err(RetrackRefusal::Failed)
+}
+
+/// Whether the work at the place still holds what the place records.
+fn entry_dirty(
+    run: &Run<'_>,
+    store: &StorageSet,
+    place: &EntryRetrack<'_>,
+) -> Result<bool, RetrackRefusal> {
+    let disk = run.workspace.get_root().join(place.path.to_path_buf());
+
+    match place.data.kind() {
+        LayoutEntryKind::File => {
+            if !disk.is_file() {
+                return Ok(true);
+            }
+
+            let scope = Scope {
+                workspace: run.workspace,
+                layout: run.layout,
+                index: run.index,
+                store,
+                runtime: run.runtime,
+            };
+            let projection = entry::projection_of(&scope, place.data.version())
+                .map_err(RetrackRefusal::Failed)?;
+            let found = key_of_file(&disk).map_err(|error| {
+                RetrackRefusal::Failed(WriteError::Storage {
+                    reason: error.to_string(),
+                })
+            })?;
+
+            Ok(found.digest() != projection.digest())
+        }
+        LayoutEntryKind::Tree => {
+            if !disk.is_dir() {
+                return Ok(true);
+            }
+
+            let pinned = structure_here(run, store, place.data.version())?;
+            let rules = TreeRules::empty(run.rules.clone());
+            let scanned = scan(&disk, &rules, &Cache::empty(), &pinned, true)
+                .map_err(|error| tree_error(&error))?;
+
+            Ok(scanned.structure.entries() != pinned.entries())
+        }
+    }
+}
+
+/// Writes the work the version `target` names over the path, for the kind of thing it records.
+fn write_entry_work(
+    run: &Run<'_>,
+    store: &StorageSet,
+    path: &LayoutPath,
+    kind: LayoutEntryKind,
+    current: Blake3Hash,
+    target: Blake3Hash,
+    force: bool,
+) -> Result<(), RetrackRefusal> {
+    match kind {
+        LayoutEntryKind::File => write_entry_file(run, store, path, target),
+        LayoutEntryKind::Tree => write_entry_tree(run, store, path, current, target, force),
+    }
+}
+
+/// Writes the content the file version `version` holds over the path, bringing it when it is not here.
+fn write_entry_file(
+    run: &Run<'_>,
+    store: &StorageSet,
+    path: &LayoutPath,
+    version: Blake3Hash,
+) -> Result<(), RetrackRefusal> {
+    let content = content_of(run, version)?;
+    let disk = run.workspace.get_root().join(path.to_path_buf());
+
+    if let Some(parent) = disk.parent()
+        && let Err(error) = fs::create_dir_all(parent)
+    {
+        return Err(internal(error.to_string()));
+    }
+
+    if !holds(run, content) {
+        let account = run
+            .account
+            .ok_or(RetrackRefusal::Failed(WriteError::NoAccount))?;
+        let sources = sources_of(run, account)?;
+
+        sources.bring(store, &[Key::new(content)]);
+        run.absorb(&sources);
+    }
+
+    if let Err(error) = run
+        .runtime
+        .block_on(store.extract_file(&Key::new(content), &disk))
+    {
+        return Err(RetrackRefusal::Failed(WriteError::Storage {
+            reason: error.to_string(),
+        }));
+    }
+
+    Ok(())
+}
+
+/// Writes the tree version `target` over the path, and takes away what `current` held and it does not.
+fn write_entry_tree(
+    run: &Run<'_>,
+    store: &StorageSet,
+    path: &LayoutPath,
+    current: Blake3Hash,
+    target: Blake3Hash,
+    force: bool,
+) -> Result<(), RetrackRefusal> {
+    let wanted = structure_here(run, store, target)?;
+    let old = structure_here(run, store, current)?;
+    let disk = run.workspace.get_root().join(path.to_path_buf());
+
+    bring_tree_content(run, store, &wanted, &old, !force)?;
+    put_back(
+        run.runtime,
+        store,
+        &disk,
+        &wanted,
+        &old,
+        !force,
+        run.cancellation,
+    )
+    .map_err(RetrackRefusal::Failed)
+}
+
+/// The number the version has in its chain, when it can be read.
+fn version_number(run: &Run<'_>, version: Blake3Hash) -> Option<u64> {
+    read_version(run, version)
+        .ok()
+        .and_then(|version| run.runtime.block_on(run.index.version_num(&version)).ok())
+}
+
 /// Reads what the entry a target names is to be recorded as.
 ///
 /// A `Uuid` needs no path and no fetch: one this Layout holds at no path is the entry to record, and
@@ -1870,36 +2334,7 @@ fn recorded_entry(
 
             (*id, source)
         }
-        EntryTarget::Upstream(path) => {
-            let Some(name) = run.vault else {
-                return Err(RetrackRefusal::Entry(EntryRefusal::NoVaultTracked));
-            };
-
-            let copy = if let Some(copy) = open_copy(run, name)? {
-                copy
-            } else {
-                if run.offline {
-                    return Err(RetrackRefusal::Failed(WriteError::Offline));
-                }
-
-                fetch_copy(run)?;
-
-                match open_copy(run, name)? {
-                    Some(copy) => copy,
-                    None => {
-                        return Err(internal(told(&run.messages.copy_missing, &[name])));
-                    }
-                }
-            };
-
-            let Some(id) = copy.id_of(path) else {
-                return Err(RetrackRefusal::Entry(EntryRefusal::NotUpstream {
-                    vault: name.to_owned(),
-                }));
-            };
-
-            (id, copy.entry(id))
-        }
+        EntryTarget::Upstream(path) => upstream_target(run, path)?,
     };
 
     // The entry the path records already is the one case every other check would be told apart
@@ -1924,6 +2359,95 @@ fn recorded_entry(
 
     // The root version is what an entry is at before anything was recorded for it, so an entry that
     // records it records no version to switch to.
+    if data.version() == [0; 32] {
+        return Err(RetrackRefusal::Entry(EntryRefusal::NoVersion {
+            uuid: id.to_string(),
+        }));
+    }
+
+    Ok(EntryFound { id, data })
+}
+
+/// The entry a path of the Vault's Layout names, read from the copy the Workspace keeps.
+///
+/// A copy that is not here is fetched, unless the run may not leave the machine, and a path the
+/// copy does not name is the entry that is not upstream.
+fn upstream_target(
+    run: &Run<'_>,
+    path: &LayoutPath,
+) -> Result<(Uuid, Option<MutableData>), RetrackRefusal> {
+    let Some(name) = run.vault else {
+        return Err(RetrackRefusal::Entry(EntryRefusal::NoVaultTracked));
+    };
+
+    let copy = if let Some(copy) = open_copy(run, name)? {
+        copy
+    } else {
+        if run.offline {
+            return Err(RetrackRefusal::Failed(WriteError::Offline));
+        }
+
+        fetch_copy(run)?;
+
+        match open_copy(run, name)? {
+            Some(copy) => copy,
+            None => return Err(internal(told(&run.messages.copy_missing, &[name]))),
+        }
+    };
+
+    let Some(id) = copy.id_of(path) else {
+        return Err(RetrackRefusal::Entry(EntryRefusal::NotUpstream {
+            vault: name.to_owned(),
+        }));
+    };
+
+    Ok((id, copy.entry(id)))
+}
+
+/// The entry a run is to record in place of the one a place of a tree holds.
+///
+/// A place may be pinned beside other places of the same `Uuid`, so an entry the Layout names under
+/// another path is still one this place may record: what the Layout cannot hold twice is two paths
+/// for one `Uuid`, which is why the rule that refuses one is the Layout's and not this one's.
+fn entry_source(
+    run: &Run<'_>,
+    store: &StorageSet,
+    target: &EntryTarget,
+    old: Uuid,
+) -> Result<EntryFound, RetrackRefusal> {
+    let (id, source) = match target {
+        EntryTarget::Ref(tree_ref) => {
+            let (id, data, _) = ref_entry(run, store, tree_ref)?;
+
+            (id, Some(data))
+        }
+        EntryTarget::Uuid(id) => {
+            let copy = match run.vault {
+                Some(name) => open_copy(run, name)?,
+                None => None,
+            };
+            let source = copy
+                .as_ref()
+                .and_then(|copy| copy.entry(*id))
+                .or_else(|| run.layout.entry(*id));
+
+            (*id, source)
+        }
+        EntryTarget::Upstream(path) => upstream_target(run, path)?,
+    };
+
+    if id == old {
+        return Err(RetrackRefusal::Entry(EntryRefusal::SameUuid {
+            uuid: id.to_string(),
+        }));
+    }
+
+    let Some(data) = source else {
+        return Err(RetrackRefusal::Entry(EntryRefusal::UnknownUuid {
+            uuid: id.to_string(),
+        }));
+    };
+
     if data.version() == [0; 32] {
         return Err(RetrackRefusal::Entry(EntryRefusal::NoVersion {
             uuid: id.to_string(),
@@ -3250,6 +3774,7 @@ mod tests {
     use rorolala_workspace::Workspace;
     use uuid::Uuid;
 
+    use crate::tree::{EntryRecord, EntryUpdate, Tree};
     use crate::tree_refs::{RefName, TreeRef};
 
     use super::{
@@ -4703,5 +5228,285 @@ mod tests {
         assert!(!answer.previous_number_present());
         assert!(!answer.on_chain());
         assert!(answer.took_at(0).is_none());
+    }
+
+    /// Records `file` inside the test's tree as a place of it, answering the version, the `Uuid` and
+    /// the projection the place now holds.
+    fn record_entry(
+        dir: &std::path::Path,
+        file: &str,
+        content: &[u8],
+        text: &str,
+    ) -> ([u8; 32], Uuid, Key) {
+        fs::write(dir.join(file), content).unwrap();
+
+        let request = TrackInput {
+            common: crate::write::request::WriteCommon {
+                workspace: dir.display().to_string(),
+                account: "alice".to_owned(),
+                ..Default::default()
+            },
+            files: vec![file.to_owned()].into(),
+            replace: false,
+            policy: String::new(),
+            include_ignored: false,
+        };
+        let progress = WriteProgress::new();
+        let cancellation = Cancellation::new();
+        let planned = track_plan_at(&request, &progress, &cancellation).expect("the place plans");
+        let subject = planned.subject_at(0).expect("the place is a subject");
+        let agreed = vec![TrackAgreed {
+            path: subject.path(),
+            digest: subject.digest(),
+        }];
+        let messages = vec![TrackMessage {
+            path: subject.path(),
+            text: text.to_owned(),
+        }];
+        track_apply_at(&request, &agreed, &messages, &progress, &cancellation)
+            .expect("the place records");
+
+        let at = file.strip_prefix("tree/").unwrap_or(file);
+        let record = staged_entry(dir, at);
+
+        (record.version(), record.id(), *record.projection())
+    }
+
+    /// The record the tree's staging area holds at `at`.
+    fn staged_entry(dir: &std::path::Path, at: &str) -> EntryRecord {
+        Tree::open(dir, &dir.join("tree"))
+            .expect("the tree is there")
+            .staging()
+            .structure()
+            .expect("the staging reads")
+            .expect("the staging holds the structure")
+            .entry(at)
+            .expect("the place is staged")
+            .record()
+            .expect("the place records")
+            .clone()
+    }
+
+    /// The entry changes the tree's staging area holds.
+    fn staged_updates(dir: &std::path::Path) -> Vec<EntryUpdate> {
+        Tree::open(dir, &dir.join("tree"))
+            .expect("the tree is there")
+            .staging()
+            .entry_updates()
+            .expect("the entry changes read")
+    }
+
+    /// A request that retracks the place `file` of the test's tree.
+    #[allow(
+        clippy::fn_params_excessive_bools,
+        reason = "each flag is one retrack choice the test spells on its own"
+    )]
+    fn entry_request(
+        dir: &std::path::Path,
+        file: &str,
+        record: &str,
+        only_index: bool,
+        force: bool,
+        deny_jump: bool,
+        fork: bool,
+    ) -> RetrackInput {
+        RetrackInput {
+            common: crate::write::request::WriteCommon {
+                workspace: dir.display().to_string(),
+                account: "alice".to_owned(),
+                force,
+                ..Default::default()
+            },
+            file: file.to_owned(),
+            record: record.to_owned(),
+            only_index,
+            deny_jump,
+            fork,
+        }
+    }
+
+    /// A place a tree holds moves back a version with its work, and the staging area names the
+    /// version it moved to.
+    #[test]
+    fn a_place_of_a_tree_moves_back_a_version() {
+        let dir = tree_workspace("entry-back");
+        let (first, _, projection) = record_entry(&dir, "tree/a.txt", b"one", "first");
+        let (second, _, _) = record_entry(&dir, "tree/a.txt", b"two", "second");
+        assert_ne!(first, second);
+        let _ = record_tree(&dir, "tree");
+
+        let answer = retrack_at(
+            &entry_request(&dir, "tree/a.txt", "~1", false, false, false, false),
+            &WriteProgress::new(),
+            &Cancellation::new(),
+        )
+        .expect("the place moves back");
+
+        assert_eq!(answer.kind(), "path");
+        assert_eq!(answer.path(), "tree/a.txt");
+        assert_eq!(answer.version(), Key::new(first).hex());
+        assert_eq!(fs::read(dir.join("tree/a.txt")).unwrap(), b"one");
+
+        let record = staged_entry(&dir, "a.txt");
+        assert_eq!(record.version(), first);
+        assert_eq!(record.projection(), &projection);
+        assert!(matches!(
+            staged_updates(&dir).as_slice(),
+            [EntryUpdate::Version { path, old, new, .. }]
+                if path == "a.txt" && *old == second && *new == first
+        ));
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// A run that moves the record alone leaves the work as it stands.
+    #[test]
+    fn only_index_moves_a_place_and_leaves_its_work() {
+        let dir = tree_workspace("entry-index");
+        let (first, _, _) = record_entry(&dir, "tree/a.txt", b"one", "first");
+        record_entry(&dir, "tree/a.txt", b"two", "second");
+
+        let answer = retrack_at(
+            &entry_request(&dir, "tree/a.txt", "~1", true, false, false, false),
+            &WriteProgress::new(),
+            &Cancellation::new(),
+        )
+        .expect("the place moves back");
+
+        assert!(!answer.switched());
+        assert_eq!(fs::read(dir.join("tree/a.txt")).unwrap(), b"two");
+        assert_eq!(staged_entry(&dir, "a.txt").version(), first);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// Work the place never recorded is not written over unless the run was forced to.
+    #[test]
+    fn a_place_with_work_is_refused_until_it_is_forced() {
+        let dir = tree_workspace("entry-dirty");
+        let (first, _, _) = record_entry(&dir, "tree/a.txt", b"one", "first");
+        let (second, _, _) = record_entry(&dir, "tree/a.txt", b"two", "second");
+        fs::write(dir.join("tree/a.txt"), b"dirty").unwrap();
+
+        let error = retrack_at(
+            &entry_request(&dir, "tree/a.txt", "~1", false, false, false, false),
+            &WriteProgress::new(),
+            &Cancellation::new(),
+        )
+        .expect_err("the place holds work");
+        assert!(matches!(error, WriteError::Precondition { .. }));
+
+        retrack_at(
+            &entry_request(&dir, "tree/a.txt", "~1", false, true, false, false),
+            &WriteProgress::new(),
+            &Cancellation::new(),
+        )
+        .expect("a forced run writes over the work");
+
+        assert_eq!(fs::read(dir.join("tree/a.txt")).unwrap(), b"one");
+        assert_eq!(staged_entry(&dir, "a.txt").version(), first);
+        assert_ne!(first, second);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// A fork gives the place a fresh `Uuid`, holding the version it records now.
+    #[test]
+    fn a_place_is_forked_with_what_it_records() {
+        let dir = tree_workspace("entry-fork");
+        let (version, id, _) = record_entry(&dir, "tree/a.txt", b"one", "first");
+        let _ = record_tree(&dir, "tree");
+
+        let answer = retrack_at(
+            &entry_request(&dir, "tree/a.txt", "", true, false, false, true),
+            &WriteProgress::new(),
+            &Cancellation::new(),
+        )
+        .expect("the place forks");
+
+        assert!(answer.forked());
+        assert_eq!(answer.from(), id.to_string());
+        assert_ne!(answer.to(), id.to_string());
+
+        let record = staged_entry(&dir, "a.txt");
+        assert_eq!(record.version(), version);
+        assert_eq!(record.id().to_string(), answer.to());
+
+        let forked = answer.to();
+        assert!(matches!(
+            staged_updates(&dir).as_slice(),
+            [EntryUpdate::Uuid { old: Some(was), new, .. }]
+                if *was == id && new.to_string() == forked
+        ));
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// A place records the entry a `Uuid` names, and a chain the place is not on is a jump a run
+    /// refuses only when it asked to stay on the chain.
+    #[test]
+    fn a_place_records_the_entry_a_uuid_names() {
+        let dir = tree_workspace("entry-switch");
+        let (_, id, _) = record_entry(&dir, "tree/a.txt", b"one", "first");
+        record_entry(&dir, "tree/a.txt", b"two", "second");
+        let _ = record_tree(&dir, "tree");
+
+        fs::write(dir.join("other.txt"), b"other").unwrap();
+        let workspace = Workspace::locate(&dir).unwrap();
+        let other = track_file(
+            &workspace,
+            &dir,
+            "other.txt",
+            "alice",
+            "other",
+            TrackOptions::default(),
+        )
+        .unwrap();
+
+        let error = retrack_at(
+            &entry_request(
+                &dir,
+                "tree/a.txt",
+                &other.id.to_string(),
+                false,
+                false,
+                true,
+                false,
+            ),
+            &WriteProgress::new(),
+            &Cancellation::new(),
+        )
+        .expect_err("the two chains meet nowhere");
+        assert!(matches!(error, WriteError::Precondition { .. }));
+
+        let answer = retrack_at(
+            &entry_request(
+                &dir,
+                "tree/a.txt",
+                &other.id.to_string(),
+                false,
+                false,
+                false,
+                false,
+            ),
+            &WriteProgress::new(),
+            &Cancellation::new(),
+        )
+        .expect("the place records the entry");
+
+        assert_eq!(answer.from(), id.to_string());
+        assert_eq!(answer.to(), other.id.to_string());
+        assert_eq!(fs::read(dir.join("tree/a.txt")).unwrap(), b"other");
+
+        let record = staged_entry(&dir, "a.txt");
+        assert_eq!(record.id(), other.id);
+        assert_eq!(record.version(), *other.version.digest());
+        assert!(matches!(
+            staged_updates(&dir).as_slice(),
+            [EntryUpdate::Uuid { old: Some(was), new, .. }]
+                if *was == id && *new == other.id
+        ));
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }

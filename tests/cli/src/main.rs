@@ -2550,6 +2550,55 @@ fn tree_entries(rola: &Rola, dir: &Path, checked: &mut Checked) {
         &updates,
     );
 
+    // The tree's next run records the changed place, and the place can then move back on its own.
+    let ran = rola.run(
+        dir,
+        &["track", "tree", "--message", "the change", "--no-editor"],
+    );
+    checked.exits("the tree records the changed place", &ran, 0);
+
+    let ran = rola.run(dir, &["retrack", "tree/plain.txt", "~1"]);
+    checked.exits("a place inside a tree moves back", &ran, 0);
+    checked.wants(
+        "the place's work is written back",
+        fs::read_to_string(dir.join("tree/plain.txt")).is_ok_and(|text| text == "plain"),
+        "the work does not hold the version the place moved to",
+    );
+
+    let updates = fs::read_to_string(dir.join("tree/.rola-tree/staging/entries"))
+        .expect("the move stages a version change");
+    checked.wants(
+        "the move is staged as a version change",
+        updates
+            .lines()
+            .any(|line| line.starts_with("V\tplain.txt\t")),
+        &updates,
+    );
+
+    let ran = rola.run(dir, &["layout", "entries", "--json"]);
+    checked.exits("the Layout is read after the move", &ran, 0);
+    checked.wants(
+        "the move adds no Layout entry",
+        entry_of(&ran, "tree/plain.txt").is_none(),
+        &said(&ran),
+    );
+
+    // A fork gives the place a new uuid and leaves the work as it stands.
+    let ran = rola.run(
+        dir,
+        &["retrack", "tree/plain.txt", "--fork", "--only-index"],
+    );
+    checked.exits("a place inside a tree is forked", &ran, 0);
+    let updates = fs::read_to_string(dir.join("tree/.rola-tree/staging/entries"))
+        .expect("the fork stages a uuid change");
+    checked.wants(
+        "the fork is staged as a uuid change",
+        updates
+            .lines()
+            .any(|line| line.starts_with("U\tplain.txt\t")),
+        &updates,
+    );
+
     // Later runs act as the account the machine had before this one.
     let ran = rola.run(dir, &["account", "bob"]);
     checked.exits("the work acts as the account it did before", &ran, 0);
