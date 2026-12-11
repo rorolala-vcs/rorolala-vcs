@@ -11,15 +11,18 @@
 //! than writing half of it.
 
 use rorolala_layout::{EntryKind as TargetKind, Layout, LayoutPath, MutableData};
-use rorolala_storage::{Blake3Hash, Key, Lockable as _, StorageSet};
+use rorolala_storage::{Blake3Hash, Codec, Key, Lockable as _, StorageSet};
 use rorolala_tree::{
-    EntryKind, EntryRecord, MAX_DEPTH, NodeSource as _, Tree, TreeEntry, TreeReader, TreeStructure,
+    EntryKind, EntryRecord, MAX_DEPTH, NodeSource as _, Tree, TreeEntry, TreeNodes, TreeReader,
+    TreeStructure,
 };
 use rorolala_utils_location::Locate as _;
+use rorolala_errors::Failure as _;
 use rorolala_vcs::VCSIndex;
 use rorolala_workspace::Workspace;
 use uuid::Uuid;
 
+use crate::write::index::write_file_version;
 use crate::write::WriteError;
 
 /// Where the path a version command names leads.
@@ -252,6 +255,280 @@ fn replace(
         .map_err(tree_failure)
 }
 
+/// Whether `tree` holds the position at `path` outright, rather than inside a tree it pins.
+///
+/// It is the question a run asks before writing: an outright position is replaced in the tree's own
+/// structure, and one held inside a pinned tree is written by [`write_inside`].
+///
+/// # Errors
+///
+/// Returns [`WriteError::Tree`] when the structure cannot be read.
+pub fn holds(scope: &Scope<'_>, tree: &Tree, path: &str) -> Result<bool, WriteError> {
+    let structure = base_structure(scope, tree)?;
+
+    Ok(structure
+        .entry(path)
+        .is_some_and(|entry| entry.kind() == EntryKind::Entry))
+}
+
+/// Writes a position held inside a tree that is itself pinned, as a version of that tree.
+///
+/// A path inside a position that pins a tree is not a place the tree's own structure holds: it is a
+/// place of the version the outer position pins, so writing it makes a version of that structure,
+/// then a version of the structure that pins it, outward, each written with the run's message. The
+/// outermost position is what the tree's staging area holds, and only its record is written there,
+/// under the staging lock; a failure before that leaves the staging area as it was.
+///
+/// `record` is what the path is written as, its version already made: this writes the versions the
+/// structure needs to hold it, not the content it names.
+///
+/// # Errors
+///
+/// Returns [`WriteError::Precondition`] when `at` is held by the tree outright, which is a position
+/// [`write_back`] writes, or when a version on the way cannot be read; and
+/// [`WriteError::Tree`], [`WriteError::Storage`], [`WriteError::Index`] or [`WriteError::Layout`]
+/// when a structure, a node, a version or the staging area cannot be written.
+pub fn write_inside(
+    scope: &Scope<'_>,
+    tree: &Tree,
+    at: &str,
+    record: &EntryRecord,
+    creator: &str,
+    message: &str,
+) -> Result<(), WriteError> {
+    let structure = base_structure(scope, tree)?;
+    let (links, leaf) = links_of(scope, &structure, at)?;
+
+    let Some(outer) = links.first() else {
+        return Err(WriteError::Precondition {
+            what: at.to_owned(),
+            reason: "the position is held by this tree outright".to_owned(),
+        });
+    };
+    let outer = outer.clone();
+
+    let written = write_level(scope, &links, 0, &leaf, record, creator, message)?;
+
+    let data = outer
+        .record
+        .data()
+        .renewed(outer.record.owner().map(str::to_owned), written.version);
+    let pinned = EntryRecord::of(outer.record.id(), &data, written.root)
+        .map_err(tree_failure)?
+        .with_pinned_description(Some(written.description));
+
+    write_back(
+        scope,
+        &Located {
+            id: outer.record.id(),
+            data: pinned.data(),
+            position: Position::Entry {
+                tree: tree.clone(),
+                path: outer.at.clone(),
+            },
+        },
+        &pinned.data(),
+    )
+}
+
+/// One position pinned on the way to a place, and the structure it pins.
+#[derive(Debug, Clone)]
+struct Link {
+    /// The path of the position, relative to the structure that holds it.
+    at: String,
+    /// What the position records.
+    record: EntryRecord,
+    /// The structure the record pins.
+    structure: TreeStructure,
+}
+
+/// The versions made on the way down, innermost first.
+#[derive(Debug, Clone, Copy)]
+struct Written {
+    /// The version the structure became.
+    version: Blake3Hash,
+    /// The key of the root node of that version.
+    root: Key,
+    /// The key of the description object that version names.
+    description: Key,
+}
+
+/// The positions `at` is held under, outermost first, and the place of it in the innermost
+/// structure.
+fn links_of(
+    scope: &Scope<'_>,
+    structure: &TreeStructure,
+    at: &str,
+) -> Result<(Vec<Link>, String), WriteError> {
+    let mut links: Vec<Link> = Vec::new();
+    let mut level = structure.clone();
+    let mut remaining = at.to_owned();
+    let mut seen: Vec<Key> = Vec::new();
+
+    while let Some((prefix, record)) = pinned_prefix(&level, &remaining) {
+        let projection = *record.projection();
+        if seen.contains(&projection) || links.len() >= MAX_DEPTH {
+            return Err(WriteError::Precondition {
+                what: at.to_owned(),
+                reason: "the positions on the way down name each other".to_owned(),
+            });
+        }
+        seen.push(projection);
+
+        let inner = scope
+            .runtime
+            .block_on(TreeReader::new(scope.store, projection).structure())
+            .map_err(tree_failure)?;
+
+        remaining = remaining[prefix.len() + 1..].to_owned();
+        links.push(Link {
+            at: prefix,
+            record: record.clone(),
+            structure: inner.clone(),
+        });
+        level = inner;
+    }
+
+    Ok((links, remaining))
+}
+
+/// The first position of `structure` that `at` is inside and that pins a tree.
+fn pinned_prefix<'a>(
+    structure: &'a TreeStructure,
+    at: &str,
+) -> Option<(String, &'a EntryRecord)> {
+    let mut prefix = String::new();
+    for part in at.split('/') {
+        if !prefix.is_empty() {
+            prefix.push('/');
+        }
+        prefix.push_str(part);
+
+        if prefix.len() >= at.len() {
+            return None;
+        }
+
+        let held = structure
+            .entry(&prefix)
+            .and_then(TreeEntry::record)
+            .filter(|record| record.is_tree());
+        if let Some(record) = held {
+            return Some((prefix, record));
+        }
+    }
+
+    None
+}
+
+/// The version of the structure `links[i]` holds, with the change applied.
+///
+/// The change is the leaf when this is the innermost structure, and the new version of the position
+/// below it otherwise: a structure is written only once what it holds is written.
+fn write_level(
+    scope: &Scope<'_>,
+    links: &[Link],
+    at: usize,
+    leaf: &str,
+    record: &EntryRecord,
+    creator: &str,
+    message: &str,
+) -> Result<Written, WriteError> {
+    let link = &links[at];
+    let mut entries = link.structure.entries().to_vec();
+
+    if at + 1 == links.len() {
+        match entries.iter().position(|entry| entry.path() == leaf) {
+            Some(position) => entries[position] = TreeEntry::entry(leaf.to_owned(), record.clone()),
+            None => entries.push(TreeEntry::entry(leaf.to_owned(), record.clone())),
+        }
+    } else {
+        let written = write_level(scope, links, at + 1, leaf, record, creator, message)?;
+        let below = &links[at + 1];
+
+        let Some(position) = entries.iter().position(|entry| entry.path() == below.at) else {
+            return Err(WriteError::Precondition {
+                what: below.at.clone(),
+                reason: "the position the tree is read through is not here".to_owned(),
+            });
+        };
+
+        let data = below
+            .record
+            .data()
+            .renewed(below.record.owner().map(str::to_owned), written.version);
+        let pinned = EntryRecord::of(below.record.id(), &data, written.root)
+            .map_err(tree_failure)?
+            .with_pinned_description(Some(written.description));
+
+        entries[position] = TreeEntry::entry(below.at.clone(), pinned);
+    }
+
+    let structure = TreeStructure::build(None, entries).map_err(tree_failure)?;
+
+    version_of_structure(scope, &structure, link.record.version(), creator, message)
+}
+
+/// Writes `structure` as the version after `base`, with `message` as what the version says.
+///
+/// The message is content of its own: a version's words are a description object the root node
+/// names, which is why the record that pins this version keeps the key beside the projection.
+fn version_of_structure(
+    scope: &Scope<'_>,
+    structure: &TreeStructure,
+    base: Blake3Hash,
+    creator: &str,
+    message: &str,
+) -> Result<Written, WriteError> {
+    let description = scope
+        .runtime
+        .block_on(scope.store.write_object(message.as_bytes(), Codec::Raw))
+        .map_err(|error| WriteError::Storage {
+            reason: error.to_string(),
+        })?;
+
+    let rooted = structure.clone().with_description(Some(description));
+    let nodes = TreeNodes::from_structure(&rooted).map_err(tree_failure)?;
+
+    for (_, bytes) in nodes.encoded() {
+        scope
+            .runtime
+            .block_on(scope.store.write_tree(&bytes))
+            .map_err(|error| WriteError::Storage {
+                reason: error.to_string(),
+            })?;
+    }
+
+    let root = nodes.root();
+    let number = version_number(scope, base)?;
+    let written = write_file_version(scope.index, &root, &base, number, None, creator, message)?;
+
+    Ok(Written {
+        version: *written.version.digest(),
+        root,
+        description,
+    })
+}
+
+/// The number of the version `base` on its chain.
+fn version_number(scope: &Scope<'_>, base: Blake3Hash) -> Result<u64, WriteError> {
+    let object = scope
+        .runtime
+        .block_on(scope.index.read(Key::new(base)))
+        .map_err(|error| WriteError::Index {
+            reason: error.reason(),
+        })?;
+    let version = object.expect_version().map_err(|error| WriteError::Index {
+        reason: error.to_string(),
+    })?;
+
+    scope
+        .runtime
+        .block_on(scope.index.version_num(&version))
+        .map_err(|error| WriteError::Index {
+            reason: format!("{error:?}"),
+        })
+}
+
 /// Every position `structure` holds, the ones inside pinned trees included.
 ///
 /// A position pinning a tree holds another structure, so what it leads to is read the way a tree is.
@@ -423,14 +700,16 @@ mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     use rorolala_layout::{EntryKind as TargetKind, Layout, LayoutPath, MutableData};
-    use rorolala_storage::{Key, RorolalaStorage, StorageSet};
-    use rorolala_tree::{EntryRecord, EntryUpdate, Tree, TreeEntry, TreeNodes, TreeStructure};
+    use rorolala_storage::{Codec, Key, RorolalaStorage, StorageSet};
+    use rorolala_tree::{
+        EntryRecord, EntryUpdate, Tree, TreeEntry, TreeNodes, TreeReader, TreeStructure,
+    };
     use rorolala_utils_location::Locate as _;
     use rorolala_vcs::{ComputeBlake3, Creator, Message, VCSIndex, Version};
     use rorolala_workspace::Workspace;
     use uuid::Uuid;
 
-    use super::{Position, Scope, locate, occurrences, projection_of, write_back};
+    use super::{Position, Scope, locate, occurrences, projection_of, write_back, write_inside};
     use crate::write::WriteError;
 
     static NEXT: AtomicUsize = AtomicUsize::new(0);
@@ -565,6 +844,9 @@ mod tests {
     fn version_of(held: &Held, storage: [u8; 32]) -> [u8; 32] {
         let creator = Creator::try_from("me").unwrap();
         let message = Message::try_from("did").unwrap();
+        held.runtime
+            .block_on(held.index.write(Version::root()))
+            .unwrap();
         let variant = Version::root().new_variant(
             storage,
             creator.compute_blake3(),
@@ -577,11 +859,35 @@ mod tests {
             .block_on(held.index.write(variant.clone()))
             .unwrap();
         let version = variant.new_version();
-        held.runtime
+        let key = held
+            .runtime
             .block_on(held.index.write(version.clone()))
             .unwrap();
 
-        version.compute_blake3()
+        *key.digest()
+    }
+
+    /// A version of `structure`, written into the store and the index, with `text` as what it says.
+    ///
+    /// It answers the version, the key of its root node, and the key of the description it names:
+    /// what a position pinning the tree keeps.
+    fn tree_version(held: &Held, structure: &TreeStructure, text: &str) -> ([u8; 32], Key, Key) {
+        let description = held
+            .runtime
+            .block_on(held.store.write_object(text.as_bytes(), Codec::Raw))
+            .unwrap();
+        let rooted = structure.clone().with_description(Some(description));
+        let nodes = TreeNodes::from_structure(&rooted).unwrap();
+
+        let mut root = None;
+        for (key, bytes) in nodes.encoded() {
+            held.runtime.block_on(held.store.write_tree(&bytes)).unwrap();
+            root = Some(key);
+        }
+        let root = root.unwrap();
+        let version = version_of(held, *root.digest());
+
+        (version, root, description)
     }
 
     /// A path the Layout names is a position of the Layout, whatever tree stands over it.
@@ -809,5 +1115,72 @@ mod tests {
         // What the inner structure holds is the inner record, not the outer one that pins it.
         assert_eq!(found[1].record.id(), Uuid::from_u128(9));
         assert_eq!(found[1].record.version(), seed(5));
+    }
+
+    /// A place inside a pinned tree is written as a version of that tree, and the position pinning it
+    /// moves to the version made.
+    #[test]
+    fn a_place_inside_a_pinned_tree_is_written_as_a_version_of_it() {
+        let held = held("inside");
+
+        let before = TreeStructure::build(
+            None,
+            [TreeEntry::file(
+                "a.psd",
+                rorolala_tree::FileMode::Regular,
+                Key::new(seed(1)),
+            )],
+        )
+        .unwrap();
+        let (version, root, description) = tree_version(&held, &before, "the first");
+        let outer = structure([(
+            "inner".to_owned(),
+            EntryRecord::of(Uuid::from_u128(8), &data(version, TargetKind::Tree), root)
+                .unwrap()
+                .with_pinned_description(Some(description)),
+        )]);
+        held.stage(&outer);
+
+        let leaf_version = version_of(&held, seed(9));
+        let leaf = EntryRecord::of(
+            Uuid::from_u128(9),
+            &data(leaf_version, TargetKind::File),
+            Key::new(seed(9)),
+        )
+        .unwrap();
+
+        assert!(
+            held.runtime.block_on(held.index.read(Key::new(version))).is_ok(),
+            "the tree version the record pins"
+        );
+        assert!(
+            held.runtime.block_on(held.index.read(Key::new(leaf_version))).is_ok(),
+            "the leaf version"
+        );
+        write_inside(&held.scope(), &held.tree, "inner/a.psd", &leaf, "me", "did").unwrap();
+
+        let staged = held.tree.staging().structure().unwrap().unwrap();
+        let pinned = staged.entry("inner").unwrap().record().unwrap();
+        assert_ne!(pinned.version(), version);
+        assert_ne!(pinned.projection(), &root);
+        // The version made says what this run said, and the record keeps that key so a reading of
+        // the work can rebuild the root.
+        assert!(pinned.pinned_description().is_some());
+        assert_ne!(pinned.pinned_description(), Some(&description));
+
+        // What the new version holds is the file the run recorded, at the version it was recorded at.
+        let inside = held
+            .runtime
+            .block_on(TreeReader::new(&held.store, *pinned.projection()).structure())
+            .unwrap();
+        let written = inside.entry("a.psd").unwrap().record().unwrap();
+        assert_eq!(written.id(), Uuid::from_u128(9));
+        assert_eq!(written.version(), leaf_version);
+
+        // The tree records no position at that path yet, so the staging area names the `Uuid` that
+        // appeared rather than a version that moved.
+        let updates = held.tree.staging().entry_updates().unwrap();
+        assert_eq!(updates.len(), 1);
+        assert_eq!(updates[0].path(), "inner");
     }
 }

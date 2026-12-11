@@ -835,6 +835,20 @@ pub mod batch {
         moved_from: Option<LayoutPath>,
         /// The version it is at now, when it was recorded before.
         recorded: Option<Recorded>,
+        /// The tree it is inside, when it is a place of one rather than a path of the Layout.
+        entry: Option<EntryPlace>,
+    }
+
+    /// Where a file inside a tree stands: the tree, and its path from that tree's root.
+    ///
+    /// A place of a tree is not a path of the Layout, so what records it is the tree's staging area
+    /// rather than the Layout's own batch.
+    #[derive(Debug, Clone)]
+    struct EntryPlace {
+        /// The tree holding the place.
+        tree: Tree,
+        /// The path, tree-root relative.
+        path: String,
     }
 
     /// One tree whose staged work is to be recorded.
@@ -968,8 +982,7 @@ pub mod batch {
             .collect();
 
         let prepared = prepare(
-            carry.layout,
-            &root,
+            carry,
             cwd,
             &file_names,
             &diff.renamed,
@@ -1138,17 +1151,18 @@ pub mod batch {
         reason = "preparing a name needs the Layout, the readings it is judged by, the rules and the cut, and the steps are one pass over the names"
     )]
     fn prepare(
-        layout: &Layout,
-        root: &Path,
+        carry: &Carry<'_>,
         cwd: &Path,
         names: &[(usize, String)],
         renames: &[PathRename],
         ignored: &BTreeSet<LayoutPath>,
-        rules: &IgnoreRuleSet,
         include_ignored: bool,
         policy: Option<&'static str>,
         cancellation: &Cancellation,
     ) -> Result<Vec<Changed>, Stop> {
+        let layout = carry.layout;
+        let root = normalize(carry.workspace.get_root());
+
         // What each name stands for: a file, or a directory whose files are taken in its place.
         let mut standing = Vec::with_capacity(names.len());
 
@@ -1181,7 +1195,7 @@ pub mod batch {
             if disk.is_dir() {
                 // A directory the rules ignore is not this run's to record either: what it holds is
                 // reached by the same walk the tree reading uses, and the rules govern what that gains.
-                if !include_ignored && rules.is_ignore(relative, true) {
+                if !include_ignored && carry.rules.is_ignore(relative, true) {
                     refused.push(given.clone());
                     continue;
                 }
@@ -1200,7 +1214,7 @@ pub mod batch {
 
                 // An ignored file cannot be selected, but a move's destination is the work's own file
                 // wearing a new place, and a rule is not written against that.
-                if !include_ignored && !selectable(rules, &path, renames) {
+                if !include_ignored && !selectable(carry.rules, &path, renames) {
                     refused.push(given.clone());
                     continue;
                 }
@@ -1250,7 +1264,7 @@ pub mod batch {
 
                             // What the rules ignore is not selected by a directory's expansion either:
                             // it was never named, so there is nothing to refuse, it is simply left out.
-                            if !include_ignored && !selectable(rules, &path, renames) {
+                            if !include_ignored && !selectable(carry.rules, &path, renames) {
                                 return None;
                             }
 
@@ -1262,6 +1276,12 @@ pub mod batch {
                 }
             }
         }
+
+        // The tree a place of a tree is read through wants one runtime for the whole preparation: a
+        // runtime per name would be a thread pool per file.
+        let runtime = tokio::runtime::Runtime::new().map_err(|error| WriteError::Internal {
+            reason: error.to_string(),
+        })?;
 
         // A file named twice (under a directory that was named as well, or as itself) is one file, so it
         // is recorded once.
@@ -1285,12 +1305,17 @@ pub mod batch {
                 .map(|rename| rename.from.clone());
             let source = moved_from.as_ref().unwrap_or(&path);
 
-            let (id, data) = match layout
+            // A path of the Layout is what the Layout says it is; a path inside a tree is a place of
+            // that tree, whose record is read from the tree rather than from the Layout.
+            let (id, data, entry) = match layout
                 .id_of(source)
                 .and_then(|id| layout.entry(id).map(|data| (id, data)))
             {
-                Some((id, data)) => (id, Some(data)),
-                None => (Uuid::new_v4(), None),
+                Some((id, data)) => (id, Some(data), None),
+                None => match Tree::locate(&root, &disk) {
+                    Ok(tree) => place_of(carry, &runtime, &path, &disk, tree)?,
+                    Err(_) => (Uuid::new_v4(), None, None),
+                },
             };
 
             let chosen = settle(policy, data.as_ref(), path.as_str())?;
@@ -1305,14 +1330,77 @@ pub mod batch {
                 policy: chosen,
                 moved_from,
                 recorded: None,
+                entry,
             });
         }
 
         Ok(prepared)
     }
 
-    /// The cut one file is to be written with: the run's, else the entry's preference, else none.
+    /// The place a file inside `tree` stands at, as the entry it already is or the one it is to be
+    /// given.
     ///
+    /// A name that is a place of the tree's own structure, or of a structure the tree pins, is read
+    /// as a position: what it records is where the version is taken from, and a file that is not one
+    /// yet is given a `Uuid` of its own.
+    fn place_of(
+        carry: &Carry<'_>,
+        runtime: &tokio::runtime::Runtime,
+        path: &LayoutPath,
+        disk: &Path,
+        tree: Tree,
+    ) -> Result<(Uuid, Option<MutableData>, Option<EntryPlace>), Stop> {
+        let Some(relative) = relative_to_tree(&tree, disk) else {
+            return Ok((Uuid::new_v4(), None, None));
+        };
+
+        let scope = Scope {
+            workspace: carry.workspace,
+            layout: carry.layout,
+            index: carry.index,
+            store: carry.store,
+            runtime,
+        };
+
+        let found = locate(&scope, path).map_err(Stop::Failed)?;
+
+        Ok(match found {
+            Some(found) => (
+                found.id,
+                Some(found.data),
+                Some(EntryPlace {
+                    tree,
+                    path: relative,
+                }),
+            ),
+            None => (
+                Uuid::new_v4(),
+                None,
+                Some(EntryPlace {
+                    tree,
+                    path: relative,
+                }),
+            ),
+        })
+    }
+
+    /// The path of `disk` from the root of `tree`, `/` separated.
+    fn relative_to_tree(tree: &Tree, disk: &Path) -> Option<String> {
+        let relative = disk.strip_prefix(tree.root()).ok()?;
+        let parts: Option<Vec<&str>> = relative
+            .components()
+            .map(|component| component.as_os_str().to_str())
+            .collect();
+
+        let parts = parts?;
+        if parts.is_empty() {
+            return None;
+        }
+
+        Some(parts.join("/"))
+    }
+
+    /// The cut one file is to be written with: the run's, else the entry's preference, else none.
     /// A preference this build cannot honour is a refusal rather than a fall back. Falling back would
     /// write the file cut by something other than what it asks for, which is not a smaller failure than
     /// stopping: it is a write that does not deduplicate against what is already stored for the file,
@@ -1426,8 +1514,14 @@ pub mod batch {
     }
 
     /// Whether the path `given` names is a tree, or is inside one.
+    /// Whether `given` names a tree's own root, which a run records as that tree.
+    ///
+    /// A path inside a tree is not the tree: what it names is a place of the tree's work, recorded as
+    /// a position of it, so it is prepared as a file and written by the tree's staging area.
     fn names_tree(root: &Path, cwd: &Path, given: &str) -> bool {
-        Tree::locate(root, &resolve(cwd, given)).is_ok()
+        let disk = normalize(&resolve(cwd, given));
+
+        Tree::locate(root, &disk).is_ok_and(|tree| normalize(tree.root()) == disk)
     }
 
     /// Reads every candidate file and says which of them changed, before anything is asked or written.
