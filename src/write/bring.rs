@@ -37,6 +37,7 @@ use crate::daemon::{
 use crate::fetch::Sources;
 use crate::tree_refs::{self, RefName, TreeRef};
 use crate::write::checkout::Checkout;
+use crate::write::entry;
 use crate::write::layout::cached_copy;
 use crate::write::progress::{WriteProgress, watching};
 use crate::write::request::{Common, WriteCommon};
@@ -81,8 +82,20 @@ pub struct Wanted {
     pub id: Uuid,
     /// What the Vault's Layout says about it.
     pub data: MutableData,
-    /// The path this Layout is to name it by.
+    /// The path of the work it lands at, from the Workspace root.
     pub path: LayoutPath,
+    /// The tree that holds the landing, when it lands inside one rather than at a path of the
+    /// Layout.
+    pub inside: Option<InsideTree>,
+}
+
+/// A tree a landing is inside, and the path from that tree's root.
+#[derive(Debug, Clone)]
+pub struct InsideTree {
+    /// The tree that holds the place.
+    pub tree: Tree,
+    /// The path from the tree's root, `/` separated.
+    pub path: String,
 }
 
 /// What stopped a reference from being read.
@@ -1475,7 +1488,9 @@ impl WriteBringEntry {
 /// done.
 ///
 /// Every reference is read against `remote`, the Vault's Layout, and every landing is worked out
-/// here, which is why a run that is refused has written nothing when it is refused.
+/// here, which is why a run that is refused has written nothing when it is refused. A landing
+/// inside a tree is read as that tree's business: what the tree staged is what the place would be
+/// held by, so a place it holds is refused the way a file in the work is.
 ///
 /// # Errors
 ///
@@ -1484,7 +1499,8 @@ impl WriteBringEntry {
 /// as a pattern but not as a usable one. Returns [`Refusal::Unknown`] when a reference names nothing
 /// in `remote`, [`Refusal::Unnamed`] when the landing path cannot be worked out, [`Refusal::Taken`]
 /// when the landing is already something here or another reference of the same run lands there, and
-/// [`Refusal::Known`] when this Layout already holds the `Uuid`.
+/// [`Refusal::Known`] when this Layout already holds the `Uuid`, or when it names the tree the
+/// landing is inside.
 pub fn resolve(
     remote: &Layout,
     layout: &Layout,
@@ -1512,22 +1528,41 @@ pub fn resolve(
     let mut wanted = Vec::with_capacity(matched.len());
     let mut landings = BTreeSet::new();
 
-    for Wanted { id, data, path } in matched {
+    for Wanted { id, data, path, .. } in matched {
         // What is to come in is something this Layout does not hold.
         if layout.entry(id).is_some() {
             return Err(Refusal::Known(id.to_string()));
         }
 
+        let inside = inside_tree(root, &path);
+
+        // A place cannot pin the tree that holds it, or a tree above that one: the version it pins
+        // would name the structure that names the place, and go on naming it without end.
+        if let Some(inside) = &inside
+            && names_tree(layout, &inside.tree, id)
+        {
+            return Err(Refusal::Known(id.to_string()));
+        }
+
         // Where it lands is somewhere nothing is: not a name this Layout gives, not a file already
-        // there, and not where an earlier reference of this run is to land.
+        // there, not a place the tree it is inside already holds, and not where an earlier
+        // reference of this run is to land.
         if !landings.insert(path.as_str().to_owned())
             || layout.id_of(&path).is_some()
             || landing_taken(root, &path, &data)
+            || inside
+                .as_ref()
+                .is_some_and(|inside| !place_free(&inside.tree, &inside.path))
         {
             return Err(Refusal::Taken(path.as_str().to_owned()));
         }
 
-        wanted.push(Wanted { id, data, path });
+        wanted.push(Wanted {
+            id,
+            data,
+            path,
+            inside,
+        });
     }
 
     Ok(wanted)
@@ -1610,6 +1645,7 @@ pub fn resolve_root_tree(
         id,
         data,
         path: LayoutPath::root(),
+        inside: None,
     })
 }
 
@@ -1711,6 +1747,9 @@ fn expand(
                     id,
                     data,
                     path: landing,
+                    // The tree a landing is inside is read by [`resolve`], which is the one that
+                    // knows the Workspace root the tree is found from.
+                    inside: None,
                 });
             }
         }
@@ -1937,6 +1976,89 @@ fn landing_taken(root: &Path, path: &LayoutPath, data: &MutableData) -> bool {
     std::fs::read_dir(&disk).map_or(true, |mut entries| entries.next().is_some())
 }
 
+/// The tree a landing is inside, and the path from its root, when a tree holds the place.
+///
+/// A landing at a tree's own root is not inside it: that is where the tree itself goes, and the
+/// place is the tree rather than a position of it.
+fn inside_tree(root: &Path, path: &LayoutPath) -> Option<InsideTree> {
+    let disk = normalize(&root.join(path.to_path_buf()));
+    let tree = Tree::locate(root, &disk).ok()?;
+    let relative = disk.strip_prefix(tree.root()).ok()?;
+
+    if relative.as_os_str().is_empty() {
+        return None;
+    }
+
+    LayoutPath::from_relative(relative)
+        .ok()
+        .map(|at| InsideTree {
+            tree,
+            path: at.as_str().to_owned(),
+        })
+}
+
+/// Whether the tree can be given a place at `path`: nothing of what it staged is there, and nothing
+/// on the way to it is a file or a position of its own.
+///
+/// It reads the staged structure, which is what the tree would record when a run names its root,
+/// and not what the tree records: what the work holds is asked by [`landing_taken`], and a tree with
+/// nothing staged has its work where its structure says. A staging area that cannot be read is
+/// answered as a place taken, since writing over what cannot be read would replace changes this run
+/// never saw.
+fn place_free(tree: &Tree, path: &str) -> bool {
+    let Ok(staged) = tree.staging().structure() else {
+        return false;
+    };
+    let Some(staged) = staged else {
+        return true;
+    };
+
+    if staged.entry(path).is_some() {
+        return false;
+    }
+
+    let mut at = path;
+    while let Some((parent, _)) = at.rsplit_once('/') {
+        match staged.entry(parent) {
+            Some(entry) if entry.kind() == TreeKind::Directory => {}
+            Some(_) => return false,
+            None => {}
+        }
+        at = parent;
+    }
+
+    true
+}
+
+/// Whether `id` names `tree`, or a tree whose directory holds it.
+///
+/// A place pinning one of those names the structure that names the place, and a version that names
+/// itself never settles. The mark a tree carries and the entry the Layout records it by are both
+/// read: a tree inside a tree may be known by either, and a tree the Layout names by no path has
+/// only the mark to be known by.
+fn names_tree(layout: &Layout, tree: &Tree, id: Uuid) -> bool {
+    let root = tree.workspace_root();
+    let mut at = Some(tree.root().to_path_buf());
+
+    while let Some(directory) = at {
+        if let Ok(held) = Tree::open(root, &directory)
+            && (held.local_id().is_ok_and(|named| named == Some(id))
+                || held
+                    .recorded_id(layout)
+                    .is_ok_and(|named| named == Some(id)))
+        {
+            return true;
+        }
+
+        at = directory
+            .parent()
+            .filter(|parent| parent.starts_with(root))
+            .map(Path::to_path_buf);
+    }
+
+    false
+}
+
 /// The path one reference lands at: the path the Vault gives it, joined into the destination when
 /// that is a directory, or the destination itself when that is the whole name.
 ///
@@ -2018,7 +2140,12 @@ fn prefix(relative: &Path) -> String {
         .map_or_else(|_| String::new(), |path| path.as_str().to_owned())
 }
 
-/// Puts each version's content at its path, and makes the Layout name it.
+/// Puts each version's content at its path, and makes the Layout or the tree hold it.
+///
+/// A landing at a path of this Layout is written into the Layout, which then names the `Uuid` at
+/// that path. A landing inside a tree is written into the tree's staging area instead: what the
+/// place pins is a record of the tree, and the Layout is left as it was. The tree's version is
+/// committed by a run that names the tree's root, the way every other change to a tree is.
 ///
 /// What could not be done is named rather than stopping the run: a bring is not one write but
 /// several, and what went in is worth reporting beside what did not.
@@ -2136,7 +2263,12 @@ pub fn bring_in(
             return Err(WriteError::Cancelled);
         }
 
-        let Wanted { id, data, path } = wanted;
+        let Wanted {
+            id,
+            data,
+            path,
+            inside,
+        } = wanted;
 
         let (Some(stored), Some(store)) = (stored, store) else {
             failed.push(format!("{id}: {}", messages.no_content));
@@ -2149,6 +2281,62 @@ pub fn bring_in(
             && let Err(error) = std::fs::create_dir_all(parent)
         {
             failed.push(format!("{id}: {error}"));
+
+            continue;
+        }
+
+        // A landing inside a tree is a position of that tree rather than an entry of the Layout:
+        // the version's content goes into the work, and the record the tree staged says which
+        // version the place pins. The tree's version is left for a run that names its root, and
+        // the Layout is not given the path.
+        if let Some(inside) = inside {
+            let InsideTree { tree, path: at } = inside;
+
+            if data.kind() == EntryKind::Tree {
+                let Ok(Some(structure)) = sources.bring_tree(store, stored) else {
+                    failed.push(format!("{id}: {}", messages.no_content));
+
+                    continue;
+                };
+
+                sources.bring(store, &structure.content_keys());
+
+                if let Err(error) = write_worktree(&disk, &structure, store, runtime) {
+                    failed.push(format!("{id}: {error}"));
+
+                    continue;
+                }
+            } else if let Err(error) = runtime.block_on(extract_file(store, &stored, &disk)) {
+                failed.push(format!("{id}: {error}"));
+
+                continue;
+            }
+
+            let scope = entry::Scope {
+                workspace,
+                layout,
+                index,
+                store,
+                runtime,
+            };
+            let located = entry::Located {
+                id,
+                data: data.clone(),
+                position: entry::Position::Entry { tree, path: at },
+            };
+
+            // The key the content was written from is the key the place projects to, so the record
+            // names what is in the work rather than what the index says once more.
+            if let Err(error) = entry::write_back_projecting(&scope, &located, &data, Some(stored))
+            {
+                failed.push(format!("{id}: {error}"));
+
+                continue;
+            }
+
+            entries.push(item(remote, id, &path));
+
+            info!(target: "rola::bring", "Brought `{}`.", path.as_str());
 
             continue;
         }
@@ -2323,10 +2511,12 @@ pub(super) fn write_worktree(
 #[cfg(test)]
 mod tests {
     use rorolala_layout::LayoutPath;
-    use rorolala_utils_location::Locate as _;
+    use rorolala_tree::Tree;
+    use rorolala_utils_location::{Locate as _, normalize};
     use rorolala_utils_progress::Progress;
     use rorolala_vcs::VCSIndex;
     use rorolala_workspace::Workspace;
+    use uuid::Uuid;
 
     use super::{
         BringInput, BringRequest, BringVariantRequest, Destination, Item, Messages, Outcome,
@@ -3024,6 +3214,170 @@ mod tests {
                 .id_of(&LayoutPath::new("a.txt").unwrap())
                 .is_some()
         );
+
+        let _ = std::fs::remove_dir_all(&held);
+        let _ = std::fs::remove_dir_all(&here);
+    }
+
+    /// A landing inside a tree is a position of that tree: the version's content goes into the
+    /// work, the tree stages the record, and the Layout is not given the path.
+    #[test]
+    fn a_place_inside_a_tree_is_brought_in_as_a_position() {
+        let (held, here) = two_workspaces("tree-place");
+        let remote = Workspace::locate(&held).unwrap().layout().unwrap();
+        let target = Workspace::locate(&here).unwrap();
+        let local = target.layout().unwrap();
+        let index = VCSIndex::locate(&held).unwrap();
+        let store = Workspace::locate(&held).unwrap().storage_set().unwrap();
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+
+        std::fs::create_dir_all(here.join(".rola/auth")).unwrap();
+        std::fs::write(
+            here.join(".rola/auth/alice.pem"),
+            b"a key this test never signs with",
+        )
+        .unwrap();
+        let account = Common {
+            workspace: here.clone(),
+            account: "alice".to_owned(),
+            ..Common::default()
+        }
+        .account(&target)
+        .expect("the account is here");
+        let sources = Sources::new(&target, &account, Vec::new(), true).unwrap();
+
+        // A tree in the Workspace the references land in, with nothing staged and nothing recorded
+        // in the Layout: what holds the place is the tree alone.
+        let art = here.join("art");
+        std::fs::create_dir_all(art.join(".rola-tree")).unwrap();
+
+        let wanted = resolve(
+            &remote,
+            &local,
+            &here,
+            &["a.txt".to_owned()],
+            Some(&art.display().to_string()),
+            false,
+        )
+        .expect("the path resolves inside the tree");
+        assert_eq!(wanted.len(), 1);
+        let inside = wanted[0]
+            .inside
+            .as_ref()
+            .expect("the landing is inside the tree");
+        assert_eq!(inside.tree.root(), normalize(&art));
+        assert_eq!(inside.path, "a.txt");
+
+        let id = wanted[0].id;
+        let version = wanted[0].data.version();
+
+        let outcome = bring_in(
+            &target,
+            &local,
+            &remote,
+            &index,
+            Some(&store),
+            &runtime,
+            wanted,
+            &sources,
+            &Messages::default(),
+            super::BringMode::Landing,
+            false,
+            &Cancellation::new(),
+        )
+        .expect("the place comes in");
+
+        assert_eq!(outcome.failed.len(), 0);
+        assert_eq!(outcome.entries.len(), 1);
+        assert_eq!(outcome.entries[0].local_path, "art/a.txt");
+        assert_eq!(std::fs::read(here.join("art/a.txt")).unwrap(), b"one");
+
+        // The tree holds the place, so the Layout is not given the path.
+        assert!(target.layout().unwrap().id_of(&path("art/a.txt")).is_none());
+
+        let tree = Tree::open(&here, &art).unwrap();
+        let staged = tree
+            .staging()
+            .structure()
+            .unwrap()
+            .expect("the tree staged the place");
+        let record = staged
+            .entry("a.txt")
+            .and_then(rorolala_tree::TreeEntry::record)
+            .expect("the place is a position the tree holds");
+        assert_eq!(record.id(), id);
+        assert_eq!(record.version(), version);
+
+        // The place came from no position of the tree, so the staged change names the `Uuid` that
+        // appeared rather than a version that moved.
+        assert_eq!(
+            tree.staging().entry_updates().unwrap(),
+            [rorolala_tree::EntryUpdate::Uuid {
+                path: "a.txt".to_owned(),
+                old: None,
+                new: id,
+            }]
+        );
+
+        let _ = std::fs::remove_dir_all(&held);
+        let _ = std::fs::remove_dir_all(&here);
+    }
+
+    /// A place the tree staged is refused even when the work does not hold it: what would be written
+    /// over is a change the tree has and the reading of the work has not.
+    #[test]
+    fn a_place_a_tree_holds_is_refused() {
+        let (held, here) = two_workspaces("tree-held");
+        let remote = Workspace::locate(&held).unwrap().layout().unwrap();
+        let local = Workspace::locate(&here).unwrap().layout().unwrap();
+
+        let art = here.join("art");
+        std::fs::create_dir_all(art.join(".rola-tree")).unwrap();
+        let tree = Tree::open(&here, &art).unwrap();
+        let staged = rorolala_tree::TreeStructure::build(
+            None,
+            [rorolala_tree::TreeEntry::file(
+                "a.txt",
+                rorolala_tree::FileMode::Regular,
+                rorolala_storage::Key::new([1; 32]),
+            )],
+        )
+        .unwrap();
+        tree.staging().write_structure(&staged).unwrap();
+
+        assert!(!here.join("art/a.txt").exists());
+
+        assert!(matches!(
+            resolve(
+                &remote,
+                &local,
+                &here,
+                &["a.txt".to_owned()],
+                Some(&art.display().to_string()),
+                false,
+            ),
+            Err(Refusal::Taken(_))
+        ));
+
+        let _ = std::fs::remove_dir_all(&held);
+        let _ = std::fs::remove_dir_all(&here);
+    }
+
+    /// A tree cannot be given a place that names it: the version the place pinned would name the
+    /// structure that names the place.
+    #[test]
+    fn a_tree_cannot_be_given_a_place_that_names_it() {
+        let (held, here) = two_workspaces("tree-self");
+        let local = Workspace::locate(&here).unwrap().layout().unwrap();
+
+        let art = here.join("art");
+        std::fs::create_dir_all(art.join(".rola-tree")).unwrap();
+        let tree = Tree::open(&here, &art).unwrap();
+        let id = Uuid::from_u128(7);
+        tree.write_local_id(id).unwrap();
+
+        assert!(super::names_tree(&local, &tree, id));
+        assert!(!super::names_tree(&local, &tree, Uuid::from_u128(8)));
 
         let _ = std::fs::remove_dir_all(&held);
         let _ = std::fs::remove_dir_all(&here);

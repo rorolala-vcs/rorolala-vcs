@@ -196,6 +196,32 @@ pub fn write_back(
     data: &MutableData,
 ) -> Result<(), WriteError> {
     match &located.position {
+        Position::Layout(_) => write_back_projecting(scope, located, data, None),
+        Position::Entry { .. } => {
+            let projection = projection_of(scope, data.version())?;
+
+            write_back_projecting(scope, located, data, Some(projection))
+        }
+    }
+}
+
+/// Writes the position `located` is at as `data` says, projecting to what the caller already read.
+///
+/// It is [`write_back`] with the store key in hand: a run that brought a version's content in knows
+/// what that version holds, and the record it writes names the key the content came out of rather
+/// than one read again from the version. `None` reads the key, which is what a run that only holds
+/// the version does; a position of the Layout is written without it either way.
+///
+/// # Errors
+///
+/// Returns what [`write_back`] does.
+pub fn write_back_projecting(
+    scope: &Scope<'_>,
+    located: &Located,
+    data: &MutableData,
+    projection: Option<Key>,
+) -> Result<(), WriteError> {
+    match &located.position {
         Position::Layout(_) => {
             scope
                 .layout
@@ -205,7 +231,10 @@ pub fn write_back(
                 })
         }
         Position::Entry { tree, path } => {
-            let projection = projection_of(scope, data.version())?;
+            let projection = match projection {
+                Some(projection) => projection,
+                None => projection_of(scope, data.version())?,
+            };
             let pinned = if data.kind() == TargetKind::Tree {
                 pinned_description(scope, &projection)?
             } else {
