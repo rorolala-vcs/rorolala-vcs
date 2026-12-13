@@ -35,7 +35,9 @@ use librorolala::daemon::{FetchLayoutRequest, action_fetch_layout};
 use librorolala::layout::Layout;
 use librorolala::storage::StorageSet;
 use librorolala::vcs::VCSIndex;
-use librorolala::write::{Journal, LayoutSnapshot};
+use librorolala::write::refresh::RefreshRequest;
+use librorolala::write::request::{Common, Target};
+use librorolala::write::{Journal, Labels, LayoutSnapshot};
 use mingling::{
     Grouped, LazyRes, ShellContext, StructuralData, Suggest,
     confirm::YesConfirm,
@@ -55,6 +57,7 @@ use rorolala_cli_setups::{
 use rorolala_errors::Failure;
 use rorolala_utils_cli_theme::{Cell, Column, Table, err_line, help_line, trd, warn_line};
 use rorolala_utils_constants::{DEFAULT_LAYOUT_NAME, VAULT_LAYOUT_NAME};
+use rorolala_utils_location::Locate as _;
 use rorolala_utils_progress::Progress;
 use rust_i18n::t;
 use serde::Serialize;
@@ -99,6 +102,9 @@ const ARG_NO_LAYOUT: PickerArg<'static, Flag> = arg![no_layout: Flag];
 /// Move back every entry this account holds that is behind the Vault.
 const ARG_REWIND_ALL: PickerArg<'static, Flag> = arg![rewind_all: Flag];
 
+/// Leave the entries a tree records at the versions they pin.
+const ARG_SKIP_TREE_ENTRIES: PickerArg<'static, Flag> = arg![skip_tree_entries: Flag];
+
 /// Move back the entry at this path, when it is behind the Vault.
 ///
 /// One name cannot be both a switch and a value: a flag read for a value answers the same nothing
@@ -139,6 +145,7 @@ pub fn complete_sync(ctx: ShellContext, workspace: &mut LazyRes<ResWorkspace>) -
                 ARG_NO_INDEX: t!("sync.complete.no_index"),
                 ARG_NO_STORAGE: t!("sync.complete.no_storage"),
                 ARG_NO_LAYOUT: t!("sync.complete.no_layout"),
+                ARG_SKIP_TREE_ENTRIES: t!("sync.complete.skip_tree_entries"),
                 ARG_REWIND_ALL: t!("sync.complete.rewind_all"),
                 ARG_REWIND_PATH: t!("sync.complete.rewind_path"),
             },
@@ -209,6 +216,7 @@ pub fn sync(
         no_index,
         no_storage,
         no_layout,
+        skip_tree_entries,
         rewind_all,
         rewind_path,
         unmatched,
@@ -220,6 +228,7 @@ pub fn sync(
         .pick(ARG_NO_INDEX)
         .pick(ARG_NO_STORAGE)
         .pick(ARG_NO_LAYOUT)
+        .pick(ARG_SKIP_TREE_ENTRIES)
         .pick(ARG_REWIND_ALL)
         .pick(ARG_REWIND_PATH)
         .pick(&UNMATCHED)
@@ -280,6 +289,7 @@ pub fn sync(
         rewind,
         forced: **force,
         dry_run: matches!(dry_run, Flag::Active),
+        tree_entries: matches!(skip_tree_entries, Flag::Active),
         concurrency: **concurrency,
         skip: Skip {
             index: matches!(no_index, Flag::Active),
@@ -303,6 +313,11 @@ pub struct StateSync {
     concurrency: usize,
     /// Whether the plan is to be printed rather than carried out.
     dry_run: bool,
+    /// Whether the entries a tree records are left at the versions they pin.
+    ///
+    /// What a tree pins is one position at a time, so a sync that moved an entry moved nothing of the
+    /// tree holding it: a run that wants the trees to follow the Vault refreshes them afterwards.
+    tree_entries: bool,
     /// What the run is told not to move.
     skip: Skip,
 }
@@ -487,11 +502,21 @@ pub fn handle_sync(
                 .into();
             }
 
+            // A tree pins one position at a time, so what came down moved the Layout's entries and
+            // not the trees holding them: every tree this Layout names is refreshed, and a tree
+            // whose work was changed here is reported rather than written over.
+            let refreshed = if state.tree_entries || state.direction == Direction::Up {
+                RefreshedTrees::default()
+            } else {
+                refresh_trees(held, &layout, &account_name, state.concurrency)
+            };
+
             done(
                 plan.as_ref(),
                 DEFAULT_LAYOUT_NAME.to_owned(),
                 vault_name,
                 carried,
+                refreshed,
             )
         }
         Err(error) => error.into(),
@@ -523,7 +548,13 @@ fn hint_no_rewind(state: &StateSync, plan: Option<&sync::Plan>) {
 /// What a run with no plan did is not in the three plan counts, there was no plan, so the counts
 /// of what crossed are carried through beside them, and which pair is printed follows from whether
 /// there was a Layout to read.
-fn done(plan: Option<&sync::Plan>, layout: String, vault: String, carried: Carried) -> Next {
+fn done(
+    plan: Option<&sync::Plan>,
+    layout: String,
+    vault: String,
+    carried: Carried,
+    refreshed: RefreshedTrees,
+) -> Next {
     ResultSyncDone {
         layout,
         vault,
@@ -535,8 +566,78 @@ fn done(plan: Option<&sync::Plan>, layout: String, vault: String, carried: Carri
         index_objects: carried.index_objects,
         storage_objects: carried.storage_objects,
         refs: carried.refs,
+        refreshed: refreshed.updated,
+        refresh_blocked: refreshed.blocked,
     }
     .into()
+}
+
+/// What refreshing the trees a Layout names came to.
+#[derive(Debug, Default)]
+struct RefreshedTrees {
+    /// How many positions the trees recorded were brought to the Vault's versions.
+    updated: usize,
+    /// The positions left as they stand, by their path in the Workspace.
+    blocked: Vec<String>,
+}
+
+/// Brings every tree the Layout names to the versions the Vault holds.
+///
+/// A tree that cannot be refreshed is named rather than stopping the run: what a sync did to the
+/// Layout is done, and a tree it could not follow is one a person reads about and runs again.
+fn refresh_trees(
+    held: &librorolala::workspace::Workspace,
+    layout: &Layout,
+    account: &str,
+    concurrency: usize,
+) -> RefreshedTrees {
+    let quiet =
+        librorolala::write::progress::watching(&librorolala::write::progress::WriteProgress::new());
+    let cancellation = librorolala::write::Cancellation::default();
+    let mut refreshed = RefreshedTrees::default();
+
+    for (id, data) in layout.entries() {
+        if data.kind() != librorolala::layout::EntryKind::Tree {
+            continue;
+        }
+        let Some(path) = layout.path_of(id) else {
+            continue;
+        };
+
+        let request = RefreshRequest::new(
+            Common {
+                workspace: held.get_root().to_path_buf(),
+                account: account.to_owned(),
+                target: Target::Tracked,
+                offline: false,
+                force: false,
+                concurrency,
+                labels: Labels::default(),
+            },
+            held.get_root()
+                .join(path.to_path_buf())
+                .display()
+                .to_string(),
+        );
+
+        match request.run(&quiet, &cancellation) {
+            Ok(done) => {
+                refreshed.updated += done.updated.len();
+                refreshed.blocked.extend(done.blocked.into_iter().map(|at| {
+                    if path.is_root() {
+                        at
+                    } else {
+                        format!("{}/{at}", path.as_str())
+                    }
+                }));
+            }
+            Err(error) => refreshed
+                .blocked
+                .push(format!("{}: {error}", path.as_str())),
+        }
+    }
+
+    refreshed
 }
 
 /// What a run that only wants to know asks for: the plan, and nothing done.
@@ -1103,6 +1204,12 @@ pub struct ResultSyncDone {
     /// The refs the run wrote for root trees the Vault took.
     #[serde(default)]
     refs: Vec<librorolala::write::sync_apply::RefCreated>,
+    /// How many positions inside trees were brought to the versions the Vault holds.
+    #[serde(default)]
+    refreshed: usize,
+    /// The positions inside trees left as they stand, one line each.
+    #[serde(default)]
+    refresh_blocked: Vec<String>,
 }
 
 #[renderer(buffer)]
@@ -1134,6 +1241,16 @@ pub fn render_result_sync_done(result: ResultSyncDone, ec: &mut ResExitCode) {
             )
             .trim()
         );
+    }
+
+    if result.refreshed > 0 {
+        r_println!(
+            "{}",
+            t!("sync.result_refreshed", count = result.refreshed).trim()
+        );
+    }
+    for path in &result.refresh_blocked {
+        r_println!("{}", t!("sync.result_refresh_blocked", path = path).trim());
     }
 
     for created in &result.refs {

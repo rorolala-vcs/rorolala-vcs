@@ -3022,11 +3022,19 @@ fn tree_refresh_entries(rola: &Rola, dir: &Path, checked: &mut Checked) {
     let ran = rola.run(dir, &["tree", "refresh-entries", "missing"]);
     checked.exits("a path no tree holds is refused", &ran, 95);
 
-    // The command is listed where a person looks for it.
+    // The command is listed where a person looks for it, and `sync` says what it does about the
+    // same entries.
     let ran = rola.run(dir, &["tree", "-h"]);
     checked.wants(
         "the new command is listed",
         ran.stderr.contains("refresh-entries"),
+        &ran.stderr,
+    );
+
+    let ran = rola.run(dir, &["sync", "-h"]);
+    checked.wants(
+        "a sync says it can leave the entries alone",
+        ran.stderr.contains("--skip-tree-entries"),
         &ran.stderr,
     );
 }

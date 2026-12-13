@@ -20,6 +20,9 @@ sync:
     no_storage:
       en: Leave the store alone; only the Layout and the index move
       zh-CN: 不动仓库，只移动布局和索引
+    skip_tree_entries:
+      en: Do not refresh the entries a tree records
+      zh-CN: 不刷新树内记录的条目
     no_layout:
       en: Leave the Vault's Layout alone; exchange the index and upload the store
       zh-CN: 不动保险库的布局，只双向交换索引并上传存储
@@ -45,6 +48,7 @@ sync:
       (--force) "Go on uploading when the version chain has moved apart"
       (--rewind-all) "Move back every entry this account holds whose local version is below the Vault's"
       (--rewind-path <PATH>) "Move back the entry at PATH when its local version is below the Vault's"
+      (--skip-tree-entries) "Do not refresh the entries a tree records"
       (--concurrency <N>) "Carry the content N units at a time (default 4)"
     zh-CN: |
       "# 让本地布局与它所追踪的保险库保持一致"
@@ -61,6 +65,7 @@ sync:
       (--force) "版本链已分叉时仍然上传"
       (--rewind-all) "把本账号持有的、本地版本位于保险库版本之下的所有条目回退"
       (--rewind-path <路径>) "回退该路径的条目，当它的本地版本位于保险库版本之下时"
+      (--skip-tree-entries) "不刷新树内记录的条目"
       (--concurrency <N>) "每次同时搬运 N 份内容（默认 4）"
   description:
     en: Bring the local Layout and the Vault it tracks into agreement
@@ -142,6 +147,12 @@ sync:
     en: "the tree was created, but the ref could not be written: %{cause}"
     zh-CN: "树已创建，但引用没有写入：%{cause}"
 
+  result_refreshed:
+    en: "Refreshed %{count} entries a tree records"
+    zh-CN: "刷新了树内记录的 %{count} 个条目"
+  result_refresh_blocked:
+    en: "Blocked %{path}: the work is modified"
+    zh-CN: "%{path}: 工作区已修改，跳过"
   result_ref_created:
     en: "Ref `%{name}` now names tree `%{uuid}` at `%{version}`"
     zh-CN: "引用 `%{name}` 现在指向树 `%{uuid}`，版本 `%{version}`"
