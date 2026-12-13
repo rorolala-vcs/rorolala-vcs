@@ -6,6 +6,7 @@ pub mod cmd_tree_diff_stat;
 pub mod cmd_tree_init;
 pub mod cmd_tree_ls_staging_tree;
 pub mod cmd_tree_ls_tree;
+pub mod cmd_tree_refresh_entries;
 pub mod cmd_tree_refs;
 pub mod cmd_tree_reset;
 pub mod cmd_tree_rm;

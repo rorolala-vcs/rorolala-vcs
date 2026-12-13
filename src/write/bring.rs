@@ -570,7 +570,14 @@ impl BringVariantRequest {
         // What is not here is asked of the Vault, unless the run was made offline: an offline run
         // reads what is here and says so where the read wants what is not.
         if found.is_none() && !self.common.offline {
-            pull_index(&workspace, &self.common, &runtime, progress)?;
+            pull_index(&workspace, &self.common, &runtime, progress).map_err(
+                |error| match error {
+                    WriteError::NoTrack => VariantRefusal::NoTrack,
+                    WriteError::NoAccount => VariantRefusal::NoAccount,
+                    WriteError::NoVault => VariantRefusal::NoVault,
+                    other => VariantRefusal::Failed(other),
+                },
+            )?;
             found = read_variant(&index, &runtime, &variant_key);
 
             if cancellation.is_cancelled() {
@@ -1043,23 +1050,17 @@ fn read_variant(index: &VCSIndex, runtime: &tokio::runtime::Runtime, key: &Key) 
 ///
 /// # Errors
 ///
-/// Returns [`VariantRefusal::NoTrack`] when the Layout tracks no Vault,
-/// [`VariantRefusal::NoAccount`] when the run acts as no account, [`VariantRefusal::NoVault`] when
-/// the Vault it tracks cannot be resolved, and [`VariantRefusal::Failed`] when the exchange cannot
-/// be made.
-fn pull_index(
+/// Returns [`WriteError::NoTrack`] when the Layout tracks no Vault, [`WriteError::NoAccount`] when
+/// the run acts as no account, [`WriteError::Precondition`] when the Vault it tracks cannot be
+/// resolved, and [`WriteError::Action`] when the exchange cannot be made.
+pub(super) fn pull_index(
     workspace: &Workspace,
     common: &Common,
     runtime: &tokio::runtime::Runtime,
     progress: &Progress,
-) -> Result<(), VariantRefusal> {
-    let reached = common.vault(workspace).map_err(|error| match error {
-        WriteError::NoTrack => VariantRefusal::NoTrack,
-        _ => VariantRefusal::NoVault,
-    })?;
-    let account = common
-        .account(workspace)
-        .map_err(|_| VariantRefusal::NoAccount)?;
+) -> Result<(), WriteError> {
+    let reached = common.vault(workspace)?;
+    let account = common.account(workspace)?;
 
     runtime
         .block_on(action_sync_index_all_async(
@@ -1071,10 +1072,8 @@ fn pull_index(
             },
             progress.clone(),
         ))
-        .map_err(|error| {
-            VariantRefusal::Failed(WriteError::Action {
-                reason: error.to_string(),
-            })
+        .map_err(|error| WriteError::Action {
+            reason: error.to_string(),
         })?;
 
     Ok(())

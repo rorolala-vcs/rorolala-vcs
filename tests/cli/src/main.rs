@@ -63,6 +63,7 @@ fn main() {
     let history = sandbox.join("history");
     let moves = sandbox.join("moves");
     let folding = sandbox.join("folding");
+    let refreshing = sandbox.join("refreshing");
 
     for dir in [
         &home,
@@ -96,6 +97,7 @@ fn main() {
         &history,
         &moves,
         &folding,
+        &refreshing,
     ] {
         fs::create_dir_all(dir).expect("a sandbox directory");
     }
@@ -134,6 +136,7 @@ fn main() {
     tree_history(&rola, &history, &mut checked);
     tree_moves(&rola, &moves, &mut checked);
     tree_init_folds(&rola, &folding, &mut checked);
+    tree_refresh_entries(&rola, &refreshing, &mut checked);
     merging(&rola, &ws, &files, &mut checked);
     shared_history(&rola, &joining, &files, &mut checked);
     ignore_rules(&rola, &ignoreme, &mut checked);
@@ -2993,6 +2996,38 @@ fn tree_init_folds(rola: &Rola, dir: &Path, checked: &mut Checked) {
         "the tree is a path of the Layout of its own",
         folded.0 != a.0 && folded.0 != sub.0,
         &said(&ran),
+    );
+}
+
+/// Refreshing the entries a tree records reads the Vault's Layout, which a Workspace that tracks no
+/// Vault has none of.
+fn tree_refresh_entries(rola: &Rola, dir: &Path, checked: &mut Checked) {
+    let ran = rola.run(dir, &["init"]);
+    checked.exits("a Workspace is made to refresh a tree in", &ran, 0);
+
+    fs::create_dir_all(dir.join("art")).expect("a directory to make a tree of");
+    let ran = rola.run(dir, &["tree", "init", "art"]);
+    checked.exits("the directory becomes a tree", &ran, 0);
+
+    // What a refresh reads the versions out of is the copy of the Vault's Layout, and a Workspace
+    // that tracks no Vault has none to read.
+    let ran = rola.run(dir, &["tree", "refresh-entries", "art"]);
+    checked.exits("a tree no Vault is tracked for cannot be refreshed", &ran, 99);
+    checked.wants(
+        "the refusal says there is nothing to refresh against",
+        ran.stderr.contains("tracks no Vault"),
+        &ran.stderr,
+    );
+
+    let ran = rola.run(dir, &["tree", "refresh-entries", "missing"]);
+    checked.exits("a path no tree holds is refused", &ran, 95);
+
+    // The command is listed where a person looks for it.
+    let ran = rola.run(dir, &["tree", "-h"]);
+    checked.wants(
+        "the new command is listed",
+        ran.stderr.contains("refresh-entries"),
+        &ran.stderr,
     );
 }
 

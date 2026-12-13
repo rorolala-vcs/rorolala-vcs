@@ -16,6 +16,7 @@ tree:
       {status} [TREE] "Show what is staged, changed and in conflict"
       {ls-tree} [TARGET] "List the entries of a tree version"
       {ls-staging-tree} [TREE] "List the entries a commit would record"
+      {refresh-entries} [TREE] "Refresh the entries a tree records"
       {cat-desc} [TARGET] "Print the description of a tree version"
       {refs} "List local tree refs"
       {rm-refs} <NAME> "Remove a local ref"
@@ -34,6 +35,7 @@ tree:
       {status} [树] "查看已暂存、已改动与冲突的内容"
       {ls-tree} [目标] "列出一个树版本的条目"
       {ls-staging-tree} [树] "列出一次提交会记录的条目"
+      {refresh-entries} [树] "刷新树内记录的条目"
       {cat-desc} [目标] "打印一个树版本的描述"
       {refs} "列出本地树引用"
       {rm-refs} <名字> "删除一个本地引用"
@@ -465,6 +467,53 @@ tree:
     err_failed_help:
       en: Check that the versions and the tree's work are readable
       zh-CN: 请检查版本与树的工作是否可读
+
+  refresh_entries:
+    help:
+      en: |
+        "# Refresh the entries a tree records"
+        {refresh-entries} [TREE]
+        "Every entry is read against the Vault's Layout as it was last fetched, and what moved is brought here"
+        "An entry whose work is modified here is reported and left alone; `rola track` still records the tree"
+      zh-CN: |
+        "# 刷新树内记录的条目"
+        {refresh-entries} [树]
+        "每个条目都按上次取回的保险库布局读取，变了的版本会被取回并记录在它所在的路径"
+        "工作区已修改的条目只报告不改动；树自己的版本仍由 `rola track` 记录"
+    description:
+      en: Refresh the entries a tree records
+      zh-CN: 刷新树内记录的条目
+    complete:
+      tree:
+        en: Refresh the entries a tree records
+        zh-CN: 刷新树内记录的条目
+    current:
+      en: "Every entry `%{tree}` records is at the version the Vault holds"
+      zh-CN: "`%{tree}` 记录的条目都已是保险库里的版本"
+    updated:
+      en: Updated %{path}
+      zh-CN: 已更新 %{path}
+    blocked:
+      en: "Blocked %{path}: the work is modified"
+      zh-CN: "%{path}: 工作区已修改，跳过"
+    unknown:
+      en: "Unknown %{path}: no version to refresh from"
+      zh-CN: "无法刷新 %{path}: 没有可用的版本"
+    err_no_track:
+      en: The Layout tracks no Vault, so there is nothing to refresh against
+      zh-CN: 布局没有跟踪任何保险库，没有可以比对的版本
+    err_not_cached:
+      en: The Vault's Layout was never fetched here
+      zh-CN: 这里从未取回保险库的布局
+    err_no_account:
+      en: Refreshing this tree makes a version, and this run acts as no account
+      zh-CN: 刷新这棵树会写入新版本，而本次运行没有账户
+    err_failed:
+      en: "The entries could not be refreshed: %{cause}"
+      zh-CN: "无法刷新树内的条目：%{cause}"
+    err_failed_help:
+      en: Check that the Vault's Layout was fetched, that the tree's files are readable, and that an account is bound
+      zh-CN: 请检查保险库的布局是否已取回、树的文件是否可读，以及是否绑定了账户
 
   refs:
     help:
