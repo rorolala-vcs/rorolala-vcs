@@ -86,16 +86,7 @@ pub struct Wanted {
     pub path: LayoutPath,
     /// The tree that holds the landing, when it lands inside one rather than at a path of the
     /// Layout.
-    pub inside: Option<InsideTree>,
-}
-
-/// A tree a landing is inside, and the path from that tree's root.
-#[derive(Debug, Clone)]
-pub struct InsideTree {
-    /// The tree that holds the place.
-    pub tree: Tree,
-    /// The path from the tree's root, `/` separated.
-    pub path: String,
+    pub inside: Option<entry::InsideTree>,
 }
 
 /// What stopped a reference from being read.
@@ -1978,23 +1969,10 @@ fn landing_taken(root: &Path, path: &LayoutPath, data: &MutableData) -> bool {
 
 /// The tree a landing is inside, and the path from its root, when a tree holds the place.
 ///
-/// A landing at a tree's own root is not inside it: that is where the tree itself goes, and the
-/// place is the tree rather than a position of it.
-fn inside_tree(root: &Path, path: &LayoutPath) -> Option<InsideTree> {
-    let disk = normalize(&root.join(path.to_path_buf()));
-    let tree = Tree::locate(root, &disk).ok()?;
-    let relative = disk.strip_prefix(tree.root()).ok()?;
-
-    if relative.as_os_str().is_empty() {
-        return None;
-    }
-
-    LayoutPath::from_relative(relative)
-        .ok()
-        .map(|at| InsideTree {
-            tree,
-            path: at.as_str().to_owned(),
-        })
+/// It is [`entry::tree_of`] read against this run's Workspace root: a place at a tree's own root is
+/// not inside it, since that is where the tree itself goes.
+fn inside_tree(root: &Path, path: &LayoutPath) -> Option<entry::InsideTree> {
+    entry::tree_of(root, path)
 }
 
 /// Whether the tree can be given a place at `path`: nothing of what it staged is there, and nothing
@@ -2290,7 +2268,7 @@ pub fn bring_in(
         // version the place pins. The tree's version is left for a run that names its root, and
         // the Layout is not given the path.
         if let Some(inside) = inside {
-            let InsideTree { tree, path: at } = inside;
+            let entry::InsideTree { tree, path: at } = inside;
 
             if data.kind() == EntryKind::Tree {
                 let Ok(Some(structure)) = sources.bring_tree(store, stored) else {

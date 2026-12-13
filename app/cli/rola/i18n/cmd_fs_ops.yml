@@ -29,6 +29,9 @@ fs_ops:
     allow_destroy_workspace:
       en: Take a Workspace's `.rola` data with the operation
       zh-CN: 连工作区的 `.rola` 数据一并操作
+    keep_uuid:
+      en: Keep the entry UUID
+      zh-CN: 保留条目的 UUID
 
   mv_help:
     en: |
@@ -53,16 +56,18 @@ fs_ops:
   cp_help:
     en: |
       "# Put a copy of a path at another position"
-      {cp} <FROM> <TO> [--allow-destroy-workspace]
+      {cp} <FROM> <TO> [--allow-destroy-workspace] [--keep-uuid]
       :FLAGS
       (--allow-destroy-workspace) "Take a Workspace's `.rola` data with the copy, destroying the Workspace"
+      (--keep-uuid) "Keep the entry UUID"
       ""
       "A destination that names a directory receives the copy under the name the source already has."
     zh-CN: |
       "# 把路径的副本放到另一个位置"
-      {cp} <源路径> <目标路径> [--allow-destroy-workspace]
+      {cp} <源路径> <目标路径> [--allow-destroy-workspace] [--keep-uuid]
       :FLAGS
       (--allow-destroy-workspace) "连工作区的 `.rola` 数据一并复制，这会破坏该工作区"
+      (--keep-uuid) "保留条目的 UUID"
       ""
       "目标为已存在的目录时，副本会被放入其中，并沿用源路径的名字。"
 
@@ -109,6 +114,26 @@ fs_ops:
   err_blocked_inside:
     en: "`%{path}` is inside the source, and an operation cannot be written into what it reads"
     zh-CN: "`%{path}` 位于源路径内部，操作无法写入正在读取的位置"
+
+  err_blocked_staged:
+    en: "`%{path}` would stop being a tree over work its staging area still holds"
+    zh-CN: "`%{path}` 将不再是树，而它的暂存区仍有未提交的改动"
+
+  err_blocked_holds:
+    en: "`%{path}` holds entries, and a move of a directory of them into a tree is not recorded yet"
+    zh-CN: "`%{path}` 下有条目，而把这样的目录移进树中暂不记录"
+
+  err_blocked_uuid:
+    en: "`%{path}` cannot keep the UUID it copies: this Layout already names it, and one entry has one path"
+    zh-CN: "`%{path}` 不能保留被复制的 UUID：本布局已命名它，而一个条目只能有一个路径"
+
+  err_keep_uuid_outside:
+    en: --keep-uuid needs a tree on one side
+    zh-CN: --keep-uuid 需要有一侧在树内
+
+  err_keep_uuid_help:
+    en: A copy between two paths of the Layout forks a new UUID, since a copied entry is another entry
+    zh-CN: 布局中两个路径之间的复制会给副本新的 UUID，复制出来的条目是另一个条目
 
   err_blocked_self_help:
     en: Name a destination other than the source, and outside the directory it holds

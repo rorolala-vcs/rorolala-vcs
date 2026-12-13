@@ -10,14 +10,16 @@
 //! structure, which only a run that makes a sub-version can write, and this module refuses rather
 //! than writing half of it.
 
+use std::path::Path;
+
 use rorolala_errors::Failure as _;
 use rorolala_layout::{EntryKind as TargetKind, Layout, LayoutPath, MutableData};
 use rorolala_storage::{Blake3Hash, Codec, Key, Lockable as _, StorageSet};
 use rorolala_tree::{
-    EntryKind, EntryRecord, MAX_DEPTH, NodeSource as _, Tree, TreeEntry, TreeNodes, TreeReader,
-    TreeStructure,
+    EntryKind, EntryRecord, MAX_DEPTH, NodeSource as _, Staging, Tree, TreeEntry, TreeNodes,
+    TreeReader, TreeStructure, consts::MARK, read_structure,
 };
-use rorolala_utils_location::Locate as _;
+use rorolala_utils_location::{Locate as _, normalize};
 use rorolala_vcs::VCSIndex;
 use rorolala_workspace::Workspace;
 use uuid::Uuid;
@@ -311,6 +313,335 @@ pub fn write_located(
         Position::Entry { tree, path } => {
             write_position(scope, tree, path, located.id, data, creator, message)
         }
+    }
+}
+
+/// A tree a place is inside, and the path from that tree's root.
+///
+/// It is the answer a run that puts something somewhere asks first: a place inside a tree is held by
+/// that tree's staging area rather than by the Layout, and one at a tree's own root is the tree
+/// itself rather than a place of it.
+#[derive(Debug, Clone)]
+pub struct InsideTree {
+    /// The tree that holds the place.
+    pub tree: Tree,
+    /// The path from the tree's root, `/` separated.
+    pub path: String,
+}
+
+/// The tree a place at `path` is inside, with the path from its root, when a tree holds the place.
+///
+/// A place at a tree's own root is not inside it: that is where the tree itself goes.
+#[must_use]
+pub fn tree_of(root: &Path, path: &LayoutPath) -> Option<InsideTree> {
+    let disk = normalize(&root.join(path.to_path_buf()));
+    let tree = Tree::locate(root, &disk).ok()?;
+    let relative = relative_in(&tree, path).ok()?;
+
+    (!relative.is_empty()).then_some(InsideTree {
+        tree,
+        path: relative,
+    })
+}
+
+/// The position a place at `path` is written as: inside a tree when one holds it, else the Layout.
+#[must_use]
+pub fn place_at(root: &Path, path: &LayoutPath) -> Position {
+    tree_of(root, path).map_or_else(
+        || Position::Layout(path.clone()),
+        |inside| Position::Entry {
+            tree: inside.tree,
+            path: inside.path,
+        },
+    )
+}
+
+/// Where the two paths a filesystem operation names sit.
+///
+/// An operation that moves or copies something usually moves a path of the Layout, but a path inside
+/// a tree is a place the tree's staging area holds, and the same operation has to write that instead.
+/// The source is what it names, which may be nothing the records hold, and the destination is where a
+/// place would be written, whether or not anything is there yet.
+#[derive(Debug, Clone)]
+pub struct Places {
+    /// What the source names, or nothing when it names no place this Workspace holds.
+    pub from: Option<Located>,
+    /// Where the destination lands.
+    pub to: Position,
+    /// The path of the source, from the Workspace root.
+    pub from_path: LayoutPath,
+    /// The path of the destination, from the Workspace root.
+    pub to_path: LayoutPath,
+}
+
+impl Places {
+    /// Whether a tree holds either end, which is what makes the operation the tree's to record.
+    ///
+    /// A pair of paths the Layout names both is left to the Layout, which has its own plan for it.
+    #[must_use]
+    pub fn involves_tree(&self) -> bool {
+        matches!(self.to, Position::Entry { .. })
+            || matches!(
+                self.from.as_ref().map(|located| &located.position),
+                Some(Position::Entry { .. })
+            )
+    }
+}
+
+/// One Workspace's records, owned together: the Layout, the index, the store and the runtime a run
+/// reads and writes them with.
+///
+/// A filesystem operation resolves its Workspace from the paths it was given rather than from where
+/// the run was made, so it cannot take the resources a command is handed; this opens the four from
+/// the Workspace itself.
+pub struct Records {
+    /// The Workspace the records belong to.
+    held: Workspace,
+    /// The Layout the Workspace works in.
+    layout: Layout,
+    /// The index the versions are read from.
+    index: VCSIndex,
+    /// The store the content and the nodes are read from.
+    store: StorageSet,
+    /// The runtime the asynchronous reads run on.
+    runtime: tokio::runtime::Runtime,
+}
+
+impl Records {
+    /// The records of `held`, when it works in a Layout of its own.
+    ///
+    /// A Workspace with no Layout is a directory a filesystem operation is the filesystem's alone
+    /// for, which is what `None` says.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`WriteError::NoIndex`] when the Workspace has no index, [`WriteError::Storage`] when
+    /// its store cannot be opened, and [`WriteError::Internal`] when the runtime cannot be made.
+    pub fn open(held: Workspace) -> Result<Option<Self>, WriteError> {
+        let Some(layout) = held.layout_if_there().ok().flatten() else {
+            return Ok(None);
+        };
+        let index = VCSIndex::locate(held.get_root()).ok_or(WriteError::NoIndex)?;
+        let store = held.storage_set()?;
+        let runtime = tokio::runtime::Runtime::new().map_err(|error| WriteError::Internal {
+            reason: error.to_string(),
+        })?;
+
+        Ok(Some(Self {
+            held,
+            layout,
+            index,
+            store,
+            runtime,
+        }))
+    }
+
+    /// The reads a resolution makes.
+    #[must_use]
+    pub const fn scope(&self) -> Scope<'_> {
+        Scope {
+            workspace: &self.held,
+            layout: &self.layout,
+            index: &self.index,
+            store: &self.store,
+            runtime: &self.runtime,
+        }
+    }
+
+    /// The Layout the Workspace works in.
+    #[must_use]
+    pub const fn layout(&self) -> &Layout {
+        &self.layout
+    }
+
+    /// The directory the Workspace is rooted at.
+    #[must_use]
+    pub fn root(&self) -> &Path {
+        self.held.get_root()
+    }
+
+    /// The path `disk` is at, from the Workspace root, when it is inside it.
+    #[must_use]
+    pub fn path_of(&self, disk: &Path) -> Option<LayoutPath> {
+        let root = normalize(self.held.get_root());
+        let absolute = normalize(disk);
+        let relative = absolute.strip_prefix(&root).ok()?;
+
+        LayoutPath::from_relative(relative).ok()
+    }
+}
+
+/// The positions `from` and `to` name, when both are paths this Workspace holds.
+///
+/// # Errors
+///
+/// Returns what [`locate`] does when the source cannot be read.
+pub fn places(records: &Records, from: &Path, to: &Path) -> Result<Option<Places>, WriteError> {
+    let (Some(from_path), Some(to_path)) = (records.path_of(from), records.path_of(to)) else {
+        return Ok(None);
+    };
+
+    let scope = records.scope();
+
+    Ok(Some(Places {
+        from: locate(&scope, &from_path)?,
+        to: place_at(records.root(), &to_path),
+        from_path,
+        to_path,
+    }))
+}
+
+/// Takes the place `located` names out of what holds it.
+///
+/// A position of the Layout is an entry the Layout stops naming. A position of a tree leaves the
+/// tree's staged structure, which is written with the entry change the removal leaves; the work is
+/// not touched, since what happens to the content is the caller's to do. A tree's version is still
+/// committed by a run that names its root.
+///
+/// # Errors
+///
+/// Returns [`WriteError::Layout`] when the Layout cannot be written, and [`WriteError::Tree`] when
+/// the structure or the staging area cannot be read or written.
+pub fn remove(scope: &Scope<'_>, located: &Located) -> Result<(), WriteError> {
+    match &located.position {
+        Position::Layout(_) => {
+            scope
+                .layout
+                .remove_entry(located.id)
+                .map_err(|error| WriteError::Layout {
+                    reason: error.to_string(),
+                })
+        }
+        Position::Entry { tree, path } => drop_at(scope, tree, path),
+    }
+}
+
+/// Takes the position at `path` out of the tree's staged structure, keeping everything else.
+///
+/// A path the structure holds no position for is left alone rather than written over: a staging area
+/// that was empty stays empty, so a tree with nothing staged does not become one with a structure it
+/// would have to commit.
+fn drop_at(scope: &Scope<'_>, tree: &Tree, path: &str) -> Result<(), WriteError> {
+    let recorded = scope
+        .runtime
+        .block_on(tree.recorded_structure(scope.layout, scope.index, scope.store))
+        .map_err(tree_failure)?;
+
+    let staging = tree.staging();
+    let guard =
+        scope
+            .runtime
+            .block_on(staging.lock())
+            .map_err(|error| WriteError::Precondition {
+                what: path.to_owned(),
+                reason: error.to_string(),
+            })?;
+
+    let staged = staging
+        .structure()
+        .map_err(tree_failure)?
+        .unwrap_or_else(|| recorded.clone());
+
+    if staged.entry(path).is_none() {
+        drop(guard);
+
+        return Ok(());
+    }
+
+    let entries: Vec<TreeEntry> = staged
+        .entries()
+        .iter()
+        .filter(|entry| entry.path() != path)
+        .cloned()
+        .collect();
+
+    let staged =
+        TreeStructure::build(staged.description().copied(), entries).map_err(tree_failure)?;
+    let written = staging
+        .write_staged(&recorded, &staged)
+        .map_err(tree_failure);
+
+    drop(guard);
+
+    written
+}
+
+/// Leaves the directory at `at` a tree of its own: a staging area, the baseline of the version
+/// `data` names, and the `Uuid` the Layout will know it by.
+///
+/// It is what a place that pinned a tree leaves behind when it becomes a path of the Layout: the
+/// directory holds the version's content, and the mark is what makes that content a tree the
+/// Workspace works in rather than a directory of the tree it came from.
+///
+/// # Errors
+///
+/// Returns [`WriteError::Tree`] when the mark, the version's structure or the baseline cannot be
+/// written, and [`WriteError::Storage`] when the nodes cannot be read.
+pub fn mark_tree(
+    scope: &Scope<'_>,
+    at: &Path,
+    id: Uuid,
+    data: &MutableData,
+) -> Result<(), WriteError> {
+    Staging::new(at).ensure_store().map_err(tree_failure)?;
+
+    let tree = Tree::open(scope.workspace.get_root(), at).map_err(tree_failure)?;
+    let version = data.version();
+    let structure = scope
+        .runtime
+        .block_on(read_structure(scope.index, scope.store, &version))
+        .map_err(tree_failure)?;
+
+    tree.baseline()
+        .write_structure(&structure, &version)
+        .map_err(tree_failure)?;
+    tree.write_local_id(id).map_err(tree_failure)
+}
+
+/// Takes the tree mark off the directory at `at`, with the staging area it held.
+///
+/// It is what a tree becomes when it stops being one: the directory is a place of another tree, or a
+/// plain directory of the work, and a mark left behind would say it is a tree of its own.
+///
+/// # Errors
+///
+/// Returns [`WriteError::Io`] when the mark is there and cannot be removed.
+pub fn unmark_tree(at: &Path) -> Result<(), WriteError> {
+    let mark = at.join(MARK);
+
+    // A file, a link or a directory that carries no mark is already what this leaves: only a mark
+    // that is there is removed, so a place that never was a tree is not a failure.
+    if !mark.is_dir() {
+        return Ok(());
+    }
+
+    std::fs::remove_dir_all(&mark).map_err(|error| WriteError::Io {
+        path: mark.display().to_string(),
+        reason: error.to_string(),
+    })
+}
+
+/// Writes the place `located` names, making it rather than changing what is there.
+///
+/// A path of the Layout gets the entry the place holds, whether or not one stood there before. A place
+/// of a tree is written by [`write_back`], which replaces the record the tree staged for it or adds one
+/// where the path holds none.
+///
+/// # Errors
+///
+/// Returns [`WriteError::Layout`] when the Layout cannot be written, and what [`write_back`] does for a
+/// place of a tree.
+pub fn create(scope: &Scope<'_>, located: &Located) -> Result<(), WriteError> {
+    match &located.position {
+        Position::Layout(path) => {
+            let mut batch = scope.layout.batch();
+
+            batch
+                .create_file(located.id, located.data.clone(), path)
+                .map_err(layout_failure)?;
+            batch.commit().map_err(layout_failure)
+        }
+        Position::Entry { .. } => write_back(scope, located, &located.data),
     }
 }
 
@@ -809,6 +1140,18 @@ fn relative_in(tree: &Tree, layout_path: &LayoutPath) -> Result<String, WriteErr
 )]
 fn tree_failure(error: rorolala_tree::TreeError) -> WriteError {
     WriteError::Tree {
+        reason: error.to_string(),
+    }
+}
+
+/// A Layout failure as the write reports it.
+// `map_err` hands the error over rather than borrowing it, which is the signature this fits.
+#[allow(
+    clippy::needless_pass_by_value,
+    reason = "`map_err` passes the error by value, and the write reports what it says"
+)]
+fn layout_failure(error: rorolala_layout::LayoutError) -> WriteError {
+    WriteError::Layout {
         reason: error.to_string(),
     }
 }

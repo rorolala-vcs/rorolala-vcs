@@ -7,8 +7,10 @@
 
 use std::path::{Path, PathBuf};
 
-use librorolala::layout::{Layout, LayoutPath};
+use librorolala::layout::{EntryKind, Layout, LayoutPath};
+use librorolala::tree as rola_tree;
 use librorolala::workspace::{Merging, Workspace};
+use librorolala::write::entry::{self, Located, Places, Position, Records};
 use librorolala::write::{Effect, Journal, LayoutSnapshot};
 use mingling::{
     Grouped, Routable, ShellContext, Suggest,
@@ -246,13 +248,43 @@ pub fn handle_fs_ops_mv(state: StateFsOpsMv) -> Next {
         None => None,
     };
 
-    let plan = source
-        .as_ref()
-        .and_then(|held| plan_mv(held, &cwd, &from, &to, same).map(|plan| (held, plan)));
+    // What the move keeps in step, and whether a tree holds one end of it.
+    let read = cmd_fs_ops::read(source.clone().filter(|_| same), &from, &to, "mv")?;
+    let records = read.records.as_ref();
+    let places = read.places.as_ref();
+    let tree_move = read.involves_tree();
+
+    // A tree holds one end of the move, so the move is the tree's to record and the Layout has
+    // nothing of its own to move. A directory that was a tree of its own stops being one when it
+    // becomes a place of another, and a directory of entries has no place per file to write.
+    if let (Some(records), Some(places)) = (records, places)
+        && let Some(next) = refuse_unrecorded(records, places, &cwd, &from)
+    {
+        return next;
+    }
+
+    // A destination this Layout already names is refused before anything moves: a place of a tree
+    // there would be the second record of one path, and only one of them describes the work.
+    if let (Some(records), Some(places)) = (records, places)
+        && tree_move
+        && records.layout().id_of(&places.to_path).is_some()
+    {
+        return ErrorFsOpsBlocked {
+            path: places.to_path.as_str().to_owned(),
+            kind: FsOpsBlock::Named,
+        }
+        .into();
+    }
+
+    let plan = if tree_move {
+        None
+    } else {
+        records
+            .as_ref()
+            .and_then(|records| plan_mv(records, &cwd, &from, &to, same))
+    };
     let mut journal = source.as_ref().map(|held| Journal::open(held, "fs-ops mv"));
-    let before = plan
-        .as_ref()
-        .map(|(_, plan)| LayoutSnapshot::of(&plan.layout));
+    let before = plan.as_ref().map(|plan| LayoutSnapshot::of(plan.layout));
 
     // A destination that already names an entry is refused before anything moves: a move that took it
     // would leave two names for one path, which is the replacement the caller settled being made where
@@ -260,15 +292,13 @@ pub fn handle_fs_ops_mv(state: StateFsOpsMv) -> Next {
     // this tree, and what the Vault's Layout names is changed by recording and sending the change up
     // rather than by a path being put somewhere else (see `cmd_fs_ops`). A move that lands outside the
     // Workspace has no destination in this Layout at all, which is what the pattern leaves out.
-    if let Some((
-        _,
-        MovePlan {
-            layout,
-            named,
-            source,
-            target: Some(target),
-        },
-    )) = &plan
+    if let Some(MovePlan {
+        layout,
+        named,
+        source,
+        target: Some(target),
+        ..
+    }) = &plan
     {
         for (path, _) in named {
             let moved = cmd_fs_ops::moved(source, target, path);
@@ -283,9 +313,9 @@ pub fn handle_fs_ops_mv(state: StateFsOpsMv) -> Next {
         }
     }
 
-    // The filesystem first, since that is what was asked for, and the Layout follows it. A Layout that
-    // could not be written leaves the two disagreeing, which is what `rola align` settles rather than
-    // something this run can put back.
+    // The filesystem first, since that is what was asked for, and the records follow it. A record
+    // that could not be written leaves the two disagreeing, which is what `rola align` settles rather
+    // than something this run can put back.
     if let Err(error) = cmd_fs_ops::move_to(&from, &to, allow_destroy_workspace) {
         return ErrorFsOpsFailed {
             verb: "mv",
@@ -319,10 +349,17 @@ pub fn handle_fs_ops_mv(state: StateFsOpsMv) -> Next {
         }
     }
 
-    if let Some((held, plan)) = plan {
+    if let (Some(records), Some(places)) = (records, places)
+        && tree_move
+        && let Err(next) = write_place(records, places, &to)
+    {
+        return next;
+    }
+
+    if let Some(plan) = plan {
         // A file a variant is waiting for takes that variant file with it, since both lie in the
         // same place by the convention; the merge is work in this tree and moves with it.
-        let merging = Merging::read(held.get_root());
+        let merging = Merging::read(plan.root);
 
         for (path, id) in plan.named {
             // A move out of the Workspace leaves the Layout naming a path that is not there, so the
@@ -338,7 +375,7 @@ pub fn handle_fs_ops_mv(state: StateFsOpsMv) -> Next {
 
             match outcome {
                 Ok(Some(moved)) => {
-                    if let Err(error) = merging.follow(held.get_root(), id, &path, &moved) {
+                    if let Err(error) = merging.follow(plan.root, id, &path, &moved) {
                         return ErrorFsOpsFailed {
                             verb: "mv",
                             cause: error.to_string(),
@@ -346,7 +383,7 @@ pub fn handle_fs_ops_mv(state: StateFsOpsMv) -> Next {
                         .into();
                     }
 
-                    if let Err(next) = remember(&plan.layout, held, &path, &moved) {
+                    if let Err(next) = remember(plan.layout, plan.root, &path, &moved) {
                         return next;
                     }
                 }
@@ -356,7 +393,7 @@ pub fn handle_fs_ops_mv(state: StateFsOpsMv) -> Next {
         }
 
         if let (Some(before), Some(journal)) = (before.as_ref(), journal.as_mut()) {
-            let after = LayoutSnapshot::of(&plan.layout);
+            let after = LayoutSnapshot::of(plan.layout);
             before.record(&after, journal);
         }
     }
@@ -400,13 +437,11 @@ fn whole(cwd: &Path, path: &Path) -> PathBuf {
 /// and why it must be written down at all.
 fn remember(
     layout: &Layout,
-    held: &Workspace,
+    root: &Path,
     path: &LayoutPath,
     moved: &LayoutPath,
 ) -> Result<(), Next> {
-    if let Err(cause) =
-        librorolala::workspace_analyze::remember_moved(held.get_root(), layout, path, moved)
-    {
+    if let Err(cause) = librorolala::workspace_analyze::remember_moved(root, layout, path, moved) {
         return Err(ErrorFsOpsFailed {
             verb: "mv",
             cause: cause.to_string(),
@@ -418,9 +453,11 @@ fn remember(
 }
 
 /// What the move is about in the Layout being worked in.
-struct MovePlan {
+struct MovePlan<'a> {
     /// The Layout being worked in.
-    layout: Layout,
+    layout: &'a Layout,
+    /// The root of the Workspace the Layout belongs to.
+    root: &'a Path,
     /// The paths the move takes in, with the entries they name.
     named: Vec<(LayoutPath, Uuid)>,
     /// Where the move starts, as a Layout path.
@@ -433,24 +470,154 @@ struct MovePlan {
 ///
 /// Nothing is returned for a run whose Layout names none of it: the filesystem alone is then what the
 /// operation is.
-fn plan_mv(held: &Workspace, cwd: &Path, from: &Path, to: &Path, same: bool) -> Option<MovePlan> {
-    let layout = cmd_fs_ops::working(held)?;
-    let touched = cmd_fs_ops::touched(&layout, held, cwd, from);
-    let named = cmd_fs_ops::named(&layout, &touched);
+fn plan_mv<'a>(
+    records: &'a Records,
+    cwd: &Path,
+    from: &Path,
+    to: &Path,
+    same: bool,
+) -> Option<MovePlan<'a>> {
+    let layout = records.layout();
+    let touched = cmd_fs_ops::touched(layout, records.root(), cwd, from);
+    let named = cmd_fs_ops::named(layout, &touched);
 
     if named.is_empty() {
         return None;
     }
 
-    let source = cmd_fs_ops::inside(held, cwd, from)?;
-    let target = same.then(|| cmd_fs_ops::inside(held, cwd, to)).flatten();
+    let source = cmd_fs_ops::inside(records.root(), cwd, from)?;
+    let target = same
+        .then(|| cmd_fs_ops::inside(records.root(), cwd, to))
+        .flatten();
 
     Some(MovePlan {
         layout,
+        root: records.root(),
         named,
         source,
         target,
     })
+}
+
+/// Writes the move down where a tree holds one end of it.
+///
+/// A place of a tree is held by the tree's staging area, and a path of the Layout by the Layout, so a
+/// move takes the place out of one and writes it into the other, keeping the `Uuid` and the version it
+/// pins. The mark follows the content: a directory that stops being a tree of its own loses its mark,
+/// and a place that pinned a tree leaves one where it lands.
+fn write_place(records: &Records, places: &Places, to: &Path) -> Result<(), Next> {
+    let scope = records.scope();
+
+    // A path the records do not hold is not a place: a plain file inside a tree becomes one through
+    // `tree add` or `track`, and this operation is the filesystem's alone.
+    let Some(moved) = &places.from else {
+        return Ok(());
+    };
+
+    let from_tree = matches!(moved.position, Position::Entry { .. });
+    let to_tree = matches!(places.to, Position::Entry { .. });
+
+    for outcome in [
+        entry::remove(&scope, moved),
+        entry::create(
+            &scope,
+            &Located {
+                id: moved.id,
+                data: moved.data.clone(),
+                position: places.to.clone(),
+            },
+        ),
+    ] {
+        if let Err(error) = outcome {
+            return Err(ErrorFsOpsFailed {
+                verb: "mv",
+                cause: error.to_string(),
+            }
+            .into());
+        }
+    }
+
+    // A position pinning a tree is a directory of content either way; what says whether it is a tree
+    // of its own is the mark it carries.
+    if from_tree || to_tree {
+        let marked = if to_tree {
+            entry::unmark_tree(to)
+        } else if moved.data.kind() == EntryKind::Tree {
+            entry::mark_tree(&scope, to, moved.id, &moved.data)
+        } else {
+            Ok(())
+        };
+
+        if let Err(error) = marked {
+            return Err(ErrorFsOpsFailed {
+                verb: "mv",
+                cause: error.to_string(),
+            }
+            .into());
+        }
+    }
+
+    Ok(())
+}
+
+/// Whether the move stops on work this build does not write down.
+///
+/// Two things a move into a tree does not record yet: a directory that stops being a tree of its own
+/// loses the staging area it carried, so one that holds work nobody committed is refused; and a
+/// directory of the work that holds entries would leave each of them named by a path the tree took
+/// over, which is a place per file rather than a path.
+fn refuse_unrecorded(records: &Records, places: &Places, cwd: &Path, from: &Path) -> Option<Next> {
+    if !matches!(places.to, Position::Entry { .. }) {
+        return None;
+    }
+
+    if let Some(moved) = &places.from
+        && matches!(moved.position, Position::Layout(_))
+        && moved.data.kind() == EntryKind::Tree
+        && let Ok(tree) = rola_tree::Tree::open(records.root(), from)
+    {
+        match tree.pending() {
+            Ok(false) => {}
+            Ok(true) => {
+                return Some(
+                    ErrorFsOpsBlocked {
+                        path: from.display().to_string(),
+                        kind: FsOpsBlock::Staged,
+                    }
+                    .into(),
+                );
+            }
+            Err(error) => {
+                return Some(
+                    ErrorFsOpsFailed {
+                        verb: "mv",
+                        cause: error.to_string(),
+                    }
+                    .into(),
+                );
+            }
+        }
+    }
+
+    // The entries the directory holds, itself aside: one entry is the place this move writes, and
+    // more than one is a directory of them.
+    let held = cmd_fs_ops::named(
+        records.layout(),
+        &cmd_fs_ops::touched(records.layout(), records.root(), cwd, from),
+    );
+
+    let own = places.from_path.as_str();
+    if held.iter().any(|(path, _)| path.as_str() != own) {
+        return Some(
+            ErrorFsOpsBlocked {
+                path: from.display().to_string(),
+                kind: FsOpsBlock::Holds,
+            }
+            .into(),
+        );
+    }
+
+    None
 }
 
 /// Where a variant file is being moved to, when the path being moved is one.
@@ -469,7 +636,7 @@ fn plan_variant_mv(
     let Some(layout) = cmd_fs_ops::working(held) else {
         return Ok(None);
     };
-    let Some(from_text) = cmd_fs_ops::inside(held, cwd, from) else {
+    let Some(from_text) = cmd_fs_ops::inside(held.get_root(), cwd, from) else {
         return Ok(None);
     };
     let Ok(from_path) = LayoutPath::new(&from_text) else {
@@ -485,7 +652,7 @@ fn plan_variant_mv(
     };
 
     let Some(to_path) = same
-        .then(|| cmd_fs_ops::inside(held, cwd, to))
+        .then(|| cmd_fs_ops::inside(held.get_root(), cwd, to))
         .flatten()
         .and_then(|text| LayoutPath::new(&text).ok())
     else {

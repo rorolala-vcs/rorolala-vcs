@@ -1,15 +1,17 @@
 //! The `rola fs-ops cp` command: put a copy of a path at another.
 
-// What a copy is about, the two paths, the Workspace each sits in, the entries it forks, and the
-// tree ids it rewrites, is read in one place, so the order the filesystem and the Layout are kept in
-// step reads off the handler rather than being assembled from helpers.
+// What a copy is about, the two paths, the Workspace each sits in, the entries it forks, the places
+// it writes into a tree's staging area, and the tree ids it rewrites, is read in one place, so the
+// order the filesystem and the records are kept in step reads off the handler rather than being
+// assembled from helpers. The handler is long because it is that order.
+#![allow(clippy::too_many_lines)]
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use librorolala::layout::{EntryKind, Layout, LayoutPath, MutableData};
 use librorolala::tree as rola_tree;
-use librorolala::workspace::Workspace;
+use librorolala::write::entry::{self, Located, Places, Position, Records};
 use librorolala::write::{FileStates, Journal, LayoutSnapshot};
 use mingling::{
     Grouped, Routable, ShellContext, Suggest,
@@ -29,8 +31,8 @@ use uuid::Uuid;
 
 use crate::Next;
 use crate::cmd_fs_ops::{
-    self, ARG_ALLOW_DESTROY_WORKSPACE, ErrorFsOpsArguments, ErrorFsOpsBlocked, ErrorFsOpsFailed,
-    ResultFsOps,
+    self, ARG_ALLOW_DESTROY_WORKSPACE, ARG_KEEP_UUID, ErrorFsOpsArguments, ErrorFsOpsBlocked,
+    ErrorFsOpsFailed, ErrorFsOpsKeepUuid, FsOpsBlock, ResultFsOps,
 };
 use crate::complete::{strip_written, typing_flag};
 use crate::exit_codes::EC_HELP;
@@ -60,6 +62,7 @@ pub fn complete_fs_ops_cp(ctx: ShellContext) -> Suggest {
             &ctx,
             suggest! {
                 ARG_ALLOW_DESTROY_WORKSPACE: t!("fs_ops.complete.allow_destroy_workspace"),
+                ARG_KEEP_UUID: t!("fs_ops.complete.keep_uuid"),
             },
         );
     }
@@ -108,9 +111,10 @@ pub fn fs_ops_cp(args: EntryFsOpsCp) -> Next {
             .to_chain()
         })
         .pick(ARG_ALLOW_DESTROY_WORKSPACE)
+        .pick(ARG_KEEP_UUID)
         .pick(&UNMATCHED)
         .to_result();
-    let (from, to, allow_destroy_workspace, unmatched) = match picked {
+    let (from, to, allow_destroy_workspace, keep_uuid, unmatched) = match picked {
         Ok(picked) => picked,
         Err(next) => return next,
     };
@@ -123,6 +127,7 @@ pub fn fs_ops_cp(args: EntryFsOpsCp) -> Next {
         from,
         to,
         allow_destroy_workspace: matches!(allow_destroy_workspace, Flag::Active),
+        keep_uuid: matches!(keep_uuid, Flag::Active),
     }
     .into()
 }
@@ -136,6 +141,8 @@ pub struct StateFsOpsCp {
     to: PathBuf,
     /// Whether a Workspace's `.rola` data may be taken with the copy.
     allow_destroy_workspace: bool,
+    /// Whether the copy keeps the `Uuid` of what it copies.
+    keep_uuid: bool,
 }
 
 #[chain(routeify)]
@@ -145,6 +152,7 @@ pub fn handle_fs_ops_cp(state: StateFsOpsCp) -> Next {
         from,
         to,
         allow_destroy_workspace,
+        keep_uuid,
     } = state;
 
     let cwd = match std::env::current_dir() {
@@ -186,10 +194,21 @@ pub fn handle_fs_ops_cp(state: StateFsOpsCp) -> Next {
         .zip(target.as_ref())
         .is_some_and(|(source, target)| source.get_root() == target.get_root());
 
-    let plan = if same && cmd_fs_ops::git_rola::project_of(&from).is_none() {
-        source
-            .as_ref()
-            .and_then(|held| plan_cp(held, &cwd, &from, &to))
+    // What the copy keeps in step, and whether a tree holds one end of it.
+    let read = cmd_fs_ops::read(source.clone().filter(|_| same), &from, &to, "cp")?;
+    let records = read.records.as_ref();
+    let places = read.places.as_ref();
+    let tree_copy = read.involves_tree();
+
+    // `--keep-uuid` is about a place of a tree, which is what has a `Uuid` to keep that a copy would
+    // otherwise fork. Two paths of the Layout are a copy of one entry into another, which a kept id
+    // would leave as the same entry twice.
+    if keep_uuid && !tree_copy {
+        return ErrorFsOpsKeepUuid.into();
+    }
+
+    let plan = if same && !tree_copy && cmd_fs_ops::git_rola::project_of(&from).is_none() {
+        records.and_then(|records| plan_cp(records, &cwd, &from, &to))
     } else {
         None
     };
@@ -201,7 +220,7 @@ pub fn handle_fs_ops_cp(state: StateFsOpsCp) -> Next {
         .as_ref()
         .filter(|_| same)
         .map(|held| Journal::open(held, "fs-ops cp"));
-    let before = plan.as_ref().map(|plan| LayoutSnapshot::of(&plan.layout));
+    let before = plan.as_ref().map(|plan| LayoutSnapshot::of(plan.layout));
     let files = plan.as_ref().map_or_else(
         || same.then(|| FileStates::read(&to)),
         |plan| Some(FileStates::of(plan.destinations())),
@@ -225,12 +244,22 @@ pub fn handle_fs_ops_cp(state: StateFsOpsCp) -> Next {
     let forks = plan.as_ref().map_or_default(CpPlan::fork_trees);
     let root = plan.as_ref().map(|plan| plan.root.as_path());
 
-    if let Err(error) = rekey_trees(root, &to, &forks) {
+    // A copy that lands as a place of a tree is content of that tree rather than a tree of its own,
+    // so it keeps no mark: what it carried is taken off below, and the marks under the content are
+    // other trees of the work, which are left as they are.
+    if !tree_copy && let Err(error) = rekey_trees(root, &to, &forks) {
         return ErrorFsOpsFailed {
             verb: "cp",
             cause: error.to_string(),
         }
         .into();
+    }
+
+    if let (Some(records), Some(places)) = (records, places)
+        && tree_copy
+        && let Err(next) = write_place(records, places, keep_uuid, &to)
+    {
+        return next;
     }
 
     if let Some(plan) = plan.as_ref()
@@ -245,7 +274,7 @@ pub fn handle_fs_ops_cp(state: StateFsOpsCp) -> Next {
         }
 
         if let (Some(before), Some(plan)) = (before.as_ref(), plan.as_ref()) {
-            before.record(&LayoutSnapshot::of(&plan.layout), journal);
+            before.record(&LayoutSnapshot::of(plan.layout), journal);
         }
     }
 
@@ -268,18 +297,18 @@ pub fn handle_fs_ops_cp(state: StateFsOpsCp) -> Next {
 }
 
 /// What the copy is about in the Layout being worked in.
-struct CpPlan {
+struct CpPlan<'a> {
     /// The root of the Workspace the Layout belongs to.
     root: PathBuf,
     /// The Layout being worked in.
-    layout: Layout,
+    layout: &'a Layout,
     /// The entries the copy makes, one for each tracked entry it takes in.
     forks: Vec<Fork>,
     /// The entries the copy lands on, which no longer describe what those paths hold.
     dropped: BTreeSet<Uuid>,
 }
 
-impl CpPlan {
+impl CpPlan<'_> {
     /// The tree forks by the path they land on, so a copied mark can be written with its own id.
     fn fork_trees(&self) -> BTreeMap<String, Uuid> {
         self.forks
@@ -323,12 +352,13 @@ struct Fork {
 ///
 /// Nothing is returned for a copy whose Layout names nothing it takes in and whose destination names
 /// nothing it lands on: the filesystem alone is then what the operation is.
-fn plan_cp(held: &Workspace, cwd: &Path, from: &Path, to: &Path) -> Option<CpPlan> {
-    let layout = cmd_fs_ops::working(held)?;
-    let source = cmd_fs_ops::inside(held, cwd, from)?;
-    let target = cmd_fs_ops::inside(held, cwd, to)?;
+fn plan_cp<'a>(records: &'a Records, cwd: &Path, from: &Path, to: &Path) -> Option<CpPlan<'a>> {
+    let layout = records.layout();
+    let root = records.root();
+    let source = cmd_fs_ops::inside(root, cwd, from)?;
+    let target = cmd_fs_ops::inside(root, cwd, to)?;
 
-    let named = cmd_fs_ops::named(&layout, &cmd_fs_ops::touched(&layout, held, cwd, from));
+    let named = cmd_fs_ops::named(layout, &cmd_fs_ops::touched(layout, root, cwd, from));
 
     let mut forks = Vec::new();
     for (path, id) in named {
@@ -367,7 +397,7 @@ fn plan_cp(held: &Workspace, cwd: &Path, from: &Path, to: &Path) -> Option<CpPla
         // it holds. A destination path the source does not write over is left as it is.
         let mirrored = cmd_fs_ops::moved(&target, &source, &path);
 
-        if held.get_root().join(mirrored.to_path_buf()).exists() {
+        if root.join(mirrored.to_path_buf()).exists() {
             dropped.insert(old);
         }
     }
@@ -377,7 +407,7 @@ fn plan_cp(held: &Workspace, cwd: &Path, from: &Path, to: &Path) -> Option<CpPla
     }
 
     Some(CpPlan {
-        root: held.get_root().to_path_buf(),
+        root: root.to_path_buf(),
         layout,
         forks,
         dropped,
@@ -385,7 +415,7 @@ fn plan_cp(held: &Workspace, cwd: &Path, from: &Path, to: &Path) -> Option<CpPla
 }
 
 /// Writes the forks down and remembers the edit state each file copy carries.
-fn record(plan: &CpPlan) -> Result<(), Next> {
+fn record(plan: &CpPlan<'_>) -> Result<(), Next> {
     let mut batch = plan.layout.batch();
 
     for id in &plan.dropped {
@@ -411,7 +441,7 @@ fn record(plan: &CpPlan) -> Result<(), Next> {
 
         if let Err(error) = librorolala::workspace_analyze::remember_copied(
             &plan.root,
-            &plan.layout,
+            plan.layout,
             &fork.source,
             &fork.dest,
         ) {
@@ -421,6 +451,81 @@ fn record(plan: &CpPlan) -> Result<(), Next> {
             }
             .into());
         }
+    }
+
+    Ok(())
+}
+
+/// Writes the copy down where a tree holds one end of it.
+///
+/// A place of a tree is the tree's staging area, and a path of the Layout is the Layout's, so the copy
+/// is written into whichever holds the destination. The `Uuid` is the source's when the run asked to
+/// keep it and a fresh one otherwise, since a copy is another entry rather than the same one twice.
+///
+/// The mark follows the content: a copied tree that lands as a place of another tree stops being a
+/// tree of its own, and a place that pinned a tree leaves a mark behind when it becomes a path of the
+/// Layout.
+fn write_place(records: &Records, places: &Places, keep_uuid: bool, to: &Path) -> Result<(), Next> {
+    let scope = records.scope();
+
+    // A path the records do not hold is not a place: a plain file inside a tree becomes one through
+    // `tree add` or `track`, and this operation is the filesystem's alone.
+    let Some(copied) = &places.from else {
+        return Ok(());
+    };
+
+    let id = if keep_uuid { copied.id } else { Uuid::new_v4() };
+
+    // A path of the Layout the copy lands on stops describing what it holds, since the copy wrote
+    // over it. A kept `Uuid` the Layout already names is refused: a copy cannot leave the same entry
+    // at two paths, which is what keeping an id the Layout holds would do.
+    if let Position::Layout(path) = &places.to {
+        if keep_uuid && records.layout().entry(id).is_some() {
+            return Err(ErrorFsOpsBlocked {
+                path: path.as_str().to_owned(),
+                kind: FsOpsBlock::Uuid,
+            }
+            .into());
+        }
+
+        if let Some(dropped) = records.layout().id_of(path)
+            && let Err(error) = records.layout().remove_entry(dropped)
+        {
+            return Err(crate::layout::failed(&error));
+        }
+    }
+
+    if let Err(error) = entry::create(
+        &scope,
+        &Located {
+            id,
+            data: copied.data.clone(),
+            position: places.to.clone(),
+        },
+    ) {
+        return Err(ErrorFsOpsFailed {
+            verb: "cp",
+            cause: error.to_string(),
+        }
+        .into());
+    }
+
+    // A position pinning a tree is a directory of content either way; what says whether it is a tree
+    // of its own is the mark it carries.
+    let marked = if matches!(places.to, Position::Entry { .. }) {
+        entry::unmark_tree(to)
+    } else if copied.data.kind() == EntryKind::Tree {
+        entry::mark_tree(&scope, to, id, &copied.data)
+    } else {
+        Ok(())
+    };
+
+    if let Err(error) = marked {
+        return Err(ErrorFsOpsFailed {
+            verb: "cp",
+            cause: error.to_string(),
+        }
+        .into());
     }
 
     Ok(())

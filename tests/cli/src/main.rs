@@ -61,6 +61,7 @@ fn main() {
     let undone = sandbox.join("undone");
     let entries = sandbox.join("entries");
     let history = sandbox.join("history");
+    let moves = sandbox.join("moves");
 
     for dir in [
         &home,
@@ -92,6 +93,7 @@ fn main() {
         &undone,
         &entries,
         &history,
+        &moves,
     ] {
         fs::create_dir_all(dir).expect("a sandbox directory");
     }
@@ -128,6 +130,7 @@ fn main() {
     lookback(&rola, &ws, &mut checked);
     tree_entries(&rola, &entries, &mut checked);
     tree_history(&rola, &history, &mut checked);
+    tree_moves(&rola, &moves, &mut checked);
     merging(&rola, &ws, &files, &mut checked);
     shared_history(&rola, &joining, &files, &mut checked);
     ignore_rules(&rola, &ignoreme, &mut checked);
@@ -2705,6 +2708,171 @@ fn tree_history(rola: &Rola, dir: &Path, checked: &mut Checked) {
 
     let ran = rola.run(dir, &["account", "bob"]);
     checked.exits("the work acts as the account it did before", &ran, 0);
+}
+
+/// Moving and copying a path a tree holds: a place of the Layout joins a tree, a place of a tree
+/// leaves it, and the `Uuid` the place follows goes with it.
+///
+/// A tree holds a place in its staging area rather than in the Layout, so the same move is written
+/// twice over: the Layout stops naming the path, and the tree names it as a position. A copy is
+/// another entry, which is a `Uuid` of its own unless the run asks to keep the one it copies.
+fn tree_moves(rola: &Rola, dir: &Path, checked: &mut Checked) {
+    let ran = rola.run(dir, &["init"]);
+    checked.exits("a Workspace is made to move places in", &ran, 0);
+
+    let ran = rola.run(dir, &["key", "generate", "--install", "mover"]);
+    checked.exits("a key pair is made for the places", &ran, 0);
+    let ran = rola.run(dir, &["account", "mover"]);
+    checked.exits("the places act as that account", &ran, 0);
+
+    // Two trees, each recorded, so what moves between them has a version to pin.
+    for name in ["alpha", "beta"] {
+        fs::create_dir_all(dir.join(name)).expect("a tree to move into");
+        fs::write(dir.join(name).join("own.txt"), name).expect("a file in the tree");
+        let ran = rola.run(dir, &["tree", "init", name]);
+        checked.exits("the directory becomes a tree", &ran, 0);
+        let ran = rola.run(dir, &["tree", "add", name]);
+        checked.exits("the tree's work is staged", &ran, 0);
+        let ran = rola.run(dir, &["track", name, "--message", "the tree", "--no-editor"]);
+        checked.exits("the tree is recorded", &ran, 0);
+    }
+
+    fs::write(dir.join("plain.txt"), b"plain").expect("a file of the Layout");
+    let ran = rola.run(dir, &["track", "plain.txt", "--message", "plain", "--no-editor"]);
+    checked.exits("the file of the Layout is recorded", &ran, 0);
+
+    let ran = rola.run(dir, &["layout", "entries", "--json"]);
+    let (plain, plain_version) = entry_of(&ran, "plain.txt").expect("the file is named");
+
+    // The Layout's entry becomes a place of a tree: the Layout stops naming the path, and the tree
+    // stages the `Uuid` it follows.
+    let ran = rola.run(dir, &["fs-ops", "mv", "plain.txt", "alpha"]);
+    checked.exits("a path of the Layout moves into a tree", &ran, 0);
+    checked.wants(
+        "the content is in the tree",
+        dir.join("alpha/plain.txt").is_file(),
+        &said(&ran),
+    );
+
+    let updates = fs::read_to_string(dir.join("alpha/.rola-tree/staging/entries"))
+        .expect("the entry changes the tree staged");
+    checked.wants(
+        "the place the move made is staged with the uuid it came from",
+        updates.lines().any(|line| line.starts_with(&format!("U\tplain.txt\t-\t{plain}"))),
+        &updates,
+    );
+
+    let ran = rola.run(dir, &["layout", "entries", "--json"]);
+    checked.exits("the Layout is read after the move into the tree", &ran, 0);
+    checked.wants(
+        "the move into a tree leaves no Layout entry",
+        entry_of(&ran, "plain.txt").is_none(),
+        &said(&ran),
+    );
+
+    // A place of one tree moves to another: the source stops holding it and the destination starts,
+    // and the `Uuid` and version go with it.
+    let ran = rola.run(dir, &["fs-ops", "mv", "alpha/plain.txt", "beta/"]);
+    checked.exits("a place moves from one tree to another", &ran, 0);
+    checked.wants(
+        "the content is in the other tree",
+        dir.join("beta/plain.txt").is_file(),
+        &said(&ran),
+    );
+
+    let updates = fs::read_to_string(dir.join("beta/.rola-tree/staging/entries"))
+        .expect("the entry changes the other tree staged");
+    checked.wants(
+        "the other tree stages the place under the uuid it had",
+        updates.lines().any(|line| line.starts_with(&format!("U\tplain.txt\t-\t{plain}"))),
+        &updates,
+    );
+
+    // A tree with nothing left staged has no record of changes at all, which is what the place
+    // leaving it leaves.
+    let updates = fs::read_to_string(dir.join("alpha/.rola-tree/staging/entries")).unwrap_or_default();
+    checked.wants(
+        "the source tree no longer stages the place",
+        !updates.contains("plain.txt"),
+        &updates,
+    );
+
+    // A place moves inside the tree that holds it, which is the path it is staged at and no more.
+    let ran = rola.run(dir, &["fs-ops", "mv", "beta/plain.txt", "beta/named.txt"]);
+    checked.exits("a place moves inside its tree", &ran, 0);
+
+    let updates = fs::read_to_string(dir.join("beta/.rola-tree/staging/entries"))
+        .expect("the entry changes the tree staged again");
+    checked.wants(
+        "the move inside the tree keeps the uuid",
+        updates.lines().any(|line| line.starts_with(&format!("U\tnamed.txt\t-\t{plain}"))),
+        &updates,
+    );
+
+    // The place becomes a path of the Layout again, with the `Uuid` and the version it pinned.
+    let ran = rola.run(dir, &["fs-ops", "mv", "beta/named.txt", "back.txt"]);
+    checked.exits("a place of a tree moves out to the Layout", &ran, 0);
+
+    let ran = rola.run(dir, &["layout", "entries", "--json"]);
+    checked.exits("the Layout is read after the move out", &ran, 0);
+    let back = entry_of(&ran, "back.txt");
+    checked.wants(
+        "the move out names the place in the Layout",
+        back.as_ref().is_some_and(|(id, _)| id == &plain),
+        &said(&ran),
+    );
+    checked.wants(
+        "the move out keeps the version the place pinned",
+        back.as_ref().is_some_and(|(_, version)| version == &plain_version),
+        &said(&ran),
+    );
+
+    // A copy into a tree is another entry: a `Uuid` of its own, and the source's version.
+    let ran = rola.run(dir, &["fs-ops", "cp", "back.txt", "beta/"]);
+    checked.exits("a path of the Layout is copied into a tree", &ran, 0);
+
+    let updates = fs::read_to_string(dir.join("beta/.rola-tree/staging/entries"))
+        .expect("the entry changes the copy staged");
+    let copied = updates
+        .lines()
+        .find(|line| line.starts_with("U\tback.txt\t-\t"))
+        .and_then(|line| line.trim_end().rsplit('\t').next())
+        .map(str::to_owned);
+    checked.wants(
+        "the copy into a tree is a place of its own",
+        copied.as_deref().is_some_and(|id| id != plain),
+        &updates,
+    );
+
+    // The same copy asked to keep the `Uuid` keeps the one it copies.
+    let ran = rola.run(dir, &["fs-ops", "cp", "back.txt", "beta/kept.txt", "--keep-uuid"]);
+    checked.exits("a copy into a tree keeps the uuid it is asked to", &ran, 0);
+
+    let updates = fs::read_to_string(dir.join("beta/.rola-tree/staging/entries"))
+        .expect("the entry changes the kept copy staged");
+    checked.wants(
+        "the kept copy names the uuid it came from",
+        updates.lines().any(|line| line.starts_with(&format!("U\tkept.txt\t-\t{plain}"))),
+        &updates,
+    );
+
+    // Keeping a `Uuid` the Layout already names would leave one entry at two paths.
+    let ran = rola.run(dir, &["fs-ops", "cp", "beta/kept.txt", "second.txt", "--keep-uuid"]);
+    checked.exits("a kept uuid the Layout names is refused", &ran, 111);
+    checked.wants(
+        "the refusal says the uuid is already named here",
+        ran.stderr.contains("cannot keep the UUID"),
+        &ran.stderr,
+    );
+
+    // A copy between two paths of the Layout forks a `Uuid` of its own, so there is none to keep.
+    let ran = rola.run(dir, &["fs-ops", "cp", "back.txt", "copy.txt", "--keep-uuid"]);
+    checked.exits("a kept uuid outside both trees is refused", &ran, 110);
+    checked.wants(
+        "the refusal says a tree has to be on one side",
+        ran.stderr.contains("--keep-uuid"),
+        &ran.stderr,
+    );
 }
 
 /// A variant waiting to be joined into a file, and the merge that records it.

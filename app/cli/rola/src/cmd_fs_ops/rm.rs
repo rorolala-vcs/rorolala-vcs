@@ -268,7 +268,7 @@ pub fn handle_fs_ops_rm(state: StateFsOpsRm) -> Next {
 /// operation is.
 fn plan_rm(held: &Workspace, cwd: &Path, path: &Path) -> Option<(Layout, Vec<(LayoutPath, Uuid)>)> {
     let layout = cmd_fs_ops::working(held)?;
-    let touched = cmd_fs_ops::touched(&layout, held, cwd, path);
+    let touched = cmd_fs_ops::touched(&layout, held.get_root(), cwd, path);
     let named = cmd_fs_ops::named(&layout, &touched);
 
     (!named.is_empty()).then_some((layout, named))

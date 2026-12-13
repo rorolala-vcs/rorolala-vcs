@@ -30,6 +30,8 @@ use std::path::{Path, PathBuf};
 use librorolala::layout::{Layout, LayoutPath};
 use librorolala::tree::consts::DATA;
 use librorolala::workspace::{Workspace, locate_workspace};
+use librorolala::write::WriteError;
+use librorolala::write::entry::{self, Places, Records};
 use mingling::{
     Grouped,
     macros::{arg, buffer, chain, dispatcher, help, metadata, r_eprintln, r_println, renderer},
@@ -39,7 +41,6 @@ use mingling::{
 };
 use rorolala_errors::Failure;
 use rorolala_utils_cli_theme::{err_line, help_line, trd};
-use rorolala_utils_location::Locate as _;
 use rorolala_utils_location::normalize;
 use rust_i18n::t;
 use uuid::Uuid;
@@ -58,6 +59,9 @@ dispatcher!("fs-ops", EntryFsOps);
 /// Take a Workspace's `.rola` data with the operation, which destroys the Workspace it belongs to.
 pub const ARG_ALLOW_DESTROY_WORKSPACE: PickerArg<'static, Flag> =
     arg![allow_destroy_workspace: Flag];
+
+/// Keep the `Uuid` of what is copied rather than giving the copy one of its own.
+pub const ARG_KEEP_UUID: PickerArg<'static, Flag> = arg![keep_uuid: Flag];
 
 #[help(buffer)]
 pub fn help_fs_ops(_: EntryFsOps, ec: &mut ResExitCode) {
@@ -435,8 +439,8 @@ pub fn workspace_of(cwd: &Path, disk: &Path) -> Option<Workspace> {
 /// relative to the Workspace root, so one becomes the other here. Nothing is named for a path outside
 /// the root, no Layout names it, and a directory names every path under it, itself included, the
 /// Workspace root naming the whole of the work.
-pub fn touched(layout: &Layout, held: &Workspace, cwd: &Path, disk: &Path) -> Vec<LayoutPath> {
-    let root = normalize(held.get_root());
+pub fn touched(layout: &Layout, root: &Path, cwd: &Path, disk: &Path) -> Vec<LayoutPath> {
+    let root = normalize(root);
     let absolute = normalize(&resolve(cwd, disk));
 
     let Ok(relative) = absolute.strip_prefix(&root) else {
@@ -461,11 +465,72 @@ pub fn touched(layout: &Layout, held: &Workspace, cwd: &Path, disk: &Path) -> Ve
 }
 
 /// Where `disk` sits in the Layout, or nothing when it sits outside the Workspace.
-pub fn inside(held: &Workspace, cwd: &Path, disk: &Path) -> Option<String> {
-    let root = normalize(held.get_root());
+pub fn inside(root: &Path, cwd: &Path, disk: &Path) -> Option<String> {
+    let root = normalize(root);
     let absolute = normalize(&resolve(cwd, disk));
 
     absolute.strip_prefix(&root).ok().map(prefix)
+}
+
+/// What a filesystem operation keeps in step: the records of the one Workspace both paths are in, and
+/// where those paths sit in them.
+///
+/// A move or a copy is about the Layout's entries, and about the places a tree's staging area holds.
+/// Which of the two it is read from the paths, and a run whose paths are in no Workspace, or in two,
+/// has neither: the filesystem alone is then what the operation is.
+pub struct Read {
+    /// The Workspace's records, when it works in a Layout.
+    pub records: Option<Records>,
+    /// Where the two paths sit, when both are in that Workspace.
+    pub places: Option<Places>,
+}
+
+impl Read {
+    /// Whether a tree holds either end, which is what makes the operation the tree's to record.
+    #[must_use]
+    pub fn involves_tree(&self) -> bool {
+        self.places.as_ref().is_some_and(Places::involves_tree)
+    }
+}
+
+/// Reads the records and the two positions of an operation naming `verb`.
+///
+/// # Errors
+///
+/// Returns the failure to report when the Workspace's records or the source cannot be read, said as
+/// the operation the caller named.
+pub fn read(
+    held: Option<Workspace>,
+    from: &Path,
+    to: &Path,
+    verb: &'static str,
+) -> Result<Read, Next> {
+    let failed = |error: WriteError| -> Next {
+        ErrorFsOpsFailed {
+            verb,
+            cause: error.to_string(),
+        }
+        .into()
+    };
+
+    let Some(held) = held else {
+        return Ok(Read {
+            records: None,
+            places: None,
+        });
+    };
+    let Some(records) = Records::open(held).map_err(failed)? else {
+        return Ok(Read {
+            records: None,
+            places: None,
+        });
+    };
+    let places = entry::places(&records, from, to).map_err(failed)?;
+
+    Ok(Read {
+        records: Some(records),
+        places,
+    })
 }
 
 /// The `Uuid` each of `paths` names, for the paths that name one.
@@ -550,6 +615,12 @@ pub enum FsOpsBlock {
     Same,
     /// The destination lies inside the source.
     Inside,
+    /// The destination would stop being a tree over work its staging area still holds.
+    Staged,
+    /// The source holds entries, which a move into a tree does not record yet.
+    Holds,
+    /// A copy would keep a `Uuid` this Layout already names.
+    Uuid,
 }
 
 impl Failure for ErrorFsOpsBlocked {
@@ -565,6 +636,9 @@ impl Failure for ErrorFsOpsBlocked {
             FsOpsBlock::Outside => t!("fs_ops.err_blocked_outside", path = self.path),
             FsOpsBlock::Same => t!("fs_ops.err_blocked_same", path = self.path),
             FsOpsBlock::Inside => t!("fs_ops.err_blocked_inside", path = self.path),
+            FsOpsBlock::Staged => t!("fs_ops.err_blocked_staged", path = self.path),
+            FsOpsBlock::Holds => t!("fs_ops.err_blocked_holds", path = self.path),
+            FsOpsBlock::Uuid => t!("fs_ops.err_blocked_uuid", path = self.path),
         };
 
         said.trim().to_string()
@@ -572,6 +646,33 @@ impl Failure for ErrorFsOpsBlocked {
 }
 
 failure!(ErrorFsOpsBlocked);
+
+/// Error: `--keep-uuid` was given where no tree holds either path.
+///
+/// A copy forks what it copies, and the fork is a `Uuid` of its own. Keeping the source's is about a
+/// place of a tree, which is what a copy can otherwise only duplicate, so a copy between two paths of
+/// the Layout has nothing to keep.
+#[derive(Grouped)]
+pub struct ErrorFsOpsKeepUuid;
+
+impl Failure for ErrorFsOpsKeepUuid {
+    fn name(&self) -> &'static str {
+        "error_fs_ops_keep_uuid"
+    }
+
+    fn reason(&self) -> String {
+        t!("fs_ops.err_keep_uuid_outside").trim().to_string()
+    }
+}
+
+failure!(ErrorFsOpsKeepUuid);
+
+#[renderer(buffer)]
+pub fn render_error_fs_ops_keep_uuid(error: ErrorFsOpsKeepUuid, ec: &mut ResExitCode) {
+    r_eprintln!("{}", err_line!(error.reason()));
+    r_eprintln!("{}", help_line!(t!("fs_ops.err_keep_uuid_help").trim()));
+    ec.exit_code = EC_ERR_FS_OPS_ARGUMENT;
+}
 
 #[renderer(buffer)]
 pub fn render_error_fs_ops_blocked(error: ErrorFsOpsBlocked, ec: &mut ResExitCode) {
