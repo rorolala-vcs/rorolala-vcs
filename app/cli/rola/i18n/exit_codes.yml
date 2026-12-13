@@ -470,3 +470,6 @@ exit_codes:
   tree_failed:
     en: A tree's files, store or Layout could not be read or written
     zh-CN: 无法读写树的文件、仓库或布局
+  tree_init_staged:
+    en: The tree has work staged, and making the directory above it a tree would drop that work
+    zh-CN: 树还有未提交的暂存工作，把上层目录变成树会丢掉它

@@ -206,8 +206,8 @@ tree:
         en: Name the root tree for its first sync
         zh-CN: 给根树第一次同步使用的名字
     confirm_collapse:
-      en: Make the directory a tree? Recorded files under it become entries of its first version, and this cannot be undone. [y/N]
-      zh-CN: 要把这个目录变成树吗？其下已记录的文件会成为它第一个版本的条目，这一步不可撤销。[y/N]
+      en: Make the directory a tree? Recorded files and trees under it become entries of its first version, and this cannot be undone. [y/N]
+      zh-CN: 要把这个目录变成树吗？其下已记录的文件和树会成为它第一个版本的条目，这一步不可撤销。[y/N]
     result:
       en: "Tree `%{path}` is ready; its first version is recorded by `rola track`"
       zh-CN: "树 `%{path}` 已就绪，第一个版本由 `rola track` 记录"
@@ -259,6 +259,12 @@ tree:
     err_cancelled_help:
       en: Run it on a terminal to answer the confirmation, or give `--force` to answer yes
       zh-CN: 请在终端中运行以回答确认，或用 `--force` 回答是
+    err_staged:
+      en: "`%{path}` still has work staged"
+      zh-CN: "`%{path}` 还有未提交的暂存工作"
+    err_staged_help:
+      en: Commit the tree first, since making the directory above it a tree takes its mark away
+      zh-CN: 先提交这棵树：把它上层的目录变成树会取走它的标记
     err_failed:
       en: "The tree could not be made: %{cause}"
       zh-CN: "无法创建树：%{cause}"

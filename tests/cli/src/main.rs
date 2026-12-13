@@ -62,6 +62,7 @@ fn main() {
     let entries = sandbox.join("entries");
     let history = sandbox.join("history");
     let moves = sandbox.join("moves");
+    let folding = sandbox.join("folding");
 
     for dir in [
         &home,
@@ -94,6 +95,7 @@ fn main() {
         &entries,
         &history,
         &moves,
+        &folding,
     ] {
         fs::create_dir_all(dir).expect("a sandbox directory");
     }
@@ -131,6 +133,7 @@ fn main() {
     tree_entries(&rola, &entries, &mut checked);
     tree_history(&rola, &history, &mut checked);
     tree_moves(&rola, &moves, &mut checked);
+    tree_init_folds(&rola, &folding, &mut checked);
     merging(&rola, &ws, &files, &mut checked);
     shared_history(&rola, &joining, &files, &mut checked);
     ignore_rules(&rola, &ignoreme, &mut checked);
@@ -2872,6 +2875,124 @@ fn tree_moves(rola: &Rola, dir: &Path, checked: &mut Checked) {
         "the refusal says a tree has to be on one side",
         ran.stderr.contains("--keep-uuid"),
         &ran.stderr,
+    );
+}
+
+/// Making a directory a tree folds what the Layout recorded under it into places of the tree.
+fn tree_init_folds(rola: &Rola, dir: &Path, checked: &mut Checked) {
+    let ran = rola.run(dir, &["init"]);
+    checked.exits("a Workspace is made to fold paths in", &ran, 0);
+
+    let ran = rola.run(dir, &["key", "generate", "--install", "folder"]);
+    checked.exits("a key pair is made for the folded places", &ran, 0);
+    let ran = rola.run(dir, &["account", "folder"]);
+    checked.exits("the folded places act as that account", &ran, 0);
+
+    // A tree inside the directory, recorded, so the collapse has a version to pin.
+    fs::create_dir_all(dir.join("art/sub")).expect("a tree inside the directory");
+    fs::write(dir.join("art/sub/own.psd"), b"own").expect("a file in the subtree");
+    let ran = rola.run(dir, &["tree", "init", "art/sub"]);
+    checked.exits("the tree inside the directory is made", &ran, 0);
+    let ran = rola.run(dir, &["tree", "add", "art/sub"]);
+    checked.exits("its work is staged", &ran, 0);
+    let ran = rola.run(
+        dir,
+        &["track", "art/sub", "--message", "the subtree", "--no-editor"],
+    );
+    checked.exits("the tree inside the directory is recorded", &ran, 0);
+
+    // A second one, recorded and then changed, so its staging area holds work of its own.
+    fs::create_dir_all(dir.join("art/live")).expect("a tree with work staged");
+    fs::write(dir.join("art/live/x.psd"), b"x").expect("a file in it");
+    let ran = rola.run(dir, &["tree", "init", "art/live"]);
+    checked.exits("the second tree is made", &ran, 0);
+    let ran = rola.run(dir, &["tree", "add", "art/live"]);
+    checked.exits("its work is staged", &ran, 0);
+    let ran = rola.run(
+        dir,
+        &["track", "art/live", "--message", "the live tree", "--no-editor"],
+    );
+    checked.exits("the second tree is recorded", &ran, 0);
+    fs::write(dir.join("art/live/y.psd"), b"y").expect("a file it has not recorded");
+    let ran = rola.run(dir, &["tree", "add", "art/live"]);
+    checked.exits("the work it has not recorded is staged", &ran, 0);
+
+    // A file the directory holds as a path of the Layout, and one nothing recorded.
+    fs::write(dir.join("art/a.psd"), b"one").expect("a file of the Layout");
+    fs::write(dir.join("art/b.psd"), b"two").expect("a file nothing recorded");
+    let ran = rola.run(
+        dir,
+        &["track", "art/a.psd", "--message", "a path", "--no-editor"],
+    );
+    checked.exits("the file under the directory is recorded", &ran, 0);
+
+    let ran = rola.run(dir, &["layout", "entries", "--json"]);
+    let a = entry_of(&ran, "art/a.psd").expect("the file is named");
+    let sub = entry_of(&ran, "art/sub").expect("the recorded tree is named");
+
+    // The tree that still holds staged work stops the collapse: the mark is all that keeps it.
+    let ran = rola.run(dir, &["tree", "init", "art", "--force"]);
+    checked.exits("a directory over a tree with staged work is refused", &ran, 96);
+    checked.wants(
+        "the refusal names the tree that holds it",
+        ran.stderr.contains("still has work staged"),
+        &ran.stderr,
+    );
+    checked.wants(
+        "the refused run makes no tree",
+        !dir.join("art/.rola-tree").is_dir(),
+        "the directory became a tree over work its staging area holds",
+    );
+
+    let ran = rola.run(
+        dir,
+        &["track", "art/live", "--message", "the staged work", "--no-editor"],
+    );
+    checked.exits("the tree with staged work is committed", &ran, 0);
+
+    // The collapse: what the Layout recorded under the directory becomes places of the tree.
+    let ran = rola.run(dir, &["tree", "init", "art", "--force"]);
+    checked.exits("the directory becomes a tree, folding what it held", &ran, 0);
+    checked.wants(
+        "the trees it held stop being trees",
+        !dir.join("art/sub/.rola-tree").exists() && !dir.join("art/live/.rola-tree").exists(),
+        "a mark stayed behind",
+    );
+
+    let ran = rola.run(dir, &["track", "art", "--message", "the whole", "--no-editor"]);
+    checked.exits("the folded structure is recorded as the tree's version", &ran, 0);
+
+    let ran = rola.run(dir, &["tree", "ls-tree", "art"]);
+    checked.exits("the tree's version is listed", &ran, 0);
+    checked.stdout_has(
+        "the recorded file is a place the version holds",
+        &ran,
+        "160000 entry",
+    );
+    checked.stdout_has("the place keeps the path it had", &ran, "a.psd");
+    checked.wants(
+        "what nothing recorded stays out of the version",
+        !ran.stdout.contains("b.psd"),
+        &ran.stdout,
+    );
+
+    let ran = rola.run(dir, &["layout", "entries", "--json"]);
+    checked.exits("the Layout is read after the fold", &ran, 0);
+    checked.wants(
+        "the folded file is no path of the Layout",
+        entry_of(&ran, "art/a.psd").is_none(),
+        &said(&ran),
+    );
+    checked.wants(
+        "the folded trees are no paths of the Layout",
+        entry_of(&ran, "art/sub").is_none() && entry_of(&ran, "art/live").is_none(),
+        &said(&ran),
+    );
+    let folded = entry_of(&ran, "art").expect("the tree is named by the Layout");
+    checked.wants(
+        "the tree is a path of the Layout of its own",
+        folded.0 != a.0 && folded.0 != sub.0,
+        &said(&ran),
     );
 }
 

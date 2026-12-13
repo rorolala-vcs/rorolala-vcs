@@ -23,7 +23,9 @@ use rorolala_utils_cli_theme::{err_line, help_line, trd};
 use rorolala_utils_location::Locate as _;
 
 use crate::Next;
-use crate::exit_codes::{EC_ERR_TREE_ARGUMENT, EC_ERR_TREE_FAILED, EC_HELP};
+use crate::exit_codes::{
+    EC_ERR_TREE_ARGUMENT, EC_ERR_TREE_FAILED, EC_ERR_TREE_INIT_STAGED, EC_HELP,
+};
 use crate::failure::failure;
 use crate::tree::cmd_tree::ErrorTreeShouldInWorkspace;
 use rust_i18n::t;
@@ -194,6 +196,12 @@ pub fn handle_tree_init(state: StateTreeInit, workspace: &mut LazyRes<ResWorkspa
             .map_or_else(|| ".".to_owned(), |prefix| prefix.as_str().to_owned());
 
         return ErrorTreeInitNameNotRoot::new(path).into();
+    }
+
+    // A tree under the directory still holds work its staging area has not committed: taking its
+    // mark off would drop that work, so the run that made it commits it first.
+    if let Some(staged) = &plan.staged {
+        return ErrorTreeInitStaged::new(staged.as_str()).into();
     }
 
     if !plan.collapse.is_empty() && !force && !confirmed(false) {
@@ -468,6 +476,41 @@ pub fn render_error_tree_init_name_write(error: ErrorTreeInitNameWrite, ec: &mut
     r_eprintln!("{}", err_line!(error.reason()));
     r_eprintln!("{}", help_line!(t!("tree.init.err_name_write_help").trim()));
     ec.exit_code = EC_ERR_TREE_FAILED;
+}
+
+/// Error: a tree under the directory has work its staging area still holds.
+#[derive(Grouped)]
+pub struct ErrorTreeInitStaged {
+    /// The tree that holds it.
+    path: String,
+}
+
+impl ErrorTreeInitStaged {
+    /// The refusal of a directory over the tree at `path`.
+    fn new(path: impl Into<String>) -> Self {
+        Self { path: path.into() }
+    }
+}
+
+impl Failure for ErrorTreeInitStaged {
+    fn name(&self) -> &'static str {
+        "error_tree_init_staged"
+    }
+
+    fn reason(&self) -> String {
+        t!("tree.init.err_staged", path = self.path)
+            .trim()
+            .to_string()
+    }
+}
+
+failure!(ErrorTreeInitStaged);
+
+#[renderer(buffer)]
+pub fn render_error_tree_init_staged(error: ErrorTreeInitStaged, ec: &mut ResExitCode) {
+    r_eprintln!("{}", err_line!(error.reason()));
+    r_eprintln!("{}", help_line!(t!("tree.init.err_staged_help").trim()));
+    ec.exit_code = EC_ERR_TREE_INIT_STAGED;
 }
 
 /// Error: the tree could not be made.

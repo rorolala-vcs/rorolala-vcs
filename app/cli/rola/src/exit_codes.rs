@@ -176,6 +176,9 @@ pub const EC_ERR_TREE_ARGUMENT: i32 = 94;
 /// `exit_codes.tree_not_a_tree`
 pub const EC_ERR_TREE_NOT_A_TREE: i32 = 95;
 
+/// `exit_codes.tree_init_staged`
+pub const EC_ERR_TREE_INIT_STAGED: i32 = 96;
+
 /// `exit_codes.tree_failed`
 pub const EC_ERR_TREE_FAILED: i32 = 99;
 
