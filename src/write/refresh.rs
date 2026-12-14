@@ -456,12 +456,20 @@ fn read_key(ctx: &Ctx<'_, '_>, version: Blake3Hash) -> Option<Key> {
         .ok()
 }
 
-/// Whether the work at `at`, or anywhere under it, is modified here.
+/// Whether the work at `at`, anywhere under it, or at a position holding it is modified here.
+///
+/// A reading reports a position inside a pinned tree at the outermost position it moves: work
+/// changed inside the pinned tree makes the tree target itself modified. Every position under
+/// that path is therefore treated as modified too, so a refresh never writes over work the
+/// person changed inside a pinned tree.
 fn modified(ctx: &Ctx<'_, '_>, at: &str) -> bool {
     ctx.modified.iter().any(|path| {
         path == at
             || path
                 .strip_prefix(at)
+                .is_some_and(|rest| rest.starts_with('/'))
+            || at
+                .strip_prefix(path)
                 .is_some_and(|rest| rest.starts_with('/'))
     })
 }
@@ -636,6 +644,22 @@ mod tests {
         .unwrap()
     }
 
+    /// The record of a position pinning a tree version whose root says `text`.
+    fn tree_record_described(
+        held: &Held,
+        id: u128,
+        version: [u8; 32],
+        projection: Key,
+        text: &str,
+    ) -> EntryRecord {
+        let description = held
+            .runtime
+            .block_on(held.store.write_object(text.as_bytes(), Codec::Raw))
+            .unwrap();
+
+        tree_record(id, version, projection).with_pinned_description(Some(description))
+    }
+
     /// A tree at `at` holding what `entries` says, with no version of its own.
     fn tree(held: &Held, at: &str, entries: Vec<TreeEntry>) {
         let staging = Staging::new(&held.dir.join(at));
@@ -794,7 +818,10 @@ mod tests {
         tree(
             &held,
             "art",
-            vec![TreeEntry::entry("sub", tree_record(7, sub, sub_key))],
+            vec![TreeEntry::entry(
+                "sub",
+                tree_record_described(&held, 7, sub, sub_key, "the subtree"),
+            )],
         );
         fs::create_dir_all(held.dir.join("art/sub")).unwrap();
         fs::write(held.dir.join("art/sub/x.psd"), b"old").unwrap();
@@ -808,6 +835,39 @@ mod tests {
             "the run answered {refused:?}"
         );
         assert_eq!(fs::read(held.dir.join("art/sub/x.psd")).unwrap(), b"old");
+    }
+
+    /// A position inside a pinned tree whose work was changed here is reported and left as it stands.
+    #[test]
+    fn a_nested_position_whose_work_is_modified_is_left_alone() {
+        let held = held("nested-modified");
+        let (old, old_key) = file_version(&held, b"old");
+        let (new, _) = file_version(&held, b"new");
+
+        let inner =
+            TreeStructure::build(None, [TreeEntry::entry("x.psd", record(8, old, old_key))])
+                .unwrap();
+        let (sub, sub_key) = tree_version(&held, &inner, "the subtree");
+
+        tree(
+            &held,
+            "art",
+            vec![TreeEntry::entry(
+                "sub",
+                tree_record_described(&held, 7, sub, sub_key, "the subtree"),
+            )],
+        );
+        fs::create_dir_all(held.dir.join("art/sub")).unwrap();
+        fs::write(held.dir.join("art/sub/x.psd"), b"mine").unwrap();
+        copy(&held, &[(7, sub), (8, new)]);
+
+        let done = request(&held, "art")
+            .run(&watching(&WriteProgress::new()), &Cancellation::default())
+            .unwrap();
+
+        assert_eq!(done.blocked, vec!["sub/x.psd".to_owned()]);
+        assert_eq!(done.updated, Vec::<String>::new());
+        assert_eq!(fs::read(held.dir.join("art/sub/x.psd")).unwrap(), b"mine");
     }
 
     #[test]

@@ -1,14 +1,16 @@
 //! Reading the work a tree holds, as the structure it would be recorded as.
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use rorolala_layout::LayoutPath;
-use rorolala_storage::Key;
+use rorolala_storage::{Key, StorageSet};
 use rorolala_workspace_analyze::{Cache, Entry, FailedPath, Stamp, fingerprint};
 
 use crate::TreeError;
 use crate::consts::{CONFLICT_MARK, DATA, MARK};
+use crate::node::{MAX_DEPTH, TreeReader};
 use crate::rules::TreeRules;
 use crate::structure::{EntryRecord, FileMode, TreeEntry, TreeStructure};
 
@@ -34,10 +36,12 @@ pub struct Scanned {
 /// Workspace's own data, are never read: a nested tree is one entry of its own, and a conflict copy
 /// is what a merge left behind rather than work.
 ///
-/// `pinned` is the structure whose positions the work is read against: a path it holds as a position
-/// is read as one when the work there is the content that position pins, and as a plain file
-/// otherwise. A position the work no longer holds the content of is a plain file, which is what says
-/// the position was changed and lets a run detach or record it.
+/// `pinned` is the structure whose positions the work is read against directly, without following
+/// positions inside a pinned tree; a path it holds as a position is read as one when the work there
+/// is the content that position pins, and as a plain file otherwise. A position the work no longer
+/// holds the content of is a plain file, which is what says the position was changed and lets a run
+/// detach or record it. A reader that can read the store asks [`pinned_positions`] for the positions
+/// inside pinned trees too and uses [`scan_positions`].
 ///
 /// A file whose time and length are what the cache holds is not read again; the rest are read, and
 /// what was read is the cache a caller writes back. A file that cannot be read is recorded rather
@@ -55,6 +59,122 @@ pub fn scan(
     rules: &TreeRules,
     previous: &Cache,
     pinned: &TreeStructure,
+    include_ignored: bool,
+) -> Result<Scanned, TreeError> {
+    scan_positions(
+        root,
+        rules,
+        previous,
+        &Positions::of_structure(pinned),
+        include_ignored,
+    )
+}
+
+/// The positions a work reading compares against, keyed by tree-root-relative path.
+///
+/// A position inside a pinned tree is stored at its full path, so the reading can recognise the
+/// work there as the position it is before the pinned tree is compared as a whole.
+#[derive(Debug, Clone, Default)]
+pub struct Positions {
+    entries: BTreeMap<String, EntryRecord>,
+}
+
+impl Positions {
+    /// No positions, for reading plain work.
+    #[must_use]
+    pub fn empty() -> Self {
+        Self::default()
+    }
+
+    /// The positions `structure` holds directly, without following pinned trees.
+    #[must_use]
+    pub fn of_structure(structure: &TreeStructure) -> Self {
+        let entries = structure
+            .entries()
+            .iter()
+            .filter_map(|entry| {
+                entry
+                    .record()
+                    .map(|record| (entry.path().to_owned(), record.clone()))
+            })
+            .collect();
+
+        Self { entries }
+    }
+
+    /// The position at `path`, when one stands there.
+    #[must_use]
+    pub fn record(&self, path: &str) -> Option<&EntryRecord> {
+        self.entries.get(path)
+    }
+}
+
+/// Every position `structure` holds, positions inside pinned trees at their full paths.
+///
+/// A position pinning a tree holds another structure, so its positions are read out of the store
+/// and added under its path, as deep as the nodes go and no deeper than [`MAX_DEPTH`]. A pinned
+/// tree whose nodes cannot be read keeps only the position that pins it, which reads the work under
+/// it as ordinary work rather than as the tree.
+pub async fn pinned_positions(store: &StorageSet, structure: &TreeStructure) -> Positions {
+    let mut positions = Positions::empty();
+    let mut stack = vec![(String::new(), structure.clone(), Vec::<Key>::new())];
+
+    while let Some((prefix, current, ancestors)) = stack.pop() {
+        for entry in current.entries() {
+            let Some(record) = entry.record() else {
+                continue;
+            };
+            let path = if prefix.is_empty() {
+                entry.path().to_owned()
+            } else {
+                format!("{prefix}/{}", entry.path())
+            };
+            positions.entries.insert(path.clone(), record.clone());
+
+            if record.is_tree() {
+                let projection = *record.projection();
+                if ancestors.contains(&projection) || ancestors.len() >= MAX_DEPTH {
+                    continue;
+                }
+                let Ok(inner) = TreeReader::new(store, projection).structure().await else {
+                    continue;
+                };
+                let mut next = ancestors.clone();
+                next.push(projection);
+                stack.push((path, inner, next));
+            }
+        }
+    }
+
+    positions
+}
+
+/// Reads the work at `root` against `positions`, including positions inside pinned trees.
+///
+/// The reading asks `rules` about each path, and a path the rules ignore is left out even when it
+/// is there, unless `include_ignored` says the run wants it. What is under a tree, and the
+/// Workspace's own data, are never read: a nested tree is one entry of its own, and a conflict copy
+/// is what a merge left behind rather than work.
+///
+/// A path `positions` holds is read as the position it is when the work there is the content that
+/// position pins, and as ordinary work otherwise. A position inside a pinned tree is read before the
+/// pinned tree is collapsed into the position that pins it, so a tree target holding positions keeps
+/// them when its work is put back.
+///
+/// A file whose time and length are what the cache holds is not read again; the rest are read, and
+/// what was read is the cache a caller writes back. A file that cannot be read is recorded rather
+/// than failing the whole reading.
+///
+/// # Errors
+///
+/// Returns [`TreeError::Io`] when the tree cannot be walked, [`TreeError::Path`] when a name is not
+/// one a tree may hold, and [`TreeError::Conflict`] when two names make one path.
+#[allow(clippy::too_many_lines)]
+pub fn scan_positions(
+    root: &Path,
+    rules: &TreeRules,
+    previous: &Cache,
+    positions: &Positions,
     include_ignored: bool,
 ) -> Result<Scanned, TreeError> {
     let mut entries: Vec<TreeEntry> = Vec::new();
@@ -140,9 +260,7 @@ pub fn scan(
 
                 // A position pinning a tree holds the work of that tree, so the directory is read
                 // as one when what it holds is that tree, and as a directory otherwise.
-                if let Some(record) = pinned.entry(&path).and_then(TreeEntry::record)
-                    && record.is_tree()
-                {
+                if let Some(record) = positions.record(&path).filter(|record| record.is_tree()) {
                     pinning.push((path.clone(), record.clone()));
                 }
 
@@ -183,7 +301,7 @@ pub fn scan(
             match read_file(&disk, &path, previous, &mut cache) {
                 Ok((mode, digest)) => {
                     let key = Key::new(digest);
-                    match pinned.entry(&path).and_then(TreeEntry::record) {
+                    match positions.record(&path) {
                         // The work here is the content the position pins, so the path is the
                         // position it was rather than a file that happens to hold that content.
                         Some(record) if !record.is_tree() && *record.projection() == key => {

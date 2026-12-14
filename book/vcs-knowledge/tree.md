@@ -100,7 +100,10 @@ file entry, which is how a reading says the position's work changed. At a tree p
 directory under it is scanned into a structure and the root node of that structure is compared with
 the projection; a directory that rebuilds the same root is the position, and one that does not stays
 a directory of entries. The scan decides deeper positions first, so a position inside a position is
-the one the outer reading sees.
+the one the outer reading sees. The positions of a pinned tree are read at their full paths before
+the pinned tree is collapsed, so a tree target whose work still holds the positions it pins reads as
+that position and not as a modified directory; staging a tree whose work matches what it records
+stages nothing.
 
 A tree status reports a path whose position was changed as a modified position with kind `entry`,
 keeping the kind even when the work now reads as a file or a directory. A workspace status lists each
@@ -154,7 +157,9 @@ path use the position's record: `--delete` takes a lost position out of the stag
 stages a move the reading found at its new path, `--break` takes the move back, `--move TO` moves the
 position into the tree or Layout `TO` names, and the restore modes put back its move, content or
 loss. A plain file inside a tree has neither a `Uuid` nor a version, so align refuses it and leaves
-it to `tree add`, `track` or `fs-ops`.
+it to `tree add`, `track` or `fs-ops`. A position the ignore rules govern is refused unless
+`--include-ignored` is given, and a removal already staged is put back by `--restore-delete` or
+`--restore` before the tree version is recorded.
 
 A position moved within its tree, to another tree or between a tree and the Layout keeps its record,
 `Uuid` and version. A tree position moved out to the Layout becomes a Layout tree with a `.rola-tree`
@@ -164,13 +169,18 @@ and local id come off. A move onto a `Uuid` the destination already names is ref
 A tree reading pairs a lost position with an added path that carries the same record, or with an
 added file whose digest is the position's projection, and pairs a lost tree position with an added
 directory whose subtree rebuilds the pinned root. A position moved in the work or in the staging area
-is therefore a rename, and the children of a moved tree position are not untracked. The tree's
-version is still committed by a run that names its root.
+is therefore a rename, and the children of a moved tree position are not untracked. A position
+inside a pinned tree is read and restored by the align modes, and moved with `--move TO`; the tree's
+reading reports the pinned tree itself as modified, so `--rename` and `--break` settle positions the
+tree holds directly. The tree's version is still committed by a run that names its root.
 
 A run that settles a position writes each tree's staging state to the journal as a `tree_staged`
-effect, holding the staged structure, the entry changes and the conflicts before and after the run.
-`rola undo` restores that state beside the Layout entries and files the same run changed, so a
-confirmed removal, a move or a rename leaves the staging area as it was.
+effect, holding the staged structure, the entry changes and the conflicts before and after the run,
+and the files it rewrites under the path it named as file effects. `rola undo` restores that state
+beside the Layout entries the run wrote, so a confirmed removal, a move or a rename leaves the
+staging area as it was. A file whose work was never in the store is reported when undo cannot write
+it back, and the `.rola-tree` mark a tree position gains or loses with the Layout is not put back by
+undo on its own.
 ## Refreshing positions
 
 A Vault moves the version it holds for a `Uuid` without a tree hearing about it.
@@ -179,7 +189,9 @@ and compares each position's `Uuid` with that copy. A position whose version mov
 written into the work and its record and projection written into the tree's staging area; the tree's
 version is still committed by `rola track` on the root. A position whose work was changed here is
 reported as blocked and left as it stands, and a `Uuid` the copy names no version for is reported as
-unknown. A refresh needs a tracked Vault and a copy fetched here.
+unknown. Work changed at a position inside a pinned tree makes the pinned tree target read modified,
+and every position under it is treated as blocked, so a refresh does not overwrite a change inside a
+pinned tree. A refresh needs a tracked Vault and a copy fetched here.
 
 A position pinning a tree is refreshed from the inside: the version the Vault holds for it is read as
 a structure and the positions in that structure are refreshed in turn. A change there makes a version
@@ -215,6 +227,8 @@ entry still has staged work. `rola fs-ops cp` copies the content and the record:
 `Uuid` unless `--keep-uuid` is given, and `--keep-uuid` needs a tree on one side. A kept `Uuid` the
 Layout already names is refused where the copy lands at a path of the Layout. A tree copied or moved
 into a tree stops being a tree of its own, and a tree position copied out to the Layout leaves a mark.
+A position inside a tree that pins another tree is refused by `mv` at either end and by `cp` at the
+destination before any work moves; `rola align --move` moves it.
 
 `rola tree init` folds the Layout entries under a directory into the tree's first staged structure as
 positions. An entry with a version becomes a position keeping its `Uuid`, its record and the key it
@@ -224,7 +238,9 @@ of its own becomes a position pinning the version its mark stood for, and its `.
 baseline and staging area come off; a tree entry with no version stays a tree of its own, and what it
 holds stays its own. A tree that still holds staged work is refused with exit code 96 before its mark
 is taken. The Layout entries the positions replace are removed, and the staging area names each new
-position as a `U` change.
+position as a `U` change. Removing a position that pins a tree takes its directory only with
+`--recursive`; without it the removal is refused, and with it the work under the position goes with
+it.
 
 ## Ownership and the Layout
 

@@ -207,6 +207,21 @@ pub fn handle_fs_ops_cp(state: StateFsOpsCp) -> Next {
         return ErrorFsOpsKeepUuid.into();
     }
 
+    // A copy that lands inside a tree pinning another tree is that pinned version's work; writing
+    // it needs a version of the pinned tree, which this operation does not make. Refuse it before
+    // the copy is written, so no file or record is left half made.
+    if let Some(places) = places
+        && let Some(path) = cmd_fs_ops::nested_target(places)
+    {
+        return ErrorFsOpsFailed {
+            verb: "cp",
+            cause: format!(
+                "{path}: the position is held inside a tree this run does not make a version of"
+            ),
+        }
+        .into();
+    }
+
     let plan = if same && !tree_copy && cmd_fs_ops::git_rola::project_of(&from).is_none() {
         records.and_then(|records| plan_cp(records, &cwd, &from, &to))
     } else {

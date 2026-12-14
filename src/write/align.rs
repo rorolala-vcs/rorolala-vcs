@@ -614,7 +614,7 @@ fn settle_outcome(
     }
 
     let root = normalize(carry.workspace.get_root());
-    let target = match target_of(carry, &root, given, options) {
+    let target = match target_of(carry, &root, given, options, mode) {
         Ok(target) => target,
         Err(Stop::Refused(refusal)) => return Settled::of(Ok(Outcome::Refused(refusal))),
         Err(Stop::Failed(error)) => return Settled::of(Err(error)),
@@ -1535,6 +1535,10 @@ struct EntryTarget {
     status: TreeStatus,
     /// Whether the tree's own staging structure holds the position outright.
     direct: bool,
+    /// Whether the position is in the recorded structure while the staging area has removed it.
+    ///
+    /// The restore modes still find it there, so a removal can be put back before it is committed.
+    staged_deleted: bool,
 }
 
 /// Runs `read` with the four records a position resolution reads.
@@ -1616,11 +1620,16 @@ fn rename_in<'a>(status: &'a TreeStatus, relative: &str) -> Option<&'a TreeChang
 }
 
 /// The path `given` names, as a Layout path, a tree root, or a position inside a tree.
+#[allow(
+    clippy::too_many_lines,
+    reason = "one classification reading the Layout, the tree's base and the restore fallback"
+)]
 fn target_of(
     carry: &Carry<'_>,
     root: &Path,
     given: &str,
     options: Options,
+    mode: &Mode,
 ) -> Result<Target, Stop> {
     let absolute = normalize(&resolve(carry.cwd, given));
     let relative = absolute
@@ -1666,6 +1675,14 @@ fn target_of(
             tree: Some(tree_path),
         });
     };
+    let ignored_rules = if options.include_ignored {
+        None
+    } else {
+        Some(
+            tree.rules(carry.rules.clone())
+                .map_err(|error| Stop::Failed(internal(error)))?,
+        )
+    };
 
     let read = with_scope(carry, |scope| {
         let status = scope
@@ -1680,29 +1697,50 @@ fn target_of(
             .map_err(internal)?;
         let base = entry::base_structure(scope, &tree)?;
 
-        let (held, record, direct) = if let Some(record) = entry::record_at(scope, &base, &inside)?
-        {
-            let direct = base
-                .entry(&inside)
-                .is_some_and(|entry| entry.kind() == TreeEntryKind::Entry);
-            (inside.clone(), record, direct)
-        } else {
-            let Some(change) = rename_in(&status, &inside) else {
-                return Ok(None);
-            };
-            let Some(record) = change.record.clone() else {
-                return Ok(None);
-            };
-            let held = if change.path == inside {
-                change.old_path.clone().unwrap_or_else(|| inside.clone())
+        let (held, record, direct, staged_deleted) =
+            if let Some(record) = entry::record_at(scope, &base, &inside)? {
+                let direct = base
+                    .entry(&inside)
+                    .is_some_and(|entry| entry.kind() == TreeEntryKind::Entry);
+                (inside.clone(), record, direct, false)
+            } else if let Some(change) = rename_in(&status, &inside) {
+                let Some(record) = change.record.clone() else {
+                    return Ok(None);
+                };
+                let held = if change.path == inside {
+                    change.old_path.clone().unwrap_or_else(|| inside.clone())
+                } else {
+                    change.path.clone()
+                };
+                let direct = base
+                    .entry(&held)
+                    .is_some_and(|entry| entry.kind() == TreeEntryKind::Entry);
+                (held, record, direct, false)
+            } else if matches!(
+                mode,
+                Mode::Restore
+                    | Mode::RestoreDelete
+                    | Mode::RestoreModify
+                    | Mode::RestoreStaged
+                    | Mode::RestoreMove
+            ) {
+                // A removal already staged leaves the position in the recorded structure: the
+                // restore modes still find it there, so the removal can be put back before the
+                // tree version that would commit it is recorded.
+                let recorded = scope
+                    .runtime
+                    .block_on(tree.recorded_structure(scope.layout, scope.index, scope.store))
+                    .map_err(internal)?;
+                let Some(record) = entry::record_at(scope, &recorded, &inside)? else {
+                    return Ok(None);
+                };
+                let direct = recorded
+                    .entry(&inside)
+                    .is_some_and(|entry| entry.kind() == TreeEntryKind::Entry);
+                (inside.clone(), record, direct, true)
             } else {
-                change.path.clone()
+                return Ok(None);
             };
-            let direct = base
-                .entry(&held)
-                .is_some_and(|entry| entry.kind() == TreeEntryKind::Entry);
-            (held, record, direct)
-        };
 
         Ok(Some(EntryTarget {
             tree: tree.clone(),
@@ -1713,11 +1751,22 @@ fn target_of(
             record,
             status,
             direct,
+            staged_deleted,
         }))
     });
 
     match read {
-        Ok(Some(entry)) => Ok(Target::Entry(Box::new(entry))),
+        Ok(Some(entry)) => {
+            if ignored_rules
+                .is_some_and(|rules| rules.ignored(&entry.relative, entry.record.is_tree()))
+            {
+                return Err(Stop::Refused(Refusal::Ignored {
+                    path: entry.path.as_str().to_owned(),
+                }));
+            }
+
+            Ok(Target::Entry(Box::new(entry)))
+        }
         Ok(None) => Err(Stop::Refused(Refusal::NotAnEntry {
             path: path.as_str().to_owned(),
         })),
@@ -1784,7 +1833,7 @@ fn entry_lost(entry: &EntryTarget, root: &Path) -> bool {
 }
 
 /// Whether the work at `entry` differs from what the position pins.
-fn entry_modified(entry: &EntryTarget, root: &Path) -> Result<bool, Stop> {
+fn entry_modified(carry: &Carry<'_>, entry: &EntryTarget, root: &Path) -> Result<bool, Stop> {
     let disk = entry_disk(root, entry);
     if fs::symlink_metadata(&disk).is_err() {
         return Ok(false);
@@ -1798,11 +1847,11 @@ fn entry_modified(entry: &EntryTarget, root: &Path) -> Result<bool, Stop> {
         }));
     }
 
-    Ok(!work_matches(&entry.record, &disk)?)
+    Ok(!work_matches(carry, &entry.record, &disk)?)
 }
 
 /// Whether the work at `disk` is what `record` pins.
-fn work_matches(record: &EntryRecord, disk: &Path) -> Result<bool, Stop> {
+fn work_matches(carry: &Carry<'_>, record: &EntryRecord, disk: &Path) -> Result<bool, Stop> {
     if !record.is_tree() {
         return Ok(fingerprint::read(disk)
             .is_ok_and(|found| found.digest() == *record.projection().digest()));
@@ -1811,17 +1860,32 @@ fn work_matches(record: &EntryRecord, disk: &Path) -> Result<bool, Stop> {
         return Ok(false);
     }
 
-    let rules = rorolala_tree::TreeRules::empty(IgnoreRuleSet::empty());
-    let scanned = rorolala_tree::scan(disk, &rules, &Cache::empty(), &TreeStructure::empty(), true)
-        .map_err(internal)?;
-    let structure = scanned
-        .structure
-        .with_description(record.pinned_description().copied());
-    let Ok(nodes) = rorolala_tree::TreeNodes::from_structure(&structure) else {
-        return Ok(false);
-    };
+    let read = with_scope(carry, |scope| {
+        let inner = scope
+            .runtime
+            .block_on(TreeReader::new(scope.store, *record.projection()).structure())
+            .map_err(internal)?;
+        let positions = scope
+            .runtime
+            .block_on(rorolala_tree::pinned_positions(scope.store, &inner));
+        let rules = rorolala_tree::TreeRules::empty(IgnoreRuleSet::empty());
+        let scanned =
+            rorolala_tree::scan_positions(disk, &rules, &Cache::empty(), &positions, true)
+                .map_err(internal)?;
+        let structure = scanned
+            .structure
+            .with_description(record.pinned_description().copied());
+        let Ok(nodes) = rorolala_tree::TreeNodes::from_structure(&structure) else {
+            return Ok(false);
+        };
 
-    Ok(nodes.root() == *record.projection())
+        Ok(nodes.root() == *record.projection())
+    });
+
+    match read {
+        Ok(matches) => Ok(matches),
+        Err(error) => Err(Stop::Failed(error)),
+    }
 }
 
 /// Whether the tree's base structure holds a position directly at `path`.
@@ -2089,6 +2153,15 @@ fn entry_restore_delete(
         &entry_disk(root, entry),
         &runtime,
     )?;
+    if entry.staged_deleted {
+        place_staged(
+            carry,
+            &entry.tree,
+            &entry.held,
+            &entry.record,
+            entry.path.as_str(),
+        )?;
+    }
 
     Ok(Item {
         did: Did::RestoredDelete,
@@ -2128,11 +2201,8 @@ fn entry_restore_move(
     let old_disk = root.join(old_layout.to_path_buf());
     let new_disk = root.join(new_layout.to_path_buf());
 
-    if staged_holds(carry, entry, &new)? && !staged_holds(carry, entry, &old)? {
-        remove_staged(carry, entry, &new)?;
-        place_staged(carry, &entry.tree, &old, &entry.record, old_layout.as_str())?;
-    }
-
+    // The work is checked before anything is staged, so a refusal leaves the staging area as the
+    // run found it and the journal has nothing to undo.
     if old_disk.exists() {
         return Err(Refusal::RestoreExists {
             path: old_layout.to_string(),
@@ -2146,6 +2216,11 @@ fn entry_restore_move(
         }
         .into());
     }
+    if staged_holds(carry, entry, &new)? && !staged_holds(carry, entry, &old)? {
+        remove_staged(carry, entry, &new)?;
+        place_staged(carry, &entry.tree, &old, &entry.record, old_layout.as_str())?;
+    }
+
     if let Some(parent) = old_disk.parent() {
         fs::create_dir_all(parent).map_err(internal)?;
     }
@@ -2231,13 +2306,21 @@ fn entry_restore_file(
             Mode::RestoreModify
         };
 
-        return restore_tracked_file(carry, root, &entry.tree_path, &disk, &mode, cancellation);
+        return match restore_tracked_file(carry, root, &entry.tree_path, &disk, &mode, cancellation)
+        {
+            Ok(Outcome::TreeFile { staged, .. }) => Ok(Outcome::TreeFile {
+                path: entry.path.as_str().to_owned(),
+                staged,
+            }),
+            Ok(other) => Ok(other),
+            Err(error) => Err(error),
+        };
     }
 
     let runtime = tokio::runtime::Runtime::new().map_err(internal)?;
     match write_entry_work(carry, content, &record, &disk, &runtime) {
         Ok(()) => Ok(Outcome::TreeFile {
-            path: disk.display().to_string(),
+            path: entry.path.as_str().to_owned(),
             staged,
         }),
         Err(Stop::Refused(refusal)) => Ok(Outcome::Refused(refusal)),
@@ -2251,15 +2334,16 @@ fn entry_restore_auto(
     root: &Path,
     entry: &EntryTarget,
     content: &Content<'_, '_>,
+    completely: bool,
     cancellation: &Cancellation,
 ) -> Result<Item, Stop> {
     if rename_in(&entry.status, &entry.relative).is_some() {
-        return entry_restore_move(carry, root, entry, content, false, cancellation);
+        return entry_restore_move(carry, root, entry, content, completely, cancellation);
     }
     if entry_lost(entry, root) {
         return entry_restore_delete(carry, root, entry, content);
     }
-    if entry_modified(entry, root)? {
+    if entry_modified(carry, entry, root)? {
         let runtime = tokio::runtime::Runtime::new().map_err(internal)?;
         write_entry_work(
             carry,
@@ -2325,6 +2409,14 @@ fn move_entry_into_tree(
 /// Moves the position a tree holds to the Layout path `to` names, as a staging change, as a Layout
 /// entry, or as both.
 fn entry_move(carry: &Carry<'_>, root: &Path, entry: &EntryTarget, to: &str) -> Result<Item, Stop> {
+    // Work still at the position the run named was not moved; a move asserted for it would leave
+    // the source untracked beside the destination, which the reading has not found to be one move.
+    if entry_disk(root, entry).exists() {
+        return Err(Refusal::NotLost {
+            path: entry.path.as_str().to_owned(),
+        }
+        .into());
+    }
     let Ok(target) = LayoutPath::new(to) else {
         return Err(Refusal::Move {
             path: to.to_owned(),
@@ -2356,9 +2448,9 @@ fn entry_move(carry: &Carry<'_>, root: &Path, entry: &EntryTarget, to: &str) -> 
         });
     }
 
-    if let Some(existing) = carry.layout.id_of(&target) {
+    if carry.layout.id_of(&target).is_some() {
         return Err(Refusal::Move {
-            path: existing.to_string(),
+            path: target.as_str().to_owned(),
             kind: MoveKind::Tracked,
         }
         .into());
@@ -2516,6 +2608,16 @@ fn settle_entry(
         )),
         Mode::RestoreDelete => single(entry_restore_delete(carry, root, entry, &content)),
         Mode::RestoreModify => {
+            match entry_modified(carry, entry, root) {
+                Ok(false) => {
+                    return Ok(Outcome::Refused(Refusal::NotModified {
+                        path: entry.path.as_str().to_owned(),
+                    }));
+                }
+                Ok(true) => {}
+                Err(Stop::Refused(refusal)) => return Ok(Outcome::Refused(refusal)),
+                Err(Stop::Failed(error)) => return Err(error),
+            }
             entry_restore_file(carry, root, entry, &content, false, cancellation)
         }
         Mode::RestoreStaged => entry_restore_file(carry, root, entry, &content, true, cancellation),
@@ -2524,6 +2626,7 @@ fn settle_entry(
             root,
             entry,
             &content,
+            options.completely,
             cancellation,
         )),
     }
@@ -2689,11 +2792,19 @@ fn restore_tree_file(
                 .into());
             };
 
+            // What a run staged as a position lives in the Workspace's store, while plain files
+            // staged through `tree add` live in the staging area's own; read the area first and
+            // fall back to the Workspace for what it does not hold.
+            let mut read = StorageSet::sole(staged);
+            for extra in store.stores() {
+                read = read.with_read_fallback(extra.clone());
+            }
+
             write_tree_entry(
                 tree_root,
                 target,
                 &structure,
-                &StorageSet::sole(staged),
+                &read,
                 &runtime,
                 carry.messages,
             )?;
@@ -2900,7 +3011,10 @@ fn restore_tree(
     }
 
     let rules = tree.rules(tree_rules(carry.workspace)).map_err(internal)?;
-    let scanned = tree.scan(&rules, false).map_err(internal)?;
+    let positions = runtime.block_on(rorolala_tree::pinned_positions(store, &target));
+    let scanned = tree
+        .scan_positions(&positions, &rules, false)
+        .map_err(internal)?;
 
     if completely {
         for entry in scanned.structure.entries() {
@@ -5337,6 +5451,21 @@ mod tests {
     fn a_position_inside_a_pinned_tree_is_read_and_put_back() {
         let dir = tree_workspace("entry-nested");
         record_nested_entry(&dir, "tree", "inner", "inside.txt", b"inner one");
+
+        // The pinned tree with its position reads clean before anything is lost.
+        {
+            let workspace = Workspace::locate(&dir).unwrap();
+            let layout = workspace.layout().unwrap();
+            let index = VCSIndex::locate(&dir).unwrap();
+            let store = workspace.storage_set().unwrap();
+            let runtime = tokio::runtime::Runtime::new().unwrap();
+            let tree = Tree::open(&dir, &dir.join("tree")).unwrap();
+            let status = runtime
+                .block_on(tree.status(&layout, &index, &store, IgnoreRuleSet::empty(), false))
+                .unwrap();
+            assert!(status.staged.is_empty(), "{status:?}");
+            assert!(status.unstaged.is_empty(), "{status:?}");
+        }
 
         fs::remove_file(dir.join("tree/inner/inside.txt")).unwrap();
         match settled(

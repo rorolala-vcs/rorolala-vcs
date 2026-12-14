@@ -5,7 +5,7 @@
 //! before and after it, which is enough to put the work back without asking the command what it
 //! meant. A run that made no change writes nothing.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsStr;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -14,6 +14,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use rorolala_layout::{EntryKind, Layout, MutableData};
 use rorolala_storage::{Key, key_of_file};
 use rorolala_tree::Staging;
+use rorolala_tree::consts::{DATA, MARK};
 use rorolala_utils_constants::WORKSPACE_LOG_DIR;
 use rorolala_utils_location::Locate as _;
 use rorolala_workspace::Workspace;
@@ -439,6 +440,40 @@ impl FileStates {
         Self { files }
     }
 
+    /// Reads every file under `path`, or `path` itself when it is a file.
+    ///
+    /// This is what a run settling a directory of work records: a tree target position and a tree
+    /// restore write the files under a path rather than a file at it, and the control directories a
+    /// tree keeps beside its work are not part of what is put back.
+    #[must_use]
+    pub fn under(path: impl AsRef<Path>) -> Self {
+        let mut files = BTreeMap::new();
+        collect_files(path.as_ref(), &mut files);
+
+        Self { files }
+    }
+
+    /// Records each path whose content differs between the two readings.
+    ///
+    /// A file that appeared or went is recorded against `None` on that side, so an undo removes
+    /// what was written or writes back what was there from the store.
+    pub fn record_between(before: &Self, after: &Self, journal: &mut Journal) {
+        let mut paths: BTreeSet<&String> = before.files.keys().collect();
+        paths.extend(after.files.keys());
+
+        for path in paths {
+            let was = before.files.get(path).cloned().flatten();
+            let now = after.files.get(path).cloned().flatten();
+            if was != now {
+                journal.record(Effect::File {
+                    path: path.clone(),
+                    before: was,
+                    after: now,
+                });
+            }
+        }
+    }
+
     /// Records each path whose content is not what it was when read.
     pub fn record(&self, journal: &mut Journal) {
         for (path, before) in &self.files {
@@ -461,6 +496,32 @@ impl FileStates {
 /// rather than as the files under it.
 fn content_of(path: &Path) -> Option<String> {
     key_of_file(path).ok().map(|key| key.hex())
+}
+
+/// Adds every file under `at` to `files`, leaving out the control directories a tree keeps.
+fn collect_files(at: &Path, files: &mut BTreeMap<String, Option<String>>) {
+    let Ok(meta) = fs::symlink_metadata(at) else {
+        return;
+    };
+    if meta.is_file() {
+        files.insert(at.display().to_string(), content_of(at));
+        return;
+    }
+    if !meta.is_dir() {
+        return;
+    }
+    let Ok(held) = fs::read_dir(at) else {
+        return;
+    };
+
+    for entry in held.flatten() {
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        if name == DATA || name == MARK {
+            continue;
+        }
+        collect_files(&entry.path(), files);
+    }
 }
 
 /// The raw state of one tree's staging area, as a journal records it and an undo puts back.

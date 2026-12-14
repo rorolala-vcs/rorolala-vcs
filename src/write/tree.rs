@@ -187,13 +187,14 @@ fn stage(
     })?;
     let mut staging_batch = runtime.block_on(staging_store.begin_batch());
 
+    let recorded = runtime
+        .block_on(tree.recorded_structure(layout, index, store))
+        .map_err(|error| WriteError::Tree {
+            reason: error.to_string(),
+        })?;
     let base = match staging.structure() {
         Ok(Some(staged)) => staged,
-        Ok(None) => runtime
-            .block_on(tree.recorded_structure(layout, index, store))
-            .map_err(|error| WriteError::Tree {
-                reason: error.to_string(),
-            })?,
+        Ok(None) => recorded.clone(),
         Err(error) => {
             return Err(WriteError::Tree {
                 reason: error.to_string(),
@@ -210,8 +211,9 @@ fn stage(
             reason: error.to_string(),
         })?
     };
+    let positions = runtime.block_on(rorolala_tree::pinned_positions(store, &base));
     let scanned = tree
-        .scan(&rules, include_ignored)
+        .scan_positions(&positions, &rules, include_ignored)
         .map_err(|error| WriteError::Tree {
             reason: error.to_string(),
         })?;
@@ -262,7 +264,7 @@ fn stage(
         }
     })?;
     staging
-        .write_structure(&structure)
+        .write_staged(&recorded, &structure)
         .map_err(|error| WriteError::Tree {
             reason: error.to_string(),
         })?;

@@ -257,6 +257,21 @@ pub fn handle_fs_ops_mv(state: StateFsOpsMv) -> Next {
     // A tree holds one end of the move, so the move is the tree's to record and the Layout has
     // nothing of its own to move. A directory that was a tree of its own stops being one when it
     // becomes a place of another, and a directory of entries has no place per file to write.
+    // A place inside a tree that pins another tree is that pinned version's work; moving it needs
+    // a version of the pinned tree, which this operation does not make. Refuse both ends before
+    // anything on disk or in the records changes.
+    if let (Some(_records), Some(places)) = (records, places)
+        && let Some(path) = cmd_fs_ops::nested_position(places)
+    {
+        return ErrorFsOpsFailed {
+            verb: "mv",
+            cause: format!(
+                "{path}: the position is held inside a tree this run does not make a version of"
+            ),
+        }
+        .into();
+    }
+
     if let (Some(records), Some(places)) = (records, places)
         && let Some(next) = refuse_unrecorded(records, places, &cwd, &from)
     {

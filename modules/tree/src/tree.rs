@@ -17,7 +17,7 @@ use crate::consts::{CONFLICT_MARK, DATA, ENTRY_ID, MARK};
 use crate::files;
 use crate::node::TreeReader;
 use crate::rules::TreeRules;
-use crate::scan::{Scanned, scan};
+use crate::scan::{Positions, Scanned, pinned_positions, scan, scan_positions};
 use crate::staging::Staging;
 use crate::status::{TreeStatus, compare};
 use crate::structure::TreeStructure;
@@ -321,6 +321,8 @@ impl Tree {
     ///
     /// The positions are the staged structure's: what a commit would record is the base the work is
     /// read against, and a reader whose base is another structure asks [`scan_pinned`](Self::scan_pinned).
+    /// Positions inside a pinned tree are read as ordinary work here; a reader that has the store asks
+    /// [`pinned_positions`](crate::pinned_positions) and [`scan_positions`](Self::scan_positions).
     ///
     /// # Errors
     ///
@@ -351,6 +353,22 @@ impl Tree {
         scan(&self.root, rules, &previous, pinned, include_ignored)
     }
 
+    /// Reads the work the tree holds against `positions`, positions inside pinned trees included.
+    ///
+    /// # Errors
+    ///
+    /// Returns what [`crate::scan_positions`] does.
+    pub fn scan_positions(
+        &self,
+        positions: &Positions,
+        rules: &TreeRules,
+        include_ignored: bool,
+    ) -> Result<Scanned, TreeError> {
+        let previous = self.baseline().entries();
+
+        scan_positions(&self.root, rules, &previous, positions, include_ignored)
+    }
+
     /// How the tree stands: what is staged, what changed and was not staged, and what is in conflict.
     ///
     /// # Errors
@@ -376,7 +394,8 @@ impl Tree {
         } else {
             self.rules(workspace)?
         };
-        let scanned = self.scan_pinned(&staged, &rules, include_ignored)?;
+        let positions = pinned_positions(store, &staged).await;
+        let scanned = self.scan_positions(&positions, &rules, include_ignored)?;
 
         // The digest cache is the reading's memory rather than a record of the work, so a cache
         // that cannot be written leaves the reading it came from standing.

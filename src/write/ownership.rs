@@ -8,7 +8,10 @@ use rorolala_ignore::IgnoreRuleSet;
 use rorolala_layout::{EntryKind, Layout, LayoutPath, MutableData};
 use rorolala_protocol::VaultAddress;
 use rorolala_storage::{Blake3Hash, Key};
-use rorolala_tree::{EntryRecord, Tree, TreeEntry, TreeReader, TreeRules, TreeStructure, scan};
+use rorolala_tree::{
+    EntryRecord, Tree, TreeEntry, TreeReader, TreeRules, TreeStructure, pinned_positions,
+    scan_positions,
+};
 use rorolala_utils_constants::WORKSPACE_IGNORE_RULES_DIR;
 use rorolala_utils_lazyffi::{StrSpan, lazyffi};
 use rorolala_utils_location::{Locate as _, normalize};
@@ -1631,7 +1634,10 @@ fn content_matches(
             return false;
         };
         let rules = TreeRules::empty(rules.clone());
-        let Ok(scanned) = scan(disk, &rules, &Cache::empty(), &inner, true) else {
+        let positions = scope
+            .runtime
+            .block_on(pinned_positions(scope.store, &inner));
+        let Ok(scanned) = scan_positions(disk, &rules, &Cache::empty(), &positions, true) else {
             return false;
         };
 
@@ -1692,7 +1698,8 @@ fn tree_changed(
     let Ok(rules) = tree.rules(rules.clone()) else {
         return true;
     };
-    let Ok(scanned) = tree.scan_pinned(&recorded, &rules, false) else {
+    let positions = runtime.block_on(pinned_positions(&store, &recorded));
+    let Ok(scanned) = tree.scan_positions(&positions, &rules, false) else {
         return true;
     };
 

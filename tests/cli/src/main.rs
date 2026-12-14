@@ -3192,6 +3192,12 @@ fn tree_align(rola: &Rola, dir: &Path, checked: &mut Checked) {
         ran.stderr.contains("tree entries"),
         &ran.stderr,
     );
+    let ran = rola.run(dir, &["-h"]);
+    checked.wants(
+        "the command list names the scope alignment settles",
+        ran.stderr.contains("Settle tree entries"),
+        &ran.stderr,
+    );
 
     // A plain file inside a tree is not a position, and alignment refuses it.
     fs::write(dir.join("tree/plain.txt"), b"changed").expect("a changed plain file");
@@ -3203,6 +3209,18 @@ fn tree_align(rola: &Rola, dir: &Path, checked: &mut Checked) {
         "plain file inside a tree",
     );
     fs::write(dir.join("tree/plain.txt"), b"plain").expect("the plain file is put back");
+
+    // Staging a tree whose positions are clean stages nothing and keeps the positions.
+    let ran = rola.run(dir, &["tree", "add", "tree"]);
+    checked.exits("a clean tree with positions stages nothing", &ran, 0);
+    checked.wants(
+        "staging a clean tree leaves no staged structure",
+        !dir.join("tree/.rola-tree/staging/tree").exists(),
+        "a staged structure was written for a clean tree",
+    );
+    let ran = rola.run(dir, &["tree", "status", "tree"]);
+    checked.exits("the tree reads after a clean add", &ran, 0);
+    checked.stdout_has("the tree with positions is clean", &ran, "is clean");
 
     // A lost position is put back alone: an untracked file beside it stays.
     fs::remove_file(dir.join("tree/pinned.txt")).expect("the position is lost");
@@ -3221,7 +3239,8 @@ fn tree_align(rola: &Rola, dir: &Path, checked: &mut Checked) {
         &said(&ran),
     );
 
-    // Confirming a position gone stages the removal; undo puts the staging area back.
+    // Confirming a position gone stages the removal; put back before commit it clears the staging
+    // change, and undo puts the staging area back as well.
     fs::remove_file(dir.join("tree/pinned.txt")).expect("the position is lost again");
     let ran = rola.run(dir, &["align", "tree/pinned.txt", "--delete"]);
     checked.exits("a lost position is confirmed gone", &ran, 0);
@@ -3244,6 +3263,26 @@ fn tree_align(rola: &Rola, dir: &Path, checked: &mut Checked) {
             && ran.stdout.contains("entry"),
         &said(&ran),
     );
+    let ran = rola.run(dir, &["align", "tree/pinned.txt", "--restore-delete"]);
+    checked.exits(
+        "a staged removal is put back before it is recorded",
+        &ran,
+        0,
+    );
+    checked.wants(
+        "the position's content is back before the removal is recorded",
+        fs::read(dir.join("tree/pinned.txt")).is_ok_and(|bytes| bytes == b"pinned"),
+        &said(&ran),
+    );
+    checked.wants(
+        "putting a staged removal back clears the staged structure",
+        !dir.join("tree/.rola-tree/staging/tree").exists(),
+        "the staged removal is still there",
+    );
+
+    fs::remove_file(dir.join("tree/pinned.txt")).expect("the position is lost again");
+    let ran = rola.run(dir, &["align", "tree/pinned.txt", "--delete"]);
+    checked.exits("the removal is staged again for undo", &ran, 0);
     let ran = rola.run(dir, &["undo"]);
     checked.exits("the confirmation is undone", &ran, 0);
     checked.wants(
@@ -3321,6 +3360,210 @@ fn tree_align(rola: &Rola, dir: &Path, checked: &mut Checked) {
     );
     fs::rename(dir.join("outside.txt"), dir.join("tree/pinned.txt")).expect("the position is back");
 
+    // A tree target whose pinned tree holds positions stays clean, and staging stages nothing.
+    fs::remove_file(dir.join("tree/extra.txt")).expect("the untracked file is taken away");
+    fs::create_dir_all(dir.join("inner")).expect("a tree to pin inside another");
+    fs::write(dir.join("inner/inner.txt"), b"inner").expect("a file in the pinned tree");
+    let ran = rola.run(dir, &["tree", "init", "inner"]);
+    checked.exits("the inner tree is made", &ran, 0);
+    let ran = rola.run(dir, &["tree", "add", "inner"]);
+    checked.exits("the inner tree's work is staged", &ran, 0);
+    let ran = rola.run(
+        dir,
+        &[
+            "track",
+            "inner",
+            "--message",
+            "the inner tree",
+            "--no-editor",
+        ],
+    );
+    checked.exits("the inner tree is recorded", &ran, 0);
+    fs::rename(dir.join("inner"), dir.join("tree/inner")).expect("the inner tree moves in");
+    let ran = rola.run(dir, &["align", "inner", "--move", "tree/inner"]);
+    checked.exits("the pinned tree lands as a tree target", &ran, 0);
+    let ran = rola.run(
+        dir,
+        &[
+            "track",
+            "tree",
+            "--message",
+            "pin the inner tree",
+            "--no-editor",
+        ],
+    );
+    checked.exits("the tree target is recorded", &ran, 0);
+    fs::write(dir.join("tree/inner/nested.txt"), b"nested").expect("a position in the pinned tree");
+    let ran = rola.run(
+        dir,
+        &[
+            "track",
+            "tree/inner/nested.txt",
+            "--message",
+            "a nested position",
+            "--no-editor",
+        ],
+    );
+    checked.exits("a position inside the pinned tree is staged", &ran, 0);
+    let ran = rola.run(
+        dir,
+        &[
+            "track",
+            "tree",
+            "--message",
+            "record the nested position",
+            "--no-editor",
+        ],
+    );
+    checked.exits("the nested position is recorded", &ran, 0);
+    let ran = rola.run(dir, &["tree", "status", "tree"]);
+    checked.exits(
+        "the tree reads after the nested position is recorded",
+        &ran,
+        0,
+    );
+    checked.stdout_has("a tree target with positions reads clean", &ran, "is clean");
+    let ran = rola.run(dir, &["tree", "add", "tree"]);
+    checked.exits("staging a clean nested tree stages nothing", &ran, 0);
+    checked.wants(
+        "no staged structure is written for the clean nested tree",
+        !dir.join("tree/.rola-tree/staging/tree").exists(),
+        "a staged structure was written for a clean nested tree",
+    );
+    let ran = rola.run(dir, &["tree", "status", "tree"]);
+    checked.exits("the nested tree reads after a clean add", &ran, 0);
+    checked.stdout_has("the nested tree is clean after add", &ran, "is clean");
+
+    // A position inside a pinned tree is put back on its own.
+    fs::remove_file(dir.join("tree/inner/nested.txt")).expect("the nested position is lost");
+    let ran = rola.run(dir, &["align", "tree/inner/nested.txt", "--restore-delete"]);
+    checked.exits("a lost nested position is put back", &ran, 0);
+    checked.wants(
+        "the nested position's content is back",
+        fs::read(dir.join("tree/inner/nested.txt")).is_ok_and(|bytes| bytes == b"nested"),
+        &said(&ran),
+    );
+    let ran = rola.run(dir, &["tree", "status", "tree"]);
+    checked.exits("the tree reads after the nested restore", &ran, 0);
+    checked.stdout_has(
+        "the tree is clean after the nested restore",
+        &ran,
+        "is clean",
+    );
+
+    // A position inside a pinned tree is refused by fs-ops mv and cp before any work moves.
+    let ran = rola.run(
+        dir,
+        &[
+            "fs-ops",
+            "mv",
+            "tree/inner/nested.txt",
+            "tree/inner/moved.txt",
+        ],
+    );
+    checked.exits("a nested position is not moved by fs-ops", &ran, 111);
+    checked.wants(
+        "the refused nested move leaves the work where it was",
+        dir.join("tree/inner/nested.txt").exists() && !dir.join("tree/inner/moved.txt").exists(),
+        "the nested work moved before the refusal",
+    );
+    let ran = rola.run(
+        dir,
+        &[
+            "fs-ops",
+            "cp",
+            "tree/inner/nested.txt",
+            "tree/inner/copy.txt",
+        ],
+    );
+    checked.exits(
+        "a nested position is not copied into a pinned tree",
+        &ran,
+        111,
+    );
+    checked.wants(
+        "the refused nested copy leaves no work",
+        !dir.join("tree/inner/copy.txt").exists(),
+        "a copy was left behind",
+    );
+    let ran = rola.run(
+        dir,
+        &["fs-ops", "mv", "tree/inner/nested.txt", "tree/movedtop.txt"],
+    );
+    checked.exits("a nested position is not moved out by fs-ops", &ran, 111);
+    checked.wants(
+        "the refused move out leaves the nested position and adds nothing",
+        dir.join("tree/inner/nested.txt").exists() && !dir.join("tree/movedtop.txt").exists(),
+        "the nested position changed before the refusal",
+    );
+    let ran = rola.run(dir, &["tree", "status", "tree"]);
+    checked.exits("the tree reads after the refused fs-ops moves", &ran, 0);
+    checked.stdout_has("the refused moves leave the tree clean", &ran, "is clean");
+
+    // Restoring a tree target's work is journaled, and a clean restore-modify is refused.
+    fs::write(dir.join("tree/inner/nested.txt"), b"changed").expect("a changed nested file");
+    let logs_before = fs::read_dir(dir.join(".rola/cache/log"))
+        .map(|entries| entries.flatten().count())
+        .unwrap_or(0);
+    let ran = rola.run(dir, &["align", "tree/inner", "--restore-modify"]);
+    checked.exits("a tree target's content is put back", &ran, 0);
+    checked.wants(
+        "the tree target's content is back",
+        fs::read(dir.join("tree/inner/nested.txt")).is_ok_and(|bytes| bytes == b"nested"),
+        &said(&ran),
+    );
+    let logs_after = fs::read_dir(dir.join(".rola/cache/log"))
+        .map(|entries| entries.flatten().count())
+        .unwrap_or(0);
+    checked.wants(
+        "restoring a tree target's work writes a journal",
+        logs_after > logs_before,
+        "no journal was written for the tree target restore",
+    );
+    let ran = rola.run(dir, &["align", "tree/inner", "--restore-modify"]);
+    checked.exits("a clean tree target is not modified", &ran, 221);
+
+    // A direct position's staged version is read from the Workspace store when track wrote it there.
+    fs::write(dir.join("tree/staged.txt"), b"one").expect("a file for a staged version");
+    let ran = rola.run(
+        dir,
+        &[
+            "track",
+            "tree/staged.txt",
+            "--message",
+            "one",
+            "--no-editor",
+        ],
+    );
+    checked.exits("the staged file is recorded first", &ran, 0);
+    let ran = rola.run(dir, &["track", "tree", "--message", "one", "--no-editor"]);
+    checked.exits("the first version is committed", &ran, 0);
+    fs::write(dir.join("tree/staged.txt"), b"two").expect("the staged content");
+    let ran = rola.run(
+        dir,
+        &[
+            "track",
+            "tree/staged.txt",
+            "--message",
+            "two",
+            "--no-editor",
+        ],
+    );
+    checked.exits("the second version is staged", &ran, 0);
+    fs::write(dir.join("tree/staged.txt"), b"three").expect("the edited content");
+    let ran = rola.run(dir, &["align", "tree/staged.txt", "--restore-staged"]);
+    checked.exits(
+        "a staged entry is restored from the Workspace store",
+        &ran,
+        0,
+    );
+    checked.wants(
+        "the staged version's content is back",
+        fs::read(dir.join("tree/staged.txt")).is_ok_and(|bytes| bytes == b"two"),
+        &said(&ran),
+    );
+    let ran = rola.run(dir, &["track", "tree", "--message", "two", "--no-editor"]);
+    checked.exits("the staged version is committed", &ran, 0);
     // A Layout entry moved into a tree becomes a position, and a position moves between trees.
     fs::write(dir.join("solo.txt"), b"solo").expect("a file of the Layout");
     let ran = rola.run(
@@ -3423,6 +3666,60 @@ fn tree_align(rola: &Rola, dir: &Path, checked: &mut Checked) {
         fs::read_to_string(dir.join("two/.rola-tree/staging/entries"))
             .is_ok_and(|updates| updates.contains("incoming.txt")),
         "the source tree lost the position",
+    );
+
+    // An entry the ignore rules govern is refused unless the run asks for it.
+    fs::write(dir.join("two/.rolaignore"), "ignored.txt\n").expect("a rule over a position");
+    fs::write(dir.join("two/ignored.txt"), b"ignored").expect("a file the rule hides");
+    let ran = rola.run(
+        dir,
+        &[
+            "track",
+            "two/ignored.txt",
+            "--message",
+            "an ignored position",
+            "--no-editor",
+            "--include-ignored",
+        ],
+    );
+    checked.exits("an ignored position is recorded when asked for", &ran, 0);
+    let ran = rola.run(
+        dir,
+        &["track", "two", "--message", "record it", "--no-editor"],
+    );
+    checked.exits("the tree with an ignored position is recorded", &ran, 0);
+    fs::remove_file(dir.join("two/ignored.txt")).expect("the ignored position is lost");
+    let ran = rola.run(dir, &["align", "two/ignored.txt", "--delete"]);
+    checked.exits("an ignored position is refused without the flag", &ran, 221);
+    checked.stderr_has(
+        "the refusal says the ignore rules govern the path",
+        &ran,
+        "governed by the ignore rules",
+    );
+    let ran = rola.run(
+        dir,
+        &["align", "two/ignored.txt", "--delete", "--include-ignored"],
+    );
+    checked.exits("an ignored position is settled when asked for", &ran, 0);
+
+    // Taking a tree target needs --recursive, and then takes the directory with it.
+    let ran = rola.run(dir, &["tree", "rm", "tree/inner"]);
+    checked.exits(
+        "a tree target's directory is not taken without --recursive",
+        &ran,
+        94,
+    );
+    checked.wants(
+        "the refused removal leaves the directory",
+        dir.join("tree/inner").exists(),
+        "the directory went without --recursive",
+    );
+    let ran = rola.run(dir, &["tree", "rm", "tree/inner", "--recursive"]);
+    checked.exits("a tree target is removed with --recursive", &ran, 0);
+    checked.wants(
+        "the recursive removal takes the directory and its work",
+        !dir.join("tree/inner").exists(),
+        "the tree target's directory was left behind",
     );
 }
 /// A variant waiting to be joined into a file, and the merge that records it.

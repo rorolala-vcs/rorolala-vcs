@@ -260,12 +260,19 @@ to the Layout becomes a Layout tree with a mark, baseline and local id.
 
 `--restore-move`, `--restore-modify`, `--restore-staged`, `--restore-delete` and `--restore` put back
 a position's move, content or loss, and `--restore` on a tree root writes the trees its positions
-pin. A move onto a `Uuid` the destination already names is refused, and nothing changes.
+pin. A move onto a `Uuid` the destination already names is refused, and nothing changes. A removal
+already staged can be put back with `--restore-delete` or `--restore` before the tree version is
+recorded.
+
+A position the ignore rules govern is refused unless `--include-ignored` is given. A position inside
+a pinned tree is read and restored, and moved with `--move`; the tree's reading reports the pinned
+tree itself as modified, so `--rename` and `--break` settle positions the tree holds directly.
 
 A plain file inside a tree has no `Uuid` or version to settle: align refuses it as `not_an_entry` with
 exit code 221 and points to `tree add`, `track` and `fs-ops`. The help and the other refusals say the
-same. The staging change is journaled, and `rola undo` puts it back with the Layout change the same
-run made.
+same. The staging change and the files a run rewrites under the path it named are journaled, so
+`rola undo` restores the staging area and the Layout as the run found them; a file whose work was
+never in the store is reported when undo cannot write it back.
 
 ### 11. [`app`] [`rola`] [`bring`] Bring a place inside a tree with rola bring
 
@@ -295,9 +302,10 @@ and its `.rola-tree` mark and staging area come off. A position pinning a tree t
 the Layout, or is copied there, leaves a `.rola-tree` mark, a baseline and a local id where it
 lands. A tree copied or moved into a tree stops being a tree of its own. A move into a tree is
 refused when the source directory holds Layout entries other than the path being moved, and when a
-Layout tree entry still has staged work. A copy writes the new position or Layout entry at its
-destination and leaves the source as it was; a move takes the source out of the records that held
-it.
+Layout tree entry still has staged work. A position inside a tree that pins another tree is refused
+by `mv` at either end and by `cp` at the destination, before any work moves; `rola align --move`
+moves such a position. A copy writes the new position or Layout entry at its destination and leaves
+the source as it was; a move takes the source out of the records that held it.
 
 ### 13. [`app`] [`rola`] [`logging`] Add runtime logs with level colours
 
@@ -528,7 +536,8 @@ step with each write.
 The journal now records a tree's staging state as a `tree_staged` effect: the staged structure, the
 entry changes and the conflict list before and after the run. `rola undo` restores that state, so a
 run that took a position out of a tree, moved one or confirmed a rename puts the staging area back as
-it was, beside the Layout entries and files the same run wrote. The history reading names the effect
+it was, beside the Layout entries the same run wrote. A run that rewrites files under the path it
+named journals them as file effects too. The history reading names the effect
 `tree_staged`, with the tree as its path and `changed` as its state, and the C# record lists that
 kind.
 
@@ -621,9 +630,6 @@ that holds the same record, or whose file matches the position's projection, and
 a tree is paired with the added directory whose subtree rebuilds the pinned root. The staged or
 unstaged change names the old path beside the new one and carries the position's `Uuid`, version and
 target kind, and a moved position pinning a tree does not leave its children reported as untracked.
-
-A staged structure equal to what the tree records now stages nothing: the staged structure and its
-entry changes are removed together.
 
 ### 38. [`utils`] [`cli-theme`] Add semantic roles and a table drawing to the CLI theme
 

@@ -594,7 +594,7 @@ fn chain_of_target(
         &shown_version,
         remote.as_ref().map(|(_, layout)| layout),
     )?;
-    result.owner = owner;
+    result.owner.clone_from(&owner);
     if editing {
         result.editing();
     }
@@ -609,6 +609,7 @@ fn chain_of_target(
             &runtime,
             me,
             merging,
+            owner.as_deref(),
         ));
     }
 
@@ -815,6 +816,7 @@ fn standing(
     runtime: &tokio::runtime::Runtime,
     me: Option<&str>,
     merging: &Merging,
+    owner: Option<&str>,
 ) -> Standing {
     let local = layout
         .entry(id)
@@ -843,6 +845,10 @@ fn standing(
             None,
         ),
     };
+
+    // A position a tree holds has no Layout entry of its own; the record it carries is who holds
+    // it when neither this Layout nor the Vault's copy names the same `Uuid`.
+    let holder = holder.or_else(|| owner.map(str::to_owned));
 
     let (relation, distance) = match (local, upstream) {
         (Some(local), Some(upstream)) => apart(index, runtime, &local, &upstream),
@@ -1254,11 +1260,14 @@ fn editing(held: &Workspace, layout: &Layout, path: &LayoutPath) -> Result<bool,
         let Some(recorded) = baseline_structure(held, &tree)? else {
             return Ok(false);
         };
+        let store = held.storage_set().map_err(|error| error.to_string())?;
+        let runtime = tokio::runtime::Runtime::new().map_err(|error| error.to_string())?;
+        let positions = runtime.block_on(librorolala::tree::pinned_positions(&store, &recorded));
         let rules = tree
             .rules(crate::ignore::rules(held, false))
             .map_err(|error| error.to_string())?;
         let scanned = tree
-            .scan(&rules, false)
+            .scan_positions(&positions, &rules, false)
             .map_err(|error| error.to_string())?;
 
         return Ok(!librorolala::tree::diff(&recorded, &scanned.structure).is_empty());
@@ -1561,6 +1570,7 @@ fn push_positions(
         entries.push(StatusEntryRecord {
             kind: "entry",
             path: under_tree(tree, &change.path),
+            old_path: change.old_path.as_deref().map(|old| under_tree(tree, old)),
             staged,
             change: change.status().to_owned(),
             uuid: record.id().to_string(),
@@ -1594,12 +1604,27 @@ fn entry_line(entry: &StatusEntryRecord) -> String {
         _ => ("YELLOW", '*'),
     };
     let moved = entry.update.as_ref().map_or_else(String::new, |update| {
-        format!(" ({}: {} -> {})", update.kind, update.old, update.new)
+        let label = if update.kind.as_str() == "U" {
+            t!("status.entry_uuid_updated")
+        } else {
+            t!("status.entry_version_updated")
+        };
+        format!(" ({label}: {} -> {})", update.old, update.new)
     });
+    let path = match (&entry.old_path, entry.change.as_str()) {
+        (Some(old), "renamed") => format!("{old} -> {}", entry.path),
+        _ => entry.path.clone(),
+    };
+    let kind = t!("status.entry");
+    let target = if entry.target_kind == "tree" {
+        t!("status.entry_target_tree")
+    } else {
+        t!("status.entry_target_file")
+    };
 
     format!(
-        "  [[{colour}]]{symbol}[[/]] {}  entry {}@{} {}{moved}",
-        entry.path, entry.uuid, entry.version, entry.target_kind
+        "  [[{colour}]]{symbol}[[/]] {}  {kind} {}@{} {}{moved}",
+        path, entry.uuid, entry.version, target
     )
 }
 
@@ -1854,6 +1879,9 @@ pub struct StatusEntryRecord {
     kind: &'static str,
     /// Where the position sits in the Workspace: the tree's path, and its path under the tree.
     path: String,
+    /// Where the position was, when a move is what the reading found.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    old_path: Option<String>,
     /// Whether the change is between the recorded version and what is staged.
     staged: bool,
     /// What happened to it: `added`, `modified`, `deleted`, `metadata`, `type_changed` or
@@ -2696,6 +2724,7 @@ pub fn probe_status_workspace(kind: usize) -> ResultStatus {
                 StatusEntryRecord {
                     kind: "entry",
                     path: "Renders/doc.psd".to_owned(),
+                    old_path: None,
                     staged: true,
                     change: "modified".to_owned(),
                     uuid: "00000000-0000-0000-0000-000000000007".to_owned(),
@@ -2710,6 +2739,7 @@ pub fn probe_status_workspace(kind: usize) -> ResultStatus {
                 StatusEntryRecord {
                     kind: "entry",
                     path: "Renders/plain.txt".to_owned(),
+                    old_path: None,
                     staged: false,
                     change: "modified".to_owned(),
                     uuid: "00000000-0000-0000-0000-000000000008".to_owned(),

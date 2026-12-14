@@ -226,25 +226,28 @@ fn change_line(change: &Change) -> String {
         let moved = change.update.as_ref().map_or_else(String::new, |update| {
             let (kind, old, new) = match update {
                 EntryUpdate::Uuid { old, new, .. } => (
-                    "U",
+                    t!("status.entry_uuid_updated").into_owned(),
                     old.map_or_else(|| "-".to_owned(), |was| was.to_string()),
                     new.to_string(),
                 ),
-                EntryUpdate::Version { old, new, .. } => {
-                    ("V", Key::new(*old).to_string(), Key::new(*new).to_string())
-                }
+                EntryUpdate::Version { old, new, .. } => (
+                    t!("status.entry_version_updated").into_owned(),
+                    Key::new(*old).to_string(),
+                    Key::new(*new).to_string(),
+                ),
             };
 
             format!(" ({kind}: {old} -> {new})")
         });
 
         format!(
-            "  entry {}@{} {}{moved}",
+            "  {} {}@{} {}{moved}",
+            t!("status.entry"),
             record.id(),
             Key::new(record.version()),
             match record.kind() {
-                librorolala::layout::EntryKind::File => "file",
-                librorolala::layout::EntryKind::Tree => "tree",
+                librorolala::layout::EntryKind::File => t!("status.entry_target_file"),
+                librorolala::layout::EntryKind::Tree => t!("status.entry_target_tree"),
             }
         )
     });

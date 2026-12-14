@@ -245,7 +245,8 @@ fn compare(
                     return Err(ErrorTreeDiffStatFailed::new(error.to_string()).into());
                 }
             };
-            let scanned = match tree.scan(&rules, false) {
+            let positions = runtime.block_on(librorolala::tree::pinned_positions(store, &before));
+            let scanned = match tree.scan_positions(&positions, &rules, false) {
                 Ok(scanned) => scanned,
                 Err(error) => {
                     return Err(ErrorTreeDiffStatFailed::new(error.to_string()).into());
@@ -390,7 +391,8 @@ pub fn render_result_tree_diff_stat(
             // rather than content of its own.
             let held = change.record.as_ref().map_or_else(String::new, |record| {
                 format!(
-                    "  entry {}@{}",
+                    "  {} {}@{}",
+                    t!("status.entry"),
                     record.id(),
                     librorolala::storage::Key::new(record.version())
                 )

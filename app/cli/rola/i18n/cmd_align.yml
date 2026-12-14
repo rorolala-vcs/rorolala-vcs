@@ -146,8 +146,8 @@ align:
       请与 `--restore` 或 `--restore-move` 一起使用
 
   err_not_lost:
-    en: "`%{path}` is not a path the Layout or the tree names and the work lacks"
-    zh-CN: "`%{path}` 不是“布局或树命名、工作区缺失”的路径"
+    en: "`%{path}` is not a lost path"
+    zh-CN: "`%{path}` 不是丢失的路径"
 
   err_not_lost_help:
     en: |
@@ -207,9 +207,9 @@ align:
 
   err_move_help:
     en: |
-      `--move` names where a lost or moved path went: a Layout path the Layout does not name yet, or a free place inside a tree
+      `--move` names where a lost or moved path went: a Layout path the Layout does not name yet, or a free place inside a tree. `--restore-move` puts a moved path back where it was
     zh-CN: |
-      `--move` 指定丢失或移动路径的新位置：布局尚未命名的布局路径，或树内空闲的位置
+      `--move` 指定丢失或移动路径的新位置：布局尚未命名的布局路径，或树内空闲的位置。`--restore-move` 把移动的路径放回原处
 
   err_not_modified:
     en: "`%{path}` is not a change against a version the Layout or the tree names"
@@ -217,9 +217,9 @@ align:
 
   err_not_modified_help:
     en: |
-      The destination of the move has no version of its own, use `--restore-move` first to restore the move
+      The destination of the move has no version of its own. Use `--restore-move` first to restore the move
     zh-CN: |
-      移动的目的地没有自己的版本, 请先用 `--restore-move` 把移动放回
+      移动的目的地没有自己的版本，请先用 `--restore-move` 把移动放回
 
   err_not_staged:
     en: "`%{path}` is not an entry the tree has staged"

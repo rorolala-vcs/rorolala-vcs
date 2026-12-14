@@ -347,6 +347,26 @@ status:
     en: "held by %{owner}"
     zh-CN: "由 %{owner} 持有"
 
+  entry:
+    en: entry
+    zh-CN: 条目
+
+  entry_uuid_updated:
+    en: UUID updated
+    zh-CN: UUID 已更新
+
+  entry_version_updated:
+    en: Version updated
+    zh-CN: 版本已更新
+
+  entry_target_file:
+    en: file
+    zh-CN: 文件
+
+  entry_target_tree:
+    en: tree
+    zh-CN: 树
+
   tree_object:
     en: tree object
     zh-CN: 树对象

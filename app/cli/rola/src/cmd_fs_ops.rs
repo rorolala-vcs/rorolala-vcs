@@ -533,6 +533,36 @@ pub fn read(
     })
 }
 
+/// The nested position the source or destination names, when one stands inside a pinned tree.
+///
+/// A position inside a tree that pins another tree is a place of that pinned version. These
+/// operations do not make a version of it, so a move refuses either end and a copy refuses a
+/// destination there before any work moves; the position stays where it was and the records too.
+#[must_use]
+pub fn nested_position(places: &Places) -> Option<String> {
+    let source = places
+        .from
+        .as_ref()
+        .and_then(|located| match &located.position {
+            entry::Position::Entry { path, .. } if path.contains('/') => Some(path.clone()),
+            _ => None,
+        });
+    let target = match &places.to {
+        entry::Position::Entry { path, .. } if path.contains('/') => Some(path.clone()),
+        _ => None,
+    };
+
+    source.or(target)
+}
+
+/// The nested position the destination names, when one stands inside a pinned tree.
+#[must_use]
+pub fn nested_target(places: &Places) -> Option<String> {
+    match &places.to {
+        entry::Position::Entry { path, .. } if path.contains('/') => Some(path.clone()),
+        _ => None,
+    }
+}
 /// The `Uuid` each of `paths` names, for the paths that name one.
 pub fn named(layout: &Layout, paths: &[LayoutPath]) -> Vec<(LayoutPath, Uuid)> {
     paths

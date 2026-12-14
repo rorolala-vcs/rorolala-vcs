@@ -2199,7 +2199,11 @@ fn bring_tree_up_to_date(
     let staged = staging.structure()?.unwrap_or_else(|| old.clone());
     let conflicts = staging.conflicts()?;
     let rules = tree.rules(workspace_rules(request.workspace))?;
-    let scanned = tree.scan(&rules, false)?;
+    let positions = request.store.map_or_else(
+        || rorolala_tree::Positions::of_structure(&staged),
+        |store| runtime.block_on(rorolala_tree::pinned_positions(store, &staged)),
+    );
+    let scanned = tree.scan_positions(&positions, &rules, false)?;
     let status = compare(&old, &staged, &scanned.structure, &conflicts);
     let clean =
         status.staged.is_empty() && status.unstaged.is_empty() && status.conflicts.is_empty();
@@ -2235,7 +2239,11 @@ fn bring_tree_up_to_date(
 
     // What was just written is read again, so the cache names the files now on disk rather than the
     // ones the reading started from.
-    let after = tree.scan(&rules, false)?;
+    let positions = request.store.map_or_else(
+        || rorolala_tree::Positions::of_structure(&new),
+        |store| runtime.block_on(rorolala_tree::pinned_positions(store, &new)),
+    );
+    let after = tree.scan_positions(&positions, &rules, false)?;
     baseline.write_structure(&new, &to)?;
     baseline.write_entries(&after.cache)?;
     tree.write_local_id(id)?;

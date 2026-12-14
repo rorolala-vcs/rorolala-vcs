@@ -3054,6 +3054,10 @@ fn internal(reason: impl Into<String>) -> RetrackRefusal {
 /// What is put back is the target version's structure: a path it holds is written as it holds it,
 /// and a path the tree recorded that the target does not hold is taken out of the work. What the
 /// tree never recorded is left where it is, so a retrack does not reach beyond the version unit.
+#[allow(
+    clippy::too_many_lines,
+    reason = "one tree retrack walking the chain, the work, the staging and the baseline in order"
+)]
 fn retrack_tree(
     run: &Run<'_>,
     store: &StorageSet,
@@ -3108,8 +3112,11 @@ fn retrack_tree(
     let rules = tree
         .rules(run.rules.clone())
         .map_err(|error| tree_error(&error))?;
+    let positions = run
+        .runtime
+        .block_on(rorolala_tree::pinned_positions(store, &staged));
     let scanned = tree
-        .scan(&rules, false)
+        .scan_positions(&positions, &rules, false)
         .map_err(|error| tree_error(&error))?;
     let status = compare(&recorded, &staged, &scanned.structure, &conflicts);
 
@@ -3147,8 +3154,11 @@ fn retrack_tree(
         }));
     }
 
+    let positions = run
+        .runtime
+        .block_on(rorolala_tree::pinned_positions(store, &target));
     let scanned = tree
-        .scan(&rules, false)
+        .scan_positions(&positions, &rules, false)
         .map_err(|error| tree_error(&error))?;
     let baseline = tree.baseline();
     baseline

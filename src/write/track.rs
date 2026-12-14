@@ -2588,8 +2588,13 @@ pub mod batch {
             .map_err(|error| WriteError::Tree {
                 reason: error.to_string(),
             })?;
+        let pinned = staged
+            .clone()
+            .or_else(|| recorded.as_ref().map(|recorded| recorded.structure.clone()))
+            .unwrap_or_else(rorolala_tree::TreeStructure::empty);
+        let positions = runtime.block_on(rorolala_tree::pinned_positions(store, &pinned));
         let scanned = tree
-            .scan(&rules, include_ignored)
+            .scan_positions(&positions, &rules, include_ignored)
             .map_err(|error| WriteError::Tree {
                 reason: error.to_string(),
             })?;

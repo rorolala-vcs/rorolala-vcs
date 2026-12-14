@@ -155,6 +155,24 @@ fn collect_targets(
                         .cloned(),
                 );
             }
+            Some(entry)
+                if entry.kind() == EntryKind::Entry
+                    && entry
+                        .record()
+                        .is_some_and(rorolala_tree::EntryRecord::is_tree) =>
+            {
+                // A position pinning a tree holds a directory of its own work. It is taken only
+                // with `--recursive`, the way a directory of the tree is, so removing the position
+                // with work still under it does not leave the directory behind as untracked.
+                if !recursive || holds_tree_or_data(root, &relative) {
+                    return Err(WriteError::InvalidPath {
+                        path: given.clone(),
+                        reason: "the directory cannot be taken".to_owned(),
+                    });
+                }
+
+                targets.push(relative);
+            }
             Some(_) => targets.push(relative),
             None => {
                 return Err(WriteError::InvalidPath {
@@ -209,7 +227,7 @@ fn apply_targets(
         }
 
         if !options.cached {
-            take_work(root, path, entry.kind());
+            take_work(root, path, entry.kind(), options.recursive);
         }
     }
 
@@ -384,17 +402,22 @@ fn holds_tree_or_data(root: &Path, path: &str) -> bool {
 }
 
 /// Deletes `path` under `root`, when it is there.
-fn take_work(root: &Path, path: &str, kind: EntryKind) {
+fn take_work(root: &Path, path: &str, kind: EntryKind, recursive: bool) {
     let disk = root.join(path);
 
     match kind {
         EntryKind::Directory => {
             let _ = std::fs::remove_dir(&disk);
         }
-        // A position pinning a tree leaves a directory, which only goes when it is empty; one
-        // pinning a file leaves a file.
+        // A position pinning a tree leaves a directory, which is taken with what is under it
+        // only when the run said `--recursive`, and only when empty otherwise; one pinning a file
+        // leaves a file.
         EntryKind::Entry if disk.is_dir() => {
-            let _ = std::fs::remove_dir(&disk);
+            let _ = if recursive {
+                std::fs::remove_dir_all(&disk)
+            } else {
+                std::fs::remove_dir(&disk)
+            };
         }
         EntryKind::File | EntryKind::Symlink | EntryKind::Entry => {
             let _ = std::fs::remove_file(&disk);

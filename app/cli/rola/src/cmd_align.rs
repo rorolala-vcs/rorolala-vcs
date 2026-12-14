@@ -339,7 +339,7 @@ pub fn handle_align(
     } else {
         cwd.join(&path)
     };
-    let files = FileStates::read(target);
+    let files = FileStates::under(&target);
     let trees_before = tree_states(held.get_root(), &layout);
 
     // Content a restore writes comes out of the store, and the store may not hold it: what is
@@ -405,7 +405,8 @@ pub fn handle_align(
         Ok(Outcome::Paths(_) | Outcome::Tree { .. } | Outcome::TreeFile { .. })
     ) {
         before.record(&LayoutSnapshot::of(&layout), &mut journal);
-        files.record(&mut journal);
+        let files_after = FileStates::under(&target);
+        FileStates::record_between(&files, &files_after, &mut journal);
         for (tree, before_state) in &trees_before {
             if let Ok(after_state) = staging_state(held.get_root(), tree)
                 && after_state != *before_state
