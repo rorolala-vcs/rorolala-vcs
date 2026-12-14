@@ -257,7 +257,8 @@ pub fn account_find(account_name: &str, rule: &KeyLocateRule) -> Option<Account>
 ///
 /// A tree crosses as the entries its nodes project to rather than as its bytes: the format behind
 /// those bytes is this crate's own, and a caller that read them back would be keeping a second copy
-/// of it. What a caller is handed is the paths, the kinds and the content each names.
+/// of it. What a caller is handed is the paths, the kinds and the content each names; a position
+/// also says which `Uuid` and version it pins and what the position records about them.
 #[lazyffi(export = RolaTreeEntries)]
 #[derive(Debug, Clone, Default)]
 pub struct TreeEntries {
@@ -299,7 +300,8 @@ impl TreeEntries {
 #[lazyffi(export = RolaTreeEntry)]
 #[derive(Debug, Clone)]
 pub struct TreeEntry {
-    /// The entry itself, which holds the path, kind, mode, storage and target.
+    /// The entry itself, which holds the path, kind, mode, storage and target, and a position's
+    /// record.
     entry: tree::TreeEntry,
 }
 
@@ -321,6 +323,59 @@ impl TreeEntry {
             tree::EntryKind::Entry => "entry",
         }
         .to_owned()
+    }
+
+    /// What a position pins: `file` or `tree`, or an empty string when the path is not a position.
+    #[must_use]
+    pub fn entry_target_kind(&self) -> String {
+        self.entry.record().map_or_else(String::new, |record| {
+            if record.is_tree() { "tree" } else { "file" }.to_owned()
+        })
+    }
+
+    /// The `Uuid` a position follows, or an empty string when the path is not a position.
+    #[must_use]
+    pub fn uuid(&self) -> String {
+        self.entry
+            .record()
+            .map_or_else(String::new, |record| record.id().to_string())
+    }
+
+    /// The version a position pins, as hex, or an empty string when the path is not a position.
+    #[must_use]
+    pub fn version(&self) -> String {
+        self.entry.record().map_or_else(String::new, |record| {
+            crate::storage::Key::new(record.version()).hex()
+        })
+    }
+
+    /// The account that holds a position, or an empty string when none does or the path is not a position.
+    #[must_use]
+    pub fn owner(&self) -> String {
+        self.entry
+            .record()
+            .and_then(tree::EntryRecord::owner)
+            .unwrap_or_default()
+            .to_owned()
+    }
+
+    /// What a position says about itself, or an empty string when the path is not a position.
+    #[must_use]
+    pub fn description(&self) -> String {
+        self.entry
+            .record()
+            .map_or("", tree::EntryRecord::description)
+            .to_owned()
+    }
+
+    /// The cut a position prefers, or an empty string when none is named or the path is not a position.
+    #[must_use]
+    pub fn preference(&self) -> String {
+        self.entry
+            .record()
+            .and_then(tree::EntryRecord::preference)
+            .unwrap_or_default()
+            .to_owned()
     }
 
     /// The mode, when the entry is a file: `regular` or `executable`.
@@ -351,8 +406,10 @@ impl TreeEntry {
 
 #[cfg(test)]
 mod tests {
+    use rorolala_layout::{EntryKind as TargetKind, MutableData};
     use rorolala_storage::Key;
-    use rorolala_tree::{FileMode, TreeEntry as RawEntry, TreeStructure};
+    use rorolala_tree::{EntryRecord, FileMode, TreeEntry as RawEntry, TreeStructure};
+    use uuid::Uuid;
 
     use super::TreeEntries;
     use super::{account_find, member_find};
@@ -401,6 +458,74 @@ mod tests {
         assert_eq!(link.kind(), "symlink");
         assert_eq!(link.mode(), "");
         assert_eq!(link.target(), "a.txt");
+    }
+
+    #[test]
+    fn a_position_crosses_with_the_record_it_carries() {
+        let file = MutableData::new(
+            Some("alice".to_owned()),
+            [5; 32],
+            "the pinned file".to_owned(),
+        )
+        .with_preference(Some("maya-binary".to_owned()));
+        let tree = MutableData::new(
+            Some("bob".to_owned()),
+            [6; 32],
+            "the pinned tree".to_owned(),
+        )
+        .with_kind(TargetKind::Tree)
+        .with_preference(Some("psd".to_owned()));
+        let structure = TreeStructure::build(
+            None,
+            [
+                RawEntry::file("a.txt", FileMode::Regular, Key::new([1; 32])),
+                RawEntry::entry(
+                    "pinned.psd",
+                    EntryRecord::of(Uuid::from_u128(7), &file, Key::new([2; 32])).unwrap(),
+                ),
+                RawEntry::entry(
+                    "pinned-tree",
+                    EntryRecord::of(Uuid::from_u128(8), &tree, Key::new([3; 32])).unwrap(),
+                ),
+            ],
+        )
+        .unwrap();
+        let entries = TreeEntries::of(&structure);
+        let find = |path: &str| {
+            (0..entries.count())
+                .filter_map(|index| entries.at(index))
+                .find(|entry| entry.path() == path)
+                .unwrap()
+        };
+
+        let pinned = find("pinned.psd");
+        assert_eq!(pinned.kind(), "entry");
+        assert_eq!(pinned.entry_target_kind(), "file");
+        assert_eq!(pinned.uuid(), "00000000-0000-0000-0000-000000000007");
+        assert_eq!(pinned.version(), Key::new([5; 32]).hex());
+        assert_eq!(pinned.owner(), "alice");
+        assert_eq!(pinned.description(), "the pinned file");
+        assert_eq!(pinned.preference(), "maya-binary");
+        assert_eq!(pinned.mode(), "");
+        assert_eq!(pinned.storage(), "");
+        assert_eq!(pinned.target(), "");
+
+        let outer = find("pinned-tree");
+        assert_eq!(outer.kind(), "entry");
+        assert_eq!(outer.entry_target_kind(), "tree");
+        assert_eq!(outer.uuid(), "00000000-0000-0000-0000-000000000008");
+        assert_eq!(outer.version(), Key::new([6; 32]).hex());
+        assert_eq!(outer.owner(), "bob");
+        assert_eq!(outer.description(), "the pinned tree");
+        assert_eq!(outer.preference(), "psd");
+
+        let plain = find("a.txt");
+        assert_eq!(plain.entry_target_kind(), "");
+        assert_eq!(plain.uuid(), "");
+        assert_eq!(plain.version(), "");
+        assert_eq!(plain.owner(), "");
+        assert_eq!(plain.description(), "");
+        assert_eq!(plain.preference(), "");
     }
 
     #[test]

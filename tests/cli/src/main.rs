@@ -64,6 +64,7 @@ fn main() {
     let moves = sandbox.join("moves");
     let folding = sandbox.join("folding");
     let refreshing = sandbox.join("refreshing");
+    let aligning = sandbox.join("aligning");
 
     for dir in [
         &home,
@@ -98,6 +99,7 @@ fn main() {
         &moves,
         &folding,
         &refreshing,
+        &aligning,
     ] {
         fs::create_dir_all(dir).expect("a sandbox directory");
     }
@@ -137,6 +139,7 @@ fn main() {
     tree_moves(&rola, &moves, &mut checked);
     tree_init_folds(&rola, &folding, &mut checked);
     tree_refresh_entries(&rola, &refreshing, &mut checked);
+    tree_align(&rola, &aligning, &mut checked);
     merging(&rola, &ws, &files, &mut checked);
     shared_history(&rola, &joining, &files, &mut checked);
     ignore_rules(&rola, &ignoreme, &mut checked);
@@ -220,17 +223,17 @@ fn runtime_logs(rola: &Rola, dir: &Path, checked: &mut Checked) {
     let mut command = rola.command(dir, &["--version"]);
     command.env("RUST_LOG", "rola=debug");
     let ran = run(&mut command);
-    checked.exits("a run asked for diagnostics still ends successfully", &ran, 0);
+    checked.exits(
+        "a run asked for diagnostics still ends successfully",
+        &ran,
+        0,
+    );
     checked.stdout_has(
         "a run asked for diagnostics still answers on standard output",
         &ran,
         "rola ",
     );
-    checked.stderr_has(
-        "`RUST_LOG=rola=debug` shows debug lines",
-        &ran,
-        "Debug: ",
-    );
+    checked.stderr_has("`RUST_LOG=rola=debug` shows debug lines", &ran, "Debug: ");
 
     let mut command = rola.command(dir, &["--no-log", "--version"]);
     command.env("RUST_LOG", "rola=debug");
@@ -723,7 +726,11 @@ fn support(rola: &Rola, empty: &Path, ws: &Path, vault: &Path, checked: &mut Che
         &ran,
         "0021  capabilities",
     );
-    checked.stdout_has("the storage ceiling is named", &ran, "STORAGE_MAX_VERSION: 1");
+    checked.stdout_has(
+        "the storage ceiling is named",
+        &ran,
+        "STORAGE_MAX_VERSION: 1",
+    );
     checked.stdout_has("the Layout ceiling is named", &ran, "LAYOUT_MAX_VERSION: 1");
     checked.wants(
         "a run outside a place names no place",
@@ -778,7 +785,11 @@ fn support(rola: &Rola, empty: &Path, ws: &Path, vault: &Path, checked: &mut Che
     fs::write(&store, "version = 2\n").expect("stating a newer store version");
 
     let ran = rola.run(ws, &["support"]);
-    checked.exits("a store above this build ends with the version code", &ran, 255);
+    checked.exits(
+        "a store above this build ends with the version code",
+        &ran,
+        255,
+    );
     checked.stdout_has(
         "the newer store version is named with what this build reads",
         &ran,
@@ -804,7 +815,11 @@ fn support(rola: &Rola, empty: &Path, ws: &Path, vault: &Path, checked: &mut Che
     fs::write(&layout, "2\n").expect("stating a newer Layout version");
 
     let ran = rola.run(ws, &["support"]);
-    checked.exits("a Layout above this build ends with the version code", &ran, 255);
+    checked.exits(
+        "a Layout above this build ends with the version code",
+        &ran,
+        255,
+    );
     checked.stdout_has(
         "the newer Layout version is named with what this build reads",
         &ran,
@@ -831,12 +846,12 @@ fn support(rola: &Rola, empty: &Path, ws: &Path, vault: &Path, checked: &mut Che
             value.get("storage_max_version").is_some()
                 && value.get("layout_max_version").is_some()
                 && value.get("places").is_some_and(|places| {
-                    places
-                        .as_array()
-                        .is_some_and(|places| places.first().is_some_and(|place| {
+                    places.as_array().is_some_and(|places| {
+                        places.first().is_some_and(|place| {
                             place.get("storage_version").is_some()
                                 && place.get("layout_version").is_some()
-                        }))
+                        })
+                    })
                 })
         }),
         &said(&ran),
@@ -1286,18 +1301,27 @@ fn index(rola: &Rola, ws: &Path, checked: &mut Checked) {
     let listed = jsonl(&ran);
     checked.wants(
         "the Creator is listed",
-        listed.iter().any(|value| value.as_str() == Some(creator.as_str())),
+        listed
+            .iter()
+            .any(|value| value.as_str() == Some(creator.as_str())),
         &said(&ran),
     );
     checked.wants(
         "the Message is listed",
-        listed.iter().any(|value| value.as_str() == Some(message.as_str())),
+        listed
+            .iter()
+            .any(|value| value.as_str() == Some(message.as_str())),
         &said(&ran),
     );
 
     let ran = rola.run(
         ws,
-        &["vcs-index", "ls-versions", "--format", "{{ versions.hash }}"],
+        &[
+            "vcs-index",
+            "ls-versions",
+            "--format",
+            "{{ versions.hash }}",
+        ],
     );
     checked.stdout_has("the root version is listed among the versions", &ran, &root);
 
@@ -1530,7 +1554,10 @@ fn movement(rola: &Rola, plain: &Path, files: &Path, checked: &mut Checked) {
 
     let tree = files.join("tree");
     fs::create_dir_all(tree.join("sub")).expect("a tree to move into itself");
-    let ran = rola.run(plain, &["fs-ops", "mv", &text(&tree), &text(&tree.join("sub"))]);
+    let ran = rola.run(
+        plain,
+        &["fs-ops", "mv", &text(&tree), &text(&tree.join("sub"))],
+    );
     checked.exits("a move into the source itself is refused", &ran, 111);
 
     let ran = rola.run(plain, &["fs-ops", "cp"]);
@@ -2429,10 +2456,7 @@ fn lookback(rola: &Rola, ws: &Path, checked: &mut Checked) {
         &ran.stdout,
     );
 
-    let ran = rola.run(
-        ws,
-        &["status", "models/hero.psd", "--show-variant-hash"],
-    );
+    let ran = rola.run(ws, &["status", "models/hero.psd", "--show-variant-hash"]);
     checked.exits("the variant hash is asked for", &ran, 0);
     checked.stdout_has("the variant hash is drawn", &ran, variant_head);
     checked.stdout_has("the version hash is drawn beside it", &ran, version_head);
@@ -2669,10 +2693,7 @@ fn tree_history(rola: &Rola, dir: &Path, checked: &mut Checked) {
             &["track", "tree/a.txt", "--message", text, "--no-editor"],
         );
         checked.exits("a place is recorded", &ran, 0);
-        let ran = rola.run(
-            dir,
-            &["track", "tree", "--message", text, "--no-editor"],
-        );
+        let ran = rola.run(dir, &["track", "tree", "--message", text, "--no-editor"]);
         checked.exits("the tree records the place", &ran, 0);
     }
 
@@ -2683,9 +2704,7 @@ fn tree_history(rola: &Rola, dir: &Path, checked: &mut Checked) {
         .expect("the tweak stages a version change");
     checked.wants(
         "the tweak is staged as a version change",
-        updates
-            .lines()
-            .any(|line| line.starts_with("V\ta.txt\t")),
+        updates.lines().any(|line| line.starts_with("V\ta.txt\t")),
         &updates,
     );
     checked.wants(
@@ -2701,9 +2720,7 @@ fn tree_history(rola: &Rola, dir: &Path, checked: &mut Checked) {
         .expect("the cut stages a uuid change");
     checked.wants(
         "the cut is staged as a uuid change",
-        updates
-            .lines()
-            .any(|line| line.starts_with("U\ta.txt\t")),
+        updates.lines().any(|line| line.starts_with("U\ta.txt\t")),
         &updates,
     );
 
@@ -2721,9 +2738,7 @@ fn tree_history(rola: &Rola, dir: &Path, checked: &mut Checked) {
         .expect("the fold stages a version change");
     checked.wants(
         "the fold is staged as a version change",
-        updates
-            .lines()
-            .any(|line| line.starts_with("V\ta.txt\t")),
+        updates.lines().any(|line| line.starts_with("V\ta.txt\t")),
         &updates,
     );
 
@@ -2763,12 +2778,18 @@ fn tree_moves(rola: &Rola, dir: &Path, checked: &mut Checked) {
         checked.exits("the directory becomes a tree", &ran, 0);
         let ran = rola.run(dir, &["tree", "add", name]);
         checked.exits("the tree's work is staged", &ran, 0);
-        let ran = rola.run(dir, &["track", name, "--message", "the tree", "--no-editor"]);
+        let ran = rola.run(
+            dir,
+            &["track", name, "--message", "the tree", "--no-editor"],
+        );
         checked.exits("the tree is recorded", &ran, 0);
     }
 
     fs::write(dir.join("plain.txt"), b"plain").expect("a file of the Layout");
-    let ran = rola.run(dir, &["track", "plain.txt", "--message", "plain", "--no-editor"]);
+    let ran = rola.run(
+        dir,
+        &["track", "plain.txt", "--message", "plain", "--no-editor"],
+    );
     checked.exits("the file of the Layout is recorded", &ran, 0);
 
     let ran = rola.run(dir, &["layout", "entries", "--json"]);
@@ -2788,7 +2809,9 @@ fn tree_moves(rola: &Rola, dir: &Path, checked: &mut Checked) {
         .expect("the entry changes the tree staged");
     checked.wants(
         "the place the move made is staged with the uuid it came from",
-        updates.lines().any(|line| line.starts_with(&format!("U\tplain.txt\t-\t{plain}"))),
+        updates
+            .lines()
+            .any(|line| line.starts_with(&format!("U\tplain.txt\t-\t{plain}"))),
         &updates,
     );
 
@@ -2814,13 +2837,16 @@ fn tree_moves(rola: &Rola, dir: &Path, checked: &mut Checked) {
         .expect("the entry changes the other tree staged");
     checked.wants(
         "the other tree stages the place under the uuid it had",
-        updates.lines().any(|line| line.starts_with(&format!("U\tplain.txt\t-\t{plain}"))),
+        updates
+            .lines()
+            .any(|line| line.starts_with(&format!("U\tplain.txt\t-\t{plain}"))),
         &updates,
     );
 
     // A tree with nothing left staged has no record of changes at all, which is what the place
     // leaving it leaves.
-    let updates = fs::read_to_string(dir.join("alpha/.rola-tree/staging/entries")).unwrap_or_default();
+    let updates =
+        fs::read_to_string(dir.join("alpha/.rola-tree/staging/entries")).unwrap_or_default();
     checked.wants(
         "the source tree no longer stages the place",
         !updates.contains("plain.txt"),
@@ -2835,7 +2861,9 @@ fn tree_moves(rola: &Rola, dir: &Path, checked: &mut Checked) {
         .expect("the entry changes the tree staged again");
     checked.wants(
         "the move inside the tree keeps the uuid",
-        updates.lines().any(|line| line.starts_with(&format!("U\tnamed.txt\t-\t{plain}"))),
+        updates
+            .lines()
+            .any(|line| line.starts_with(&format!("U\tnamed.txt\t-\t{plain}"))),
         &updates,
     );
 
@@ -2853,7 +2881,8 @@ fn tree_moves(rola: &Rola, dir: &Path, checked: &mut Checked) {
     );
     checked.wants(
         "the move out keeps the version the place pinned",
-        back.as_ref().is_some_and(|(_, version)| version == &plain_version),
+        back.as_ref()
+            .is_some_and(|(_, version)| version == &plain_version),
         &said(&ran),
     );
 
@@ -2875,19 +2904,27 @@ fn tree_moves(rola: &Rola, dir: &Path, checked: &mut Checked) {
     );
 
     // The same copy asked to keep the `Uuid` keeps the one it copies.
-    let ran = rola.run(dir, &["fs-ops", "cp", "back.txt", "beta/kept.txt", "--keep-uuid"]);
+    let ran = rola.run(
+        dir,
+        &["fs-ops", "cp", "back.txt", "beta/kept.txt", "--keep-uuid"],
+    );
     checked.exits("a copy into a tree keeps the uuid it is asked to", &ran, 0);
 
     let updates = fs::read_to_string(dir.join("beta/.rola-tree/staging/entries"))
         .expect("the entry changes the kept copy staged");
     checked.wants(
         "the kept copy names the uuid it came from",
-        updates.lines().any(|line| line.starts_with(&format!("U\tkept.txt\t-\t{plain}"))),
+        updates
+            .lines()
+            .any(|line| line.starts_with(&format!("U\tkept.txt\t-\t{plain}"))),
         &updates,
     );
 
     // Keeping a `Uuid` the Layout already names would leave one entry at two paths.
-    let ran = rola.run(dir, &["fs-ops", "cp", "beta/kept.txt", "second.txt", "--keep-uuid"]);
+    let ran = rola.run(
+        dir,
+        &["fs-ops", "cp", "beta/kept.txt", "second.txt", "--keep-uuid"],
+    );
     checked.exits("a kept uuid the Layout names is refused", &ran, 111);
     checked.wants(
         "the refusal says the uuid is already named here",
@@ -2896,7 +2933,10 @@ fn tree_moves(rola: &Rola, dir: &Path, checked: &mut Checked) {
     );
 
     // A copy between two paths of the Layout forks a `Uuid` of its own, so there is none to keep.
-    let ran = rola.run(dir, &["fs-ops", "cp", "back.txt", "copy.txt", "--keep-uuid"]);
+    let ran = rola.run(
+        dir,
+        &["fs-ops", "cp", "back.txt", "copy.txt", "--keep-uuid"],
+    );
     checked.exits("a kept uuid outside both trees is refused", &ran, 110);
     checked.wants(
         "the refusal says a tree has to be on one side",
@@ -2924,7 +2964,13 @@ fn tree_init_folds(rola: &Rola, dir: &Path, checked: &mut Checked) {
     checked.exits("its work is staged", &ran, 0);
     let ran = rola.run(
         dir,
-        &["track", "art/sub", "--message", "the subtree", "--no-editor"],
+        &[
+            "track",
+            "art/sub",
+            "--message",
+            "the subtree",
+            "--no-editor",
+        ],
     );
     checked.exits("the tree inside the directory is recorded", &ran, 0);
 
@@ -2937,7 +2983,13 @@ fn tree_init_folds(rola: &Rola, dir: &Path, checked: &mut Checked) {
     checked.exits("its work is staged", &ran, 0);
     let ran = rola.run(
         dir,
-        &["track", "art/live", "--message", "the live tree", "--no-editor"],
+        &[
+            "track",
+            "art/live",
+            "--message",
+            "the live tree",
+            "--no-editor",
+        ],
     );
     checked.exits("the second tree is recorded", &ran, 0);
     fs::write(dir.join("art/live/y.psd"), b"y").expect("a file it has not recorded");
@@ -2959,7 +3011,11 @@ fn tree_init_folds(rola: &Rola, dir: &Path, checked: &mut Checked) {
 
     // The tree that still holds staged work stops the collapse: the mark is all that keeps it.
     let ran = rola.run(dir, &["tree", "init", "art", "--force"]);
-    checked.exits("a directory over a tree with staged work is refused", &ran, 96);
+    checked.exits(
+        "a directory over a tree with staged work is refused",
+        &ran,
+        96,
+    );
     checked.wants(
         "the refusal names the tree that holds it",
         ran.stderr.contains("still has work staged"),
@@ -2973,21 +3029,38 @@ fn tree_init_folds(rola: &Rola, dir: &Path, checked: &mut Checked) {
 
     let ran = rola.run(
         dir,
-        &["track", "art/live", "--message", "the staged work", "--no-editor"],
+        &[
+            "track",
+            "art/live",
+            "--message",
+            "the staged work",
+            "--no-editor",
+        ],
     );
     checked.exits("the tree with staged work is committed", &ran, 0);
 
     // The collapse: what the Layout recorded under the directory becomes places of the tree.
     let ran = rola.run(dir, &["tree", "init", "art", "--force"]);
-    checked.exits("the directory becomes a tree, folding what it held", &ran, 0);
+    checked.exits(
+        "the directory becomes a tree, folding what it held",
+        &ran,
+        0,
+    );
     checked.wants(
         "the trees it held stop being trees",
         !dir.join("art/sub/.rola-tree").exists() && !dir.join("art/live/.rola-tree").exists(),
         "a mark stayed behind",
     );
 
-    let ran = rola.run(dir, &["track", "art", "--message", "the whole", "--no-editor"]);
-    checked.exits("the folded structure is recorded as the tree's version", &ran, 0);
+    let ran = rola.run(
+        dir,
+        &["track", "art", "--message", "the whole", "--no-editor"],
+    );
+    checked.exits(
+        "the folded structure is recorded as the tree's version",
+        &ran,
+        0,
+    );
 
     let ran = rola.run(dir, &["tree", "ls-tree", "art"]);
     checked.exits("the tree's version is listed", &ran, 0);
@@ -3036,7 +3109,11 @@ fn tree_refresh_entries(rola: &Rola, dir: &Path, checked: &mut Checked) {
     // What a refresh reads the versions out of is the copy of the Vault's Layout, and a Workspace
     // that tracks no Vault has none to read.
     let ran = rola.run(dir, &["tree", "refresh-entries", "art"]);
-    checked.exits("a tree no Vault is tracked for cannot be refreshed", &ran, 99);
+    checked.exits(
+        "a tree no Vault is tracked for cannot be refreshed",
+        &ran,
+        99,
+    );
     checked.wants(
         "the refusal says there is nothing to refresh against",
         ran.stderr.contains("tracks no Vault"),
@@ -3063,6 +3140,291 @@ fn tree_refresh_entries(rola: &Rola, dir: &Path, checked: &mut Checked) {
     );
 }
 
+/// Aligning a tree's positions: plain files in a tree are refused, lost or moved positions are
+/// settled one at a time, and the staging change is journaled so `undo` puts it back.
+fn tree_align(rola: &Rola, dir: &Path, checked: &mut Checked) {
+    let ran = rola.run(dir, &["init"]);
+    checked.exits("a Workspace is made to align a tree in", &ran, 0);
+    let ran = rola.run(dir, &["key", "generate", "--install", "aligner"]);
+    checked.exits("a key pair is made for the alignment", &ran, 0);
+    let ran = rola.run(dir, &["account", "aligner"]);
+    checked.exits("the alignment acts as that account", &ran, 0);
+
+    // A tree holding a plain file and a recorded position.
+    fs::create_dir_all(dir.join("tree")).expect("a tree to align");
+    fs::write(dir.join("tree/plain.txt"), b"plain").expect("a plain file in the tree");
+    let ran = rola.run(dir, &["tree", "init", "tree"]);
+    checked.exits("the directory becomes a tree", &ran, 0);
+    let ran = rola.run(dir, &["tree", "add", "tree"]);
+    checked.exits("the tree's work is staged", &ran, 0);
+    let ran = rola.run(
+        dir,
+        &["track", "tree", "--message", "the tree", "--no-editor"],
+    );
+    checked.exits("the tree is recorded", &ran, 0);
+    fs::write(dir.join("tree/pinned.txt"), b"pinned").expect("a file to make a position of");
+    let ran = rola.run(
+        dir,
+        &[
+            "track",
+            "tree/pinned.txt",
+            "--message",
+            "a place",
+            "--no-editor",
+        ],
+    );
+    checked.exits("a position inside the tree is staged", &ran, 0);
+    let ran = rola.run(
+        dir,
+        &["track", "tree", "--message", "the place", "--no-editor"],
+    );
+    checked.exits("the tree records the position", &ran, 0);
+
+    // Help names what alignment settles and what it leaves to other commands.
+    let ran = rola.run(dir, &["align", "-h"]);
+    checked.wants(
+        "the help sends plain files to tree add, track or fs-ops",
+        ran.stderr.contains("plain file") && ran.stderr.contains("tree add"),
+        &ran.stderr,
+    );
+    checked.wants(
+        "the help names tree entries",
+        ran.stderr.contains("tree entries"),
+        &ran.stderr,
+    );
+
+    // A plain file inside a tree is not a position, and alignment refuses it.
+    fs::write(dir.join("tree/plain.txt"), b"changed").expect("a changed plain file");
+    let ran = rola.run(dir, &["align", "tree/plain.txt", "--restore-modify"]);
+    checked.exits("a plain file inside a tree is refused", &ran, 221);
+    checked.stderr_has(
+        "the refusal names the plain file inside a tree",
+        &ran,
+        "plain file inside a tree",
+    );
+    fs::write(dir.join("tree/plain.txt"), b"plain").expect("the plain file is put back");
+
+    // A lost position is put back alone: an untracked file beside it stays.
+    fs::remove_file(dir.join("tree/pinned.txt")).expect("the position is lost");
+    fs::write(dir.join("tree/extra.txt"), b"extra").expect("an untracked file beside it");
+    let ran = rola.run(dir, &["align", "tree/pinned.txt", "--restore-delete"]);
+    checked.exits("a lost position inside a tree is put back", &ran, 0);
+    checked.stdout_has("the restore names the position", &ran, "tree/pinned.txt");
+    checked.wants(
+        "the position's content is back",
+        fs::read(dir.join("tree/pinned.txt")).is_ok_and(|bytes| bytes == b"pinned"),
+        &said(&ran),
+    );
+    checked.wants(
+        "the rest of the tree is left as it was",
+        fs::read(dir.join("tree/extra.txt")).is_ok_and(|bytes| bytes == b"extra"),
+        &said(&ran),
+    );
+
+    // Confirming a position gone stages the removal; undo puts the staging area back.
+    fs::remove_file(dir.join("tree/pinned.txt")).expect("the position is lost again");
+    let ran = rola.run(dir, &["align", "tree/pinned.txt", "--delete"]);
+    checked.exits("a lost position is confirmed gone", &ran, 0);
+    checked.stdout_has(
+        "the confirmation names the position",
+        &ran,
+        "tree/pinned.txt",
+    );
+    checked.wants(
+        "the staging change is journaled with its tree state",
+        logged_with(dir, "align", "tree_staged"),
+        "no tree_staged effect was recorded",
+    );
+    let ran = rola.run(dir, &["tree", "status", "tree", "--json"]);
+    checked.exits("the tree reads after the confirmation", &ran, 0);
+    checked.wants(
+        "the position is staged as a deleted entry",
+        ran.stdout.contains("pinned.txt")
+            && ran.stdout.contains("deleted")
+            && ran.stdout.contains("entry"),
+        &said(&ran),
+    );
+    let ran = rola.run(dir, &["undo"]);
+    checked.exits("the confirmation is undone", &ran, 0);
+    checked.wants(
+        "undo clears the staged structure the confirmation wrote",
+        !dir.join("tree/.rola-tree/staging/tree").exists(),
+        "the staged structure is still there",
+    );
+    let ran = rola.run(dir, &["align", "tree/pinned.txt", "--restore-delete"]);
+    checked.exits("the position is put back after undo", &ran, 0);
+
+    // A move the reading finds inside a tree is confirmed by --rename and taken back by --break.
+    fs::rename(dir.join("tree/pinned.txt"), dir.join("tree/moved.txt")).expect("a moved position");
+    let ran = rola.run(dir, &["align", "tree/pinned.txt", "--rename"]);
+    checked.exits("a position moved inside a tree is confirmed", &ran, 0);
+    checked.stdout_has(
+        "the confirmation names both paths",
+        &ran,
+        "tree/pinned.txt -> tree/moved.txt",
+    );
+    checked.wants(
+        "the confirmation stages the new path under the uuid it had",
+        fs::read_to_string(dir.join("tree/.rola-tree/staging/entries"))
+            .is_ok_and(|updates| updates.contains("U\tmoved.txt\t-")),
+        "the staged entry changes do not name the move",
+    );
+    let ran = rola.run(dir, &["tree", "status", "tree", "--json"]);
+    checked.exits("the tree reads after the move is confirmed", &ran, 0);
+    checked.wants(
+        "the staged change is a renamed entry",
+        ran.stdout.contains("moved.txt") && ran.stdout.contains("renamed"),
+        &said(&ran),
+    );
+    let ran = rola.run(dir, &["undo"]);
+    checked.exits("the confirmed move is undone", &ran, 0);
+    let ran = rola.run(dir, &["align", "tree/pinned.txt", "--break"]);
+    checked.exits("a position moved inside a tree is taken back", &ran, 0);
+    let ran = rola.run(dir, &["tree", "status", "tree", "--json"]);
+    checked.exits("the tree reads after the move is taken back", &ran, 0);
+    checked.wants(
+        "the old position is staged deleted and the new one is not an entry",
+        ran.stdout.contains("pinned.txt") && ran.stdout.contains("deleted"),
+        &said(&ran),
+    );
+    let ran = rola.run(dir, &["undo"]);
+    checked.exits("the broken move is undone", &ran, 0);
+    fs::remove_file(dir.join("tree/moved.txt")).expect("the moved work is taken away");
+    let ran = rola.run(dir, &["align", "tree/pinned.txt", "--restore-delete"]);
+    checked.exits("the position is put back for the move out", &ran, 0);
+
+    // A position moved out of a tree becomes a Layout entry, and undo puts both back.
+    fs::rename(dir.join("tree/pinned.txt"), dir.join("outside.txt"))
+        .expect("the position moves out");
+    let ran = rola.run(dir, &["align", "tree/pinned.txt", "--move", "outside.txt"]);
+    checked.exits("a position moves out of its tree", &ran, 0);
+    checked.stdout_has(
+        "the move out names both paths",
+        &ran,
+        "tree/pinned.txt -> outside.txt",
+    );
+    let ran = rola.run(dir, &["layout", "entries", "--json"]);
+    checked.exits("the Layout is read after the move out", &ran, 0);
+    checked.wants(
+        "the Layout names the position's new path",
+        entry_of(&ran, "outside.txt").is_some(),
+        &said(&ran),
+    );
+    let ran = rola.run(dir, &["undo"]);
+    checked.exits("the move out is undone", &ran, 0);
+    let ran = rola.run(dir, &["layout", "entries", "--json"]);
+    checked.exits("the Layout is read after the undo", &ran, 0);
+    checked.wants(
+        "undo takes the Layout entry away again",
+        entry_of(&ran, "outside.txt").is_none(),
+        &said(&ran),
+    );
+    fs::rename(dir.join("outside.txt"), dir.join("tree/pinned.txt")).expect("the position is back");
+
+    // A Layout entry moved into a tree becomes a position, and a position moves between trees.
+    fs::write(dir.join("solo.txt"), b"solo").expect("a file of the Layout");
+    let ran = rola.run(
+        dir,
+        &["track", "solo.txt", "--message", "solo", "--no-editor"],
+    );
+    checked.exits("the file of the Layout is recorded", &ran, 0);
+    fs::rename(dir.join("solo.txt"), dir.join("tree/incoming.txt"))
+        .expect("the file moves into the tree");
+    let ran = rola.run(dir, &["align", "solo.txt", "--move", "tree/incoming.txt"]);
+    checked.exits("a Layout entry moves into a tree", &ran, 0);
+    let ran = rola.run(dir, &["layout", "entries", "--json"]);
+    checked.exits("the Layout is read after the move in", &ran, 0);
+    checked.wants(
+        "the Layout stops naming the moved path",
+        entry_of(&ran, "solo.txt").is_none(),
+        &said(&ran),
+    );
+    checked.wants(
+        "the tree stages a position for the moved path",
+        fs::read_to_string(dir.join("tree/.rola-tree/staging/entries"))
+            .is_ok_and(|updates| updates.contains("U\tincoming.txt\t-")),
+        "the tree stages no entry for the moved path",
+    );
+
+    fs::create_dir_all(dir.join("two")).expect("a second tree");
+    fs::write(dir.join("two/a.txt"), b"two").expect("a file in the second tree");
+    let ran = rola.run(dir, &["tree", "init", "two"]);
+    checked.exits("the second directory becomes a tree", &ran, 0);
+    let ran = rola.run(dir, &["tree", "add", "two"]);
+    checked.exits("the second tree's work is staged", &ran, 0);
+    let ran = rola.run(
+        dir,
+        &[
+            "track",
+            "two",
+            "--message",
+            "the second tree",
+            "--no-editor",
+        ],
+    );
+    checked.exits("the second tree is recorded", &ran, 0);
+    fs::rename(dir.join("tree/incoming.txt"), dir.join("two/incoming.txt"))
+        .expect("the position moves to the other tree");
+    let ran = rola.run(
+        dir,
+        &["align", "tree/incoming.txt", "--move", "two/incoming.txt"],
+    );
+    checked.exits("a position moves between trees", &ran, 0);
+    checked.wants(
+        "the target tree stages the position",
+        fs::read_to_string(dir.join("two/.rola-tree/staging/entries"))
+            .is_ok_and(|updates| updates.contains("U\tincoming.txt\t-")),
+        "the target tree stages no entry",
+    );
+    checked.wants(
+        "the source tree no longer stages the position",
+        fs::read_to_string(dir.join("tree/.rola-tree/staging/entries"))
+            .map_or(true, |updates| !updates.contains("incoming.txt")),
+        "the source tree still stages the moved path",
+    );
+
+    // Moving a position out where the Layout already names its uuid is refused, and nothing moves.
+    let ran = rola.run(
+        dir,
+        &[
+            "fs-ops",
+            "cp",
+            "two/incoming.txt",
+            "kept.txt",
+            "--keep-uuid",
+        ],
+    );
+    checked.exits("a copy keeps the uuid it is asked to", &ran, 0);
+    let ran = rola.run(dir, &["layout", "entries", "--json"]);
+    checked.exits("the Layout is read after the copy", &ran, 0);
+    checked.wants(
+        "the Layout names the copied uuid",
+        entry_of(&ran, "kept.txt").is_some(),
+        &said(&ran),
+    );
+    fs::rename(dir.join("two/incoming.txt"), dir.join("outside2.txt"))
+        .expect("the position moves out");
+    let ran = rola.run(
+        dir,
+        &["align", "two/incoming.txt", "--move", "outside2.txt"],
+    );
+    checked.exits(
+        "a move onto a uuid the Layout already names is refused",
+        &ran,
+        221,
+    );
+    checked.stderr_has(
+        "the refusal names the Layout path that holds the uuid",
+        &ran,
+        "kept.txt",
+    );
+    checked.wants(
+        "the refused move leaves the tree staging as it was",
+        fs::read_to_string(dir.join("two/.rola-tree/staging/entries"))
+            .is_ok_and(|updates| updates.contains("incoming.txt")),
+        "the source tree lost the position",
+    );
+}
 /// A variant waiting to be joined into a file, and the merge that records it.
 fn merging(rola: &Rola, ws: &Path, files: &Path, checked: &mut Checked) {
     let work = ws.join("merge");
@@ -3189,8 +3551,7 @@ fn merging(rola: &Rola, ws: &Path, files: &Path, checked: &mut Checked) {
         "the merge follows the moved variant file",
         jsonl(&ran).iter().any(|item| {
             item.get("kind").and_then(serde_json::Value::as_str) == Some("merging")
-                && item.get("path").and_then(serde_json::Value::as_str)
-                    == Some("merge/moved.bin")
+                && item.get("path").and_then(serde_json::Value::as_str) == Some("merge/moved.bin")
         }),
         &said(&ran),
     );
@@ -3406,11 +3767,7 @@ fn ignore_rules(rola: &Rola, dir: &Path, checked: &mut Checked) {
 
     let ran = rola.run(dir, &["layout", "tree-diff"]);
     checked.exits("a tree-diff is read with the rules", &ran, 0);
-    checked.stdout_has(
-        "a path no rule governs is untagged",
-        &ran,
-        "+ loose.txt",
-    );
+    checked.stdout_has("a path no rule governs is untagged", &ran, "+ loose.txt");
     checked.wants(
         "a path the rules govern is not untagged",
         !ran.stdout.contains("scratch.mb"),
@@ -3419,11 +3776,7 @@ fn ignore_rules(rola: &Rola, dir: &Path, checked: &mut Checked) {
 
     let ran = rola.run(dir, &["layout", "tree-diff", "--include-ignored"]);
     checked.exits("a tree-diff that includes the ignored is read", &ran, 0);
-    checked.stdout_has(
-        "--include-ignored shows it untagged",
-        &ran,
-        "+ scratch.mb",
-    );
+    checked.stdout_has("--include-ignored shows it untagged", &ran, "+ scratch.mb");
 
     // An editor is opened only for a person at a terminal. The suite drives the program with no
     // input and pipes for output, as an agent does, so a recording that would have to ask for a
@@ -3765,16 +4118,16 @@ fn held_by_another(rola: &Rola, dir: &Path, checked: &mut Checked) {
     checked.exits("the Layout is read back", &ran, 0);
     checked.wants(
         "the Layout names the path the entry was moved to",
-        jsonl(&ran).iter().any(|entry| {
-            entry.get("path").and_then(JsonValue::as_str) == Some("hero-moved.psd")
-        }),
+        jsonl(&ran)
+            .iter()
+            .any(|entry| entry.get("path").and_then(JsonValue::as_str) == Some("hero-moved.psd")),
         &said(&ran),
     );
     checked.wants(
         "the Layout no longer names the path it was moved from",
-        !jsonl(&ran).iter().any(|entry| {
-            entry.get("path").and_then(JsonValue::as_str) == Some("hero.psd")
-        }),
+        !jsonl(&ran)
+            .iter()
+            .any(|entry| entry.get("path").and_then(JsonValue::as_str) == Some("hero.psd")),
         &said(&ran),
     );
 
@@ -4209,17 +4562,15 @@ fn soft_delete(rola: &Rola, dir: &Path, checked: &mut Checked) {
             entry
                 .get("path")
                 .and_then(JsonValue::as_str)
-                .is_some_and(|path| {
-                    path.starts_with("@/removed/") && path.ends_with("/art/a.psd")
-                })
+                .is_some_and(|path| path.starts_with("@/removed/") && path.ends_with("/art/a.psd"))
         }),
         &said(&ran),
     );
     checked.wants(
         "the path it was at names nothing any more",
-        !entries.iter().any(|entry| {
-            entry.get("path").and_then(JsonValue::as_str) == Some("art/a.psd")
-        }),
+        !entries
+            .iter()
+            .any(|entry| entry.get("path").and_then(JsonValue::as_str) == Some("art/a.psd")),
         &said(&ran),
     );
 
@@ -4281,11 +4632,23 @@ fn logged(dir: &Path, command: &str) -> bool {
     };
     let needle = format!("\"command\": \"{command}\"");
 
-    entries.flatten().any(|entry| {
-        fs::read_to_string(entry.path()).is_ok_and(|text| text.contains(&needle))
-    })
+    entries
+        .flatten()
+        .any(|entry| fs::read_to_string(entry.path()).is_ok_and(|text| text.contains(&needle)))
 }
 
+/// Whether a recorded operation of `command` is in the Workspace's journal with `needle` in it.
+fn logged_with(dir: &Path, command: &str, needle: &str) -> bool {
+    let Ok(entries) = fs::read_dir(dir.join(".rola/cache/log")) else {
+        return false;
+    };
+    let command = format!("\"command\": \"{command}\"");
+
+    entries.flatten().any(|entry| {
+        fs::read_to_string(entry.path())
+            .is_ok_and(|text| text.contains(&command) && text.contains(needle))
+    })
+}
 /// Whether an entry of the Layout is recorded under `uuid`, at any path.
 fn entry_named(rola: &Rola, dir: &Path, uuid: &str) -> bool {
     let ran = rola.run(dir, &["layout", "entries", "--json"]);
@@ -4620,7 +4983,11 @@ fn collapsing(rola: &Rola, dir: &Path, files: &Path, checked: &mut Checked) {
 
     let ran = rola.run(dir, &["collapse", "merge/a.txt", "--keep-join"]);
     checked.exits("a fold with merges kept ends successfully", &ran, 0);
-    checked.stdout_has("the merged run says what the chain came to", &ran, "Collapsed");
+    checked.stdout_has(
+        "the merged run says what the chain came to",
+        &ran,
+        "Collapsed",
+    );
 }
 
 /// Records a merge into `<work>/a.txt`, leaving the merge version as the top of the chain.
@@ -4740,7 +5107,8 @@ fn cutting(rola: &Rola, dir: &Path, files: &Path, checked: &mut Checked) {
     checked.stdout_has("the run says what the chain came to", &ran, "Cut");
 
     let new_uuid = entry_field(rola, dir, "a.psd", "uuid").expect("the entry after the cut");
-    let new_version = entry_field(rola, dir, "a.psd", "version").expect("the version after the cut");
+    let new_version =
+        entry_field(rola, dir, "a.psd", "version").expect("the version after the cut");
     checked.stdout_has("the default run names the new Uuid", &ran, &new_uuid);
     checked.wants(
         "the path records a new Uuid",
@@ -4805,7 +5173,10 @@ fn logging(rola: &Rola, dir: &Path, checked: &mut Checked) {
     checked.exits("the records act as that account", &ran, 0);
 
     fs::write(dir.join("a.psd"), "art\n").expect("a file to record");
-    let ran = rola.run(dir, &["track", "a.psd", "--message", "first", "--no-editor"]);
+    let ran = rola.run(
+        dir,
+        &["track", "a.psd", "--message", "first", "--no-editor"],
+    );
     checked.exits("a file is recorded", &ran, 0);
 
     let ran = rola.run(dir, &["fs-ops", "cp", "a.psd", "b.psd"]);
@@ -4846,20 +5217,30 @@ fn undoing(rola: &Rola, dir: &Path, checked: &mut Checked) {
     checked.exits("the undo acts as that account", &ran, 0);
 
     fs::write(dir.join("a.psd"), "one").expect("a file to record");
-    let ran = rola.run(dir, &["track", "a.psd", "--message", "first", "--no-editor"]);
+    let ran = rola.run(
+        dir,
+        &["track", "a.psd", "--message", "first", "--no-editor"],
+    );
     checked.exits("a file is recorded", &ran, 0);
     let first = entry_field(rola, dir, "a.psd", "version").expect("the first version");
 
     for (content, message) in [("two", "second"), ("three", "third")] {
         fs::write(dir.join("a.psd"), content).expect("a reading of the file");
-        let ran = rola.run(dir, &["track", "a.psd", "--message", message, "--no-editor"]);
+        let ran = rola.run(
+            dir,
+            &["track", "a.psd", "--message", message, "--no-editor"],
+        );
         checked.exits("the file is recorded again", &ran, 0);
     }
 
     // Two operations at once, the newest first.
     let ran = rola.run(dir, &["undo", "2"]);
     checked.exits("two operations are undone", &ran, 0);
-    checked.stdout_has("the run says how many were undone", &ran, "Undid 2 operation(s)");
+    checked.stdout_has(
+        "the run says how many were undone",
+        &ran,
+        "Undid 2 operation(s)",
+    );
     checked.wants(
         "the entry is back at the version it held",
         entry_field(rola, dir, "a.psd", "version").as_deref() == Some(first.as_str()),
@@ -4895,7 +5276,10 @@ fn undoing(rola: &Rola, dir: &Path, checked: &mut Checked) {
     let ran = rola.run(dir, &["track", "b.psd", "--message", "bee", "--no-editor"]);
     checked.exits("a second file is recorded", &ran, 0);
     fs::write(dir.join("b.psd"), "second").expect("a second reading to record");
-    let ran = rola.run(dir, &["track", "b.psd", "--message", "second", "--no-editor"]);
+    let ran = rola.run(
+        dir,
+        &["track", "b.psd", "--message", "second", "--no-editor"],
+    );
     checked.exits("the second file is recorded again", &ran, 0);
     fs::write(dir.join("b.psd"), "changed").expect("the file changed after the recording");
 
@@ -4912,9 +5296,13 @@ fn undoing(rola: &Rola, dir: &Path, checked: &mut Checked) {
     );
 
     // `--soft` moves only the record: the work on disk is as it was left.
-    let before_soft = entry_field(rola, dir, "b.psd", "version").expect("the version before the soft undo");
+    let before_soft =
+        entry_field(rola, dir, "b.psd", "version").expect("the version before the soft undo");
     fs::write(dir.join("b.psd"), "second").expect("a reading to record");
-    let ran = rola.run(dir, &["track", "b.psd", "--message", "second", "--no-editor"]);
+    let ran = rola.run(
+        dir,
+        &["track", "b.psd", "--message", "second", "--no-editor"],
+    );
     checked.exits("the file is recorded again", &ran, 0);
     fs::write(dir.join("b.psd"), "third").expect("an unrecorded change");
 
@@ -4934,7 +5322,10 @@ fn undoing(rola: &Rola, dir: &Path, checked: &mut Checked) {
     // The work written by an undo is what the next reading compares against, so a change made
     // after one is recorded rather than reported as nothing to record.
     fs::write(dir.join("b.psd"), "fourth").expect("a change after an undo");
-    let ran = rola.run(dir, &["track", "b.psd", "--message", "fourth", "--no-editor"]);
+    let ran = rola.run(
+        dir,
+        &["track", "b.psd", "--message", "fourth", "--no-editor"],
+    );
     checked.exits("a change after an undo is recorded", &ran, 0);
     checked.stdout_has("the recording is summarised", &ran, "entries recorded");
     checked.wants(
@@ -4945,10 +5336,16 @@ fn undoing(rola: &Rola, dir: &Path, checked: &mut Checked) {
 
     // A cut is undone: the path goes back to the Uuid and the version it had.
     fs::write(dir.join("c.psd"), "one").expect("a file to cut");
-    let ran = rola.run(dir, &["track", "c.psd", "--message", "first", "--no-editor"]);
+    let ran = rola.run(
+        dir,
+        &["track", "c.psd", "--message", "first", "--no-editor"],
+    );
     checked.exits("a file is recorded to cut", &ran, 0);
     fs::write(dir.join("c.psd"), "two").expect("a second reading");
-    let ran = rola.run(dir, &["track", "c.psd", "--message", "second", "--no-editor"]);
+    let ran = rola.run(
+        dir,
+        &["track", "c.psd", "--message", "second", "--no-editor"],
+    );
     checked.exits("the file is recorded twice", &ran, 0);
 
     fs::write(dir.join(".rola/layout/TRACK"), "vault\n").expect("the tracked Vault");
@@ -4958,7 +5355,10 @@ fn undoing(rola: &Rola, dir: &Path, checked: &mut Checked) {
     );
 
     fs::write(dir.join("c.psd"), "three").expect("a third reading");
-    let ran = rola.run(dir, &["track", "c.psd", "--message", "third", "--no-editor"]);
+    let ran = rola.run(
+        dir,
+        &["track", "c.psd", "--message", "third", "--no-editor"],
+    );
     checked.exits("the file is recorded past the origin", &ran, 0);
 
     let uuid = entry_field(rola, dir, "c.psd", "uuid").expect("the entry before the cut");
@@ -5056,7 +5456,11 @@ fn uuid_switch(rola: &Rola, dir: &Path, checked: &mut Checked) {
     // by hand is put at.
     let ran = rola.run(dir, &["retrack", "a.txt"]);
     checked.exits("the file is taken back one version", &ran, 0);
-    checked.stdout_has("the back message says it moved back", &ran, "1 version back");
+    checked.stdout_has(
+        "the back message says it moved back",
+        &ran,
+        "1 version back",
+    );
     checked.wants(
         "the retrack is recorded in the journal",
         logged(dir, "retrack"),
@@ -5180,7 +5584,11 @@ fn uuid_switch(rola: &Rola, dir: &Path, checked: &mut Checked) {
             "truth@origin",
         ],
     );
-    checked.exits("a name no Layout goes by is not a Layout to change", &ran, 11);
+    checked.exits(
+        "a name no Layout goes by is not a Layout to change",
+        &ran,
+        11,
+    );
 
     // What a target refuses before anything is read: an entry another path records, an entry nothing
     // holds, and a fork given a target as well.
@@ -5408,10 +5816,7 @@ fn empty_cache(rola: &Rola, dir: &Path, checked: &mut Checked) {
 
     // `--remote` reads the Vault the Layout being worked in tracks, so that is the Vault whose copy
     // the cache has to hold. Binding names it without reaching it, which is all a read needs.
-    let ran = rola.run(
-        dir,
-        &["vault", "bind", "vault", "rola://127.0.0.1:1/vault"],
-    );
+    let ran = rola.run(dir, &["vault", "bind", "vault", "rola://127.0.0.1:1/vault"]);
     checked.exits("the Vault is bound", &ran, 0);
     let ran = rola.run(dir, &["layout", "set-track", "vault"]);
     checked.exits("the Layout tracks the Vault", &ran, 0);

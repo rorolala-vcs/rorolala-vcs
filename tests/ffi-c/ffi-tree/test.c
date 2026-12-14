@@ -4,7 +4,9 @@
  * What a caller leans on. A tree is the nodes it is made of, so a caller that has a directory inside
  * a Workspace and the key of a tree's root node is handed the entries the nodes project to; a key
  * with no node under it is a failure the caller is told about, and the entries of one tree are read
- * by index and released one by one.
+ * by index and released one by one. A path that is a position crosses as `entry` with the record it
+ * pins: what that position targets, its `Uuid`, the version it pins, and the owner, description and
+ * preference it carries. A path that is not a position answers empty for each of those.
  */
 
 #define _POSIX_C_SOURCE 200809L
@@ -28,6 +30,16 @@ static void released(RorolalaResult answer) {
         free_rola_storage_error(answer.payload);
     }
 }
+
+/* The version the fixture's pinned file is recorded at, as hex. */
+static const char pinned_file_version[] =
+    "07070707070707070707070707070707"
+    "07070707070707070707070707070707";
+
+/* The version the fixture's pinned tree is recorded at, as hex. */
+static const char pinned_tree_version[] =
+    "08080808080808080808080808080808"
+    "08080808080808080808080808080808";
 
 int main(void) {
     const char *tree = fixture("ROLA_TREE");
@@ -76,11 +88,14 @@ int main(void) {
         want(entries != NULL, "the tree answers as a handle");
 
         if (entries != NULL) {
-            want(rola_tree_entries_count(entries) == 3,
-                 "the tree holds its two files and the directory between them");
+            want(rola_tree_entries_count(entries) == 5,
+                 "the tree holds its files, the directory between them and two positions");
 
             int nested = 0;
             int executable = 0;
+            int plain = 0;
+            int pinned_file = 0;
+            int pinned_tree = 0;
             for (uintptr_t at = 0; at < rola_tree_entries_count(entries); at++) {
                 RolaTreeEntry *entry = rola_tree_entries_at(entries, at);
                 if (entry == NULL) {
@@ -90,6 +105,14 @@ int main(void) {
                 char *path = rola_tree_entry_path(entry);
                 char *kind = rola_tree_entry_kind(entry);
                 char *mode = rola_tree_entry_mode(entry);
+                char *storage = rola_tree_entry_storage(entry);
+                char *target = rola_tree_entry_target(entry);
+                char *target_kind = rola_tree_entry_entry_target_kind(entry);
+                char *uuid = rola_tree_entry_uuid(entry);
+                char *version = rola_tree_entry_version(entry);
+                char *owner = rola_tree_entry_owner(entry);
+                char *description = rola_tree_entry_description(entry);
+                char *preference = rola_tree_entry_preference(entry);
 
                 if (path != NULL && strcmp(path, "art/b.psd") == 0) {
                     nested++;
@@ -99,14 +122,64 @@ int main(void) {
                     }
                 }
 
+                if (path != NULL && kind != NULL && strcmp(kind, "entry") == 0) {
+                    if (strcmp(path, "pinned.psd") == 0) {
+                        if (target_kind != NULL && strcmp(target_kind, "file") == 0 &&
+                            uuid != NULL &&
+                            strcmp(uuid, "00000000-0000-0000-0000-000000000007") == 0 &&
+                            version != NULL && strcmp(version, pinned_file_version) == 0 &&
+                            owner != NULL && strcmp(owner, "alice") == 0 &&
+                            description != NULL &&
+                            strcmp(description, "the pinned file") == 0 &&
+                            preference != NULL && strcmp(preference, "maya-binary") == 0 &&
+                            mode != NULL && mode[0] == '\0' && storage != NULL &&
+                            storage[0] == '\0' && target != NULL && target[0] == '\0') {
+                            pinned_file++;
+                        }
+                    } else if (strcmp(path, "pinned-tree") == 0) {
+                        if (target_kind != NULL && strcmp(target_kind, "tree") == 0 &&
+                            uuid != NULL &&
+                            strcmp(uuid, "00000000-0000-0000-0000-000000000008") == 0 &&
+                            version != NULL && strcmp(version, pinned_tree_version) == 0 &&
+                            owner != NULL && strcmp(owner, "bob") == 0 &&
+                            description != NULL &&
+                            strcmp(description, "the pinned tree") == 0 && preference != NULL &&
+                            strcmp(preference, "psd") == 0 && mode != NULL &&
+                            mode[0] == '\0' && storage != NULL && storage[0] == '\0' &&
+                            target != NULL && target[0] == '\0') {
+                            pinned_tree++;
+                        }
+                    }
+                }
+
+                if (path != NULL && kind != NULL && strcmp(kind, "entry") != 0) {
+                    if (target_kind != NULL && target_kind[0] == '\0' && uuid != NULL &&
+                        uuid[0] == '\0' && version != NULL && version[0] == '\0' &&
+                        owner != NULL && owner[0] == '\0' && description != NULL &&
+                        description[0] == '\0' && preference != NULL && preference[0] == '\0') {
+                        plain++;
+                    }
+                }
+
                 free_string(path);
                 free_string(kind);
                 free_string(mode);
+                free_string(storage);
+                free_string(target);
+                free_string(target_kind);
+                free_string(uuid);
+                free_string(version);
+                free_string(owner);
+                free_string(description);
+                free_string(preference);
                 free_rola_tree_entry(entry);
             }
 
             want(nested == 1, "the file under a directory is one of the entries");
             want(executable == 1, "the file under a directory keeps its mode");
+            want(plain == 3, "a path that is not a position carries no record");
+            want(pinned_file == 1, "a position pinning a file carries its record");
+            want(pinned_tree == 1, "a position pinning a tree carries its record");
 
             free_rola_tree_entries(entries);
         }

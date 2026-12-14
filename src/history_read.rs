@@ -113,7 +113,7 @@ impl HistoryOperation {
 #[lazyffi(export = RolaHistoryChange)]
 #[derive(Debug, Clone, Default)]
 pub struct HistoryChange {
-    /// What kind of thing changed: `entry`, `path`, `uuid`, `file` or `file_moved`.
+    /// What kind of thing changed: `entry`, `path`, `uuid`, `file`, `file_moved` or `tree_staged`.
     kind: String,
     /// The path before the change, or the path the change is about.
     from: String,
@@ -178,13 +178,19 @@ impl HistoryChange {
                 to: to.clone(),
                 state: "moved".to_owned(),
             },
+            Effect::TreeStaged { tree, .. } => Self {
+                kind: "tree_staged".to_owned(),
+                from: tree.clone(),
+                to: String::new(),
+                state: "changed".to_owned(),
+            },
         }
     }
 }
 
 #[lazyffi(export = rola_)]
 impl HistoryChange {
-    /// What kind of thing changed: `entry`, `path`, `uuid`, `file` or `file_moved`.
+    /// What kind of thing changed: `entry`, `path`, `uuid`, `file`, `file_moved` or `tree_staged`.
     #[must_use]
     pub fn kind(&self) -> String {
         self.kind.clone()

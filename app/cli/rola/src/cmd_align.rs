@@ -20,11 +20,14 @@
 
 use std::path::{Path, PathBuf};
 
+use librorolala::layout::{EntryKind, Layout};
 use librorolala::status::tracked_vault;
 use librorolala::write::align::{
     Carry, Did, Item, Messages, Mode, MoveKind, Options, Outcome, Refusal, settle,
 };
-use librorolala::write::{FileStates, Journal, LayoutSnapshot, WriteError};
+use librorolala::write::{
+    Effect, FileStates, Journal, LayoutSnapshot, StagingState, WriteError, staging_state,
+};
 use mingling::{
     Grouped, LazyRes, ShellContext, Suggest,
     consts::UNMATCHED,
@@ -42,6 +45,7 @@ use rorolala_cli_setups::{
 };
 use rorolala_errors::Failure;
 use rorolala_utils_cli_theme::{err_line, help_line, trd, warn_line};
+use rorolala_utils_location::Locate as _;
 use rust_i18n::t;
 
 use crate::Next;
@@ -134,26 +138,32 @@ pub fn complete_align(ctx: ShellContext) -> Suggest {
     }
 }
 
-/// Brings the tree and the Layout back into agreement about a path
+/// Brings the tree, its entries and the Layout back into agreement about a path
 ///
 /// `PATH` is read where the run was made, as a shell would read it: `.` is the directory the run is
 /// in and everything under it, and a name that lands on a directory selects everything under it.
 /// A single path need not be there, a path the Layout names and the tree does not is exactly what
 /// `--delete` acts on.
 ///
+/// A path inside a tree is settled as the entry it is: a tree entry has a uuid and version, so
+/// `--delete`, `--rename`, `--break`, `--move` and the restore modes act on it, and a move writes the
+/// tree's staging area, the Layout, or both as the destination needs. A plain file inside a tree has
+/// neither uuid nor version: it is refused as `NotAnEntry`, and `tree add`, `track` or `fs-ops`
+/// records it.
+///
 /// Exactly one of the modes is given. `--delete` confirms that a lost path is gone. `--rename`
 /// confirms a move the reading found, whether `PATH` is where it was or where it went. `--break`
 /// takes a move back, so the two paths become a loss and a gain again; a move of two identical files
-/// is a fact and is refused. `--move TO` asserts that `PATH` moved to `TO`, whether a file or a tree,
-/// which is for a move the reading could not guess at; the next reading then sees it as one to
-/// confirm.
+/// is a fact and is refused. `--move TO` asserts that `PATH` moved to `TO`, whether a file, a tree
+/// or a tree entry, which is for a move the reading could not guess at; the next reading then sees it
+/// as one to confirm.
 ///
-/// `--restore-move` puts a moved file back where the Layout names it, `--restore-modify` writes the
-/// version the Layout names back over a changed file, `--restore-staged` writes what a tree has staged
-/// back over a changed file inside it, and `--restore-delete` takes a deleted file back out of the
-/// store and puts it where the Layout names it; `--restore` does whichever of the three the path needs.
-/// A move that was edited as well is put back first, so it is left changed at its old path for
-/// `--restore-modify` to settle.
+/// `--restore-move` puts a moved entry back where its tree or the Layout names it, `--restore-modify`
+/// writes the version an entry records back over its changed content, `--restore-staged` writes what a
+/// tree has staged back over a changed entry, and `--restore-delete` takes a deleted entry back out of
+/// the store and puts it back; `--restore` does whichever of the three the path needs. A move that was
+/// edited as well is put back first, so it is left changed at its old path for `--restore-modify` to
+/// settle.
 ///
 /// A name that lands on a directory, `.` always does, and `--restore` are what act on many paths
 /// at once: every path under it is put back by what it needs, one line each, and nothing under it
@@ -170,6 +180,7 @@ pub fn complete_align(ctx: ShellContext) -> Suggest {
 /// [`ErrorAlignNotModified`] or [`ErrorAlignNotRestorable`] when there is nothing to put back,
 /// [`ErrorAlignNotStaged`] when `--restore-staged` names a path a tree has not staged,
 /// [`ErrorAlignRestoreExists`] when putting a file back would land on one already there,
+/// [`ErrorAlignNotEntry`] when the path named is a plain file inside a tree,
 /// [`ErrorAlignIgnored`] when the path named is one the ignore rules govern,
 /// [`ErrorAlignRealMove`] when `--break` names a move of identical files, [`ErrorAlignMove`] when
 /// `--move` names somewhere that is not a fresh file or tree, and [`ErrorAlignFailed`] otherwise.
@@ -329,6 +340,7 @@ pub fn handle_align(
         cwd.join(&path)
     };
     let files = FileStates::read(target);
+    let trees_before = tree_states(held.get_root(), &layout);
 
     // Content a restore writes comes out of the store, and the store may not hold it: what is
     // missing is asked of the Vaults the Workspace has bound. A run that cannot say which account it
@@ -394,6 +406,13 @@ pub fn handle_align(
     ) {
         before.record(&LayoutSnapshot::of(&layout), &mut journal);
         files.record(&mut journal);
+        for (tree, before_state) in &trees_before {
+            if let Ok(after_state) = staging_state(held.get_root(), tree)
+                && after_state != *before_state
+            {
+                journal.record(Effect::tree_staged(tree, before_state, &after_state));
+            }
+        }
 
         if let Err(error) = journal.finish() {
             return align_write_error(error);
@@ -409,6 +428,27 @@ fn messages() -> Messages {
         not_recorded: t!("align.err_not_recorded").trim().to_owned(),
         unsupported: t!("align.err_tree_unsupported").trim().to_owned(),
     }
+}
+
+/// The raw staging state of every tree the Layout names, by the tree's path in the Layout.
+fn tree_states(root: &Path, layout: &Layout) -> Vec<(String, StagingState)> {
+    let mut states: Vec<(String, StagingState)> = Vec::new();
+
+    for (id, data) in layout.entries() {
+        if data.kind() != EntryKind::Tree {
+            continue;
+        }
+        let Some(path) = layout.path_of(id) else {
+            continue;
+        };
+        let name = path.to_string();
+        if let Ok(state) = staging_state(root, &name) {
+            states.push((name, state));
+        }
+    }
+    states.sort_by(|left, right| left.0.cmp(&right.0));
+
+    states
 }
 
 /// Says what the Vaults handed over while the run worked, in one line.
@@ -445,6 +485,7 @@ fn refusal_state(refusal: Refusal) -> Next {
     match refusal {
         Refusal::Argument => ErrorAlignArgument.into(),
         Refusal::Ignored { path } => ErrorAlignIgnored { path }.into(),
+        Refusal::NotAnEntry { path } => ErrorAlignNotEntry { path }.into(),
         Refusal::NotLost { path } => ErrorAlignNotLost { path }.into(),
         Refusal::NotModified { path } => ErrorAlignNotModified { path }.into(),
         Refusal::NotStaged { path } => ErrorAlignNotStaged { path }.into(),
@@ -646,6 +687,34 @@ failure!(ErrorAlignIgnored);
 pub fn render_error_align_ignored(error: ErrorAlignIgnored, ec: &mut ResExitCode) {
     r_eprintln!("{}", err_line!(error.reason()));
     r_eprintln!("{}", help_line!(t!("align.err_ignored_help").trim()));
+    ec.exit_code = EC_ERR_ALIGN_ARGUMENT;
+}
+
+/// Error: the path is a plain file inside a tree, which alignment does not settle.
+#[derive(Grouped)]
+pub struct ErrorAlignNotEntry {
+    /// What was named.
+    path: String,
+}
+
+impl Failure for ErrorAlignNotEntry {
+    fn name(&self) -> &'static str {
+        "error_align_not_entry"
+    }
+
+    fn reason(&self) -> String {
+        t!("align.err_not_entry", path = self.path)
+            .trim()
+            .to_string()
+    }
+}
+
+failure!(ErrorAlignNotEntry);
+
+#[renderer(buffer)]
+pub fn render_error_align_not_entry(error: ErrorAlignNotEntry, ec: &mut ResExitCode) {
+    r_eprintln!("{}", err_line!(error.reason()));
+    r_eprintln!("{}", help_line!(t!("align.err_not_entry_help").trim()));
     ec.exit_code = EC_ERR_ALIGN_ARGUMENT;
 }
 

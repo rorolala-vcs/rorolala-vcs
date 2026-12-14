@@ -13,6 +13,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use rorolala_layout::{EntryKind, Layout, MutableData};
 use rorolala_storage::{Key, key_of_file};
+use rorolala_tree::Staging;
 use rorolala_utils_constants::WORKSPACE_LOG_DIR;
 use rorolala_utils_location::Locate as _;
 use rorolala_workspace::Workspace;
@@ -109,6 +110,48 @@ pub enum Effect {
         /// The path after.
         to: String,
     },
+    /// A tree's staging area changed: its staged structure, conflicts and entry U/V record.
+    TreeStaged {
+        /// The tree root, relative to the Workspace, as the Layout names it; `.` for the root tree.
+        tree: String,
+        /// The staged structure before, as the hex of its encoded nodes, or none when nothing was
+        /// staged.
+        before: Option<String>,
+        /// The staged structure after, as the hex of its encoded nodes, or none when nothing is
+        /// staged.
+        after: Option<String>,
+        /// The conflict paths before.
+        before_conflicts: Vec<String>,
+        /// The conflict paths after.
+        after_conflicts: Vec<String>,
+        /// The entry U/V record before, as the file's text, when there was one.
+        before_entries: Option<String>,
+        /// The entry U/V record after, as the file's text, when there is one.
+        after_entries: Option<String>,
+    },
+}
+
+impl Effect {
+    /// The effect of a tree's staging area moving from `before` to `after`.
+    ///
+    /// It is what an alignment records once it has written the tree's staging area, so `rola undo`
+    /// can put the structure, conflicts and entry changes back as they were.
+    #[must_use]
+    pub fn tree_staged(
+        tree: impl Into<String>,
+        before: &StagingState,
+        after: &StagingState,
+    ) -> Self {
+        Self::TreeStaged {
+            tree: tree.into(),
+            before: before.structure.clone(),
+            after: after.structure.clone(),
+            before_conflicts: before.conflicts.clone(),
+            after_conflicts: after.conflicts.clone(),
+            before_entries: before.entries.clone(),
+            after_entries: after.entries.clone(),
+        }
+    }
 }
 
 /// One run's effects, as the file on disk holds them.
@@ -420,6 +463,143 @@ fn content_of(path: &Path) -> Option<String> {
     key_of_file(path).ok().map(|key| key.hex())
 }
 
+/// The raw state of one tree's staging area, as a journal records it and an undo puts back.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StagingState {
+    /// The staged structure, as the hex of the encoded nodes, or none when nothing is staged.
+    pub structure: Option<String>,
+    /// The conflict paths.
+    pub conflicts: Vec<String>,
+    /// The entry U/V record, as the file's text, when there is one.
+    pub entries: Option<String>,
+}
+
+/// Reads the raw state of the staging area of the tree at `tree`, relative to `root`.
+///
+/// It reads what a journal records about the staging area rather than the reading a command acts
+/// on: the encoded structure bytes, the conflict list and the entry U/V text, so an undo can put
+/// back exactly what was there.
+///
+/// # Errors
+///
+/// Returns [`WriteError::Io`] when a staging file is there and cannot be read, and
+/// [`WriteError::Tree`] when the conflict list cannot be read.
+pub fn staging_state(root: &Path, tree: &str) -> Result<StagingState, WriteError> {
+    let staging = Staging::new(&root.join(tree));
+
+    let structure = read_optional(&staging.structure_path())?.map(|bytes| hex_encode(&bytes));
+    let entries = match fs::read_to_string(staging.entry_updates_path()) {
+        Ok(text) => Some(text),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+        Err(error) => {
+            return Err(WriteError::Io {
+                path: staging.entry_updates_path().display().to_string(),
+                reason: error.to_string(),
+            });
+        }
+    };
+    let conflicts = staging.conflicts().map_err(|error| WriteError::Tree {
+        reason: error.to_string(),
+    })?;
+
+    Ok(StagingState {
+        structure,
+        conflicts,
+        entries,
+    })
+}
+
+/// Puts a tree's staging area back to `state`.
+///
+/// The structure and the entry record are written file by file, and the conflicts through the
+/// tree's own writer, so an undo leaves the staging area as the operation found it.
+///
+/// # Errors
+///
+/// Returns a message when a staging file cannot be written or removed.
+pub(crate) fn restore_staging_state(
+    root: &Path,
+    tree: &str,
+    state: &StagingState,
+) -> Result<(), String> {
+    let staging = Staging::new(&root.join(tree));
+
+    match &state.structure {
+        Some(hex) => {
+            let bytes = hex_decode(hex)
+                .ok_or_else(|| format!("the staged structure record for `{tree}` does not read"))?;
+            if let Some(directory) = staging.structure_path().parent() {
+                fs::create_dir_all(directory).map_err(|error| error.to_string())?;
+            }
+            fs::write(staging.structure_path(), bytes).map_err(|error| error.to_string())?;
+        }
+        None => remove_optional(&staging.structure_path())?,
+    }
+
+    match &state.entries {
+        Some(text) => {
+            if let Some(directory) = staging.entry_updates_path().parent() {
+                fs::create_dir_all(directory).map_err(|error| error.to_string())?;
+            }
+            fs::write(staging.entry_updates_path(), text.as_bytes())
+                .map_err(|error| error.to_string())?;
+        }
+        None => remove_optional(&staging.entry_updates_path())?,
+    }
+
+    staging
+        .write_conflicts(&state.conflicts)
+        .map_err(|error| error.to_string())
+}
+
+/// Reads `path` when it is there, answering nothing when it is not.
+fn read_optional(path: &Path) -> Result<Option<Vec<u8>>, WriteError> {
+    match fs::read(path) {
+        Ok(bytes) => Ok(Some(bytes)),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(WriteError::Io {
+            path: path.display().to_string(),
+            reason: error.to_string(),
+        }),
+    }
+}
+
+/// Removes `path` when it is there.
+fn remove_optional(path: &Path) -> Result<(), String> {
+    match fs::remove_file(path) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error.to_string()),
+    }
+}
+
+/// Writes `bytes` as lowercase hex.
+fn hex_encode(bytes: &[u8]) -> String {
+    use std::fmt::Write as _;
+
+    let mut text = String::with_capacity(bytes.len() * 2);
+    for byte in bytes {
+        let _ = write!(text, "{byte:02x}");
+    }
+
+    text
+}
+
+/// Reads lowercase or uppercase hex back into bytes.
+fn hex_decode(text: &str) -> Option<Vec<u8>> {
+    let (pairs, remainder) = text.as_bytes().as_chunks::<2>();
+    if !remainder.is_empty() {
+        return None;
+    }
+    let mut bytes = Vec::with_capacity(pairs.len());
+    for pair in pairs {
+        let pair = std::str::from_utf8(pair).ok()?;
+        bytes.push(u8::from_str_radix(pair, 16).ok()?);
+    }
+
+    Some(bytes)
+}
+
 /// The day and time a run ended, in UTC, as `YYYY-MM-DDTHH:MM:SSZ`.
 fn utc_stamp() -> String {
     let seconds = SystemTime::now()
@@ -468,8 +648,12 @@ mod tests {
     use uuid::Uuid;
 
     use rorolala_layout::{LayoutPath, MutableData};
+    use rorolala_storage::Key;
+    use rorolala_tree::{FileMode, Staging, TreeEntry, TreeStructure};
 
-    use super::{Effect, FileStates, Journal, LayoutSnapshot};
+    use super::{
+        Effect, FileStates, Journal, LayoutSnapshot, restore_staging_state, staging_state,
+    };
     use crate::write::layout::{LayoutOp, apply_recorded};
 
     /// A Workspace under a directory of its own.
@@ -655,6 +839,53 @@ mod tests {
         assert!(result.is_err());
         drop(journal);
         assert_eq!(Journal::files(&workspace).unwrap(), [] as [PathBuf; 0]);
+
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    /// A tree's staging state round trips through the effect, and an undo puts it back file by file.
+    #[test]
+    fn a_staged_tree_effect_round_trips_and_restores() {
+        let (dir, _workspace) = scratch("tree-staged");
+        let root = dir.join("tree");
+        fs::create_dir_all(root.join(".rola-tree")).unwrap();
+        let staging = Staging::new(&root);
+        let structure = TreeStructure::build(
+            None,
+            [TreeEntry::file(
+                "a.psd",
+                FileMode::Regular,
+                Key::new([1; 32]),
+            )],
+        )
+        .unwrap();
+        staging.write_structure(&structure).unwrap();
+        fs::write(
+            staging.entry_updates_path(),
+            "U\ta.psd\t-\t00000000-0000-0000-0000-000000000007\n",
+        )
+        .unwrap();
+        staging.write_conflicts(&["a.psd".to_owned()]).unwrap();
+
+        let before = staging_state(&dir, "tree").unwrap();
+        let effect = Effect::tree_staged("tree", &before, &before);
+        let encoded = serde_json::to_string(&effect).unwrap();
+        let decoded: Effect = serde_json::from_str(&encoded).unwrap();
+        assert_eq!(decoded, effect);
+
+        let cleared = staging_state(&dir, "tree").unwrap();
+        let empty = super::StagingState {
+            structure: None,
+            conflicts: Vec::new(),
+            entries: None,
+        };
+        restore_staging_state(&dir, "tree", &empty).unwrap();
+        let now = staging_state(&dir, "tree").unwrap();
+        assert_ne!(now, cleared);
+        assert_eq!(now, empty);
+
+        restore_staging_state(&dir, "tree", &before).unwrap();
+        assert_eq!(staging_state(&dir, "tree").unwrap(), before);
 
         let _ = fs::remove_dir_all(dir);
     }

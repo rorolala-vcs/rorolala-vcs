@@ -113,6 +113,33 @@ pub fn projection_of(scope: &Scope<'_>, version: Blake3Hash) -> Result<Key, Writ
         .map_err(tree_failure)
 }
 
+/// The whole record `id` at `data` makes, projecting to `projection`.
+///
+/// It is [`EntryRecord::of`] with the description object a pinned tree version names kept beside
+/// the projection, which is what a caller that places a position without going through
+/// [`write_back`] needs.
+///
+/// # Errors
+///
+/// Returns [`WriteError::Tree`] when the version is the root version or the key is absent, or
+/// when the node a tree projection names cannot be read.
+pub fn record_for(
+    scope: &Scope<'_>,
+    id: Uuid,
+    data: &MutableData,
+    projection: Key,
+) -> Result<EntryRecord, WriteError> {
+    let pinned = if data.kind() == TargetKind::Tree {
+        pinned_description(scope, &projection)?
+    } else {
+        None
+    };
+
+    EntryRecord::of(id, data, projection)
+        .map(|record| record.with_pinned_description(pinned))
+        .map_err(tree_failure)
+}
+
 /// The structure a tree works from: what is staged when anything is, what it records otherwise.
 ///
 /// # Errors
@@ -127,6 +154,22 @@ pub fn base_structure(scope: &Scope<'_>, tree: &Tree) -> Result<TreeStructure, W
         .runtime
         .block_on(tree.recorded_structure(scope.layout, scope.index, scope.store))
         .map_err(tree_failure)
+}
+
+/// The position `structure` holds at `relative`, directly or inside a tree target on the way.
+///
+/// It answers the record the structure carries, which is what a caller preserving a position
+/// across a move, or resolving one apart from where the work stands, needs.
+///
+/// # Errors
+///
+/// Returns [`WriteError::Tree`] when a structure or a node it pins cannot be read.
+pub fn record_at(
+    scope: &Scope<'_>,
+    structure: &TreeStructure,
+    relative: &str,
+) -> Result<Option<EntryRecord>, WriteError> {
+    inside(scope, structure, relative, &mut Vec::new())
 }
 
 /// What `path` names: a position of the Layout, a position of a tree, or nothing this build reads
@@ -645,6 +688,26 @@ pub fn create(scope: &Scope<'_>, located: &Located) -> Result<(), WriteError> {
     }
 }
 
+/// Places `record` at `path` in the tree's staged structure, replacing a position there or adding
+/// one where the path holds none.
+///
+/// It is [`write_back`] with the record already built: a move carries the record it already had
+/// rather than reading its projection and pinned description again.
+///
+/// # Errors
+///
+/// Returns [`WriteError::Tree`] when the structure or the staging area cannot be read or written,
+/// and [`WriteError::Precondition`] when the position lies inside a tree this run does not make a
+/// version of.
+pub fn place(
+    scope: &Scope<'_>,
+    tree: &Tree,
+    path: &str,
+    record: EntryRecord,
+) -> Result<(), WriteError> {
+    store(scope, tree, path, record)
+}
+
 /// Writes `record` at `path` in the staging area, taking the lock the staging area is changed
 /// under.
 ///
@@ -725,6 +788,86 @@ pub fn holds(scope: &Scope<'_>, tree: &Tree, path: &str) -> Result<bool, WriteEr
         .is_some_and(|entry| entry.kind() == EntryKind::Entry))
 }
 
+/// Where a position at a path would be held once placed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PlaceKind {
+    /// In the tree's own structure.
+    Direct,
+    /// Inside a tree a position pins, which placing one there makes a version of.
+    Nested,
+}
+
+/// Whether a position may be placed at `path` in `tree`, and where it would be held.
+///
+/// A path that already holds a position, file, link or directory is taken, and so is a path under a
+/// file or a link. A path under a tree a position pins is free when the pinned structure holds
+/// nothing there.
+///
+/// # Errors
+///
+/// Returns [`WriteError::Tree`] when the structure or a pinned structure cannot be read.
+pub fn place_free(
+    scope: &Scope<'_>,
+    tree: &Tree,
+    path: &str,
+) -> Result<Option<PlaceKind>, WriteError> {
+    let mut structure = base_structure(scope, tree)?;
+    let parts: Vec<&str> = path.split('/').collect();
+    let mut nested = false;
+    let mut seen: Vec<Key> = Vec::new();
+    let mut prefix = String::new();
+
+    for (index, part) in parts.iter().enumerate() {
+        if !prefix.is_empty() {
+            prefix.push('/');
+        }
+        prefix.push_str(part);
+        let leaf = index + 1 == parts.len();
+
+        let Some(entry) = structure.entry(&prefix).cloned() else {
+            return Ok(Some(if nested {
+                PlaceKind::Nested
+            } else {
+                PlaceKind::Direct
+            }));
+        };
+
+        if leaf {
+            return Ok(None);
+        }
+
+        match entry.kind() {
+            EntryKind::Directory => {}
+            EntryKind::Entry => {
+                let Some(record) = entry.record() else {
+                    return Ok(None);
+                };
+                if !record.is_tree() {
+                    return Ok(None);
+                }
+
+                let projection = *record.projection();
+                if seen.contains(&projection) || seen.len() >= MAX_DEPTH {
+                    return Ok(None);
+                }
+                seen.push(projection);
+                structure = scope
+                    .runtime
+                    .block_on(TreeReader::new(scope.store, projection).structure())
+                    .map_err(tree_failure)?;
+                nested = true;
+            }
+            EntryKind::File | EntryKind::Symlink => return Ok(None),
+        }
+    }
+
+    Ok(Some(if nested {
+        PlaceKind::Nested
+    } else {
+        PlaceKind::Direct
+    }))
+}
+
 /// Writes a position held inside a tree that is itself pinned, as a version of that tree.
 ///
 /// A path inside a position that pins a tree is not a place the tree's own structure holds: it is a
@@ -761,7 +904,68 @@ pub fn write_inside(
     };
     let outer = outer.clone();
 
-    let written = write_level(scope, &links, 0, &leaf, record, creator, message)?;
+    let written = write_level(
+        scope,
+        &links,
+        0,
+        &leaf,
+        LeafEdit::Place(record),
+        creator,
+        message,
+    )?;
+
+    let data = outer
+        .record
+        .data()
+        .renewed(outer.record.owner().map(str::to_owned), written.version);
+    let pinned = EntryRecord::of(outer.record.id(), &data, written.root)
+        .map_err(tree_failure)?
+        .with_pinned_description(Some(written.description));
+
+    write_back(
+        scope,
+        &Located {
+            id: outer.record.id(),
+            data: pinned.data(),
+            position: Position::Entry {
+                tree: tree.clone(),
+                path: outer.at,
+            },
+        },
+        &pinned.data(),
+    )
+}
+
+/// Takes a position held inside a tree a pinned position names out of it, as a version of that tree.
+///
+/// It is the removal half of [`write_inside`]: the innermost structure is written without the
+/// position, each structure pinning it moves to the new version, and the outermost record is
+/// written into the tree's staging area. A position the tree holds outright is taken out by
+/// [`remove`], which writes no version.
+///
+/// # Errors
+///
+/// Returns [`WriteError::Precondition`] when `at` is held outright or the positions on the way
+/// name each other, and what [`write_inside`] names for the writes.
+pub fn remove_position(
+    scope: &Scope<'_>,
+    tree: &Tree,
+    at: &str,
+    creator: &str,
+    message: &str,
+) -> Result<(), WriteError> {
+    let structure = base_structure(scope, tree)?;
+    let (links, leaf) = links_of(scope, &structure, at)?;
+
+    let Some(outer) = links.first() else {
+        return Err(WriteError::Precondition {
+            what: at.to_owned(),
+            reason: "the position is held by this tree outright".to_owned(),
+        });
+    };
+    let outer = outer.clone();
+
+    let written = write_level(scope, &links, 0, &leaf, LeafEdit::Remove, creator, message)?;
 
     let data = outer
         .record
@@ -875,12 +1079,20 @@ fn pinned_prefix<'a>(structure: &'a TreeStructure, at: &str) -> Option<(String, 
 ///
 /// The change is the leaf when this is the innermost structure, and the new version of the position
 /// below it otherwise: a structure is written only once what it holds is written.
+#[derive(Clone, Copy)]
+enum LeafEdit<'a> {
+    /// Replace or add the leaf with the record.
+    Place(&'a EntryRecord),
+    /// Take the leaf out, leaving everything else the structure holds.
+    Remove,
+}
+
 fn write_level(
     scope: &Scope<'_>,
     links: &[Link],
     at: usize,
     leaf: &str,
-    record: &EntryRecord,
+    edit: LeafEdit<'_>,
     creator: &str,
     message: &str,
 ) -> Result<Written, WriteError> {
@@ -888,12 +1100,23 @@ fn write_level(
     let mut entries = link.structure.entries().to_vec();
 
     if at + 1 == links.len() {
-        match entries.iter().position(|entry| entry.path() == leaf) {
-            Some(position) => entries[position] = TreeEntry::entry(leaf.to_owned(), record.clone()),
-            None => entries.push(TreeEntry::entry(leaf.to_owned(), record.clone())),
+        match edit {
+            LeafEdit::Place(record) => {
+                match entries.iter().position(|entry| entry.path() == leaf) {
+                    Some(position) => {
+                        entries[position] = TreeEntry::entry(leaf.to_owned(), record.clone());
+                    }
+                    None => entries.push(TreeEntry::entry(leaf.to_owned(), record.clone())),
+                }
+            }
+            LeafEdit::Remove => {
+                if let Some(position) = entries.iter().position(|entry| entry.path() == leaf) {
+                    entries.remove(position);
+                }
+            }
         }
     } else {
-        let written = write_level(scope, links, at + 1, leaf, record, creator, message)?;
+        let written = write_level(scope, links, at + 1, leaf, edit, creator, message)?;
         let below = &links[at + 1];
 
         let Some(position) = entries.iter().position(|entry| entry.path() == below.at) else {

@@ -19,7 +19,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use librorolala::layout::{LayoutPath, MutableData};
+use librorolala::layout::{EntryKind as TargetKind, LayoutPath, MutableData};
 use librorolala::vault::Vault;
 use librorolala::workspace::{Config as WorkspaceConfig, Workspace};
 use rorolala_book_search::{SourceArticle, encode};
@@ -176,7 +176,9 @@ fn storage_fixture(workspace: &Path, scratch: &Path) -> String {
 /// Puts a small tree's nodes into the fixture Workspace's store, answering its root key.
 ///
 /// It is what the C programs read through `rola_tree_structure`: a tree is the nodes it is made of,
-/// so a caller with a directory and a root key is handed the entries they project to.
+/// so a caller with a directory and a root key is handed the entries they project to. Two of those
+/// entries are positions, one pinning a file and one pinning a tree, so the C program can check the
+/// record each carries.
 fn tree_store_fixture(workspace: &Path, scratch: &Path) -> String {
     let located = Workspace::locate(workspace).expect("the fixture Workspace locates");
     let store = located.get_or_create_rola_storage();
@@ -187,6 +189,49 @@ fn tree_store_fixture(workspace: &Path, scratch: &Path) -> String {
     let content = runtime
         .block_on(librorolala::storage::store_file(&store, &file))
         .expect("the fixture tree's content is stored");
+
+    // A tree another position pins by its root key, so that position names a node tree rather than
+    // a file's content.
+    let inside = librorolala::tree::TreeStructure::build(
+        None,
+        [librorolala::tree::TreeEntry::file(
+            "inside.psd",
+            librorolala::tree::FileMode::Regular,
+            content,
+        )],
+    )
+    .expect("the pinned tree's structure");
+    let inside_nodes =
+        librorolala::tree::TreeNodes::from_structure(&inside).expect("the pinned tree's nodes");
+    for (_, bytes) in inside_nodes.encoded() {
+        runtime
+            .block_on(store.write_tree(&bytes))
+            .expect("a pinned tree node is written");
+    }
+
+    let pinned_file = librorolala::tree::EntryRecord::of(
+        Uuid::from_u128(7),
+        &MutableData::new(
+            Some("alice".to_owned()),
+            [0x07; 32],
+            "the pinned file".to_owned(),
+        )
+        .with_preference(Some("maya-binary".to_owned())),
+        content,
+    )
+    .expect("the pinned file's record");
+    let pinned_tree = librorolala::tree::EntryRecord::of(
+        Uuid::from_u128(8),
+        &MutableData::new(
+            Some("bob".to_owned()),
+            [0x08; 32],
+            "the pinned tree".to_owned(),
+        )
+        .with_kind(TargetKind::Tree)
+        .with_preference(Some("psd".to_owned())),
+        inside_nodes.root(),
+    )
+    .expect("the pinned tree's record");
 
     let structure = librorolala::tree::TreeStructure::build(
         None,
@@ -202,11 +247,13 @@ fn tree_store_fixture(workspace: &Path, scratch: &Path) -> String {
                 librorolala::tree::FileMode::Executable,
                 content,
             ),
+            librorolala::tree::TreeEntry::entry("pinned.psd", pinned_file),
+            librorolala::tree::TreeEntry::entry("pinned-tree", pinned_tree),
         ],
     )
     .expect("the fixture tree's structure");
-    let nodes = librorolala::tree::TreeNodes::from_structure(&structure)
-        .expect("the fixture tree's nodes");
+    let nodes =
+        librorolala::tree::TreeNodes::from_structure(&structure).expect("the fixture tree's nodes");
 
     for (_, bytes) in nodes.encoded() {
         runtime

@@ -211,8 +211,7 @@ pub fn manifest(directory: &Path, hash: &str) -> Result<StorageManifest, Storage
     Ok(StorageManifest { chunks })
 }
 
-/// The structure of the tree whose root node is stored under `hash`, as the entries a tree version
-/// names.
+/// The structure of the tree stored under the root key `hash`, as the entries its version names.
 ///
 /// A tree entry's storage key is the key of its root node, and the nodes below it say what the
 /// version holds. A caller that has the key but not the format has no way to reach those nodes, so
@@ -220,8 +219,12 @@ pub fn manifest(directory: &Path, hash: &str) -> Result<StorageManifest, Storage
 ///
 /// # FFI
 ///
-/// A `RolaTreeEntries *` the caller releases with `free_rola_tree_entries`. A failure is a
-/// `RolaStorageError *` the caller releases with `free_rola_storage_error`.
+/// A `RolaTreeEntries *` the caller releases with `free_rola_tree_entries`. `_count` answers how
+/// many entries it holds; `_at` answers a `RolaTreeEntry *` the caller releases with
+/// `free_rola_tree_entry`. A path that is a position crosses with `kind` as `entry`,
+/// `entry_target_kind` as `file` or `tree`, and `uuid`, `version`, `owner`, `description` and
+/// `preference` carrying the record it pins; a path that is not answers empty for those six. A
+/// failure is a `RolaStorageError *` the caller releases with `free_rola_storage_error`.
 ///
 /// # Errors
 ///
@@ -345,10 +348,11 @@ mod tests {
     use std::path::{Path, PathBuf};
     use std::sync::atomic::{AtomicUsize, Ordering};
 
-    use rorolala_storage::Codec;
-    use rorolala_storage::RorolalaStorage;
-    use rorolala_tree::{FileMode, TreeEntry, TreeNodes, TreeStructure};
+    use rorolala_layout::MutableData;
+    use rorolala_storage::{Codec, Key, RorolalaStorage};
+    use rorolala_tree::{EntryRecord, FileMode, TreeEntry, TreeNodes, TreeStructure};
     use rorolala_utils_location::Locate as _;
+    use uuid::Uuid;
 
     use super::{StorageReadError, extract, manifest, manifests, objects, tree_structure};
 
@@ -500,8 +504,16 @@ mod tests {
         let content = runtime
             .block_on(store.write_object(b"inside", Codec::Raw))
             .unwrap();
-        let structure =
-            TreeStructure::build(None, [TreeEntry::file("a", FileMode::Regular, content)]).unwrap();
+        let bare = MutableData::new(None, [7; 32], String::new());
+        let pinned = EntryRecord::of(Uuid::from_u128(9), &bare, content).unwrap();
+        let structure = TreeStructure::build(
+            None,
+            [
+                TreeEntry::file("a", FileMode::Regular, content),
+                TreeEntry::entry("pinned", pinned),
+            ],
+        )
+        .unwrap();
         let nodes = TreeNodes::from_structure(&structure).unwrap();
         for (_, bytes) in nodes.encoded() {
             runtime.block_on(store.write_tree(&bytes)).unwrap();
@@ -510,8 +522,25 @@ mod tests {
 
         let entries = tree_structure(&dir, &key.to_string()).unwrap();
 
-        assert_eq!(entries.count(), 1);
-        assert_eq!(entries.at(0).unwrap().path(), "a");
+        assert_eq!(entries.count(), 2);
+        let find = |path: &str| {
+            (0..entries.count())
+                .filter_map(|index| entries.at(index))
+                .find(|entry| entry.path() == path)
+                .unwrap()
+        };
+        let file = find("a");
+        assert_eq!(file.kind(), "file");
+        assert_eq!(file.entry_target_kind(), "");
+
+        let position = find("pinned");
+        assert_eq!(position.kind(), "entry");
+        assert_eq!(position.entry_target_kind(), "file");
+        assert_eq!(position.uuid(), "00000000-0000-0000-0000-000000000009");
+        assert_eq!(position.version(), Key::new([7; 32]).hex());
+        assert_eq!(position.owner(), "");
+        assert_eq!(position.description(), "");
+        assert_eq!(position.preference(), "");
 
         let _ = fs::remove_dir_all(&dir);
     }

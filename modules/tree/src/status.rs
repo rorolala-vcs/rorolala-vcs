@@ -452,42 +452,45 @@ fn child_path(parent: &str, name: &str) -> String {
 /// What appeared and was not paired with a path that went is answered as untracked when
 /// `added_are_untracked` is set, and taken out of the changes; a staged addition is a change of the
 /// version rather than something the work holds untracked.
+#[allow(
+    clippy::too_many_lines,
+    reason = "one pass pairing both files and positions that moved, so a path is paired once"
+)]
 fn detect_renames(
     changes: &mut Vec<Change>,
     before: &TreeStructure,
     after: &TreeStructure,
     added_are_untracked: bool,
 ) -> Vec<Untracked> {
-    let before = by_path(before);
-    let after = by_path(after);
+    let before_paths = by_path(before);
+    let after_paths = by_path(after);
 
-    let mut deleted: BTreeMap<[u8; 32], Vec<String>> = BTreeMap::new();
-    for change in changes.iter() {
+    let mut deleted: BTreeMap<[u8; 32], Vec<(usize, String)>> = BTreeMap::new();
+    for (index, change) in changes.iter().enumerate() {
         if change.change != ChangeKind::Deleted {
             continue;
         }
 
-        if let Some(entry) = before.get(change.path.as_str())
+        if let Some(entry) = before_paths.get(change.path.as_str())
             && entry.kind() == EntryKind::File
             && let Some(storage) = entry.storage()
         {
             deleted
                 .entry(*storage.digest())
                 .or_default()
-                .push(change.path.clone());
+                .push((index, change.path.clone()));
         }
     }
 
-    let mut paired_from: Vec<String> = Vec::new();
-    let mut paired_to: Vec<String> = Vec::new();
+    let mut used = vec![false; changes.len()];
     let mut renames: Vec<Change> = Vec::new();
 
-    for change in changes.iter() {
+    for (index, change) in changes.iter().enumerate() {
         if change.change != ChangeKind::Added {
             continue;
         }
 
-        let Some(entry) = after.get(change.path.as_str()) else {
+        let Some(entry) = after_paths.get(change.path.as_str()) else {
             continue;
         };
         let Some(storage) = entry.storage() else {
@@ -497,24 +500,86 @@ fn detect_renames(
         let Some(list) = deleted.get_mut(storage.digest()) else {
             continue;
         };
-        let Some(from) = list.pop() else {
+        let Some((from_index, from)) = list.pop() else {
             continue;
         };
 
+        used[index] = true;
+        used[from_index] = true;
         renames.push(Change {
             path: change.path.clone(),
             kind: entry.kind(),
             change: ChangeKind::Renamed,
-            old_path: Some(from.clone()),
+            old_path: Some(from),
             record: entry.record().cloned(),
             update: change.update.clone(),
         });
-        paired_from.push(from);
-        paired_to.push(change.path.clone());
     }
 
-    changes
-        .retain(|change| !paired_from.contains(&change.path) && !paired_to.contains(&change.path));
+    // A position that moved is also a rename: the path it was at is gone, and the new path holds
+    // either the position itself, when the move is staged, or what it pins, when the work moved.
+    for (index, change) in changes.iter().enumerate() {
+        if used[index] || change.change != ChangeKind::Deleted || change.kind != EntryKind::Entry {
+            continue;
+        }
+        let Some(record) = change.record.as_ref() else {
+            continue;
+        };
+
+        let Some((added_index, added)) =
+            changes.iter().enumerate().find(|(other, other_change)| {
+                if used[*other] || other_change.change != ChangeKind::Added {
+                    return false;
+                }
+
+                match other_change.kind {
+                    EntryKind::Entry => after_paths
+                        .get(other_change.path.as_str())
+                        .and_then(|entry| entry.record())
+                        .is_some_and(|now| now == record),
+                    EntryKind::File => {
+                        !record.is_tree()
+                            && after_paths
+                                .get(other_change.path.as_str())
+                                .and_then(|entry| entry.storage())
+                                .is_some_and(|storage| storage == record.projection())
+                    }
+                    EntryKind::Directory => {
+                        record.is_tree() && moved_tree_matches(after, &other_change.path, record)
+                    }
+                    EntryKind::Symlink => false,
+                }
+            })
+        else {
+            continue;
+        };
+
+        used[index] = true;
+        used[added_index] = true;
+        if added.kind == EntryKind::Directory {
+            let prefix = format!("{}/", added.path);
+            for (child_index, child) in changes.iter().enumerate() {
+                if child.path.starts_with(&prefix) {
+                    used[child_index] = true;
+                }
+            }
+        }
+        renames.push(Change {
+            path: added.path.clone(),
+            kind: EntryKind::Entry,
+            change: ChangeKind::Renamed,
+            old_path: Some(change.path.clone()),
+            record: Some(record.clone()),
+            update: added.update.clone(),
+        });
+    }
+
+    let kept: Vec<Change> = std::mem::take(changes)
+        .into_iter()
+        .enumerate()
+        .filter_map(|(index, change)| (!used[index]).then_some(change))
+        .collect();
+    *changes = kept;
     changes.append(&mut renames);
     changes.sort_by(|left, right| left.path.cmp(&right.path));
 
@@ -534,6 +599,26 @@ fn detect_renames(
     changes.retain(|change| change.change != ChangeKind::Added);
 
     untracked
+}
+
+/// Whether the work under `at` is the tree `record` pins.
+///
+/// The work reads as an ordinary directory when it is not the pinned tree, so the root its names
+/// make is compared with the projection the record carries.
+fn moved_tree_matches(after: &TreeStructure, at: &str, record: &EntryRecord) -> bool {
+    let prefix = format!("{at}/");
+    let inner: Vec<TreeEntry> = after
+        .entries()
+        .iter()
+        .filter(|entry| entry.path().starts_with(&prefix))
+        .map(|entry| entry.rebased(&entry.path()[prefix.len()..]))
+        .collect();
+    let Ok(structure) = TreeStructure::build(None, inner) else {
+        return false;
+    };
+    let structure = structure.with_description(record.pinned_description().copied());
+
+    TreeNodes::from_structure(&structure).is_ok_and(|nodes| nodes.root() == *record.projection())
 }
 
 /// The conflict copy beside `path`: its name with the conflict marker before its extension.
@@ -654,6 +739,72 @@ mod tests {
         assert_eq!(status.staged[0].change, ChangeKind::Renamed);
         assert_eq!(status.staged[0].path, "b.psd");
         assert_eq!(status.staged[0].old_path.as_deref(), Some("a.psd"));
+        assert_eq!(status.untracked, Vec::new());
+    }
+
+    #[test]
+    fn a_position_that_moved_in_the_work_is_a_rename() {
+        let recorded = TreeStructure::build(None, [position("a.psd", 1)]).unwrap();
+        let work = tree(&[("b.psd", 1)]);
+        let status = compare(&recorded, &recorded, &work, &[]);
+
+        assert_eq!(status.staged, Vec::new());
+        assert_eq!(status.unstaged.len(), 1);
+        assert_eq!(status.unstaged[0].change, ChangeKind::Renamed);
+        assert_eq!(status.unstaged[0].kind, EntryKind::Entry);
+        assert_eq!(status.unstaged[0].path, "b.psd");
+        assert_eq!(status.unstaged[0].old_path.as_deref(), Some("a.psd"));
+        assert_eq!(
+            status.unstaged[0].record.as_ref().map(EntryRecord::id),
+            Some(Uuid::from_u128(7))
+        );
+        assert_eq!(status.untracked, Vec::new());
+    }
+
+    #[test]
+    fn a_position_that_moved_in_staging_is_a_rename() {
+        let recorded = TreeStructure::build(None, [position("a.psd", 1)]).unwrap();
+        let staged = TreeStructure::build(None, [position("b.psd", 1)]).unwrap();
+        let status = compare(&recorded, &staged, &staged, &[]);
+
+        assert_eq!(status.staged.len(), 1);
+        assert_eq!(status.staged[0].change, ChangeKind::Renamed);
+        assert_eq!(status.staged[0].kind, EntryKind::Entry);
+        assert_eq!(status.staged[0].path, "b.psd");
+        assert_eq!(status.staged[0].old_path.as_deref(), Some("a.psd"));
+        assert_eq!(status.untracked, Vec::new());
+    }
+
+    #[test]
+    fn a_pinned_tree_that_moved_in_the_work_is_a_rename() {
+        let inner = TreeStructure::build(
+            None,
+            [TreeEntry::file("inside.psd", FileMode::Regular, key(2))],
+        )
+        .unwrap();
+        let root = crate::node::TreeNodes::from_structure(&inner)
+            .unwrap()
+            .root();
+        let data = MutableData::new(Some("alice".to_owned()), [5; 32], "a scene".to_owned())
+            .with_kind(TargetKind::Tree);
+        let record = EntryRecord::of(Uuid::from_u128(7), &data, root).unwrap();
+        let recorded = TreeStructure::build(None, [TreeEntry::entry("a", record)]).unwrap();
+        let work = TreeStructure::build(
+            None,
+            [
+                TreeEntry::directory("b"),
+                TreeEntry::file("b/inside.psd", FileMode::Regular, key(2)),
+            ],
+        )
+        .unwrap();
+
+        let status = compare(&recorded, &recorded, &work, &[]);
+
+        assert_eq!(status.unstaged.len(), 1);
+        assert_eq!(status.unstaged[0].change, ChangeKind::Renamed);
+        assert_eq!(status.unstaged[0].kind, EntryKind::Entry);
+        assert_eq!(status.unstaged[0].path, "b");
+        assert_eq!(status.unstaged[0].old_path.as_deref(), Some("a"));
         assert_eq!(status.untracked, Vec::new());
     }
 

@@ -12,6 +12,7 @@ rorolala-book-search = { path = "../../modules/book-search" }
 # what the commands would have left there rather than a hand-written copy of the formats.
 librorolala = { path = "../.." }
 rorolala-utils-configure = { path = "../../utils/configure" }
+rorolala-utils-constants = { path = "../../utils/constants" }
 rorolala-utils-location = { path = "../../utils/location" }
 rorolala-utils-sandbox = { path = "../../utils/sandbox" }
 tokio = { version = "1.53.1", features = ["rt-multi-thread"] }

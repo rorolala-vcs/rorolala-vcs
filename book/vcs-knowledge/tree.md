@@ -1,7 +1,7 @@
 ---
 title: "About Tree Nodes"
-description: "Introduces the nodes a tree version is made of, and what a reading of a tree costs"
-keywords: concept, tree, node, structure, directory, RLTN, version
+description: "Introduces the nodes a tree version is made of, the versions a tree records in them, and what a reading of a tree costs"
+keywords: concept, tree, node, structure, directory, RLTN, version, position, entry, projection, staging, ownership
 ---
 
 # About Tree Nodes
@@ -39,11 +39,18 @@ entry: kind u8 | name u32+utf8 | file: mode u8 + content key 32
                                           | [preference u32+utf8]
 ```
 
+The entry kind is `1` for a file, `2` for a directory, `3` for a symbolic link and `4` for a
+position. The format stays at version `1`: the frame and the entry layout did not change, and a reader
+that knows only the first three kinds refuses a position as a malformed node rather than reading its
+bytes as another kind.
+
 A position's target kind is the Layout's own number, `file` or `tree`, and its projection is what the
-pinned version projects to: a file's content key, or the root node key of a tree. The flags say which
-of the three optional parts follow, so a position no account holds and one that prefers nothing are
-the same bytes as any other of their shape. Its version is never the root version, and its projection
-is never no key at all: neither is content a position could stand for.
+pinned version projects to: a file's content key, or the root node key of a tree. The position's
+flags name which optional parts follow: bit 0 is the owner, bit 1 is the preference and bit 2 is the
+pinned description key. A flag outside those three is refused, and so is a file position that carries
+a pinned description key. A position no account holds and one that prefers nothing are the same bytes
+as any other of their shape. Its version is never the root version, and its projection is never no
+key at all: neither is content a position could stand for.
 
 A pinned tree version's root node names the version's description, which is not in the work. The
 position keeps that key so a reading of the work rebuilds the root the version names and compares the
@@ -58,13 +65,203 @@ The key of a node is the BLAKE3 hash of its bytes, and the key of the version's 
 variant's `storage_hash` names. Children are written before the root, so a root a store can find is a
 tree a store can read.
 
+## What a position records
+
+A position carries what a Layout entry records, because it has no Layout entry of its own. Its record
+holds the `Uuid` the place follows, the target kind (`file` or `tree`), the owner when an account
+holds it, the version it pins, its description, the chunking preference when one is set, and the
+projection key. The record is part of the tree version: a change to an owner, a description or a
+preference changes the bytes of the node and so the key of the tree version the position sits in.
+
+A position is a leaf of its parent, so a path below it is refused, and a path is named once in a
+tree. The same `Uuid` may sit at several paths of one tree, each path pinning its own version and
+carrying its own record, and a `Uuid` may also sit at a path of the Layout and in any number of trees.
+The target kind is the kind the entry's `Uuid` is recorded under.
+
+The projection is what lets a reading reach content without the Layout's index. A file position
+projects to a file's content key, and that key counts among the content of the tree. A tree position
+projects to the root node key of the pinned tree, which names a node tree and is followed as nodes
+rather than counted as content. Both are derived from the version a position pins when the position
+is recorded, and both have to name something: the root version has no content, and no key at all is
+not a projection.
+
 ## Reading a tree
 
 A reader starts at the root key and follows one entry per path component, so reaching one path costs
-the nodes on the way to it, not the whole tree. A subtree is read from the node that directory is.
+the nodes on the way to it, not the whole tree. A subtree is read from the node that directory is. A
+position pinning a tree reaches its nodes through the projection key, one directory at a time.
 
 A reader that loads what a tree holds in full asks for the nodes in the same way: a node per
 directory, each one a small object, and never a flattened list of paths.
+
+A scan compares the work with the positions of the structure it reads. At a file position, a file
+whose digest equals the projection is the position it was, and a file with another digest is a plain
+file entry, which is how a reading says the position's work changed. At a tree position, the
+directory under it is scanned into a structure and the root node of that structure is compared with
+the projection; a directory that rebuilds the same root is the position, and one that does not stays
+a directory of entries. The scan decides deeper positions first, so a position inside a position is
+the one the outer reading sees.
+
+A tree status reports a path whose position was changed as a modified position with kind `entry`,
+keeping the kind even when the work now reads as a file or a directory. A workspace status lists each
+change to a position as a line of its own, since a position is one place a `Uuid` sits rather than a
+file of the tree around it. A workspace status's structured answer carries `kind: "entry"`, the `uuid` the position
+follows, the `version` it pins, the `target_kind` and, when the staging area records a move, an
+`update` with `kind` `U` or `V` and the value before and after. `rola tree ls-tree` lists a position
+as `160000 entry <uuid>@<version>` and its path, separated by a tab, and `rola tree status` and
+`rola tree diff-stat` add the same identity to a position's line. Naming a position in
+`rola status <PATH>` draws the chain it pins together with who holds it, while a plain file inside a
+tree is still not a name of its own. The Desktop tree draws a position as a leaf with its entry mark.
+
+`rola tree add` on a changed position stages it as the plain file or directory it now reads as,
+which detaches the position. Recording a new version for it is `rola track` on the path or on the
+tree's root.
+
+## Staging a change to a position
+
+A version command writes a position into the tree's staging area and leaves the tree version for a run
+that names the tree's root. Beside the staged structure, the staging area keeps
+`.rola-tree/staging/entries`, with one line for each path whose position differs between what the
+tree records and what is staged:
+
+```text
+U\t<path>\t<old-uuid>\t<new-uuid>
+V\t<path>\t<uuid>\t<old-key>\t<new-key>
+```
+
+`U` names a path that gained a position or whose `Uuid` changed. The old field is `-` when the path
+held no position, and the new field is always a `Uuid`. `V` names a position of the same `Uuid` whose
+pinned version moved, with the old and new keys in hex. Paths are tree-root relative, `/` separated,
+and a backslash, a tab or a newline in a path is written `\\`, `\t` or `\n`.
+
+The file lists one line per path, sorted by path, and a run that stages a structure against what the
+tree records writes the staged structure and the file through one helper, which recomputes the file
+from the two structures, so the two cannot come to say different things. A staged structure equal to
+what the tree records stages nothing: the structure and its entry changes are removed. A staged
+structure written without that recorded base leaves no record beside it. A path that stopped being a
+position writes no line, since the structure difference already says it, and a move to a new path
+that held no position writes a `U` line for the new path. A change to only an owner or a description
+moves neither the `Uuid` nor the version and writes no line. A missing or unreadable file is read as
+naming no change, and a reading then falls back to the structure's own difference. The file is
+removed when no position changed and leaves with the rest of the staging area.
+
+## Aligning positions
+
+`rola align` settles a path inside a tree as the position it is, reading the path from the Layout or
+from the nearest tree's staged structure, or what that tree records when nothing is staged. A path
+inside a position that pins a tree is followed into that tree's structure. The modes that act on one
+path use the position's record: `--delete` takes a lost position out of the staging area, `--rename`
+stages a move the reading found at its new path, `--break` takes the move back, `--move TO` moves the
+position into the tree or Layout `TO` names, and the restore modes put back its move, content or
+loss. A plain file inside a tree has neither a `Uuid` nor a version, so align refuses it and leaves
+it to `tree add`, `track` or `fs-ops`.
+
+A position moved within its tree, to another tree or between a tree and the Layout keeps its record,
+`Uuid` and version. A tree position moved out to the Layout becomes a Layout tree with a `.rola-tree`
+mark, baseline and local id; a Layout tree moved into a tree becomes a position and its mark, baseline
+and local id come off. A move onto a `Uuid` the destination already names is refused.
+
+A tree reading pairs a lost position with an added path that carries the same record, or with an
+added file whose digest is the position's projection, and pairs a lost tree position with an added
+directory whose subtree rebuilds the pinned root. A position moved in the work or in the staging area
+is therefore a rename, and the children of a moved tree position are not untracked. The tree's
+version is still committed by a run that names its root.
+
+A run that settles a position writes each tree's staging state to the journal as a `tree_staged`
+effect, holding the staged structure, the entry changes and the conflicts before and after the run.
+`rola undo` restores that state beside the Layout entries and files the same run changed, so a
+confirmed removal, a move or a rename leaves the staging area as it was.
+## Refreshing positions
+
+A Vault moves the version it holds for a `Uuid` without a tree hearing about it.
+`rola tree refresh-entries` reads the copy of the Vault's Layout the last fetch left in the Workspace
+and compares each position's `Uuid` with that copy. A position whose version moved has the new version's content
+written into the work and its record and projection written into the tree's staging area; the tree's
+version is still committed by `rola track` on the root. A position whose work was changed here is
+reported as blocked and left as it stands, and a `Uuid` the copy names no version for is reported as
+unknown. A refresh needs a tracked Vault and a copy fetched here.
+
+A position pinning a tree is refreshed from the inside: the version the Vault holds for it is read as
+a structure and the positions in that structure are refreshed in turn. A change there makes a version
+of the inner structure and then a version of each structure that pins it, outward, so the operation
+needs an account to name as the creator, and those versions say `refresh entries`.
+
+`rola sync` refreshes every tree the Layout names after a run whose direction includes down, so the
+trees follow the versions the Layout moves to. `--skip-tree-entries` leaves the trees at the versions
+they pin, and a dry run reports without refreshing. A blocked position is reported and not overwritten, and a tree
+that cannot be refreshed is named in the result without stopping the run.
+
+## Creating and moving positions
+
+`rola track <PATH>` on a path inside a tree records that path as a position of the tree: a plain file
+becomes a new position with a `Uuid` and version of its own, and a path that is already a position
+moves to the version the run records. A path inside a position pinning a tree makes a version of the
+pinned tree first and moves the position to it. The record goes into the tree's staging area with the
+change beside it, and the Layout gains no entry. A plain directory inside a tree does not become a
+position of its own in this version.
+
+`rola bring <REF> <TREE-PATH>` lands a reference inside a tree the same way: the version's content is
+written into the work, the record and projection are written into the tree's staging area, and the
+Layout is left as it was. The landing is read against the tree's staged structure and the work before
+anything is written, and a reference that would pin the tree holding the landing, or a tree above that
+one, is refused.
+
+`rola fs-ops mv` keeps a position's `Uuid` and version when it crosses between the Layout and a tree or
+between two trees. A Layout tree entry that moves into a tree must have no staged work, and its
+`.rola-tree` mark and staging area come off. A position pinning a tree that moves out to the Layout
+leaves a `.rola-tree` mark, a baseline and a local id where it lands. A move into a tree is refused
+when the source directory holds Layout entries other than the path being moved, and when a Layout tree
+entry still has staged work. `rola fs-ops cp` copies the content and the record: the copy takes a new
+`Uuid` unless `--keep-uuid` is given, and `--keep-uuid` needs a tree on one side. A kept `Uuid` the
+Layout already names is refused where the copy lands at a path of the Layout. A tree copied or moved
+into a tree stops being a tree of its own, and a tree position copied out to the Layout leaves a mark.
+
+`rola tree init` folds the Layout entries under a directory into the tree's first staged structure as
+positions. An entry with a version becomes a position keeping its `Uuid`, its record and the key it
+projects to. A file entry the Layout names no version for has nothing a position could pin: the Layout
+stops naming it, and its work stays in the directory as unrecorded work. A directory that was a tree
+of its own becomes a position pinning the version its mark stood for, and its `.rola-tree` mark,
+baseline and staging area come off; a tree entry with no version stays a tree of its own, and what it
+holds stays its own. A tree that still holds staged work is refused with exit code 96 before its mark
+is taken. The Layout entries the positions replace are removed, and the staging area names each new
+position as a `U` change.
+
+## Ownership and the Layout
+
+The Layout a Workspace tracks is the record of who holds an entry, and the owner a position carries is
+a copy of that answer written when the position was recorded or refreshed. A `Uuid` may sit at a
+Layout path and at positions in any number of trees, the positions inside a pinned tree included, and
+ownership is about every one of those places. `rola hold` and `rola giveup` resolve a path that names
+a position inside a tree to that position, and a directory name brings in every position under it,
+each its own `Uuid`.
+
+A claim reads the version of the places the run named. Letting go, without `--force`, requires every
+place of the `Uuid` to be at the version the Vault's Layout names and to hold only what the place
+records; a place whose work changed refuses the run and is named. A file position's work is clean when
+the file's digest is its projection, and a tree position's work is clean when its directory scans to
+the structure its projection names. `--force` goes past the version and the work, and never past the
+holder.
+
+What the Vault agrees to is written to every place afterwards: the fetched copy of the Layout for a
+Layout path, and the staging area for each tree position. The tree's version is still the one a run
+that names its root commits. A staged change to an owner alone is not work, so a handover of one's own
+leaves a tree that still agrees with what it records. When a reading asks who holds an entry, the local
+Layout answers first when it names the same `Uuid`, and the record a position carries answers
+otherwise. The structured answer of a moving run lists every place the `Uuid` sat at as `occurrences`.
+
+## Carrying positions
+
+A position names a version and the content that version projects to, so anything that carries a tree
+carries the position as well. The keys a chain collects walk each position's version chain, the content
+a file position projects to, and the nodes and content of a tree position, with seen sets keeping a
+position that points back at what was already walked from being followed for ever. Writing a tree back
+writes a tree position's projection as the tree it names, and removes what an old projection named and
+the new one does not, keeping work neither projection named. A bring of a structure asks for the
+content each position it reaches names.
+
+A collecting run keeps the version each position pins, so its index objects and the content it names
+stay live with the tree. An existence check follows the positions as well: a tree whose pinned content
+is missing from the store answers as not held.
 
 ## Where nodes are kept
 
@@ -72,6 +269,7 @@ Nodes live in a store as their own kind of entry, a `tree-index` pack, apart fro
 stands for and the manifests that cut one. A walk of the trees reads one kind, and a collecting run
 marks nodes and content in separate sets, so neither is mistaken for the other.
 
-A staged tree is the same shape: the staging area writes the nodes a commit would record, and a
-baseline keeps only the version and the root key, so a reading of what was recorded goes to the store
-rather than to a second copy beside the work.
+A staged tree is the same shape: the staging area writes the nodes a commit would record, beside the
+position changes the staged structure cannot say on its own, and a baseline keeps only the version and
+the root key, so a reading of what was recorded goes to the store rather than to a second copy beside
+the work.

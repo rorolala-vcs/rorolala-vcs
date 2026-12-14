@@ -497,7 +497,7 @@ fn restore(rola: &Rola, ws: &Path, checked: &mut Checked) {
     );
 }
 
-/// One file inside a tree is put back to what the tree staged, or to what it records.
+/// A plain file inside a tree is not a position, so a content restore refuses it and leaves it.
 fn file_restore(rola: &Rola, ws: &Path, checked: &mut Checked) {
     let file = ws.join("main").join("a.psd");
 
@@ -507,21 +507,39 @@ fn file_restore(rola: &Rola, ws: &Path, checked: &mut Checked) {
 
     fs::write(&file, b"unstaged").expect("the work is changed again");
     let ran = rola.run(ws, &["align", "main/a.psd", "--restore-staged"]);
-    checked.exits("the file is put back to the staging area", &ran, 0);
+    checked.exits(
+        "a plain file inside a tree is refused when asked to restore what staged",
+        &ran,
+        221,
+    );
+    checked.stderr_has(
+        "the refusal names the plain file inside a tree",
+        &ran,
+        "plain file inside a tree",
+    );
     checked.wants(
-        "the file holds what the tree staged",
-        fs::read(&file).ok().as_deref() == Some(b"staged".as_slice()),
-        "the file still holds the later change",
+        "the refusal leaves the plain file as it was",
+        fs::read(&file).ok().as_deref() == Some(b"unstaged".as_slice()),
+        "the work was rewritten",
     );
 
-    fs::write(&file, b"again").expect("the work is changed");
     let ran = rola.run(ws, &["align", "main/a.psd", "--restore-modify"]);
-    checked.exits("the file is put back to the recorded version", &ran, 0);
-    checked.wants(
-        "the file holds what the tree records",
-        fs::read(&file).ok().as_deref() == Some(b"hello".as_slice()),
-        "the file still holds the staged change",
+    checked.exits(
+        "a plain file inside a tree is refused when asked to restore what it records",
+        &ran,
+        221,
     );
+    checked.wants(
+        "the second refusal leaves the plain file as it was",
+        fs::read(&file).ok().as_deref() == Some(b"unstaged".as_slice()),
+        "the work was rewritten",
+    );
+
+    // Put the tree back where the following steps read it from; work equal to what is recorded
+    // stages nothing.
+    fs::write(&file, b"hello").expect("the recorded work is put back");
+    let ran = rola.run(ws, &["tree", "add", "main"]);
+    checked.exits("the tree is returned to where it was", &ran, 0);
 }
 
 /// A tree whose directory was deleted is put back whole by `align --restore`.
@@ -689,7 +707,11 @@ fn mixed_track(rola: &Rola, ws: &Path, checked: &mut Checked) {
         ],
     );
     checked.exits("a tree and a file are tracked together", &ran, 0);
-    checked.stdout_has("the run summarises both recordings", &ran, "2 entries recorded");
+    checked.stdout_has(
+        "the run summarises both recordings",
+        &ran,
+        "2 entries recorded",
+    );
 
     let ran = rola.run(ws, &["status", "main"]);
     checked.exits("the tree's chain is read", &ran, 0);
@@ -1030,10 +1052,7 @@ fn root_tree(rola: &Rola, ws: &Path, checked: &mut Checked) {
         "the root tree is not shown at the root path",
     );
 
-    let entry = jsonl(&ran)
-        .into_iter()
-        .next()
-        .expect("the root entry");
+    let entry = jsonl(&ran).into_iter().next().expect("the root entry");
     let old_uuid = entry
         .get("uuid")
         .and_then(serde_json::Value::as_str)
@@ -1088,7 +1107,13 @@ fn root_tree(rola: &Rola, ws: &Path, checked: &mut Checked) {
     checked.exits("the fork's work is staged", &ran, 0);
     let ran = rola.run(
         &root,
-        &["track", ".", "--message", "the fork moves on", "--no-editor"],
+        &[
+            "track",
+            ".",
+            "--message",
+            "the fork moves on",
+            "--no-editor",
+        ],
     );
     checked.exits("the fork records a later version", &ran, 0);
 
@@ -1132,18 +1157,12 @@ fn root_tree(rola: &Rola, ws: &Path, checked: &mut Checked) {
         .expect("the switched root entry");
     checked.wants(
         "the root records the tree its ref names",
-        switched
-            .get("uuid")
-            .and_then(serde_json::Value::as_str)
-            == Some(old_uuid.as_str()),
+        switched.get("uuid").and_then(serde_json::Value::as_str) == Some(old_uuid.as_str()),
         &said(&ran),
     );
     checked.wants(
         "the root records the version its ref caches",
-        switched
-            .get("version")
-            .and_then(serde_json::Value::as_str)
-            == Some(old_version.as_str()),
+        switched.get("version").and_then(serde_json::Value::as_str) == Some(old_version.as_str()),
         &format!(
             "the root records {:?}",
             switched.get("version").and_then(serde_json::Value::as_str)
@@ -1175,7 +1194,12 @@ fn root_tree(rola: &Rola, ws: &Path, checked: &mut Checked) {
     checked.exits("a ref is created from a Uuid", &ran, 0);
     let ran = rola.run(
         &root,
-        &["tree", "refs", "--format", "{{ refs.name }} {{ refs.uuid }}"],
+        &[
+            "tree",
+            "refs",
+            "--format",
+            "{{ refs.name }} {{ refs.uuid }}",
+        ],
     );
     checked.exits("the refs are listed", &ran, 0);
     checked.stdout_has("the created ref is listed", &ran, "work");

@@ -198,6 +198,9 @@ impl Staging {
     /// Every run that stages a position writes through this, so the structure and the record of what
     /// changed cannot come to name different things.
     ///
+    /// A staged structure equal to what the tree records stages nothing: the staged structure and
+    /// its entry changes are removed, so the tree does not read as pending work it has not changed.
+    ///
     /// # Errors
     ///
     /// Returns what [`write_structure`](Self::write_structure) does, and [`TreeError::Io`] when the
@@ -207,6 +210,13 @@ impl Staging {
         recorded: &TreeStructure,
         staged: &TreeStructure,
     ) -> Result<(), TreeError> {
+        if staged == recorded {
+            files::remove(&self.structure_path())?;
+            files::remove(&self.entry_updates_path())?;
+
+            return Ok(());
+        }
+
         self.write_structure(staged)?;
 
         self.write_entry_updates(&updates_between(recorded, staged))
@@ -863,6 +873,28 @@ mod tests {
         assert_eq!(staging.entry_updates().unwrap().len(), 1);
 
         staging.write_structure(&recorded).unwrap();
+        assert_eq!(staging.entry_updates().unwrap(), Vec::new());
+    }
+
+    /// A staged structure that holds what the tree records stages nothing, so the tree does not
+    /// read as pending a change it does not hold.
+    #[test]
+    fn a_staged_structure_equal_to_the_record_stages_nothing() {
+        let root = scratch("equal");
+        let staging = Staging::new(&root);
+        let recorded = TreeStructure::build(
+            None,
+            [TreeEntry::file(
+                "a.psd",
+                FileMode::Regular,
+                Key::new([1; 32]),
+            )],
+        )
+        .unwrap();
+
+        staging.write_staged(&recorded, &recorded).unwrap();
+
+        assert_eq!(staging.structure().unwrap(), None);
         assert_eq!(staging.entry_updates().unwrap(), Vec::new());
     }
 }

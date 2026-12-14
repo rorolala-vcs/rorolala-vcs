@@ -4871,10 +4871,14 @@ internal static partial class RorolalaBinding
     internal static extern RorolalaResult rola_storage_manifest(nint directory, nint hash);
 
     /// <summary>
-    /// The structure of the tree whose root node is stored under `hash`, as the entries a tree version
+    /// The structure of the tree stored under the root key `hash`, as the entries its version names.
     ///
-    /// A `RolaTreeEntries *` the caller releases with `free_rola_tree_entries`. A failure is a
-    /// `RolaStorageError *` the caller releases with `free_rola_storage_error`.
+    /// A `RolaTreeEntries *` the caller releases with `free_rola_tree_entries`. `_count` answers how
+    /// many entries it holds; `_at` answers a `RolaTreeEntry *` the caller releases with
+    /// `free_rola_tree_entry`. A path that is a position crosses with `kind` as `entry`,
+    /// `entry_target_kind` as `file` or `tree`, and `uuid`, `version`, `owner`, `description` and
+    /// `preference` carrying the record it pins; a path that is not answers empty for those six. A
+    /// failure is a `RolaStorageError *` the caller releases with `free_rola_storage_error`.
     ///
     /// Returns a result:
     /// - `Ok`: `RolaTreeEntries *`, owned; release it with `free_rola_tree_entries`
@@ -6478,7 +6482,7 @@ internal static partial class RorolalaBinding
     internal static extern nint rola_history_operation_change(nint self, nuint index);
 
     /// <summary>
-    /// What kind of thing changed: `entry`, `path`, `uuid`, `file` or `file_moved`.
+    /// What kind of thing changed: `entry`, `path`, `uuid`, `file`, `file_moved` or `tree_staged`.
     /// </summary>
     [DllImport("rorolala", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
     internal static extern nint rola_history_change_kind(nint self);
@@ -6636,6 +6640,42 @@ internal static partial class RorolalaBinding
     /// </summary>
     [DllImport("rorolala", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
     internal static extern nint rola_tree_entry_kind(nint self);
+
+    /// <summary>
+    /// What a position pins: `file` or `tree`, or an empty string when the path is not a position.
+    /// </summary>
+    [DllImport("rorolala", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+    internal static extern nint rola_tree_entry_entry_target_kind(nint self);
+
+    /// <summary>
+    /// The `Uuid` a position follows, or an empty string when the path is not a position.
+    /// </summary>
+    [DllImport("rorolala", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+    internal static extern nint rola_tree_entry_uuid(nint self);
+
+    /// <summary>
+    /// The version a position pins, as hex, or an empty string when the path is not a position.
+    /// </summary>
+    [DllImport("rorolala", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+    internal static extern nint rola_tree_entry_version(nint self);
+
+    /// <summary>
+    /// The account that holds a position, or an empty string when none does or the path is not a position.
+    /// </summary>
+    [DllImport("rorolala", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+    internal static extern nint rola_tree_entry_owner(nint self);
+
+    /// <summary>
+    /// What a position says about itself, or an empty string when the path is not a position.
+    /// </summary>
+    [DllImport("rorolala", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+    internal static extern nint rola_tree_entry_description(nint self);
+
+    /// <summary>
+    /// The cut a position prefers, or an empty string when none is named or the path is not a position.
+    /// </summary>
+    [DllImport("rorolala", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+    internal static extern nint rola_tree_entry_preference(nint self);
 
     /// <summary>
     /// The mode, when the entry is a file: `regular` or `executable`.

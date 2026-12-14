@@ -20,10 +20,13 @@ use log::info;
 use rorolala_auth::Account;
 use rorolala_errors::Failure as _;
 use rorolala_ignore::IgnoreRuleSet;
-use rorolala_layout::{EntryKind, Layout, LayoutError, LayoutPath};
+use rorolala_layout::{EntryKind, Layout, LayoutError, LayoutPath, MutableData};
 use rorolala_protocol::VaultAddress;
 use rorolala_storage::{Blake3Hash, Key, StorageSet};
-use rorolala_tree::{EntryKind as TreeEntryKind, Staging, Tree, TreeStructure};
+use rorolala_tree::{
+    Change as TreeChange, ChangeKind as TreeChangeKind, EntryKind as TreeEntryKind, EntryRecord,
+    Staging, Tree, TreeReader, TreeStatus, TreeStructure,
+};
 use rorolala_utils_constants::WORKSPACE_IGNORE_RULES_DIR;
 use rorolala_utils_lazyffi::lazyffi;
 use rorolala_utils_location::{Locate as _, normalize};
@@ -39,6 +42,8 @@ use uuid::Uuid;
 
 use crate::fetch::Sources;
 use crate::status::{VariantMove, variant_moves};
+use crate::write::bring::write_worktree;
+use crate::write::entry::{self, PlaceKind, Position};
 use crate::write::request::{Common, WriteCommon};
 use crate::write::storage::extract_file;
 use crate::write::{
@@ -325,6 +330,11 @@ pub enum Refusal {
         /// What was named.
         path: String,
     },
+    /// The path is an ordinary file inside a tree, which alignment does not settle.
+    NotAnEntry {
+        /// What was named.
+        path: String,
+    },
     /// The path is not one the Layout names and the tree does not hold.
     NotLost {
         /// What was named.
@@ -604,20 +614,41 @@ fn settle_outcome(
     }
 
     let root = normalize(carry.workspace.get_root());
-    let target = resolve(carry.cwd, given);
+    let target = match target_of(carry, &root, given, options) {
+        Ok(target) => target,
+        Err(Stop::Refused(refusal)) => return Settled::of(Ok(Outcome::Refused(refusal))),
+        Err(Stop::Failed(error)) => return Settled::of(Err(error)),
+    };
 
-    // A tree is one unit of work: `--restore` and `--restore-delete` put the whole of it back to
-    // what the Layout records, rather than a file's content at a path. A move is settled as one
-    // entry like a file's, so the modes that act on an entry go on to the reading below.
+    let tree_path = match &target {
+        Target::Entry(entry) => {
+            let sources = match sources_of(carry) {
+                Ok(sources) => sources,
+                Err(error) => return Settled::of(Err(error)),
+            };
+            let outcome = settle_entry(
+                carry,
+                &root,
+                entry,
+                mode,
+                options,
+                sources.as_ref(),
+                cancellation,
+            );
+            let took = sources.as_ref().map_or_else(Vec::new, Sources::took);
+
+            return Settled { outcome, took };
+        }
+        Target::Layout { tree } => tree.clone(),
+    };
+
+    // A tree root is one unit of work: `--restore` and `--restore-delete` put the whole of it back
+    // to what the Layout records, rather than a file's content at a path. A move and a deletion
+    // are settled as the one Layout entry the tree is.
     //
     // Which paths are trees is read from the Layout rather than from the mark on disk: a tree whose
     // directory was deleted has no mark to find, and what a restore writes then is the whole tree
     // again, mark and baseline included, rather than the structure's bytes in a file at its path.
-    let tree_path = target
-        .strip_prefix(&root)
-        .ok()
-        .and_then(|relative| find_tracked_tree(carry.layout, relative));
-
     if let Some(tree_path) = &tree_path {
         if matches!(mode, Mode::Restore | Mode::RestoreDelete) {
             return Settled::of(restore_tracked_tree(
@@ -629,23 +660,14 @@ fn settle_outcome(
             ));
         }
 
-        if matches!(mode, Mode::RestoreModify | Mode::RestoreStaged) {
-            return Settled::of(restore_tracked_file(
-                carry,
-                &root,
-                tree_path,
-                &target,
-                mode,
-                cancellation,
-            ));
-        }
-
         // A per-file content mode has nothing to settle for a tree, and a move the reading found is
         // a move of the entry rather than of a file inside it.
-        if !matches!(
-            mode,
-            Mode::Rename | Mode::Delete | Mode::Move(_) | Mode::RestoreMove
-        ) {
+        if matches!(mode, Mode::RestoreModify | Mode::RestoreStaged)
+            || !matches!(
+                mode,
+                Mode::Rename | Mode::Delete | Mode::Move(_) | Mode::RestoreMove
+            )
+        {
             return Settled::of(Ok(Outcome::Refused(Refusal::TreeUnsupported)));
         }
     }
@@ -949,6 +971,7 @@ impl WriteAlignRefusal {
         match refusal {
             Refusal::Ignored { path }
             | Refusal::NotLost { path }
+            | Refusal::NotAnEntry { path }
             | Refusal::NotModified { path }
             | Refusal::NotStaged { path }
             | Refusal::NotRestorable { path }
@@ -1035,6 +1058,7 @@ const fn refusal_word(refusal: &Refusal) -> &'static str {
     match refusal {
         Refusal::Argument => "argument",
         Refusal::Ignored { .. } => "ignored",
+        Refusal::NotAnEntry { .. } => "not_an_entry",
         Refusal::NotLost { .. } => "not_lost",
         Refusal::NotModified { .. } => "not_modified",
         Refusal::NotStaged { .. } => "not_staged",
@@ -1479,6 +1503,228 @@ fn find_tracked_tree(layout: &Layout, relative: &Path) -> Option<LayoutPath> {
     }
 }
 
+/// Where a path a run named sits: a Layout path, or a position a tree holds.
+enum Target {
+    /// A path settled against the outer reading: outside any tree, or a tree's own root.
+    Layout {
+        /// The tree the path is the root of, when it is one.
+        tree: Option<LayoutPath>,
+    },
+    /// A position a tree holds, settled as the entry it is.
+    Entry(Box<EntryTarget>),
+}
+
+/// A position inside a tree, as a run reads it.
+struct EntryTarget {
+    /// The tree that holds it.
+    tree: Tree,
+    /// The tree's path in the Layout.
+    tree_path: LayoutPath,
+    /// The target's path, from the Workspace root.
+    path: LayoutPath,
+    /// The target's path, from the tree root, `/` separated.
+    relative: String,
+    /// Where the position is held in the tree's base structure, tree-root relative.
+    ///
+    /// It is `relative` when the structure holds the position there, and where the entry is when
+    /// the target is the destination side of a move the reading found.
+    held: String,
+    /// What the position records.
+    record: EntryRecord,
+    /// The tree's reading of what it records, stages and holds in the work.
+    status: TreeStatus,
+    /// Whether the tree's own staging structure holds the position outright.
+    direct: bool,
+}
+
+/// Runs `read` with the four records a position resolution reads.
+fn with_scope<T>(
+    carry: &Carry<'_>,
+    read: impl FnOnce(&entry::Scope<'_>) -> Result<T, WriteError>,
+) -> Result<T, WriteError> {
+    let Some(store) = carry.storage else {
+        return Err(WriteError::NoStore);
+    };
+    let Some(index) = carry.index else {
+        return Err(WriteError::NoIndex);
+    };
+    let runtime = tokio::runtime::Runtime::new().map_err(internal)?;
+    let scope = entry::Scope {
+        workspace: carry.workspace,
+        layout: carry.layout,
+        index,
+        store,
+        runtime: &runtime,
+    };
+
+    read(&scope)
+}
+
+/// The path of `target` from `tree_root`, `/` separated, when it is strictly inside the tree.
+fn relative_to(tree_root: &Path, target: &Path) -> Option<String> {
+    let relative = target.strip_prefix(tree_root).ok()?;
+    if relative.as_os_str().is_empty() {
+        return None;
+    }
+
+    relative
+        .components()
+        .map(|component| component.as_os_str().to_str().map(str::to_owned))
+        .collect::<Option<Vec<_>>>()
+        .map(|parts| parts.join("/"))
+}
+
+/// The tree a destination path lands in, read from the directory holding it.
+///
+/// The directory itself is not asked, so a Layout tree moved into another tree is a place inside
+/// the tree that now holds it rather than a tree of its own, mark and all.
+fn target_tree(root: &Path, target: &LayoutPath) -> Option<entry::InsideTree> {
+    let disk = normalize(&root.join(target.to_path_buf()));
+    let parent = disk.parent()?;
+    let tree = Tree::locate(root, parent).ok()?;
+    let relative = disk.strip_prefix(tree.root()).ok()?;
+    let parts = relative
+        .components()
+        .map(|component| component.as_os_str().to_str().map(str::to_owned))
+        .collect::<Option<Vec<_>>>()?;
+    let path = parts.join("/");
+
+    (!path.is_empty()).then_some(entry::InsideTree { tree, path })
+}
+
+/// The Layout path of `relative` inside the tree at `tree_path`, or the relative path itself for a
+/// root tree.
+fn layout_in(tree_path: &LayoutPath, relative: &str) -> Option<LayoutPath> {
+    if tree_path.is_root() {
+        LayoutPath::from_relative(Path::new(relative)).ok()
+    } else {
+        LayoutPath::new(&format!("{}/{}", tree_path.as_str(), relative)).ok()
+    }
+}
+
+/// The move the tree's reading found for `relative`, when it found one for a position.
+fn rename_in<'a>(status: &'a TreeStatus, relative: &str) -> Option<&'a TreeChange> {
+    status
+        .unstaged
+        .iter()
+        .chain(status.staged.iter())
+        .find(|change| {
+            change.change == TreeChangeKind::Renamed
+                && change.record.is_some()
+                && (change.path == relative || change.old_path.as_deref() == Some(relative))
+        })
+}
+
+/// The path `given` names, as a Layout path, a tree root, or a position inside a tree.
+fn target_of(
+    carry: &Carry<'_>,
+    root: &Path,
+    given: &str,
+    options: Options,
+) -> Result<Target, Stop> {
+    let absolute = normalize(&resolve(carry.cwd, given));
+    let relative = absolute
+        .strip_prefix(root)
+        .map_err(|_| Stop::Refused(Refusal::Argument))?;
+    let path = if relative.as_os_str().is_empty() {
+        LayoutPath::root()
+    } else {
+        LayoutPath::from_relative(relative).map_err(|_| Stop::Refused(Refusal::Argument))?
+    };
+    let tree_path = find_tracked_tree(carry.layout, relative);
+    let tree_root = tree_path
+        .as_ref()
+        .map(|tree| normalize(&root.join(tree.to_path_buf())));
+    let is_tree_root = tree_root.as_ref().is_some_and(|root| absolute == *root);
+
+    if carry.layout.id_of(&path).is_some() {
+        return Ok(Target::Layout {
+            tree: is_tree_root.then_some(tree_path).flatten(),
+        });
+    }
+
+    let Some(tree_path) = tree_path else {
+        return Ok(Target::Layout { tree: None });
+    };
+    if is_tree_root {
+        return Ok(Target::Layout {
+            tree: Some(tree_path),
+        });
+    }
+
+    let Some(tree_root) = tree_root else {
+        return Ok(Target::Layout { tree: None });
+    };
+    let Some(inside) = relative_to(&tree_root, &absolute) else {
+        return Ok(Target::Layout { tree: None });
+    };
+
+    let Ok(tree) = Tree::open(root, &tree_root) else {
+        // A tree whose directory or mark is gone has no structure to read; a path inside it is
+        // settled as the whole tree the Layout still names, the way a tree root is.
+        return Ok(Target::Layout {
+            tree: Some(tree_path),
+        });
+    };
+
+    let read = with_scope(carry, |scope| {
+        let status = scope
+            .runtime
+            .block_on(tree.status(
+                carry.layout,
+                scope.index,
+                scope.store,
+                carry.rules.clone(),
+                options.include_ignored,
+            ))
+            .map_err(internal)?;
+        let base = entry::base_structure(scope, &tree)?;
+
+        let (held, record, direct) = if let Some(record) = entry::record_at(scope, &base, &inside)?
+        {
+            let direct = base
+                .entry(&inside)
+                .is_some_and(|entry| entry.kind() == TreeEntryKind::Entry);
+            (inside.clone(), record, direct)
+        } else {
+            let Some(change) = rename_in(&status, &inside) else {
+                return Ok(None);
+            };
+            let Some(record) = change.record.clone() else {
+                return Ok(None);
+            };
+            let held = if change.path == inside {
+                change.old_path.clone().unwrap_or_else(|| inside.clone())
+            } else {
+                change.path.clone()
+            };
+            let direct = base
+                .entry(&held)
+                .is_some_and(|entry| entry.kind() == TreeEntryKind::Entry);
+            (held, record, direct)
+        };
+
+        Ok(Some(EntryTarget {
+            tree: tree.clone(),
+            tree_path: tree_path.clone(),
+            path: path.clone(),
+            relative: inside,
+            held,
+            record,
+            status,
+            direct,
+        }))
+    });
+
+    match read {
+        Ok(Some(entry)) => Ok(Target::Entry(Box::new(entry))),
+        Ok(None) => Err(Stop::Refused(Refusal::NotAnEntry {
+            path: path.as_str().to_owned(),
+        })),
+        Err(error) => Err(Stop::Failed(error)),
+    }
+}
+
 /// The prefix the paths under `relative` share, or `""` for the Workspace root itself, which is the
 /// one directory with no name of its own.
 fn prefix(relative: &Path) -> String {
@@ -1516,6 +1762,772 @@ fn rename_of<'a>(diff: &'a TreeDiff, path: &LayoutPath) -> Option<&'a PathRename
         .find(|pair| &pair.from == path || &pair.to == path)
 }
 
+/// The path of `entry` in the work.
+fn entry_disk(root: &Path, entry: &EntryTarget) -> PathBuf {
+    root.join(entry.path.to_path_buf())
+}
+
+/// The creator and message a version made for a position inside a pinned tree is recorded with.
+fn nested_author(carry: &Carry<'_>) -> Result<(String, &'static str), Stop> {
+    let Some(account) = carry.account else {
+        return Err(WriteError::NoAccount.into());
+    };
+
+    Ok((account.name(), "align entry"))
+}
+
+/// Whether the work no longer holds the entry where the tree's structure does.
+fn entry_lost(entry: &EntryTarget, root: &Path) -> bool {
+    let disk = entry_disk(root, entry);
+
+    !disk.exists() && rename_in(&entry.status, &entry.relative).is_none()
+}
+
+/// Whether the work at `entry` differs from what the position pins.
+fn entry_modified(entry: &EntryTarget, root: &Path) -> Result<bool, Stop> {
+    let disk = entry_disk(root, entry);
+    if fs::symlink_metadata(&disk).is_err() {
+        return Ok(false);
+    }
+
+    if entry.direct {
+        return Ok(entry.status.unstaged.iter().any(|change| {
+            change.path == entry.relative
+                && change.change == TreeChangeKind::Modified
+                && change.record.is_some()
+        }));
+    }
+
+    Ok(!work_matches(&entry.record, &disk)?)
+}
+
+/// Whether the work at `disk` is what `record` pins.
+fn work_matches(record: &EntryRecord, disk: &Path) -> Result<bool, Stop> {
+    if !record.is_tree() {
+        return Ok(fingerprint::read(disk)
+            .is_ok_and(|found| found.digest() == *record.projection().digest()));
+    }
+    if !disk.is_dir() {
+        return Ok(false);
+    }
+
+    let rules = rorolala_tree::TreeRules::empty(IgnoreRuleSet::empty());
+    let scanned = rorolala_tree::scan(disk, &rules, &Cache::empty(), &TreeStructure::empty(), true)
+        .map_err(internal)?;
+    let structure = scanned
+        .structure
+        .with_description(record.pinned_description().copied());
+    let Ok(nodes) = rorolala_tree::TreeNodes::from_structure(&structure) else {
+        return Ok(false);
+    };
+
+    Ok(nodes.root() == *record.projection())
+}
+
+/// Whether the tree's base structure holds a position directly at `path`.
+fn staged_holds(carry: &Carry<'_>, entry: &EntryTarget, path: &str) -> Result<bool, Stop> {
+    with_scope(carry, |scope| {
+        let base = entry::base_structure(scope, &entry.tree)?;
+
+        Ok(base
+            .entry(path)
+            .is_some_and(|held| held.kind() == TreeEntryKind::Entry))
+    })
+    .map_err(Stop::Failed)
+}
+
+/// Takes the position at `path` out of the tree's staging area, as a version when it is held
+/// inside a pinned tree and as the tree's own structure when it is held outright.
+fn remove_staged(carry: &Carry<'_>, entry: &EntryTarget, path: &str) -> Result<(), Stop> {
+    if staged_holds(carry, entry, path)? {
+        return with_scope(carry, |scope| {
+            entry::remove(
+                scope,
+                &entry::Located {
+                    id: entry.record.id(),
+                    data: entry.record.data(),
+                    position: Position::Entry {
+                        tree: entry.tree.clone(),
+                        path: path.to_owned(),
+                    },
+                },
+            )
+        })
+        .map_err(Stop::Failed);
+    }
+
+    let (creator, message) = nested_author(carry)?;
+    with_scope(carry, |scope| {
+        entry::remove_position(scope, &entry.tree, path, &creator, message)
+    })
+    .map_err(Stop::Failed)
+}
+
+/// Places `record` at `path` in `tree`'s staging area, refusing a path the tree already holds.
+fn place_staged(
+    carry: &Carry<'_>,
+    tree: &Tree,
+    path: &str,
+    record: &EntryRecord,
+    label: &str,
+) -> Result<(), Stop> {
+    let place =
+        with_scope(carry, |scope| entry::place_free(scope, tree, path)).map_err(Stop::Failed)?;
+    let Some(place) = place else {
+        return Err(Refusal::Move {
+            path: label.to_owned(),
+            kind: MoveKind::Tracked,
+        }
+        .into());
+    };
+
+    if place == PlaceKind::Direct {
+        return with_scope(carry, |scope| {
+            entry::place(scope, tree, path, record.clone())
+        })
+        .map_err(Stop::Failed);
+    }
+
+    let (creator, message) = nested_author(carry)?;
+    with_scope(carry, |scope| {
+        entry::write_inside(scope, tree, path, record, &creator, message)
+    })
+    .map_err(Stop::Failed)
+}
+
+/// Writes the content `record` pins at `disk`, bringing it from the Vaults when the store lacks it.
+fn write_entry_work(
+    carry: &Carry<'_>,
+    content: &Content<'_, '_>,
+    record: &EntryRecord,
+    disk: &Path,
+    runtime: &tokio::runtime::Runtime,
+) -> Result<(), Stop> {
+    let Some(store) = content.storage else {
+        return Err(WriteError::NoStore.into());
+    };
+
+    if record.is_tree() {
+        if disk.is_file() {
+            return Err(Refusal::Failed {
+                cause: carry.messages.unsupported.clone(),
+            }
+            .into());
+        }
+
+        let projection = *record.projection();
+        let structure = if let Some(sources) = content.sources {
+            match sources.bring_tree(store, projection) {
+                Ok(Some(structure)) => structure,
+                Ok(None) => {
+                    return Err(Refusal::Failed {
+                        cause: carry.messages.unsupported.clone(),
+                    }
+                    .into());
+                }
+                Err(_) => {
+                    return Err(WriteError::Tree {
+                        reason: "the tree a position pins could not be brought".to_owned(),
+                    }
+                    .into());
+                }
+            }
+        } else {
+            runtime
+                .block_on(TreeReader::new(store, projection).structure())
+                .map_err(|error| WriteError::Tree {
+                    reason: error.to_string(),
+                })?
+        };
+        if let Some(sources) = content.sources {
+            sources.bring_structure(store, &structure);
+        }
+
+        return write_worktree(disk, &structure, store, runtime)
+            .map_err(|reason| Stop::Failed(WriteError::Tree { reason }));
+    }
+
+    if disk.is_dir() {
+        return Err(Refusal::Failed {
+            cause: carry.messages.unsupported.clone(),
+        }
+        .into());
+    }
+
+    let key = *record.projection().digest();
+    write_stored(content, runtime, key, disk)
+}
+
+/// Writes the tree `record` pins over `disk`.
+fn write_pinned_tree(
+    disk: &Path,
+    record: &EntryRecord,
+    store: &StorageSet,
+    runtime: &tokio::runtime::Runtime,
+) -> Result<(), Stop> {
+    let structure = runtime
+        .block_on(TreeReader::new(store, *record.projection()).structure())
+        .map_err(|error| WriteError::Tree {
+            reason: error.to_string(),
+        })?;
+
+    write_worktree(disk, &structure, store, runtime)
+        .map_err(|reason| Stop::Failed(WriteError::Tree { reason }))
+}
+
+/// Confirms a loss the tree's reading found for an entry.
+fn entry_delete(carry: &Carry<'_>, root: &Path, entry: &EntryTarget) -> Result<Item, Stop> {
+    if !entry_lost(entry, root) {
+        return Err(Refusal::NotLost {
+            path: entry.path.as_str().to_owned(),
+        }
+        .into());
+    }
+
+    remove_staged(carry, entry, &entry.held)?;
+
+    Ok(Item {
+        did: Did::Deleted,
+        what: entry.path.as_str().to_owned(),
+    })
+}
+
+/// Confirms the move the tree's reading found for an entry.
+fn entry_rename_confirm(carry: &Carry<'_>, entry: &EntryTarget) -> Result<Item, Stop> {
+    let no_rename = || Refusal::NoRename {
+        path: entry.path.as_str().to_owned(),
+    };
+    let Some(pair) = rename_in(&entry.status, &entry.relative) else {
+        return Err(no_rename().into());
+    };
+    let Some(old) = pair.old_path.clone() else {
+        return Err(no_rename().into());
+    };
+    let new = pair.path.clone();
+    let Some(old_layout) = layout_in(&entry.tree_path, &old) else {
+        return Err(WriteError::Internal {
+            reason: "the move names no path the Layout reads".to_owned(),
+        }
+        .into());
+    };
+    let Some(new_layout) = layout_in(&entry.tree_path, &new) else {
+        return Err(WriteError::Internal {
+            reason: "the move names no path the Layout reads".to_owned(),
+        }
+        .into());
+    };
+
+    if !staged_holds(carry, entry, &old)? && !staged_holds(carry, entry, &new)? {
+        return Err(no_rename().into());
+    }
+
+    if !staged_holds(carry, entry, &new)? {
+        remove_staged(carry, entry, &old)?;
+        place_staged(carry, &entry.tree, &new, &entry.record, new_layout.as_str())?;
+    }
+
+    Ok(Item {
+        did: Did::Moved,
+        what: format!("{old_layout} -> {new_layout}"),
+    })
+}
+
+/// Takes back a move the tree's reading paired, leaving the entry out of staging and its work
+/// untracked where it was moved to.
+fn entry_break(carry: &Carry<'_>, entry: &EntryTarget) -> Result<Item, Stop> {
+    let no_rename = || Refusal::NoRename {
+        path: entry.path.as_str().to_owned(),
+    };
+    let Some(pair) = rename_in(&entry.status, &entry.relative) else {
+        return Err(no_rename().into());
+    };
+    let Some(old) = pair.old_path.clone() else {
+        return Err(no_rename().into());
+    };
+    let new = pair.path.clone();
+    let Some(old_layout) = layout_in(&entry.tree_path, &old) else {
+        return Err(no_rename().into());
+    };
+    let Some(new_layout) = layout_in(&entry.tree_path, &new) else {
+        return Err(no_rename().into());
+    };
+
+    let held = if staged_holds(carry, entry, &new)? {
+        new
+    } else if staged_holds(carry, entry, &old)? {
+        old
+    } else {
+        return Err(no_rename().into());
+    };
+    remove_staged(carry, entry, &held)?;
+
+    Ok(Item {
+        did: Did::Broke,
+        what: format!("{old_layout} / {new_layout}"),
+    })
+}
+
+/// Puts a deleted entry's content back in the work, without touching the tree's staging area.
+fn entry_restore_delete(
+    carry: &Carry<'_>,
+    root: &Path,
+    entry: &EntryTarget,
+    content: &Content<'_, '_>,
+) -> Result<Item, Stop> {
+    if !entry_lost(entry, root) {
+        return Err(Refusal::NotLost {
+            path: entry.path.as_str().to_owned(),
+        }
+        .into());
+    }
+
+    let runtime = tokio::runtime::Runtime::new().map_err(internal)?;
+    write_entry_work(
+        carry,
+        content,
+        &entry.record,
+        &entry_disk(root, entry),
+        &runtime,
+    )?;
+
+    Ok(Item {
+        did: Did::RestoredDelete,
+        what: entry.path.as_str().to_owned(),
+    })
+}
+
+/// Puts a moved entry back where the tree's structure holds it, in the work and in staging.
+fn entry_restore_move(
+    carry: &Carry<'_>,
+    root: &Path,
+    entry: &EntryTarget,
+    content: &Content<'_, '_>,
+    completely: bool,
+    cancellation: &Cancellation,
+) -> Result<Item, Stop> {
+    if cancellation.is_cancelled() {
+        return Err(WriteError::Cancelled.into());
+    }
+
+    let no_rename = || Refusal::NoRename {
+        path: entry.path.as_str().to_owned(),
+    };
+    let Some(pair) = rename_in(&entry.status, &entry.relative) else {
+        return Err(no_rename().into());
+    };
+    let Some(old) = pair.old_path.clone() else {
+        return Err(no_rename().into());
+    };
+    let new = pair.path.clone();
+    let Some(old_layout) = layout_in(&entry.tree_path, &old) else {
+        return Err(no_rename().into());
+    };
+    let Some(new_layout) = layout_in(&entry.tree_path, &new) else {
+        return Err(no_rename().into());
+    };
+    let old_disk = root.join(old_layout.to_path_buf());
+    let new_disk = root.join(new_layout.to_path_buf());
+
+    if staged_holds(carry, entry, &new)? && !staged_holds(carry, entry, &old)? {
+        remove_staged(carry, entry, &new)?;
+        place_staged(carry, &entry.tree, &old, &entry.record, old_layout.as_str())?;
+    }
+
+    if old_disk.exists() {
+        return Err(Refusal::RestoreExists {
+            path: old_layout.to_string(),
+        }
+        .into());
+    }
+    if !new_disk.exists() {
+        return Err(Refusal::Move {
+            path: new_layout.to_string(),
+            kind: MoveKind::Missing,
+        }
+        .into());
+    }
+    if let Some(parent) = old_disk.parent() {
+        fs::create_dir_all(parent).map_err(internal)?;
+    }
+    fs::rename(&new_disk, &old_disk).map_err(internal)?;
+
+    let what = format!("{old_layout} <- {new_layout}");
+    if completely {
+        if entry.record.is_tree() && old_disk.is_dir() {
+            fs::remove_dir_all(&old_disk).map_err(internal)?;
+        }
+        let runtime = tokio::runtime::Runtime::new().map_err(internal)?;
+        write_entry_work(carry, content, &entry.record, &old_disk, &runtime)?;
+
+        return Ok(Item {
+            did: Did::RestoredCompletely,
+            what,
+        });
+    }
+
+    Ok(Item {
+        did: Did::RestoredMove,
+        what,
+    })
+}
+
+/// Puts one entry back to what the tree records or what it has staged, as `--restore-modify` and
+/// `--restore-staged` ask.
+fn entry_restore_file(
+    carry: &Carry<'_>,
+    root: &Path,
+    entry: &EntryTarget,
+    content: &Content<'_, '_>,
+    staged: bool,
+    cancellation: &Cancellation,
+) -> Result<Outcome, WriteError> {
+    if cancellation.is_cancelled() {
+        return Err(WriteError::Cancelled);
+    }
+
+    let found: Result<EntryRecord, Refusal> = with_scope(carry, |scope| {
+        let structure = if staged {
+            match entry.tree.staging().structure().map_err(internal)? {
+                Some(structure) => structure,
+                None => {
+                    return Ok(Err(Refusal::NotStaged {
+                        path: entry.path.as_str().to_owned(),
+                    }));
+                }
+            }
+        } else {
+            let recorded = scope
+                .runtime
+                .block_on(entry.tree.recorded(carry.layout, scope.index, scope.store))
+                .map_err(internal)?;
+            let Some(recorded) = recorded else {
+                return Ok(Err(Refusal::Failed {
+                    cause: carry.messages.not_recorded.clone(),
+                }));
+            };
+            recorded.structure
+        };
+
+        match entry::record_at(scope, &structure, &entry.relative)? {
+            Some(record) => Ok(Ok(record)),
+            None if staged => Ok(Err(Refusal::NotStaged {
+                path: entry.path.as_str().to_owned(),
+            })),
+            None => Ok(Err(Refusal::NotModified {
+                path: entry.path.as_str().to_owned(),
+            })),
+        }
+    })?;
+    let record = match found {
+        Ok(record) => record,
+        Err(refusal) => return Ok(Outcome::Refused(refusal)),
+    };
+
+    let disk = entry_disk(root, entry);
+    if entry.direct {
+        let mode = if staged {
+            Mode::RestoreStaged
+        } else {
+            Mode::RestoreModify
+        };
+
+        return restore_tracked_file(carry, root, &entry.tree_path, &disk, &mode, cancellation);
+    }
+
+    let runtime = tokio::runtime::Runtime::new().map_err(internal)?;
+    match write_entry_work(carry, content, &record, &disk, &runtime) {
+        Ok(()) => Ok(Outcome::TreeFile {
+            path: disk.display().to_string(),
+            staged,
+        }),
+        Err(Stop::Refused(refusal)) => Ok(Outcome::Refused(refusal)),
+        Err(Stop::Failed(error)) => Err(error),
+    }
+}
+
+/// Puts one entry back to what it should be, choosing the operation the tree's reading found.
+fn entry_restore_auto(
+    carry: &Carry<'_>,
+    root: &Path,
+    entry: &EntryTarget,
+    content: &Content<'_, '_>,
+    cancellation: &Cancellation,
+) -> Result<Item, Stop> {
+    if rename_in(&entry.status, &entry.relative).is_some() {
+        return entry_restore_move(carry, root, entry, content, false, cancellation);
+    }
+    if entry_lost(entry, root) {
+        return entry_restore_delete(carry, root, entry, content);
+    }
+    if entry_modified(entry, root)? {
+        let runtime = tokio::runtime::Runtime::new().map_err(internal)?;
+        write_entry_work(
+            carry,
+            content,
+            &entry.record,
+            &entry_disk(root, entry),
+            &runtime,
+        )?;
+
+        return Ok(Item {
+            did: Did::RestoredModify,
+            what: entry.path.as_str().to_owned(),
+        });
+    }
+
+    Err(Refusal::NotRestorable {
+        path: entry.path.as_str().to_owned(),
+    }
+    .into())
+}
+
+/// Moves a position a tree holds to a place inside a tree.
+fn move_entry_into_tree(
+    carry: &Carry<'_>,
+    entry: &EntryTarget,
+    inside: &entry::InsideTree,
+    target: &LayoutPath,
+) -> Result<(), Stop> {
+    let same_tree = inside.tree.root() == entry.tree.root();
+    let target_path = inside.path.as_str();
+    if same_tree
+        && (target_path == entry.held || target_path.starts_with(&format!("{}/", entry.held)))
+    {
+        return Err(Refusal::Move {
+            path: target.to_string(),
+            kind: MoveKind::Tracked,
+        }
+        .into());
+    }
+
+    let place = with_scope(carry, |scope| {
+        entry::place_free(scope, &inside.tree, target_path)
+    })
+    .map_err(Stop::Failed)?;
+    if place.is_none() {
+        return Err(Refusal::Move {
+            path: target.to_string(),
+            kind: MoveKind::Tracked,
+        }
+        .into());
+    }
+
+    remove_staged(carry, entry, &entry.held)?;
+    place_staged(
+        carry,
+        &inside.tree,
+        target_path,
+        &entry.record,
+        target.as_str(),
+    )
+}
+
+/// Moves the position a tree holds to the Layout path `to` names, as a staging change, as a Layout
+/// entry, or as both.
+fn entry_move(carry: &Carry<'_>, root: &Path, entry: &EntryTarget, to: &str) -> Result<Item, Stop> {
+    let Ok(target) = LayoutPath::new(to) else {
+        return Err(Refusal::Move {
+            path: to.to_owned(),
+            kind: MoveKind::Missing,
+        }
+        .into());
+    };
+    let disk = root.join(target.to_path_buf());
+    let missing = if entry.record.is_tree() {
+        !disk.is_dir()
+    } else {
+        !disk.is_file()
+    };
+    if missing {
+        return Err(Refusal::Move {
+            path: target.to_string(),
+            kind: MoveKind::Missing,
+        }
+        .into());
+    }
+
+    let what = format!("{} -> {}", entry.path, target);
+    if let Some(inside) = target_tree(root, &target) {
+        move_entry_into_tree(carry, entry, &inside, &target)?;
+
+        return Ok(Item {
+            did: Did::Asserted,
+            what,
+        });
+    }
+
+    if let Some(existing) = carry.layout.id_of(&target) {
+        return Err(Refusal::Move {
+            path: existing.to_string(),
+            kind: MoveKind::Tracked,
+        }
+        .into());
+    }
+    if carry.layout.entry(entry.record.id()).is_some() {
+        let existing = carry
+            .layout
+            .path_of(entry.record.id())
+            .unwrap_or_else(|| target.clone());
+        return Err(Refusal::Move {
+            path: existing.to_string(),
+            kind: MoveKind::Tracked,
+        }
+        .into());
+    }
+
+    remove_staged(carry, entry, &entry.held)?;
+
+    let data = entry.record.data();
+    let mut batch = carry.layout.batch();
+    batch
+        .create_file(entry.record.id(), data.clone(), &target)
+        .map_err(|error| layout_refusal(&error))?;
+    batch.commit().map_err(|error| layout_refusal(&error))?;
+
+    if entry.record.is_tree() {
+        with_scope(carry, |scope| {
+            entry::mark_tree(scope, &disk, entry.record.id(), &data)
+        })
+        .map_err(Stop::Failed)?;
+    }
+
+    Ok(Item {
+        did: Did::Asserted,
+        what,
+    })
+}
+
+/// Moves a Layout entry into a tree, taking the Layout entry out and writing the tree's position.
+fn layout_into_tree(
+    carry: &Carry<'_>,
+    root: &Path,
+    path: &LayoutPath,
+    id: Uuid,
+    data: &MutableData,
+    inside: &entry::InsideTree,
+    target: &LayoutPath,
+) -> Result<Item, Stop> {
+    let disk = root.join(target.to_path_buf());
+    let missing = if data.kind() == EntryKind::Tree {
+        !disk.is_dir()
+    } else {
+        !disk.is_file()
+    };
+    if missing {
+        return Err(Refusal::Move {
+            path: target.to_string(),
+            kind: MoveKind::Missing,
+        }
+        .into());
+    }
+
+    let place = with_scope(carry, |scope| {
+        entry::place_free(scope, &inside.tree, &inside.path)
+    })
+    .map_err(Stop::Failed)?;
+    let Some(place) = place else {
+        return Err(Refusal::Move {
+            path: target.to_string(),
+            kind: MoveKind::Tracked,
+        }
+        .into());
+    };
+
+    if data.kind() == EntryKind::Tree && disk.join(".rola-tree").is_dir() {
+        let tree = Tree::open(root, &disk).map_err(internal)?;
+        if tree.pending().map_err(internal)? {
+            return Err(Refusal::Failed {
+                cause: carry.messages.unsupported.clone(),
+            }
+            .into());
+        }
+    }
+
+    if place == PlaceKind::Direct {
+        let positioned = entry::Located {
+            id,
+            data: data.clone(),
+            position: Position::Entry {
+                tree: inside.tree.clone(),
+                path: inside.path.clone(),
+            },
+        };
+        with_scope(carry, |scope| entry::write_back(scope, &positioned, data))
+            .map_err(Stop::Failed)?;
+    } else {
+        let (creator, message) = nested_author(carry)?;
+        with_scope(carry, |scope| {
+            let projection = entry::projection_of(scope, data.version())?;
+            let record = entry::record_for(scope, id, data, projection)?;
+            entry::write_inside(
+                scope,
+                &inside.tree,
+                &inside.path,
+                &record,
+                &creator,
+                message,
+            )
+        })
+        .map_err(Stop::Failed)?;
+    }
+
+    carry
+        .layout
+        .remove_entry(id)
+        .map_err(|error| layout_refusal(&error))?;
+    if data.kind() == EntryKind::Tree {
+        entry::unmark_tree(&disk).map_err(Stop::Failed)?;
+    }
+
+    Ok(Item {
+        did: Did::Asserted,
+        what: format!("{path} -> {target}"),
+    })
+}
+
+/// Settles one path a tree holds as the entry it is.
+fn settle_entry(
+    carry: &Carry<'_>,
+    root: &Path,
+    entry: &EntryTarget,
+    mode: &Mode,
+    options: Options,
+    sources: Option<&Sources<'_>>,
+    cancellation: &Cancellation,
+) -> Result<Outcome, WriteError> {
+    let content = Content {
+        storage: carry.storage,
+        index: carry.index,
+        sources,
+    };
+
+    match mode {
+        Mode::Delete => single(entry_delete(carry, root, entry)),
+        Mode::Rename => single(entry_rename_confirm(carry, entry)),
+        Mode::Break => single(entry_break(carry, entry)),
+        Mode::Move(target) => single(entry_move(carry, root, entry, target)),
+        Mode::RestoreMove => single(entry_restore_move(
+            carry,
+            root,
+            entry,
+            &content,
+            options.completely,
+            cancellation,
+        )),
+        Mode::RestoreDelete => single(entry_restore_delete(carry, root, entry, &content)),
+        Mode::RestoreModify => {
+            entry_restore_file(carry, root, entry, &content, false, cancellation)
+        }
+        Mode::RestoreStaged => entry_restore_file(carry, root, entry, &content, true, cancellation),
+        Mode::Restore => single(entry_restore_auto(
+            carry,
+            root,
+            entry,
+            &content,
+            cancellation,
+        )),
+    }
+}
 /// Puts the tree a run named back to what the Layout records, making it where nothing is.
 ///
 /// # Errors
@@ -1724,9 +2736,30 @@ fn write_tree_entry(
     }
 
     match entry.kind() {
-        TreeEntryKind::File | TreeEntryKind::Entry => {
-            // A position pinning a file puts that file's content where it is; one pinning a tree
-            // puts a tree, which this path does not write.
+        TreeEntryKind::Entry => {
+            let Some(record) = entry.record() else {
+                return Err(unsupported().into());
+            };
+            if record.is_tree() {
+                if target.is_file() {
+                    return Err(unsupported().into());
+                }
+                let inside = runtime
+                    .block_on(TreeReader::new(store, *record.projection()).structure())
+                    .map_err(internal)?;
+                write_worktree(target, &inside, store, runtime)
+                    .map_err(|reason| WriteError::Tree { reason })?;
+            } else {
+                let Some(key) = entry.content() else {
+                    return Err(Refusal::TreeUnsupported.into());
+                };
+                if target.is_dir() {
+                    return Err(unsupported().into());
+                }
+                runtime.block_on(extract_file(store, key, target))?;
+            }
+        }
+        TreeEntryKind::File => {
             let Some(key) = entry.content() else {
                 return Err(Refusal::TreeUnsupported.into());
             };
@@ -1757,6 +2790,10 @@ fn write_tree_entry(
 ///
 /// What the version holds is written over the paths it names; `--completely` also takes out what the
 /// tree never recorded.
+#[allow(
+    clippy::too_many_lines,
+    reason = "one pass over the recorded structure, writing each path and then taking out what is stale"
+)]
 fn restore_tree(
     carry: &Carry<'_>,
     tree: &Tree,
@@ -1815,9 +2852,26 @@ fn restore_tree(
             TreeEntryKind::Directory => {
                 fs::create_dir_all(&disk).map_err(internal)?;
             }
-            TreeEntryKind::File | TreeEntryKind::Entry => {
-                // A position pinning a file holds that file's content; one pinning a tree holds a
-                // tree, which this loop does not write.
+            TreeEntryKind::Entry => {
+                let Some(record) = entry.record() else {
+                    continue;
+                };
+                if record.is_tree() {
+                    write_pinned_tree(&disk, record, store, &runtime)?;
+                    continue;
+                }
+                let Some(storage_key) = entry.content() else {
+                    continue;
+                };
+                if let Some(parent) = disk.parent() {
+                    fs::create_dir_all(parent).map_err(internal)?;
+                }
+                if holds(&disk, storage_key, &previous, entry.path()) {
+                    continue;
+                }
+                runtime.block_on(extract_file(store, storage_key, &disk))?;
+            }
+            TreeEntryKind::File => {
                 let Some(storage_key) = entry.content() else {
                     continue;
                 };
@@ -2269,6 +3323,14 @@ fn assert_move(
             kind: MoveKind::Tracked,
         }
         .into());
+    }
+
+    if let Some(inside) = target_tree(root, &target) {
+        let Some(data) = layout.entry(id) else {
+            return Err(not_lost().into());
+        };
+
+        return layout_into_tree(carry, root, path, id, &data, &inside, &target);
     }
 
     let disk = root.join(target.to_path_buf());
@@ -2736,19 +3798,26 @@ mod tests {
     use std::fs;
 
     use rorolala_ignore::IgnoreRuleSet;
-    use rorolala_layout::LayoutPath;
+    use rorolala_layout::{EntryKind, LayoutPath, MutableData};
+    use rorolala_storage::Codec;
+    use rorolala_tree::{
+        EntryKind as TreeEntryKind, EntryRecord, FileMode, Tree, TreeEntry, TreeNodes,
+        TreeStructure,
+    };
     use rorolala_utils_location::Locate as _;
     use rorolala_utils_progress::Progress;
     use rorolala_vault::Vault;
     use rorolala_vcs::VCSIndex;
     use rorolala_workspace::Workspace;
     use rorolala_workspace_analyze::tree_diff;
+    use uuid::Uuid;
 
     use super::{
         AlignMode, AlignRequest, Carry, Did, Item, Messages, Mode, MoveKind, Options, Outcome,
         Refusal, Settled, WriteAlign, align_entry, align_entry_at, align_vault_at,
         align_vault_entry, settle,
     };
+    use crate::write::entry;
     use crate::write::request::Common;
     use crate::write::track::batch::{TrackAgreed, TrackInput, TrackMessage};
     use crate::write::track::{
@@ -2868,6 +3937,7 @@ mod tests {
         let progress = Progress::silent();
         let index = VCSIndex::locate(dir);
         let storage = workspace.storage_set().ok();
+        let account = crate::keys::account_named("alice", Some(&workspace), None);
         let carry = Carry {
             workspace: &workspace,
             layout: &layout,
@@ -2875,7 +3945,7 @@ mod tests {
             rules: &rules,
             storage: storage.as_ref(),
             index: index.as_ref(),
-            account: None,
+            account: account.as_ref(),
             candidates: &[],
             offline: true,
             concurrency: 1,
@@ -3649,43 +4719,49 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
-    /// A file inside a tree is put back from the version the tree records, and a tree with nothing
-    /// staged has nothing to put back from.
+    /// A plain file inside a tree is not an entry, so alignment refuses it in every mode.
     #[test]
-    fn a_file_inside_a_tree_is_put_back_from_its_record() {
+    fn a_plain_file_inside_a_tree_is_not_an_entry() {
         let dir = tree_workspace("tree-file");
         record_tree(&dir, "tree");
         fs::write(dir.join("tree/a.txt"), b"two").unwrap();
 
-        let answer = settled(&dir, "tree/a.txt", &Mode::RestoreModify, Options::default());
-        assert!(matches!(
-            answer.outcome.expect("the file is put back"),
-            Outcome::TreeFile { staged: false, .. }
-        ));
-        assert_eq!(fs::read(dir.join("tree/a.txt")).unwrap(), b"one");
-
-        fs::write(dir.join("tree/a.txt"), b"three").unwrap();
-        assert!(matches!(
-            settled(&dir, "tree/a.txt", &Mode::RestoreStaged, Options::default()).outcome,
-            Ok(Outcome::Refused(Refusal::NotStaged { .. }))
-        ));
+        for mode in [
+            Mode::RestoreModify,
+            Mode::RestoreStaged,
+            Mode::Restore,
+            Mode::RestoreDelete,
+            Mode::Delete,
+            Mode::Rename,
+            Mode::Move("tree/moved.txt".to_owned()),
+        ] {
+            let answer = settled(&dir, "tree/a.txt", &mode, Options::default());
+            assert!(
+                matches!(
+                    answer.outcome.expect("the run answers"),
+                    Outcome::Refused(Refusal::NotAnEntry { path }) if path == "tree/a.txt"
+                ),
+                "{mode:?}"
+            );
+        }
+        assert_eq!(fs::read(dir.join("tree/a.txt")).unwrap(), b"two");
 
         let _ = fs::remove_dir_all(&dir);
     }
 
-    /// A file inside the root tree is put back from the record of the tree it sits in.
+    /// A plain file inside the root tree is not an entry either.
     #[test]
-    fn a_file_inside_a_root_tree_is_put_back_from_its_record() {
+    fn a_plain_file_inside_a_root_tree_is_not_an_entry() {
         let dir = root_tree_workspace("root-tree-file");
         record_tree(&dir, ".");
         fs::write(dir.join("a.txt"), b"two").unwrap();
 
         let answer = settled(&dir, "a.txt", &Mode::RestoreModify, Options::default());
         assert!(matches!(
-            answer.outcome.expect("the file is put back"),
-            Outcome::TreeFile { staged: false, .. }
+            answer.outcome.expect("the run answers"),
+            Outcome::Refused(Refusal::NotAnEntry { path }) if path == "a.txt"
         ));
-        assert_eq!(fs::read(dir.join("a.txt")).unwrap(), b"one");
+        assert_eq!(fs::read(dir.join("a.txt")).unwrap(), b"two");
 
         let _ = fs::remove_dir_all(&dir);
     }
@@ -3709,6 +4785,900 @@ mod tests {
         }
         assert!(dir.join("tree").is_dir());
         assert_eq!(fs::read(dir.join("tree/a.txt")).unwrap(), b"one");
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// Records `path` as a position inside the tree `name`, and commits the tree so the position is
+    /// in the version the Layout names.
+    fn record_position(
+        dir: &std::path::Path,
+        name: &str,
+        path: &str,
+        bytes: &[u8],
+    ) -> (Uuid, [u8; 32]) {
+        let disk = dir.join(name).join(path);
+        if let Some(parent) = disk.parent() {
+            fs::create_dir_all(parent).unwrap();
+        }
+        fs::write(&disk, bytes).unwrap();
+        let named = if name == "." {
+            path.to_owned()
+        } else {
+            format!("{name}/{path}")
+        };
+        let request = TrackInput {
+            common: crate::write::request::WriteCommon {
+                workspace: dir.display().to_string(),
+                account: "alice".to_owned(),
+                ..Default::default()
+            },
+            files: vec![named].into(),
+            replace: false,
+            policy: String::new(),
+            include_ignored: false,
+        };
+        let progress = WriteProgress::new();
+        let cancellation = Cancellation::new();
+        let planned =
+            track_plan_at(&request, &progress, &cancellation).expect("the position plans");
+        let subject = planned.subject_at(0).expect("the position is a subject");
+        let agreed = vec![TrackAgreed {
+            path: subject.path(),
+            digest: subject.digest(),
+        }];
+        let messages = vec![TrackMessage {
+            path: subject.path(),
+            text: "position".to_owned(),
+        }];
+        track_apply_at(&request, &agreed, &messages, &progress, &cancellation)
+            .expect("the position records");
+
+        let tree = Tree::open(dir, &dir.join(name)).expect("the tree opens");
+        let staged = tree
+            .staging()
+            .structure()
+            .expect("the tree reads")
+            .expect("the position staged");
+        let record = staged
+            .entry(path)
+            .and_then(|entry| entry.record())
+            .cloned()
+            .expect("the position staged its record");
+        record_tree(dir, name);
+
+        (record.id(), record.version())
+    }
+
+    /// A position lost from the work is confirmed gone in the tree's staging, and put back without
+    /// restoring the whole tree.
+    #[test]
+    fn a_position_is_confirmed_gone_and_put_back_alone() {
+        let dir = tree_workspace("entry-delete");
+        record_tree(&dir, "tree");
+        record_position(&dir, "tree", "pinned.txt", b"pinned");
+        fs::write(dir.join("tree/extra.txt"), b"extra").unwrap();
+        fs::remove_file(dir.join("tree/pinned.txt")).unwrap();
+
+        match settled(
+            &dir,
+            "tree/pinned.txt",
+            &Mode::RestoreDelete,
+            Options::default(),
+        )
+        .outcome
+        .expect("the run settles")
+        {
+            Outcome::Paths(items) => {
+                assert_eq!(items.len(), 1);
+                assert_eq!(items[0].did, Did::RestoredDelete);
+                assert_eq!(items[0].what, "tree/pinned.txt");
+            }
+            other => panic!("{other:?}"),
+        }
+        assert_eq!(fs::read(dir.join("tree/pinned.txt")).unwrap(), b"pinned");
+        assert_eq!(fs::read(dir.join("tree/extra.txt")).unwrap(), b"extra");
+
+        fs::remove_file(dir.join("tree/pinned.txt")).unwrap();
+        match settled(&dir, "tree/pinned.txt", &Mode::Delete, Options::default())
+            .outcome
+            .expect("the run settles")
+        {
+            Outcome::Paths(items) => {
+                assert_eq!(items.len(), 1);
+                assert_eq!(items[0].did, Did::Deleted);
+                assert_eq!(items[0].what, "tree/pinned.txt");
+            }
+            other => panic!("{other:?}"),
+        }
+        let tree = Tree::open(&dir, &dir.join("tree")).unwrap();
+        let staged = tree
+            .staging()
+            .structure()
+            .unwrap()
+            .expect("the tree stages");
+        assert!(staged.entry("pinned.txt").is_none());
+        assert_eq!(tree.staging().entry_updates().unwrap(), Vec::new());
+        assert_eq!(fs::read(dir.join("tree/extra.txt")).unwrap(), b"extra");
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// A changed position is put back from the version it pins.
+    #[test]
+    fn a_changed_position_is_put_back_from_its_record() {
+        let dir = tree_workspace("entry-modify");
+        record_tree(&dir, "tree");
+        record_position(&dir, "tree", "pinned.txt", b"pinned");
+
+        fs::write(dir.join("tree/pinned.txt"), b"changed").unwrap();
+        match settled(&dir, "tree/pinned.txt", &Mode::Restore, Options::default())
+            .outcome
+            .expect("the run settles")
+        {
+            Outcome::Paths(items) => {
+                assert_eq!(items[0].did, Did::RestoredModify);
+                assert_eq!(items[0].what, "tree/pinned.txt");
+            }
+            other => panic!("{other:?}"),
+        }
+        assert_eq!(fs::read(dir.join("tree/pinned.txt")).unwrap(), b"pinned");
+
+        fs::write(dir.join("tree/pinned.txt"), b"again").unwrap();
+        let answer = settled(
+            &dir,
+            "tree/pinned.txt",
+            &Mode::RestoreModify,
+            Options::default(),
+        );
+        assert!(matches!(
+            answer.outcome.expect("the run settles"),
+            Outcome::TreeFile { staged: false, .. }
+        ));
+        assert_eq!(fs::read(dir.join("tree/pinned.txt")).unwrap(), b"pinned");
+
+        fs::write(dir.join("tree/pinned.txt"), b"third").unwrap();
+        assert!(matches!(
+            settled(
+                &dir,
+                "tree/pinned.txt",
+                &Mode::RestoreStaged,
+                Options::default()
+            )
+            .outcome,
+            Ok(Outcome::Refused(Refusal::NotStaged { .. }))
+        ));
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// A path inside a tree whose directory is gone names the whole tree, which a restore puts back.
+    #[test]
+    fn a_path_inside_a_lost_tree_restores_the_whole_tree() {
+        let dir = tree_workspace("entry-lost-tree-path");
+        record_tree(&dir, "tree");
+        fs::remove_dir_all(dir.join("tree")).unwrap();
+
+        let answer = settled(&dir, "tree/a.txt", &Mode::Restore, Options::default());
+        match answer.outcome.expect("the tree is put back") {
+            Outcome::Tree { path } => assert_eq!(path, "tree"),
+            other => panic!("{other:?}"),
+        }
+        assert_eq!(fs::read(dir.join("tree/a.txt")).unwrap(), b"one");
+        assert!(dir.join("tree/.rola-tree").is_dir());
+
+        // A content mode has nothing to settle for a lost tree either.
+        fs::remove_dir_all(dir.join("tree")).unwrap();
+        assert!(matches!(
+            settled(&dir, "tree/a.txt", &Mode::RestoreModify, Options::default()).outcome,
+            Ok(Outcome::Refused(Refusal::TreeUnsupported))
+        ));
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+    /// A moved position is written into the tree's staging or into the Layout as the destination
+    /// asks, keeping its `Uuid` and version.
+    #[test]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "one scenario covering the destinations a position may move to"
+    )]
+    fn a_position_moves_inside_its_tree_or_out_of_one() {
+        let dir = tree_workspace("entry-move");
+        record_tree(&dir, "tree");
+        let (record_id, record_version) = record_position(&dir, "tree", "pinned.txt", b"pinned");
+        let tree = Tree::open(&dir, &dir.join("tree")).unwrap();
+
+        fs::rename(dir.join("tree/pinned.txt"), dir.join("tree/moved.txt")).unwrap();
+        match settled(
+            &dir,
+            "tree/pinned.txt",
+            &Mode::Move("tree/moved.txt".to_owned()),
+            Options::default(),
+        )
+        .outcome
+        .expect("the move is asserted")
+        {
+            Outcome::Paths(items) => {
+                assert_eq!(items[0].did, Did::Asserted);
+                assert_eq!(items[0].what, "tree/pinned.txt -> tree/moved.txt");
+            }
+            other => panic!("{other:?}"),
+        }
+        let staged = tree
+            .staging()
+            .structure()
+            .unwrap()
+            .expect("the tree stages");
+        let moved = staged.entry("moved.txt").expect("the position moved");
+        assert_eq!(moved.kind(), TreeEntryKind::Entry);
+        assert_eq!(moved.record().unwrap().id(), record_id);
+        assert_eq!(moved.record().unwrap().version(), record_version);
+        assert!(staged.entry("pinned.txt").is_none());
+        let updates = fs::read_to_string(tree.staging().entry_updates_path()).unwrap();
+        assert!(updates.contains(&format!("U\tmoved.txt\t-\t{record_id}")));
+
+        let _ = fs::remove_dir_all(&dir);
+
+        // Out of a tree and into the Layout: the Layout names the position it became.
+        let dir = tree_workspace("entry-move-out");
+        record_tree(&dir, "tree");
+        let (outside_id, outside_version) = record_position(&dir, "tree", "pinned.txt", b"pinned");
+        let workspace = Workspace::locate(&dir).unwrap();
+        fs::rename(dir.join("tree/pinned.txt"), dir.join("outside.txt")).unwrap();
+        match settled(
+            &dir,
+            "tree/pinned.txt",
+            &Mode::Move("outside.txt".to_owned()),
+            Options::default(),
+        )
+        .outcome
+        .expect("the move is asserted")
+        {
+            Outcome::Paths(items) => assert_eq!(items[0].did, Did::Asserted),
+            other => panic!("{other:?}"),
+        }
+        let layout = workspace.layout().unwrap();
+        let outside = LayoutPath::new("outside.txt").unwrap();
+        let id = layout
+            .id_of(&outside)
+            .expect("the Layout names the position");
+        assert_eq!(id, outside_id);
+        assert_eq!(layout.entry(id).unwrap().version(), outside_version);
+        let tree = Tree::open(&dir, &dir.join("tree")).unwrap();
+        let staged = tree
+            .staging()
+            .structure()
+            .unwrap()
+            .expect("the tree stages");
+        assert!(staged.entry("pinned.txt").is_none());
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// A position inside a tree moved in the work is confirmed or taken back by what the tree's
+    /// reading found, and a lost one is put back in place.
+    #[test]
+    fn a_move_inside_a_tree_is_confirmed_taken_back_or_put_back() {
+        let dir = tree_workspace("entry-rename");
+        record_tree(&dir, "tree");
+        record_position(&dir, "tree", "pinned.txt", b"pinned");
+        fs::rename(dir.join("tree/pinned.txt"), dir.join("tree/moved.txt")).unwrap();
+
+        match settled(&dir, "tree/pinned.txt", &Mode::Rename, Options::default())
+            .outcome
+            .expect("the move is confirmed")
+        {
+            Outcome::Paths(items) => {
+                assert_eq!(items[0].did, Did::Moved);
+                assert_eq!(items[0].what, "tree/pinned.txt -> tree/moved.txt");
+            }
+            other => panic!("{other:?}"),
+        }
+        let tree = Tree::open(&dir, &dir.join("tree")).unwrap();
+        let staged = tree
+            .staging()
+            .structure()
+            .unwrap()
+            .expect("the tree stages");
+        assert!(staged.entry("moved.txt").is_some());
+        assert!(staged.entry("pinned.txt").is_none());
+
+        let _ = fs::remove_dir_all(&dir);
+
+        let dir = tree_workspace("entry-break");
+        record_tree(&dir, "tree");
+        record_position(&dir, "tree", "pinned.txt", b"pinned");
+        fs::rename(dir.join("tree/pinned.txt"), dir.join("tree/moved.txt")).unwrap();
+
+        match settled(&dir, "tree/pinned.txt", &Mode::Break, Options::default())
+            .outcome
+            .expect("the move is taken back")
+        {
+            Outcome::Paths(items) => assert_eq!(items[0].did, Did::Broke),
+            other => panic!("{other:?}"),
+        }
+        let tree = Tree::open(&dir, &dir.join("tree")).unwrap();
+        let staged = tree
+            .staging()
+            .structure()
+            .unwrap()
+            .expect("the tree stages");
+        assert!(staged.entry("pinned.txt").is_none());
+        assert!(staged.entry("moved.txt").is_none());
+        assert!(dir.join("tree/moved.txt").exists());
+
+        let _ = fs::remove_dir_all(&dir);
+
+        let dir = tree_workspace("entry-restore-move");
+        record_tree(&dir, "tree");
+        record_position(&dir, "tree", "pinned.txt", b"pinned");
+        fs::rename(dir.join("tree/pinned.txt"), dir.join("tree/moved.txt")).unwrap();
+
+        match settled(
+            &dir,
+            "tree/pinned.txt",
+            &Mode::RestoreMove,
+            Options::default(),
+        )
+        .outcome
+        .expect("the move is put back")
+        {
+            Outcome::Paths(items) => {
+                assert_eq!(items[0].did, Did::RestoredMove);
+                assert_eq!(items[0].what, "tree/pinned.txt <- tree/moved.txt");
+            }
+            other => panic!("{other:?}"),
+        }
+        assert_eq!(fs::read(dir.join("tree/pinned.txt")).unwrap(), b"pinned");
+        assert!(!dir.join("tree/moved.txt").exists());
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// Records a tree target position at `path` inside the tree `name`, pinning a version whose
+    /// files are `files` (paths inside the pinned tree, with their content).
+    fn record_pinned_tree(dir: &std::path::Path, name: &str, path: &str, files: &[(&str, &[u8])]) {
+        let workspace = Workspace::locate(dir).expect("the Workspace is there");
+        let layout = workspace.layout().expect("the Layout opens");
+        let store = workspace.storage_set().expect("the store opens");
+        let index = VCSIndex::locate(dir).expect("the index is there");
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+
+        let mut inner = Vec::new();
+        for (file, bytes) in files {
+            let content = runtime
+                .block_on(store.write_object(bytes, Codec::Raw))
+                .expect("the pinned content is stored");
+            inner.push(TreeEntry::file(*file, FileMode::Regular, content));
+        }
+        let structure = TreeStructure::build(None, inner).expect("the pinned structure");
+        let description = runtime
+            .block_on(store.write_object(b"the pinned tree", Codec::Raw))
+            .expect("the pinned description is stored");
+        let rooted = structure.with_description(Some(description));
+        let nodes = TreeNodes::from_structure(&rooted).expect("the pinned nodes");
+        for (_, bytes) in nodes.encoded() {
+            runtime
+                .block_on(store.write_tree(&bytes))
+                .expect("a pinned node is written");
+        }
+        let root = nodes.root();
+        let written = crate::write::index::write_file_version(
+            &index,
+            &root,
+            &[0; 32],
+            0,
+            None,
+            "alice",
+            "the pinned tree",
+        )
+        .expect("the pinned version is written");
+        let version = *written.version.digest();
+        let data = MutableData::new(
+            Some("alice".to_owned()),
+            version,
+            "the pinned tree".to_owned(),
+        )
+        .with_kind(EntryKind::Tree);
+        let tree = Tree::open(dir, &dir.join(name)).expect("the tree opens");
+        let scope = entry::Scope {
+            workspace: &workspace,
+            layout: &layout,
+            index: &index,
+            store: &store,
+            runtime: &runtime,
+        };
+        let located = entry::Located {
+            id: Uuid::from_u128(77),
+            data: data.clone(),
+            position: entry::Position::Entry {
+                tree,
+                path: path.to_owned(),
+            },
+        };
+        entry::write_back(&scope, &located, &data).expect("the pinned tree is placed");
+
+        for (file, bytes) in files {
+            let disk = dir.join(name).join(path).join(file);
+            if let Some(parent) = disk.parent() {
+                fs::create_dir_all(parent).unwrap();
+            }
+            fs::write(disk, bytes).unwrap();
+        }
+        record_tree(dir, name);
+    }
+
+    /// Records a tree at `name` whose version holds a position at `inner/<position>`, with the
+    /// position pinning a file version whose content is `bytes`. The work holds the same bytes at
+    /// that path.
+    #[allow(
+        clippy::too_many_lines,
+        reason = "one fixture making the position version, the pinned tree and the outer tree"
+    )]
+    fn record_nested_entry(
+        dir: &std::path::Path,
+        name: &str,
+        inner: &str,
+        position: &str,
+        bytes: &[u8],
+    ) {
+        let workspace = Workspace::locate(dir).expect("the Workspace is there");
+        let layout = workspace.layout().expect("the Layout opens");
+        let store = workspace.storage_set().expect("the store opens");
+        let index = VCSIndex::locate(dir).expect("the index is there");
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+
+        let content = runtime
+            .block_on(store.write_object(bytes, Codec::Raw))
+            .expect("the position content is stored");
+        let file_version = crate::write::index::write_file_version(
+            &index,
+            &content,
+            &[0; 32],
+            0,
+            None,
+            "alice",
+            "nested file",
+        )
+        .expect("the position version is written");
+        let file_data = MutableData::new(
+            Some("alice".to_owned()),
+            *file_version.version.digest(),
+            "nested file".to_owned(),
+        );
+        let position_record =
+            EntryRecord::of(Uuid::from_u128(91), &file_data, content).expect("the position record");
+        let inner_structure =
+            TreeStructure::build(None, [TreeEntry::entry(position, position_record)])
+                .expect("the inner structure");
+        let inner_description = runtime
+            .block_on(store.write_object(b"the inner tree", Codec::Raw))
+            .expect("the inner description is stored");
+        let inner_rooted = inner_structure.with_description(Some(inner_description));
+        let inner_nodes = TreeNodes::from_structure(&inner_rooted).expect("the inner nodes");
+        for (_, encoded) in inner_nodes.encoded() {
+            runtime
+                .block_on(store.write_tree(&encoded))
+                .expect("an inner node is written");
+        }
+        let inner_root = inner_nodes.root();
+        let inner_version = *crate::write::index::write_file_version(
+            &index,
+            &inner_root,
+            &[0; 32],
+            0,
+            None,
+            "alice",
+            "the inner tree",
+        )
+        .expect("the inner version is written")
+        .version
+        .digest();
+        let inner_data = MutableData::new(
+            Some("alice".to_owned()),
+            inner_version,
+            "the inner tree".to_owned(),
+        )
+        .with_kind(EntryKind::Tree);
+        let pinned = EntryRecord::of(Uuid::from_u128(77), &inner_data, inner_root)
+            .expect("the pinned record")
+            .with_pinned_description(Some(inner_description));
+        let outer = TreeStructure::build(None, [TreeEntry::entry(inner, pinned)])
+            .expect("the outer structure");
+        let outer_nodes = TreeNodes::from_structure(&outer).expect("the outer nodes");
+        for (_, encoded) in outer_nodes.encoded() {
+            runtime
+                .block_on(store.write_tree(&encoded))
+                .expect("an outer node is written");
+        }
+        let outer_root = outer_nodes.root();
+        let outer_version = *crate::write::index::write_file_version(
+            &index,
+            &outer_root,
+            &[0; 32],
+            0,
+            None,
+            "alice",
+            "the outer tree",
+        )
+        .expect("the outer version is written")
+        .version
+        .digest();
+        let outer_data = MutableData::new(
+            Some("alice".to_owned()),
+            outer_version,
+            "the outer tree".to_owned(),
+        )
+        .with_kind(EntryKind::Tree);
+        let mut batch = layout.batch();
+        batch
+            .create_file(
+                Uuid::from_u128(88),
+                outer_data,
+                &LayoutPath::new(name).expect("the tree path"),
+            )
+            .expect("the tree entry is made");
+        batch.commit().expect("the tree entry is recorded");
+
+        let disk = dir.join(name).join(inner).join(position);
+        if let Some(parent) = disk.parent() {
+            fs::create_dir_all(parent).unwrap();
+        }
+        fs::write(disk, bytes).unwrap();
+    }
+    /// A position inside a pinned tree is read and restored by the entry it is, and a pinned tree
+    /// position is restored as a tree of its own.
+    #[test]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "one setup covering a position inside a pinned tree and the pinned tree itself"
+    )]
+    fn a_position_inside_a_pinned_tree_is_read_and_put_back() {
+        let dir = tree_workspace("entry-nested");
+        record_nested_entry(&dir, "tree", "inner", "inside.txt", b"inner one");
+
+        fs::remove_file(dir.join("tree/inner/inside.txt")).unwrap();
+        match settled(
+            &dir,
+            "tree/inner/inside.txt",
+            &Mode::RestoreDelete,
+            Options::default(),
+        )
+        .outcome
+        .expect("the nested position is put back")
+        {
+            Outcome::Paths(items) => {
+                assert_eq!(items[0].did, Did::RestoredDelete);
+                assert_eq!(items[0].what, "tree/inner/inside.txt");
+            }
+            other => panic!("{other:?}"),
+        }
+        assert_eq!(
+            fs::read(dir.join("tree/inner/inside.txt")).unwrap(),
+            b"inner one"
+        );
+
+        // A changed file inside the pinned tree is put back from the version the pin records.
+        fs::write(dir.join("tree/inner/inside.txt"), b"changed").unwrap();
+        assert!(matches!(
+            settled(
+                &dir,
+                "tree/inner/inside.txt",
+                &Mode::RestoreModify,
+                Options::default(),
+            )
+            .outcome
+            .expect("the nested position is put back"),
+            Outcome::TreeFile { staged: false, .. }
+        ));
+        assert_eq!(
+            fs::read(dir.join("tree/inner/inside.txt")).unwrap(),
+            b"inner one"
+        );
+
+        // The whole pinned directory is a position too: removing it and putting it back restores
+        // the tree it pins.
+        fs::remove_dir_all(dir.join("tree/inner")).unwrap();
+        match settled(&dir, "tree/inner", &Mode::RestoreDelete, Options::default())
+            .outcome
+            .expect("the pinned tree is put back")
+        {
+            Outcome::Paths(items) => {
+                assert_eq!(items[0].did, Did::RestoredDelete);
+                assert_eq!(items[0].what, "tree/inner");
+            }
+            other => panic!("{other:?}"),
+        }
+        assert_eq!(
+            fs::read(dir.join("tree/inner/inside.txt")).unwrap(),
+            b"inner one"
+        );
+
+        // Taking a position out of the pinned tree makes a version of that tree and updates the
+        // outer position's record.
+        fs::remove_file(dir.join("tree/inner/inside.txt")).unwrap();
+        match settled(
+            &dir,
+            "tree/inner/inside.txt",
+            &Mode::Delete,
+            Options::default(),
+        )
+        .outcome
+        .expect("the nested position is confirmed gone")
+        {
+            Outcome::Paths(items) => assert_eq!(items[0].did, Did::Deleted),
+            other => panic!("{other:?}"),
+        }
+        let tree = Tree::open(&dir, &dir.join("tree")).unwrap();
+        let staged = tree
+            .staging()
+            .structure()
+            .unwrap()
+            .expect("the tree stages");
+        let pinned = staged.entry("inner").expect("the pinned tree stays");
+        assert_eq!(pinned.kind(), TreeEntryKind::Entry);
+        assert!(pinned.record().is_some_and(EntryRecord::is_tree));
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// A position moves between two trees, from the Layout into a tree, and refuses to land on a
+    /// `Uuid` the Layout already names.
+    #[test]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "one scenario covering the cross-tree and cross-form moves"
+    )]
+    fn a_position_moves_between_trees_and_across_the_layout() {
+        let dir = tree_workspace("entry-move-trees");
+        record_tree(&dir, "tree");
+        fs::create_dir_all(dir.join("two/.rola-tree")).unwrap();
+        fs::write(dir.join("two/a.txt"), b"one").unwrap();
+        record_tree(&dir, "two");
+        let (id, version) = record_position(&dir, "tree", "pinned.txt", b"pinned");
+
+        fs::rename(dir.join("tree/pinned.txt"), dir.join("two/moved.txt")).unwrap();
+        match settled(
+            &dir,
+            "tree/pinned.txt",
+            &Mode::Move("two/moved.txt".to_owned()),
+            Options::default(),
+        )
+        .outcome
+        .expect("the move is asserted")
+        {
+            Outcome::Paths(items) => {
+                assert_eq!(items[0].did, Did::Asserted);
+                assert_eq!(items[0].what, "tree/pinned.txt -> two/moved.txt");
+            }
+            other => panic!("{other:?}"),
+        }
+        let source = Tree::open(&dir, &dir.join("tree")).unwrap();
+        assert!(
+            source
+                .staging()
+                .structure()
+                .unwrap()
+                .is_none_or(|staged| staged.entry("pinned.txt").is_none())
+        );
+        let target = Tree::open(&dir, &dir.join("two")).unwrap();
+        let staged = target
+            .staging()
+            .structure()
+            .unwrap()
+            .expect("the target stages");
+        let moved = staged
+            .entry("moved.txt")
+            .expect("the target holds the position");
+        assert_eq!(moved.record().unwrap().id(), id);
+        assert_eq!(moved.record().unwrap().version(), version);
+
+        // The Layout names a file; moving it into the tree takes the Layout entry out.
+        let workspace = Workspace::locate(&dir).unwrap();
+        fs::write(dir.join("solo.txt"), b"solo").unwrap();
+        let solo = track_file(
+            &workspace,
+            &dir,
+            "solo.txt",
+            "alice",
+            "solo",
+            TrackOptions::default(),
+        )
+        .unwrap();
+        fs::rename(dir.join("solo.txt"), dir.join("two/incoming.txt")).unwrap();
+        match settled(
+            &dir,
+            "solo.txt",
+            &Mode::Move("two/incoming.txt".to_owned()),
+            Options::default(),
+        )
+        .outcome
+        .expect("the move is asserted")
+        {
+            Outcome::Paths(items) => {
+                assert_eq!(items[0].did, Did::Asserted);
+                assert_eq!(items[0].what, "solo.txt -> two/incoming.txt");
+            }
+            other => panic!("{other:?}"),
+        }
+        assert!(
+            workspace
+                .layout()
+                .unwrap()
+                .id_of(&LayoutPath::new("solo.txt").unwrap())
+                .is_none()
+        );
+        let staged = target
+            .staging()
+            .structure()
+            .unwrap()
+            .expect("the target stages");
+        let incoming = staged.entry("incoming.txt").expect("the position arrived");
+        assert_eq!(incoming.record().unwrap().id(), solo.id);
+        assert_eq!(incoming.record().unwrap().version(), *solo.version.digest());
+
+        // A `Uuid` the Layout already names cannot move out of a tree as a second Layout entry.
+        let data = MutableData::new(Some("alice".to_owned()), version, "duplicate".to_owned());
+        let layout = workspace.layout().unwrap();
+        let mut batch = layout.batch();
+        batch
+            .create_file(id, data, &LayoutPath::new("elsewhere.txt").unwrap())
+            .expect("the duplicate is named");
+        batch.commit().expect("the duplicate records");
+        fs::rename(dir.join("two/moved.txt"), dir.join("outside.txt")).unwrap();
+        match settled(
+            &dir,
+            "two/moved.txt",
+            &Mode::Move("outside.txt".to_owned()),
+            Options::default(),
+        )
+        .outcome
+        .expect("the run answers")
+        {
+            Outcome::Refused(Refusal::Move {
+                path,
+                kind: MoveKind::Tracked,
+            }) => {
+                assert_eq!(path, "elsewhere.txt");
+            }
+            other => panic!("{other:?}"),
+        }
+        let staged = target
+            .staging()
+            .structure()
+            .unwrap()
+            .expect("the target stages");
+        assert!(staged.entry("moved.txt").is_some());
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// A tree target position moved out of a tree becomes a Layout tree with its mark, and a Layout
+    /// tree moved into a tree becomes a tree target position without one.
+    #[test]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "one scenario covering both directions of a tree moving across the Layout"
+    )]
+    fn a_tree_position_moves_across_the_layout() {
+        let dir = tree_workspace("entry-move-tree-target");
+        record_tree(&dir, "tree");
+        record_pinned_tree(&dir, "tree", "inner", &[("inside.txt", b"inner one")]);
+        let workspace = Workspace::locate(&dir).unwrap();
+        let layout = workspace.layout().unwrap();
+        let inner_id = {
+            let tree = Tree::open(&dir, &dir.join("tree")).unwrap();
+            let runtime = tokio::runtime::Runtime::new().unwrap();
+            let recorded = runtime
+                .block_on(tree.recorded_structure(
+                    &layout,
+                    &VCSIndex::locate(&dir).unwrap(),
+                    &workspace.storage_set().unwrap(),
+                ))
+                .unwrap();
+            recorded
+                .entry("inner")
+                .and_then(|entry| entry.record())
+                .unwrap()
+                .id()
+        };
+
+        fs::rename(dir.join("tree/inner"), dir.join("outside")).unwrap();
+        match settled(
+            &dir,
+            "tree/inner",
+            &Mode::Move("outside".to_owned()),
+            Options::default(),
+        )
+        .outcome
+        .expect("the move is asserted")
+        {
+            Outcome::Paths(items) => {
+                assert_eq!(items[0].did, Did::Asserted);
+                assert_eq!(items[0].what, "tree/inner -> outside");
+            }
+            other => panic!("{other:?}"),
+        }
+        let outside = LayoutPath::new("outside").unwrap();
+        let layout = workspace.layout().unwrap();
+        let id = layout.id_of(&outside).expect("the Layout names the tree");
+        assert_eq!(id, inner_id);
+        assert_eq!(layout.entry(id).unwrap().kind(), EntryKind::Tree);
+        assert!(dir.join("outside/.rola-tree").is_dir());
+        assert!(dir.join("outside/inside.txt").is_file());
+
+        // A Layout tree moved into another tree becomes a position pinning it, and its own mark
+        // is taken away.
+        fs::create_dir_all(dir.join("standalone/.rola-tree")).unwrap();
+        fs::write(dir.join("standalone/a.txt"), b"one").unwrap();
+        record_tree(&dir, "standalone");
+        fs::rename(dir.join("standalone"), dir.join("tree/standalone")).unwrap();
+        match settled(
+            &dir,
+            "standalone",
+            &Mode::Move("tree/standalone".to_owned()),
+            Options::default(),
+        )
+        .outcome
+        .expect("the move is asserted")
+        {
+            Outcome::Paths(items) => {
+                assert_eq!(items[0].did, Did::Asserted);
+                assert_eq!(items[0].what, "standalone -> tree/standalone");
+            }
+            other => panic!("{other:?}"),
+        }
+        assert!(
+            layout
+                .id_of(&LayoutPath::new("standalone").unwrap())
+                .is_none()
+        );
+        assert!(!dir.join("tree/standalone/.rola-tree").exists());
+        let tree = Tree::open(&dir, &dir.join("tree")).unwrap();
+        let staged = tree
+            .staging()
+            .structure()
+            .unwrap()
+            .expect("the tree stages");
+        let arrived = staged.entry("standalone").expect("the pinned tree arrived");
+        assert_eq!(arrived.kind(), TreeEntryKind::Entry);
+        assert!(arrived.record().is_some_and(EntryRecord::is_tree));
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// A whole-tree restore writes the tree a position pins, and a modified pinned tree is put back
+    /// by restoring it as a version of its own.
+    #[test]
+    fn a_pinned_tree_is_put_back_alone_and_whole() {
+        let dir = tree_workspace("entry-pinned-restore");
+        record_tree(&dir, "tree");
+        record_pinned_tree(&dir, "tree", "inner", &[("inside.txt", b"inner one")]);
+
+        fs::write(dir.join("tree/inner/inside.txt"), b"changed").unwrap();
+        assert!(matches!(
+            settled(&dir, "tree/inner", &Mode::RestoreModify, Options::default())
+                .outcome
+                .expect("the pinned tree is put back"),
+            Outcome::TreeFile { staged: false, .. }
+        ));
+        assert_eq!(
+            fs::read(dir.join("tree/inner/inside.txt")).unwrap(),
+            b"inner one"
+        );
+
+        fs::write(dir.join("tree/inner/inside.txt"), b"again").unwrap();
+        assert!(matches!(
+            settled(&dir, "tree", &Mode::Restore, Options::default())
+                .outcome
+                .expect("the tree is put back"),
+            Outcome::Tree { path } if path == "tree"
+        ));
+        assert_eq!(
+            fs::read(dir.join("tree/inner/inside.txt")).unwrap(),
+            b"inner one"
+        );
 
         let _ = fs::remove_dir_all(&dir);
     }

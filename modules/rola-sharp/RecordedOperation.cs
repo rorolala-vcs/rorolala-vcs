@@ -19,7 +19,7 @@ public sealed record RecordedOperation(
 /// ways of saying something appeared, moved or went. What crosses is the paths and one word for which
 /// of those it was, so the reading needs nothing of the journal's shape.
 /// </remarks>
-/// <param name="Kind">What kind of thing changed: <c>entry</c>, <c>path</c>, <c>uuid</c>, <c>file</c> or <c>file_moved</c>.</param>
+/// <param name="Kind">What kind of thing changed: <c>entry</c>, <c>path</c>, <c>uuid</c>, <c>file</c>, <c>file_moved</c> or <c>tree_staged</c>.</param>
 /// <param name="From">The path before the change, or the path the change is about.</param>
 /// <param name="To">The path after the change, when the change moved something.</param>
 /// <param name="State">

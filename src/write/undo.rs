@@ -23,7 +23,9 @@ use uuid::Uuid;
 
 use crate::write::checkout::Checkout;
 use crate::write::error::WriteError;
-use crate::write::journal::{Effect, EntryState, Journal};
+use crate::write::journal::{
+    Effect, EntryState, Journal, StagingState, restore_staging_state, staging_state,
+};
 use crate::write::layout::{LayoutOp, apply_recorded, switch_entry};
 use crate::write::request::{Common, WriteCommon};
 
@@ -455,6 +457,24 @@ fn standing(keeper: &Keeper<'_>, effect: &Effect, soft: bool) -> Match {
                 Match::Absent(to.display().to_string())
             }
         }
+        Effect::TreeStaged {
+            tree,
+            after,
+            after_conflicts,
+            after_entries,
+            ..
+        } => {
+            let expected = StagingState {
+                structure: after.clone(),
+                conflicts: after_conflicts.clone(),
+                entries: after_entries.clone(),
+            };
+
+            match staging_state(&keeper.root, tree) {
+                Ok(now) if now == expected => Match::AsLeft,
+                _ => Match::Changed,
+            }
+        }
     }
 }
 
@@ -471,6 +491,10 @@ fn names(layout: &Layout, path: Option<&str>, id: Uuid) -> bool {
 /// put what the entry held, and the two would collide if they were one batch read from one state.
 /// The files follow, and each is written down as it is left, so a reading taken after the undo
 /// compares the work against what the undo wrote rather than against what stood before it.
+#[allow(
+    clippy::too_many_lines,
+    reason = "one walk over the effects, reversing each kind of change in the order it was made"
+)]
 fn reverse(keeper: &Keeper<'_>, effects: &[Effect], soft: bool) -> Result<(), String> {
     let mut files = Vec::new();
 
@@ -552,6 +576,20 @@ fn reverse(keeper: &Keeper<'_>, effects: &[Effect], soft: bool) -> Result<(), St
                 from: PathBuf::from(to),
                 to: PathBuf::from(from),
             }),
+            Effect::TreeStaged {
+                tree,
+                before,
+                before_conflicts,
+                before_entries,
+                ..
+            } => {
+                let state = StagingState {
+                    structure: before.clone(),
+                    conflicts: before_conflicts.clone(),
+                    entries: before_entries.clone(),
+                };
+                restore_staging_state(&keeper.root, tree, &state)?;
+            }
         }
     }
 

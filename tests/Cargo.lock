@@ -1084,6 +1084,7 @@ dependencies = [
  "librorolala",
  "rorolala-book-search",
  "rorolala-utils-configure",
+ "rorolala-utils-constants",
  "rorolala-utils-location",
  "rorolala-utils-sandbox",
  "tokio",
