@@ -14,7 +14,7 @@
 //! Nothing here reaches the network and nothing here changes anything: which Vault could provide
 //! content that is missing is a caller's question, asked over the exchange rather than here.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::fmt;
 use std::path::Path;
 use std::str::FromStr as _;
@@ -67,9 +67,10 @@ pub struct Existence {
     pub tree: bool,
     /// The keys a tree names, when its structure was read and its entries were checked.
     ///
-    /// The description's key comes first, when the structure has one. `None` for a file, and for a
-    /// tree whose structure could not be read: what a structure that does not read names is not
-    /// known.
+    /// The description's key comes first, when the structure has one. A position that pins a tree
+    /// names its projection and the keys that projection's own structure names. `None` for a file,
+    /// and for a tree whose structure could not be read: what a structure that does not read names
+    /// is not known.
     pub contents: Option<Vec<Key>>,
 }
 
@@ -204,7 +205,10 @@ async fn expand(store: &StorageSet, resolved: &Resolved, answer: &mut Existence)
         return;
     };
 
-    let contents = structure.content_keys();
+    // The description and every file, and what a position inside names: a file pin's content is
+    // listed with the files, and a tree pin names a structure of its own, read the same way again
+    // from inside.
+    let (contents, reads) = contents_of(store, &structure, &mut HashSet::new()).await;
     let presence = store.contains_keys(&contents).await.ok();
     let missing: Vec<Key> = presence.as_ref().map_or_else(
         || contents.clone(),
@@ -221,10 +225,58 @@ async fn expand(store: &StorageSet, resolved: &Resolved, answer: &mut Existence)
     answer.tree = true;
     answer.contents = Some(contents);
 
-    if !missing.is_empty() {
+    if !missing.is_empty() || !reads {
         answer.held = false;
         answer.missing.extend(missing);
     }
+}
+
+/// Every key `structure` names, and whether every tree a position projects to could be read.
+///
+/// A position pinning a tree names a structure of its own, which is read the same way again. Its
+/// projection is named here too, so a node that is gone answers as missing content. A projection
+/// that cannot be read answers `false` for the inside: what cannot be put back is not held. `seen`
+/// keeps a projection that points back at a tree already read from walking for ever.
+async fn contents_of(
+    store: &StorageSet,
+    structure: &TreeStructure,
+    seen: &mut HashSet<Key>,
+) -> (Vec<Key>, bool) {
+    let mut keys = structure.content_keys();
+    let mut reads = true;
+
+    for entry in structure.entries() {
+        let Some(record) = entry.record() else {
+            continue;
+        };
+        if !record.is_tree() {
+            continue;
+        }
+
+        let projection = *record.projection();
+        if !seen.insert(projection) {
+            continue;
+        }
+
+        let Some(nested) = read_structure(store, projection).await else {
+            keys.push(projection);
+            reads = false;
+
+            continue;
+        };
+
+        // The two readings are each other's inside, so the call is pinned: the future a chain
+        // stands on is not a size a build can take without indirection.
+        let (more, inner) = Box::pin(contents_of(store, &nested, seen)).await;
+        for key in more {
+            if !keys.contains(&key) {
+                keys.push(key);
+            }
+        }
+        reads = reads && inner;
+    }
+
+    (keys, reads)
 }
 
 /// Reads what one target names, as far as the Layout, the index and nothing else can say.
@@ -701,7 +753,7 @@ mod tests {
 
     use rorolala_layout::{EntryKind, Layout, LayoutPath, MutableData};
     use rorolala_storage::{Codec, Key, StorageBackend as _, StorageSet};
-    use rorolala_tree::{FileMode, TreeEntry, TreeNodes, TreeStructure};
+    use rorolala_tree::{EntryRecord, FileMode, TreeEntry, TreeNodes, TreeStructure};
     use rorolala_utils_location::Locate as _;
     use rorolala_vcs::{
         ComputeBlake3, Creator, Message, VCSIndex, VCSWrite as _, Variant, Version,
@@ -915,6 +967,56 @@ mod tests {
         assert!(!answers[0].held);
         assert_eq!(answers[0].contents, Some(vec![file]));
         assert_eq!(answers[0].missing, vec![file]);
+    }
+
+    /// A position inside a tree is followed: the files a tree pin projects to are part of what the
+    /// tree names, and one that is gone is named as what is missing.
+    #[test]
+    fn a_tree_is_checked_down_to_what_its_positions_project_to() {
+        let held = Held::new("pins");
+        let file = held.content(b"a file in the tree");
+        let pinned = held.content(b"a file in the pinned tree");
+
+        let inside =
+            TreeStructure::build(None, [TreeEntry::file("in.psd", FileMode::Regular, pinned)])
+                .unwrap();
+        let inner_root = held.tree(&inside);
+
+        let record = EntryRecord::of(
+            Uuid::new_v4(),
+            &MutableData::new(None, [9_u8; 32], String::new()).with_kind(EntryKind::Tree),
+            inner_root,
+        )
+        .unwrap();
+        let structure = TreeStructure::build(
+            None,
+            [
+                TreeEntry::file("a.psd", FileMode::Regular, file),
+                TreeEntry::entry("pinned", record),
+            ],
+        )
+        .unwrap();
+        let tree = held.tree(&structure);
+        let (_variant, version) = held.version(&Version::root(), tree, 6);
+        let path = held.entry("art", &version, EntryKind::Tree);
+
+        let answers = held.local(&[Target::Entry(path.clone())]);
+        assert!(answers[0].held, "{:?}", answers[0]);
+        assert!(
+            answers[0]
+                .contents
+                .as_ref()
+                .is_some_and(|contents| contents.contains(&pinned)),
+            "the files a position pins are part of what the tree names"
+        );
+
+        held.runtime
+            .block_on(held.store.write_target().remove(&pinned))
+            .unwrap();
+
+        let answers = held.local(&[Target::Entry(path)]);
+        assert!(!answers[0].held);
+        assert_eq!(answers[0].missing, vec![pinned]);
     }
 
     /// A tree named by a version rather than by an entry is found by the kind that holds it.

@@ -269,7 +269,7 @@ pub async fn live_of(
 
                 // The content the variant stores is kept for the entry the chain belongs to: a
                 // file and a tree are told apart by the entry, whose kind does not change.
-                expand(stores, *variant.storage_hash(), kind, &mut live).await?;
+                expand(stores, *variant.storage_hash(), kind, &mut live, &mut queue).await?;
 
                 queue.push((Key::new(*variant.base_version()), kind));
                 if let Some(join) = variant.join() {
@@ -299,6 +299,10 @@ pub async fn live_of(
 /// below it are kept as tree entries; what the nodes name, the description and every file's
 /// content, is kept the way file content is.
 ///
+/// A position inside a tree pins a version of its own, and that version is a root like any other:
+/// its chain and everything it stores stay live because the tree names them. The version is
+/// queued here, and `queue` walks it the way it walks every other root.
+///
 /// A chunk is not expanded further: a chunk is written as an object, and a manifest under a chunk
 /// key would be a manifest for content nobody references here, which stays dead unless one of the
 /// roots names that key itself.
@@ -307,6 +311,7 @@ async fn expand(
     hash: Blake3Hash,
     kind: EntryKind,
     live: &mut Live,
+    queue: &mut Vec<(Hash, EntryKind)>,
 ) -> Result<(), CollectFailure> {
     let key = Key::new(hash);
 
@@ -335,19 +340,34 @@ async fn expand(
                     })?;
 
                 if let Some(description) = node.description() {
-                    Box::pin(expand(stores, *description.digest(), EntryKind::File, live)).await?;
+                    Box::pin(expand(
+                        stores,
+                        *description.digest(),
+                        EntryKind::File,
+                        live,
+                        queue,
+                    ))
+                    .await?;
                 }
 
                 for entry in node.entries() {
                     match entry.kind() {
                         NodeEntryKind::File { storage, .. } => {
-                            Box::pin(expand(stores, *storage.digest(), EntryKind::File, live))
-                                .await?;
+                            Box::pin(expand(
+                                stores,
+                                *storage.digest(),
+                                EntryKind::File,
+                                live,
+                                queue,
+                            ))
+                            .await?;
                         }
                         NodeEntryKind::Entry { record } if record.is_tree() => {
                             // What a position pinning a tree projects to is another node tree, so
-                            // its nodes are walked the way this tree's own are.
+                            // its nodes are walked the way this tree's own are. The version it
+                            // pins is queued below, and that walk marks the same content again.
                             stack.push(*record.projection());
+                            queue.push((Key::new(record.version()), record.kind()));
                         }
                         NodeEntryKind::Entry { record } => {
                             Box::pin(expand(
@@ -355,8 +375,10 @@ async fn expand(
                                 *record.projection().digest(),
                                 EntryKind::File,
                                 live,
+                                queue,
                             ))
                             .await?;
+                            queue.push((Key::new(record.version()), record.kind()));
                         }
                         NodeEntryKind::Directory { node } => stack.push(*node),
                         NodeEntryKind::Symlink { .. } => {}
@@ -429,7 +451,16 @@ pub async fn live_of_project(
             MaterialKind::Tree => EntryKind::Tree,
         };
 
-        expand(stores, *material.content().digest(), kind, &mut live).await?;
+        // A project holds no index, so a position pinning a version inside one of its trees queues
+        // nothing anyone could walk: the content the projection names is all that is kept.
+        expand(
+            stores,
+            *material.content().digest(),
+            kind,
+            &mut live,
+            &mut Vec::new(),
+        )
+        .await?;
         task.advance_by(1);
     }
     task.finish();
@@ -446,7 +477,7 @@ mod tests {
 
     use rorolala_layout::{Layout, MutableData};
     use rorolala_storage::{Chunk, Codec, Manifest, RorolalaStorage, StorageSet};
-    use rorolala_tree::{FileMode, TreeEntry, TreeNodes, TreeStructure};
+    use rorolala_tree::{EntryRecord, FileMode, TreeEntry, TreeNodes, TreeStructure};
     use rorolala_vcs::{Creator, Message, VCSIndex, VCSWrite as _, Variant, Version};
     use uuid::Uuid;
 
@@ -683,6 +714,112 @@ mod tests {
             BTreeSet::from([description, file_a, file_b])
         );
         assert_eq!(*live.manifests(), BTreeSet::new());
+
+        let _ = fs::remove_dir_all(&parent);
+    }
+
+    /// A position inside a tree pins a version of its own: that chain and what it stores stay live
+    /// because the tree names them, beside the content the projection reaches on its own.
+    #[tokio::test]
+    async fn a_position_inside_a_tree_keeps_the_version_it_pins() {
+        let (parent, layout, index, store) = sides("position");
+        let (who, what) = words(&index).await;
+        let file_a = whole(&store, b"file a").await;
+        let pinned_file = whole(&store, b"the pinned file").await;
+        let inner_file = whole(&store, b"the inner tree's file").await;
+
+        // The version a file position pins, and the one a tree position pins.
+        let root = root_version();
+        let file_variant = variant_storing(&pinned_file, &root, &who, &what);
+        let file_pin = file_variant.new_version();
+
+        let inner = TreeStructure::build(
+            None,
+            [TreeEntry::file("in.psd", FileMode::Regular, inner_file)],
+        )
+        .unwrap();
+        let inner_nodes = TreeNodes::from_structure(&inner).unwrap();
+        for (_, bytes) in inner_nodes.encoded() {
+            store.write_tree(&bytes).await.unwrap();
+        }
+        let tree_variant = variant_storing(&inner_nodes.root(), &root, &who, &what);
+        let tree_pin = tree_variant.new_version();
+
+        let file_record = EntryRecord::of(
+            Uuid::new_v4(),
+            &MutableData::new(None, *file_pin.hash().digest(), String::new())
+                .with_kind(EntryKind::File),
+            pinned_file,
+        )
+        .unwrap();
+        let tree_record = EntryRecord::of(
+            Uuid::new_v4(),
+            &MutableData::new(None, *tree_pin.hash().digest(), String::new())
+                .with_kind(EntryKind::Tree),
+            inner_nodes.root(),
+        )
+        .unwrap();
+
+        let structure = TreeStructure::build(
+            None,
+            [
+                TreeEntry::file("a.psd", FileMode::Regular, file_a),
+                TreeEntry::entry("held.psd", file_record),
+                TreeEntry::entry("pinned", tree_record),
+            ],
+        )
+        .unwrap();
+        let nodes = TreeNodes::from_structure(&structure).unwrap();
+        for (_, bytes) in nodes.encoded() {
+            store.write_tree(&bytes).await.unwrap();
+        }
+
+        // The tree's own chain, and one version nothing reaches.
+        let variant = variant_storing(&nodes.root(), &root, &who, &what);
+        let v1 = variant.new_version();
+        let unjoined = variant_storing(
+            &whole(&store, b"nobody names this").await,
+            &root,
+            &who,
+            &what,
+        );
+        let ignored = unjoined.new_version();
+
+        index.write(root.clone()).await.unwrap();
+        index.write(file_variant.clone()).await.unwrap();
+        index.write(file_pin.clone()).await.unwrap();
+        index.write(tree_variant.clone()).await.unwrap();
+        index.write(tree_pin.clone()).await.unwrap();
+        index.write(variant).await.unwrap();
+        index.write(v1.clone()).await.unwrap();
+        index.write(unjoined).await.unwrap();
+        index.write(ignored.clone()).await.unwrap();
+        lay_entry(&layout, &v1, EntryKind::Tree);
+
+        let live = live_of(
+            &layout,
+            &[],
+            &index,
+            &StorageSet::sole(store.clone()),
+            &Progress::silent(),
+        )
+        .await
+        .unwrap();
+
+        // The chain each position pins is kept with the tree's own, and a chain nothing names is
+        // not: the pin is the only thing that reaches the version it stands on.
+        assert!(live.index().contains(&file_pin.hash()));
+        assert!(live.index().contains(&tree_pin.hash()));
+        assert!(live.index().contains(&file_variant.hash()));
+        assert!(live.index().contains(&tree_variant.hash()));
+        assert!(!live.index().contains(&ignored.hash()));
+
+        // What the positions project to is kept beside the tree's own files: a file's content, and
+        // the nodes and the files of a tree.
+        assert!(live.objects().contains(&pinned_file));
+        assert!(live.objects().contains(&inner_file));
+        assert!(live.objects().contains(&file_a));
+        assert!(live.trees().contains(&inner_nodes.root()));
 
         let _ = fs::remove_dir_all(&parent);
     }

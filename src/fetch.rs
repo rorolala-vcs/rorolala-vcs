@@ -332,6 +332,59 @@ impl<'a> Sources<'a> {
             .map_err(|_| root)
     }
 
+    /// Brings everything `structure` names inside itself, answering the content keys it named.
+    ///
+    /// A structure names the description and every file it holds, and a position in it names what it
+    /// projects to: the content of a file pin is among those keys already, and a tree pin names
+    /// another node tree, which is asked for the same way again from inside. Every node is asked
+    /// for as it is reached, so a tree arrives one directory at a time and a position one projection
+    /// at a time.
+    pub fn bring_structure(&self, store: &StorageSet, structure: &TreeStructure) -> Vec<Key> {
+        let mut inside = Vec::new();
+        let mut seen = HashSet::new();
+
+        self.gather_inside(store, structure, &mut inside, &mut seen);
+
+        inside.sort_unstable();
+        inside.dedup();
+
+        if !inside.is_empty() {
+            self.bring(store, &inside);
+        }
+
+        inside
+    }
+
+    /// The content keys `structure` names, with every node of what its positions project to asked
+    /// for on the way, so the structures below can be read.
+    fn gather_inside(
+        &self,
+        store: &StorageSet,
+        structure: &TreeStructure,
+        inside: &mut Vec<Key>,
+        seen: &mut HashSet<Key>,
+    ) {
+        inside.extend(structure.content_keys());
+
+        for entry in structure.entries() {
+            let Some(record) = entry.record() else {
+                continue;
+            };
+            if !record.is_tree() {
+                continue;
+            }
+
+            let projection = *record.projection();
+            if !seen.insert(projection) {
+                continue;
+            }
+
+            if let Ok(Some(nested)) = self.bring_tree(store, projection) {
+                self.gather_inside(store, &nested, inside, seen);
+            }
+        }
+    }
+
     /// The node stored under `key`, asked for from a Vault when it is not here.
     fn node(&self, store: &StorageSet, key: Key) -> Option<TreeNode> {
         if let Some(node) = read_node(store, &self.runtime, key) {

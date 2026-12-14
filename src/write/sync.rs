@@ -861,6 +861,11 @@ pub async fn store_of(index: &VCSIndex, digest: &[u8; 32]) -> Result<Option<Key>
 /// back. A pull expands only the head, because a version below it can ask for its inside when it is
 /// reached, and fetching every tree's history to move one pointer would carry work nobody asked for.
 ///
+/// A position inside a tree pins a version of its own, and the tree names that version as surely as
+/// it names a file: its chain is walked here too, and a position that pins a tree walks the nodes and
+/// the content its projection holds. One set of names answers the whole walk, so a position that
+/// points back at a tree already seen names nothing new.
+///
 /// A version the index does not hold ends the walk, a chain the index cannot read is one it cannot
 /// name content for, and guessing past it would name content no version is known to want.
 ///
@@ -870,53 +875,121 @@ pub async fn store_of(index: &VCSIndex, digest: &[u8; 32]) -> Result<Option<Key>
 pub async fn chain_store_keys(
     index: &VCSIndex,
     head: &[u8; 32],
-    store: Option<&crate::storage::StorageSet>,
+    store: Option<&StorageSet>,
     expand_all: bool,
 ) -> Result<Vec<Key>, String> {
-    let mut keys = Vec::new();
-    let mut seen = BTreeSet::new();
-    let mut at = *head;
+    let mut collected = Collected::default();
+    collected.chain(index, head, store, expand_all).await?;
 
-    while seen.insert(at) {
-        if let Some(key) = store_of(index, &at).await? {
-            keys.push(key);
+    Ok(collected.keys)
+}
 
-            if (expand_all || at == *head)
-                && let Some(store) = store
-            {
-                // A tree is the nodes it is made of: the root is the storage key the version names,
-                // and every node below it is kept as a tree entry in the store it is pushed to.
-                let reader = TreeReader::new(store, key);
+/// What one walk already named, so a name reached twice is asked for once and a position that
+/// points back at a tree already seen stops rather than walking for ever.
+#[derive(Default)]
+struct Collected {
+    /// The keys, in the order they were reached.
+    keys: Vec<Key>,
+    /// The content keys already pushed.
+    seen_keys: BTreeSet<Key>,
+    /// The versions already walked.
+    seen_versions: BTreeSet<Blake3Hash>,
+}
 
-                if let Ok(nodes) = reader.node_keys().await {
-                    for node in nodes {
-                        if seen.insert(*node.digest()) {
-                            keys.push(node);
-                        }
-                    }
+impl Collected {
+    /// Every key the chain from `head` back to its root names, and the inside of what it stores when
+    /// `expand_all` or the walk is at `head` itself.
+    ///
+    /// # Errors
+    ///
+    /// Returns a message when the index could not be read.
+    async fn chain(
+        &mut self,
+        index: &VCSIndex,
+        head: &[u8; 32],
+        store: Option<&StorageSet>,
+        expand_all: bool,
+    ) -> Result<(), String> {
+        let mut at = *head;
+
+        while self.seen_versions.insert(at) {
+            if let Some(key) = store_of(index, &at).await? {
+                if self.seen_keys.insert(key) {
+                    self.keys.push(key);
                 }
 
-                if let Ok(structure) = reader.structure().await {
-                    for inside in structure.content_keys() {
-                        if seen.insert(*inside.digest()) {
-                            keys.push(inside);
-                        }
-                    }
+                if (expand_all || at == *head)
+                    && let Some(store) = store
+                {
+                    self.tree(store, key, index, expand_all).await?;
+                }
+            }
+
+            let Some(base) = base_of(index, &at).await? else {
+                break;
+            };
+            if base == [0_u8; 32] {
+                break;
+            }
+
+            at = base;
+        }
+
+        Ok(())
+    }
+
+    /// The nodes of the tree stored under `root`, and everything the structure they make names.
+    ///
+    /// A position in the structure pins a version of its own, so its chain is walked here: what that
+    /// chain stores, and what a position pinning a tree projects to, is content this tree names as
+    /// surely as the files it holds outright.
+    ///
+    /// # Errors
+    ///
+    /// Returns a message when the index could not be read.
+    async fn tree(
+        &mut self,
+        store: &StorageSet,
+        root: Key,
+        index: &VCSIndex,
+        expand_all: bool,
+    ) -> Result<(), String> {
+        // A tree is the nodes it is made of: the root is the storage key the version names, and
+        // every node below it is kept as a tree entry in the store it is pushed to. A position
+        // pinning a tree projects to nodes of its own, which `node_keys` walks the same way.
+        let reader = TreeReader::new(store, root);
+
+        if let Ok(nodes) = reader.node_keys().await {
+            for node in nodes {
+                if self.seen_keys.insert(node) {
+                    self.keys.push(node);
                 }
             }
         }
 
-        let Some(base) = base_of(index, &at).await? else {
-            break;
+        let Ok(structure) = reader.structure().await else {
+            // Content that is not a tree names nothing inside it, which is how a file's key answers.
+            return Ok(());
         };
-        if base == [0_u8; 32] {
-            break;
+
+        for inside in structure.content_keys() {
+            if self.seen_keys.insert(inside) {
+                self.keys.push(inside);
+            }
         }
 
-        at = base;
-    }
+        for entry in structure.entries() {
+            let Some(record) = entry.record() else {
+                continue;
+            };
 
-    Ok(keys)
+            // The two readings are each other's inside, so the call is pinned: the future a chain
+            // stands on is not a size a build can take without indirection.
+            Box::pin(self.chain(index, &record.version(), Some(store), expand_all)).await?;
+        }
+
+        Ok(())
+    }
 }
 
 /// The version `digest` stands on, when the index holds the chain to it.
@@ -1579,7 +1652,7 @@ mod tests {
 
     use crate::layout::LayoutPath;
     use crate::storage::{Codec, Key, RorolalaStorage, StorageSet};
-    use crate::tree::{FileMode, TreeEntry, TreeNodes, TreeReader, TreeStructure};
+    use crate::tree::{EntryRecord, FileMode, TreeEntry, TreeNodes, TreeReader, TreeStructure};
     use crate::vcs::{VCSIndex, Variant, Version};
     use crate::write::{Cancellation, WriteError};
     use rorolala_utils_location::Locate as _;
@@ -2230,6 +2303,232 @@ mod tests {
                 .block_on(TreeReader::new(&set, junk).node_keys())
                 .is_err(),
             "an object is not a node"
+        );
+
+        let _ = std::fs::remove_dir_all(&store_dir);
+    }
+
+    /// A position pinning the version `hex` stands at, projecting to `projection`.
+    fn pin(id: u128, kind: LayoutEntryKind, hex: &str, projection: Key) -> EntryRecord {
+        let data = MutableData::new(None, digest(hex), String::new()).with_kind(kind);
+
+        EntryRecord::of(Uuid::from_u128(id), &data, projection).expect("a position record")
+    }
+
+    /// A tree naming positions carries what they pin: the chain of each pin, the content a file pin
+    /// projects to, and the nodes and the content of a tree pin. A pin that names what the walk
+    /// already reached names nothing new.
+    #[test]
+    fn a_chain_carries_what_the_positions_inside_a_tree_pin() {
+        let store_dir = std::env::temp_dir().join(format!("rola-sync-pins-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&store_dir);
+        let store = RorolalaStorage::create(&store_dir);
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let index = index("pins");
+
+        // The content a file position pins, with a chain of its own below it.
+        let file_below = [10_u8; 32];
+        let file_content = [11_u8; 32];
+        let (_, below) = record(
+            &index,
+            &Version::root().new_variant(file_below, [0; 32], [0; 32]),
+        );
+        let (file_hex, _) = record(&index, &below.new_variant(file_content, [0; 32], [0; 32]));
+
+        // The tree a tree position pins: its nodes, and the file inside it.
+        let inner_file = [12_u8; 32];
+        let inner_root = tree_version(&runtime, &store, inner_file);
+        let (inner_hex, _) = record(
+            &index,
+            &Version::root().new_variant(inner_root, [0; 32], [0; 32]),
+        );
+
+        // The tree that holds both kinds of position, a file of its own, and a second position
+        // pinning the same file version the first one does.
+        let own = [13_u8; 32];
+        let structure = TreeStructure::build(
+            None,
+            [
+                TreeEntry::file("a.psd", FileMode::Regular, Key::new(own)),
+                TreeEntry::entry(
+                    "held-again.psd",
+                    pin(1, LayoutEntryKind::File, &file_hex, Key::new(file_content)),
+                ),
+                TreeEntry::entry(
+                    "held.psd",
+                    pin(2, LayoutEntryKind::File, &file_hex, Key::new(file_content)),
+                ),
+                TreeEntry::entry(
+                    "pinned",
+                    pin(3, LayoutEntryKind::Tree, &inner_hex, Key::new(inner_root)),
+                ),
+            ],
+        )
+        .unwrap();
+        let nodes = TreeNodes::from_structure(&structure).unwrap();
+        for (_, bytes) in nodes.encoded() {
+            runtime.block_on(store.write_tree(&bytes)).unwrap();
+        }
+        let (outer_hex, _) = record(
+            &index,
+            &Version::root().new_variant(*nodes.root().digest(), [0; 32], [0; 32]),
+        );
+
+        let keys = runtime
+            .block_on(chain_store_keys(
+                &index,
+                &digest(&outer_hex),
+                Some(&StorageSet::sole(store)),
+                false,
+            ))
+            .expect("the index reads");
+
+        // The tree's own shape and the files it holds outright.
+        assert!(keys.contains(&nodes.root()), "the tree's own root node");
+        assert!(keys.contains(&Key::new(own)), "the tree's own file");
+
+        // What each position pins: the content a file pin projects to, once however many pins name
+        // it, and the nodes and the files of a tree pin.
+        assert_eq!(
+            keys.iter()
+                .filter(|key| **key == Key::new(file_content))
+                .count(),
+            1,
+            "one content is asked for once"
+        );
+        assert!(
+            keys.contains(&Key::new(inner_root)),
+            "the nodes a tree pin projects to"
+        );
+        assert!(
+            keys.contains(&Key::new(inner_file)),
+            "the files inside what a tree pin projects to"
+        );
+
+        // The chain below a pin is carried like the chain below the tree itself.
+        assert!(
+            keys.contains(&Key::new(file_below)),
+            "the version below a pin"
+        );
+
+        let _ = std::fs::remove_dir_all(&store_dir);
+    }
+
+    /// What a run carries for a tree naming positions is enough to put the whole tree back: the
+    /// keys the chain names, copied into an empty store, answer every node and every file the work
+    /// shows.
+    #[test]
+    fn a_carried_chain_puts_a_tree_of_positions_back_in_a_new_store() {
+        let store_dir =
+            std::env::temp_dir().join(format!("rola-sync-carry-out-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&store_dir);
+        let store = RorolalaStorage::create(store_dir.join("from"));
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let index = index("carry-out");
+
+        // A file the tree holds outright, one a position pins, and a tree position whose projection
+        // holds a file of its own: each written down, so the key is the content's own name.
+        let own: &[u8] = b"the tree's own file";
+        let held: &[u8] = b"the pinned file";
+        let inner_file: &[u8] = b"the inner tree's file";
+        let own_key = runtime
+            .block_on(store.write_object(own, Codec::Raw))
+            .unwrap();
+        let held_key = runtime
+            .block_on(store.write_object(held, Codec::Raw))
+            .unwrap();
+        let inner_file_key = runtime
+            .block_on(store.write_object(inner_file, Codec::Raw))
+            .unwrap();
+
+        let (file_hex, _) = record(
+            &index,
+            &Version::root().new_variant(*held_key.digest(), [0; 32], [0; 32]),
+        );
+
+        let inside = TreeStructure::build(
+            None,
+            [TreeEntry::file("in.psd", FileMode::Regular, inner_file_key)],
+        )
+        .unwrap();
+        let inside_nodes = TreeNodes::from_structure(&inside).unwrap();
+        for (_, bytes) in inside_nodes.encoded() {
+            runtime.block_on(store.write_tree(&bytes)).unwrap();
+        }
+        let (inner_hex, _) = record(
+            &index,
+            &Version::root().new_variant(*inside_nodes.root().digest(), [0; 32], [0; 32]),
+        );
+
+        let structure = TreeStructure::build(
+            None,
+            [
+                TreeEntry::file("a.psd", FileMode::Regular, own_key),
+                TreeEntry::entry(
+                    "held.psd",
+                    pin(1, LayoutEntryKind::File, &file_hex, held_key),
+                ),
+                TreeEntry::entry(
+                    "pinned",
+                    pin(2, LayoutEntryKind::Tree, &inner_hex, inside_nodes.root()),
+                ),
+            ],
+        )
+        .unwrap();
+        let nodes = TreeNodes::from_structure(&structure).unwrap();
+        for (_, bytes) in nodes.encoded() {
+            runtime.block_on(store.write_tree(&bytes)).unwrap();
+        }
+        let (outer_hex, _) = record(
+            &index,
+            &Version::root().new_variant(*nodes.root().digest(), [0; 32], [0; 32]),
+        );
+
+        let from = StorageSet::sole(store);
+        let keys = runtime
+            .block_on(chain_store_keys(
+                &index,
+                &digest(&outer_hex),
+                Some(&from),
+                true,
+            ))
+            .expect("the index reads");
+
+        // A store that holds those keys and no other puts the tree back: every node reads, and the
+        // work the structure names is written where it stands.
+        let fresh = RorolalaStorage::create(store_dir.join("into"));
+        let spill = store_dir.join("spill");
+        std::fs::create_dir_all(&spill).unwrap();
+        for (at, key) in keys.iter().enumerate() {
+            if let Ok(bytes) = runtime.block_on(from.read_tree(key)) {
+                runtime.block_on(fresh.write_tree(&bytes)).unwrap();
+
+                continue;
+            }
+
+            let out = spill.join(at.to_string());
+            runtime.block_on(from.extract_file(key, &out)).unwrap();
+            let bytes = std::fs::read(&out).unwrap();
+            runtime
+                .block_on(fresh.write_object(&bytes, Codec::Raw))
+                .unwrap();
+        }
+
+        let put_back = store_dir.join("work");
+        crate::write::bring::write_worktree(
+            &put_back,
+            &structure,
+            &StorageSet::sole(fresh),
+            &runtime,
+        )
+        .expect("the tree is put back from what was carried");
+
+        assert_eq!(std::fs::read(put_back.join("a.psd")).unwrap(), own);
+        assert_eq!(std::fs::read(put_back.join("held.psd")).unwrap(), held);
+        assert_eq!(
+            std::fs::read(put_back.join("pinned/in.psd")).unwrap(),
+            inner_file,
+            "what a tree position projects to is written where it stands"
         );
 
         let _ = std::fs::remove_dir_all(&store_dir);

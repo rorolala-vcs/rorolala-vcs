@@ -322,13 +322,14 @@ fn refresh_target(
         return Ok(false);
     }
 
-    // The Vault moved the subtree this position pins: what it holds now is what comes down.
+    // The Vault moved the subtree this position pins: what it holds now is what comes down. Every
+    // content it names goes with it, including what a position inside the subtree projects to.
     let key = ensure(walk.ctx, wanted.version())?;
     let structure = read_structure(walk.ctx, key)?;
     maker(walk.ctx, direct)?;
 
     if let Some(sources) = walk.ctx.sources {
-        sources.bring(walk.ctx.scope.store, &structure.content_keys());
+        sources.bring_structure(walk.ctx.scope.store, &structure);
     }
 
     let disk = disk_of(walk.ctx.tree.root(), at);

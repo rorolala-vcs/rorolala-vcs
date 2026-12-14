@@ -719,7 +719,9 @@ impl<'a, S: NodeSource> TreeReader<'a, S> {
     /// Every key of the tree's nodes, the root first.
     ///
     /// A node names the nodes below it, so this is the whole of what a tree is kept as: what a
-    /// transfer carries, and what a collecting run marks before it marks the content.
+    /// transfer carries, and what a collecting run marks before it marks the content. A position
+    /// pinning a tree projects to a node tree of its own, which is walked the way this tree's own
+    /// directories are: the pin names those nodes as surely as a directory names its own.
     ///
     /// # Errors
     ///
@@ -741,8 +743,14 @@ impl<'a, S: NodeSource> TreeReader<'a, S> {
 
             let node = self.source.node(&key).await?;
             for entry in node.entries() {
-                if let NodeEntryKind::Directory { node } = entry.kind() {
-                    stack.push((*node, depth + 1));
+                match entry.kind() {
+                    NodeEntryKind::Directory { node } => stack.push((*node, depth + 1)),
+                    NodeEntryKind::Entry { record } if record.is_tree() => {
+                        stack.push((*record.projection(), depth + 1));
+                    }
+                    NodeEntryKind::File { .. }
+                    | NodeEntryKind::Symlink { .. }
+                    | NodeEntryKind::Entry { .. } => {}
                 }
             }
         }
@@ -1554,5 +1562,79 @@ mod tests {
             TreeStructure::empty()
         );
         assert_eq!(reader.structure().await.unwrap(), structure());
+    }
+
+    /// The nodes of several trees as one source, so a position pinning one tree is read beside the
+    /// tree that holds it.
+    struct ManyNodes(std::collections::BTreeMap<Key, TreeNode>);
+
+    impl ManyNodes {
+        fn of(trees: &[&TreeNodes]) -> Self {
+            let mut nodes = std::collections::BTreeMap::new();
+            for tree in trees {
+                nodes.extend(tree.nodes.clone());
+            }
+
+            Self(nodes)
+        }
+    }
+
+    impl super::NodeSource for ManyNodes {
+        fn node(&self, key: &Key) -> impl Future<Output = Result<TreeNode, TreeError>> + Send {
+            std::future::ready(self.0.get(key).cloned().ok_or(TreeError::Malformed))
+        }
+    }
+
+    /// What a position records, projecting to `projection` rather than to a seeded key.
+    fn record_at(id: u128, target: TargetKind, version: u8, projection: Key) -> EntryRecord {
+        let data = MutableData::new(
+            Some("alice".to_owned()),
+            [version; 32],
+            "a scene".to_owned(),
+        )
+        .with_kind(target);
+
+        EntryRecord::of(Uuid::from_u128(id), &data, projection).unwrap()
+    }
+
+    /// A position pinning a tree names the nodes of the tree it projects to, walked the way this
+    /// tree's own directories are; a position pinning a file names content, which is no node.
+    #[tokio::test]
+    async fn node_keys_follow_what_a_position_pinning_a_tree_projects_to() {
+        let inside = TreeNodes::from_structure(
+            &TreeStructure::build(None, [TreeEntry::file("b.psd", FileMode::Regular, key(2))])
+                .unwrap(),
+        )
+        .unwrap();
+        let outside = TreeNodes::from_structure(
+            &TreeStructure::build(
+                None,
+                [
+                    TreeEntry::file("a.psd", FileMode::Regular, key(1)),
+                    TreeEntry::entry("pinned", record_at(7, TargetKind::Tree, 4, inside.root())),
+                    TreeEntry::entry("held", record(8, TargetKind::File, 5, 6)),
+                ],
+            )
+            .unwrap(),
+        )
+        .unwrap();
+
+        let source = ManyNodes::of(&[&outside, &inside]);
+        let keys = TreeReader::new(&source, outside.root())
+            .node_keys()
+            .await
+            .unwrap();
+
+        assert!(keys.contains(&outside.root()), "the tree's own root");
+        assert!(
+            keys.contains(&inside.root()),
+            "the nodes a position pinning a tree projects to"
+        );
+        assert_eq!(
+            keys.len(),
+            outside.encoded().len() + inside.encoded().len(),
+            "every node of both trees, and no content key"
+        );
+        assert!(!keys.contains(&key(6)), "a file's projection is no node");
     }
 }

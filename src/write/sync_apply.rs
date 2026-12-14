@@ -710,14 +710,15 @@ fn count(entries: &[&Entry], down: bool) -> u64 {
 /// The version's storage key is the key of its root node, and the nodes below it are what says
 /// which files the inside holds. The second exchange asks for those, so a pulled tree's files are
 /// here before the Layout names the version that holds them.
+///
+/// A position in that tree names content too: a file pin's content is what the structure lists, and
+/// a tree pin projects to nodes and files of its own, which are asked for from inside the same way.
 fn bring_tree_inside(
     entries: &[&Entry],
     carry: &Carry<'_>,
     store: &StorageSet,
     sources: &Sources<'_>,
 ) {
-    let mut inside: Vec<Key> = Vec::new();
-
     for entry in entries {
         if entry.kind != Kind::Receive || entry.item_kind != Some("tree") {
             continue;
@@ -738,15 +739,8 @@ fn bring_tree_inside(
         };
 
         if let Ok(Some(structure)) = sources.bring_tree(store, root) {
-            inside.extend(structure.content_keys());
+            sources.bring_structure(store, &structure);
         }
-    }
-
-    inside.sort_unstable();
-    inside.dedup();
-
-    if !inside.is_empty() {
-        sources.bring(store, &inside);
     }
 }
 
@@ -898,7 +892,7 @@ fn receive_tree(
         .block_on(Baseline::new(root).structure(store))
         .map_err(|error| error.to_string())?
     {
-        remove_stale(root, &previous, &structure);
+        remove_stale(root, &previous, &structure, store, runtime);
     }
 
     write_worktree(root, &structure, store, runtime)?;
@@ -921,17 +915,57 @@ fn receive_tree(
 /// file written over a directory, or the reverse, needs the old shape cleared before the new one
 /// arrives. A directory goes only when it is empty, so work the structure never named, a nested tree
 /// among it, is left where it is.
-fn remove_stale(root: &Path, previous: &TreeStructure, structure: &TreeStructure) {
-    let kept: BTreeMap<&str, TreeEntryKind> = structure
+///
+/// A position pinning a tree names the work inside its projection, which is no path of this
+/// structure. When the position goes, or stays on a projection that no longer names some of it,
+/// what the old projection named is taken away the same way: named work goes, and work neither
+/// projection named keeps the directory standing.
+fn remove_stale(
+    root: &Path,
+    previous: &TreeStructure,
+    structure: &TreeStructure,
+    store: &StorageSet,
+    runtime: &tokio::runtime::Runtime,
+) {
+    let kept: BTreeMap<&str, &TreeEntry> = structure
         .entries()
         .iter()
-        .map(|entry| (entry.path(), entry.kind()))
+        .map(|entry| (entry.path(), entry))
         .collect();
+
+    // A position that stays while what it pins moves is not a path the outer shapes disagree on:
+    // the work the old pin named and the new one does not goes, and the rest is written over.
+    for entry in previous.entries() {
+        let Some(record) = entry.record() else {
+            continue;
+        };
+        if !record.is_tree() {
+            continue;
+        }
+        let Some(before) = read_projection(record.projection(), store, runtime) else {
+            continue;
+        };
+
+        let Some(wanted) = kept.get(entry.path()).and_then(|held| held.record()) else {
+            continue;
+        };
+        if !wanted.is_tree() || wanted.projection() == record.projection() {
+            continue;
+        }
+        let Some(after) = read_projection(wanted.projection(), store, runtime) else {
+            continue;
+        };
+
+        remove_stale(&root.join(entry.path()), &before, &after, store, runtime);
+    }
 
     let mut gone: Vec<&TreeEntry> = previous
         .entries()
         .iter()
-        .filter(|entry| kept.get(entry.path()) != Some(&entry.kind()))
+        .filter(|entry| {
+            kept.get(entry.path())
+                .is_none_or(|kept| !same_shape(entry, kept))
+        })
         .collect();
 
     gone.sort_by_key(|entry| Reverse(entry.path().len()));
@@ -943,22 +977,56 @@ fn remove_stale(root: &Path, previous: &TreeStructure, structure: &TreeStructure
             TreeEntryKind::Directory => {
                 let _ = std::fs::remove_dir(&at);
             }
-            // A position pinning a tree stands where a directory stood, and one pinning a file where
-            // a file stood. Neither goes before what it holds is gone, which is why the deeper path
-            // is taken first.
+            // A position pinning a tree stands where a directory stood: what it named is the work it
+            // held, which goes before the directory does. Work its projection never named is left
+            // where it is, and keeps the directory standing.
             TreeEntryKind::Entry
                 if entry
                     .record()
                     .is_some_and(rorolala_tree::EntryRecord::is_tree) =>
             {
+                if let Some(record) = entry.record()
+                    && let Some(before) = read_projection(record.projection(), store, runtime)
+                {
+                    remove_stale(&at, &before, &TreeStructure::empty(), store, runtime);
+                }
+
                 let _ = std::fs::remove_dir(&at);
             }
+            // A position pinning a file stands where a file stood. Neither goes before what it
+            // holds is gone, which is why the deeper path is taken first.
             TreeEntryKind::File | TreeEntryKind::Symlink | TreeEntryKind::Entry => {
                 let _ = std::fs::remove_file(&at);
                 prune_empty(root, at.parent());
             }
         }
     }
+}
+
+/// The structure the projection `key` names, when the store can put it back.
+fn read_projection(
+    key: &Key,
+    store: &StorageSet,
+    runtime: &tokio::runtime::Runtime,
+) -> Option<TreeStructure> {
+    runtime
+        .block_on(TreeReader::new(store, *key).structure())
+        .ok()
+}
+
+/// Whether two entries stand for the same kind of work at a path, so one is written over the other
+/// rather than the old one being taken away first.
+///
+/// A position pinning a tree stands where a directory stands and one pinning a file where a file
+/// does, so the two are told apart the way a directory and a file are.
+fn same_shape(before: &TreeEntry, after: &TreeEntry) -> bool {
+    before.kind() == after.kind()
+        && before
+            .record()
+            .is_some_and(rorolala_tree::EntryRecord::is_tree)
+            == after
+                .record()
+                .is_some_and(rorolala_tree::EntryRecord::is_tree)
 }
 
 /// Writes what the Vault is behind on, in one exchange, counting each done or naming why it was not.
@@ -2092,10 +2160,10 @@ mod carry_tests {
     use std::path::PathBuf;
     use std::str::FromStr as _;
 
-    use rorolala_layout::{Layout, LayoutPath, MutableData};
+    use rorolala_layout::{EntryKind, Layout, LayoutPath, MutableData};
     use rorolala_protocol::VaultAddress;
-    use rorolala_storage::Key;
-    use rorolala_tree::{FileMode, TreeEntry, TreeStructure};
+    use rorolala_storage::{Key, RorolalaStorage, StorageSet};
+    use rorolala_tree::{EntryRecord, FileMode, TreeEntry, TreeNodes, TreeStructure};
     use rorolala_utils_location::Locate as _;
     use rorolala_utils_progress::Progress;
     use rorolala_vcs::VCSIndex;
@@ -2514,7 +2582,8 @@ mod carry_tests {
     }
 
     /// A path a tree no longer names is taken away, a file first and then the directory it left
-    /// empty.
+    /// empty. A position pinning a tree takes the work its projection named with it, and keeps work
+    /// the projection never named.
     #[test]
     fn stale_paths_are_taken_away() {
         let dir = std::env::temp_dir().join(format!("rola-cov-sync-stale-{}", std::process::id()));
@@ -2523,23 +2592,61 @@ mod carry_tests {
         std::fs::write(dir.join("a/f.txt"), b"old").unwrap();
         std::fs::write(dir.join("b.txt"), b"old").unwrap();
 
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let store = StorageSet::sole(RorolalaStorage::create(dir.join("store")));
+
+        // A position pinning a tree whose projection names `in.txt`; `left.txt` is work the
+        // projection never named.
+        let inside = TreeStructure::build(
+            None,
+            [TreeEntry::file(
+                "in.txt",
+                FileMode::Regular,
+                Key::new([3_u8; 32]),
+            )],
+        )
+        .unwrap();
+        let nodes = TreeNodes::from_structure(&inside).unwrap();
+        for (_, bytes) in nodes.encoded() {
+            runtime.block_on(store.write_tree(&bytes)).unwrap();
+        }
+        let pinned = EntryRecord::of(
+            Uuid::new_v4(),
+            &MutableData::new(None, [5_u8; 32], String::new()).with_kind(EntryKind::Tree),
+            nodes.root(),
+        )
+        .unwrap();
+
         let previous = TreeStructure::build(
             None,
             [
                 TreeEntry::directory("a"),
                 TreeEntry::file("a/f.txt", FileMode::Regular, Key::new([1_u8; 32])),
                 TreeEntry::file("b.txt", FileMode::Regular, Key::new([2_u8; 32])),
+                TreeEntry::entry("pinned", pinned),
             ],
         )
         .unwrap();
 
-        remove_stale(&dir, &previous, &TreeStructure::empty());
+        std::fs::create_dir_all(dir.join("pinned")).unwrap();
+        std::fs::write(dir.join("pinned/in.txt"), b"named").unwrap();
+        std::fs::write(dir.join("pinned/left.txt"), b"work the pin never named").unwrap();
+
+        remove_stale(&dir, &previous, &TreeStructure::empty(), &store, &runtime);
 
         assert!(!dir.join("a/f.txt").exists());
         assert!(!dir.join("b.txt").exists());
         assert!(
             !dir.join("a").exists(),
             "the directory left empty is taken away"
+        );
+        assert!(
+            !dir.join("pinned/in.txt").exists(),
+            "what a position named goes with it"
+        );
+        assert!(
+            dir.join("pinned/left.txt").exists(),
+            "work the projection never named stays"
         );
 
         let _ = std::fs::remove_dir_all(&dir);

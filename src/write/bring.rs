@@ -733,7 +733,7 @@ impl BringVariantRequest {
             // What the structure names is brought in a second ask, since the structure is what says
             // what the inside is made of.
             if let Some(sources) = &sources {
-                sources.bring(&store, &structure.content_keys());
+                sources.bring_structure(&store, structure);
             }
 
             if cancellation.is_cancelled() {
@@ -1227,7 +1227,7 @@ fn merge_tree(
     // What the variant's structure names is brought in a second ask, since the structure is what
     // says what the inside is made of.
     if let Some(sources) = sources {
-        sources.bring(store, &structure.content_keys());
+        sources.bring_structure(store, structure);
     }
 
     if cancellation.is_cancelled() {
@@ -2276,7 +2276,7 @@ pub fn bring_in(
                     continue;
                 };
 
-                sources.bring(store, &structure.content_keys());
+                sources.bring_structure(store, &structure);
 
                 if let Err(error) = write_worktree(&disk, &structure, store, runtime) {
                     failed.push(format!("{id}: {error}"));
@@ -2328,7 +2328,7 @@ pub fn bring_in(
                 continue;
             };
 
-            sources.bring(store, &structure.content_keys());
+            sources.bring_structure(store, &structure);
 
             if let Err(error) = write_worktree(&disk, &structure, store, runtime) {
                 failed.push(format!("{id}: {error}"));
@@ -2425,6 +2425,10 @@ fn item(remote: &Layout, id: Uuid, path: &LayoutPath) -> Item {
 /// the stored content for every file, and the target for every link. What the structure does not
 /// name is untouched, which is the caller's decision rather than this reading's.
 ///
+/// A position writes the content it projects to: a file pin writes that file's content, and a tree
+/// pin writes the tree its projection names, entry by entry the way this tree is written. The
+/// projection is read from the store, which the caller has already asked for everything it names.
+///
 /// The failure is a message because every caller reports it beside the entry it is about, and a
 /// deeper type would only be turned into the same words one step later.
 ///
@@ -2446,11 +2450,22 @@ pub(super) fn write_worktree(
             TreeKind::Directory => {
                 std::fs::create_dir_all(&at).map_err(|error| error.to_string())?;
             }
+            TreeKind::Entry
+                if entry
+                    .record()
+                    .is_some_and(rorolala_tree::EntryRecord::is_tree) =>
+            {
+                let Some(record) = entry.record() else {
+                    continue;
+                };
+
+                let inside = runtime
+                    .block_on(TreeReader::new(store, *record.projection()).structure())
+                    .map_err(|error| error.to_string())?;
+                write_worktree(&at, &inside, store, runtime)?;
+            }
             TreeKind::File | TreeKind::Entry => {
                 // A position pinning a file writes that file's content where it stands.
-                // WORKAROUND: a position pinning a tree writes a tree rather than content, which
-                // waits for the transfer work that asks for a pinned tree's nodes; it can go once
-                // that work lands.
                 let Some(storage) = entry.content() else {
                     continue;
                 };
