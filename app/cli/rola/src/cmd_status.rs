@@ -29,11 +29,12 @@ use librorolala::status::{
     every, locate_variant_graph_without_existence,
 };
 use librorolala::storage::{Blake3Hash, Key, StorageSet};
-use librorolala::tree::{Change, ChangeKind, Tree, TreeStatus};
+use librorolala::tree::{Change, ChangeKind, EntryUpdate, Tree, TreeStatus};
 use librorolala::tree_refs;
 use librorolala::vcs::VCSIndex;
 use librorolala::workspace::{Merging, Pending, Workspace};
 use librorolala::workspace_analyze::tree_diff;
+use librorolala::write::entry;
 use mingling::{
     Grouped, LazyRes, ShellContext, StructuralData, Suggest,
     consts::UNMATCHED,
@@ -249,17 +250,28 @@ pub fn handle_status(
     }
 
     if let Some(target) = state.target {
-        if let Some(next) = status_tree_file(held, &target) {
+        // A name is written against where the run was made, the way `rola track` and `rola align`
+        // read one, so the reading starts there. A run whose own directory cannot be read still
+        // reads the name as the Layout writes it.
+        let cwd = std::env::current_dir().ok();
+
+        // A position of a tree is answered: who holds it, and the chain it pins. A plain file of a
+        // tree is still not a status's to draw.
+        if position_at(
+            held,
+            &layout,
+            index.get_ref().as_ref(),
+            &target,
+            cwd.as_deref(),
+        )
+        .is_none()
+            && let Some(next) = status_tree_file(held, &target)
+        {
             return next;
         }
 
         let me = account.get_ref().must_bind().ok();
         let me = me.as_deref();
-
-        // A name is written against where the run was made, the way `rola track` and `rola align`
-        // read one, so the reading starts there. A run whose own directory cannot be read still
-        // reads the name as the Layout writes it.
-        let cwd = std::env::current_dir().ok();
 
         // A variant file is not a path the Layout names, so no chain hangs from it: what it is and
         // what it is waiting for are said instead of a drawing.
@@ -303,7 +315,7 @@ pub fn handle_status(
         return ErrorLayoutFailed::new(t!("status.err_no_store").trim().to_string()).into();
     };
 
-    let (trees_structural, trees_content) = match tree_reading(
+    let (trees_structural, trees_content, entries) = match tree_reading(
         held,
         &layout,
         &status,
@@ -336,6 +348,7 @@ pub fn handle_status(
     let result = ResultStatus {
         trees_structural,
         trees_content,
+        entries,
         lost,
         untagged,
         modified: status.modified,
@@ -478,6 +491,8 @@ struct Found {
     editing: bool,
     /// The entry the target named, when it named one rather than an object by hash.
     id: Option<Uuid>,
+    /// Who holds the entry the target named, when this build knows.
+    owner: Option<String>,
 }
 
 /// Draws the chain what `target` names sits at the top of.
@@ -564,6 +579,7 @@ fn chain_of_target(
     });
     let id = found.id;
     let editing = found.editing;
+    let owner = found.owner;
     let shown_version = found.key.hex();
 
     let mut result = match from_object(index, &runtime, found.key, origin, unjoined) {
@@ -578,6 +594,7 @@ fn chain_of_target(
         &shown_version,
         remote.as_ref().map(|(_, layout)| layout),
     )?;
+    result.owner = owner;
     if editing {
         result.editing();
     }
@@ -1035,6 +1052,24 @@ fn found(
                 key: Key::new(version_of(layout, id)?),
                 editing: editing(held, layout, &path)?,
                 id: Some(id),
+                owner: layout
+                    .entry(id)
+                    .and_then(|data| data.owner().map(str::to_owned)),
+            });
+        }
+
+        // A position of a tree is a place a `Uuid` sits in its own right: what it pins is the chain
+        // to draw, and who holds it is read the way a reading of the work reads it — the Layout when
+        // it names the same `Uuid`, the record the position carries otherwise.
+        if let Some(located) = position_of(held, layout, index, &path) {
+            return Ok(Found {
+                key: Key::new(located.data.version()),
+                editing: false,
+                id: Some(located.id),
+                owner: layout
+                    .entry(located.id)
+                    .and_then(|data| data.owner().map(str::to_owned))
+                    .or_else(|| located.data.owner().map(str::to_owned)),
             });
         }
 
@@ -1055,6 +1090,9 @@ fn found(
                     key: Key::new(version_of(layout, id)?),
                     editing: diff.modified.contains(&rename.to),
                     id: Some(id),
+                    owner: layout
+                        .entry(id)
+                        .and_then(|data| data.owner().map(str::to_owned)),
                 });
             }
         }
@@ -1066,6 +1104,9 @@ fn found(
                 key: Key::new(version_of(remote, id)?),
                 editing: false,
                 id: Some(id),
+                owner: remote
+                    .entry(id)
+                    .and_then(|data| data.owner().map(str::to_owned)),
             });
         }
     }
@@ -1094,6 +1135,9 @@ fn found(
                 key: Key::new(version_of(layout, id)?),
                 editing: editing(held, layout, &path)?,
                 id: Some(id),
+                owner: layout
+                    .entry(id)
+                    .and_then(|data| data.owner().map(str::to_owned)),
             });
         }
 
@@ -1104,6 +1148,9 @@ fn found(
                 key: Key::new(version_of(remote, id)?),
                 editing: false,
                 id: Some(id),
+                owner: remote
+                    .entry(id)
+                    .and_then(|data| data.owner().map(str::to_owned)),
             });
         }
     }
@@ -1115,6 +1162,7 @@ fn found(
             key,
             editing: false,
             id: None,
+            owner: None,
         }),
         Err(miss) => Err(miss.reason(target, || {
             t!("status.err_target_names_nothing").trim().to_owned()
@@ -1137,6 +1185,49 @@ fn version_of(layout: &Layout, id: Uuid) -> Result<Blake3Hash, String> {
     }
 
     Ok(version)
+}
+
+/// The position of a tree `path` names, when it names one.
+///
+/// A path inside a tree is read against the tree's staged structure, or what it records when
+/// nothing is staged, the same way the version commands read one.
+fn position_of(
+    held: &Workspace,
+    layout: &Layout,
+    index: Option<&VCSIndex>,
+    path: &LayoutPath,
+) -> Option<entry::Located> {
+    let index = index?;
+    let store = held.storage_set().ok()?;
+    let runtime = tokio::runtime::Runtime::new().ok()?;
+    let scope = entry::Scope {
+        workspace: held,
+        layout,
+        index,
+        store: &store,
+        runtime: &runtime,
+    };
+
+    entry::locate(&scope, path).ok().flatten()
+}
+
+/// The position of a tree the name `target` names, when it names one.
+///
+/// The name is read the way any target is: from where the run was made, then as it stands.
+fn position_at(
+    held: &Workspace,
+    layout: &Layout,
+    index: Option<&VCSIndex>,
+    target: &str,
+    cwd: Option<&Path>,
+) -> Option<entry::Located> {
+    for path in targets(target, held.get_root(), cwd) {
+        if let Some(located) = position_of(held, layout, index, &path) {
+            return Some(located);
+        }
+    }
+
+    None
 }
 
 /// Whether the file at `path` has changes the Layout does not name yet.
@@ -1338,6 +1429,14 @@ fn status_in_tree(
     }
 }
 
+/// How the trees of the Workspace stand: their structural lines, their content lines, and the
+/// changes at their positions.
+type TreeReading = (
+    Vec<TreeStructuralLine>,
+    Vec<TreeContentLine>,
+    Vec<StatusEntryRecord>,
+);
+
 /// How the trees of the Workspace stand, beside the Layout and in their own work.
 ///
 /// A tree the Layout records and the work does not hold is a lost tree; a directory holding a tree
@@ -1345,6 +1444,9 @@ fn status_in_tree(
 /// structural changes rather than in a block of their own. A tree the work holds is content: its own
 /// reading says how much is staged, changed, untracked or in conflict, and a clean tree is no line at
 /// all, since a reading of the Workspace is about what there is to do.
+///
+/// The positions of those trees are their own lines: a change a tree's own reading finds at one of
+/// its positions is one place a `Uuid` sits, and a Workspace reading lists each of them.
 fn tree_reading(
     held: &Workspace,
     layout: &Layout,
@@ -1352,18 +1454,19 @@ fn tree_reading(
     index: Option<&VCSIndex>,
     store: Option<&StorageSet>,
     include_ignored: bool,
-) -> Result<(Vec<TreeStructuralLine>, Vec<TreeContentLine>), String> {
+) -> Result<TreeReading, String> {
     let Some(index) = index else {
-        return Ok((Vec::new(), Vec::new()));
+        return Ok((Vec::new(), Vec::new(), Vec::new()));
     };
     let Some(store) = store else {
-        return Ok((Vec::new(), Vec::new()));
+        return Ok((Vec::new(), Vec::new(), Vec::new()));
     };
 
     let runtime = tokio::runtime::Runtime::new().map_err(|error| error.to_string())?;
     let root = held.get_root();
     let mut structural = Vec::new();
     let mut content = Vec::new();
+    let mut entries = Vec::new();
 
     for (id, data) in layout.entries() {
         if data.kind() != librorolala::layout::EntryKind::Tree {
@@ -1397,6 +1500,9 @@ fn tree_reading(
             .block_on(tree.status(layout, index, store, rules, include_ignored))
             .map_err(|error| error.to_string())?;
 
+        push_positions(&mut entries, &path, true, &status.staged);
+        push_positions(&mut entries, &path, false, &status.unstaged);
+
         if status.is_clean() {
             continue;
         }
@@ -1424,7 +1530,77 @@ fn tree_reading(
         }
     }
 
-    Ok((structural, content))
+    Ok((structural, content, entries))
+}
+
+/// Lists the changes a tree's reading found at its positions, one place a `Uuid` sits each.
+fn push_positions(
+    entries: &mut Vec<StatusEntryRecord>,
+    tree: &LayoutPath,
+    staged: bool,
+    changes: &[Change],
+) {
+    for change in changes {
+        let Some(record) = &change.record else {
+            continue;
+        };
+
+        let update = change.update.as_ref().map(|update| match update {
+            EntryUpdate::Uuid { old, new, .. } => StatusEntryMove {
+                kind: "U".to_owned(),
+                old: old.map_or_else(|| "-".to_owned(), |was| was.to_string()),
+                new: new.to_string(),
+            },
+            EntryUpdate::Version { old, new, .. } => StatusEntryMove {
+                kind: "V".to_owned(),
+                old: Key::new(*old).to_string(),
+                new: Key::new(*new).to_string(),
+            },
+        });
+
+        entries.push(StatusEntryRecord {
+            kind: "entry",
+            path: under_tree(tree, &change.path),
+            staged,
+            change: change.status().to_owned(),
+            uuid: record.id().to_string(),
+            version: Key::new(record.version()).to_string(),
+            target_kind: match record.kind() {
+                librorolala::layout::EntryKind::File => "file",
+                librorolala::layout::EntryKind::Tree => "tree",
+            }
+            .to_owned(),
+            update,
+        });
+    }
+}
+
+/// `relative` under `tree`, or `relative` alone when the tree is the Workspace's own root.
+fn under_tree(tree: &LayoutPath, relative: &str) -> String {
+    if tree.is_root() {
+        relative.to_owned()
+    } else {
+        format!("{}/{}", tree.as_str(), relative)
+    }
+}
+
+/// One change at a position, as a line of the reading.
+fn entry_line(entry: &StatusEntryRecord) -> String {
+    let (colour, symbol) = match entry.change.as_str() {
+        "added" => ("GREEN", '+'),
+        "deleted" => ("RED", '-'),
+        "metadata" | "type_changed" => ("YELLOW", 'T'),
+        "renamed" => ("BLUE", '>'),
+        _ => ("YELLOW", '*'),
+    };
+    let moved = entry.update.as_ref().map_or_else(String::new, |update| {
+        format!(" ({}: {} -> {})", update.kind, update.old, update.new)
+    });
+
+    format!(
+        "  [[{colour}]]{symbol}[[/]] {}  entry {}@{} {}{moved}",
+        entry.path, entry.uuid, entry.version, entry.target_kind
+    )
 }
 
 /// Takes the trees out of the path lists, since a tree's structural line is the whole of what the
@@ -1606,6 +1782,8 @@ pub struct ResultStatus {
     trees_structural: Vec<TreeStructuralLine>,
     /// Trees whose own reading finds work to record, one line each.
     trees_content: Vec<TreeContentLine>,
+    /// Changes to the positions the trees hold, one place a `Uuid` sits each.
+    entries: Vec<StatusEntryRecord>,
     /// Files a variant is waiting to be joined into, and the variant waiting.
     merging: Vec<MergingItem>,
     /// Merges that cannot go on, one line each.
@@ -1667,6 +1845,39 @@ pub struct StatusTreeContentRecord {
     untracked: usize,
     /// How many paths a merge left in conflict.
     conflicts: usize,
+}
+
+/// One change to a position of a tree, as a streamed record.
+#[derive(Clone, Grouped, StructuralData, Serialize)]
+pub struct StatusEntryRecord {
+    /// Which list it came from: a position is always `entry`.
+    kind: &'static str,
+    /// Where the position sits in the Workspace: the tree's path, and its path under the tree.
+    path: String,
+    /// Whether the change is between the recorded version and what is staged.
+    staged: bool,
+    /// What happened to it: `added`, `modified`, `deleted`, `metadata`, `type_changed` or
+    /// `renamed`.
+    change: String,
+    /// The identity the position follows.
+    uuid: String,
+    /// The version it pins, as every other key is written.
+    version: String,
+    /// What the position projects to: `file` or `tree`.
+    target_kind: String,
+    /// What moved at the position, when a change to its record is what the reading found.
+    update: Option<StatusEntryMove>,
+}
+
+/// What moved at a position, as a streamed record.
+#[derive(Clone, Grouped, StructuralData, Serialize)]
+pub struct StatusEntryMove {
+    /// `U` for a `Uuid` that changed, `V` for a version that moved.
+    kind: String,
+    /// What it was before, or `-` for a path that held no position.
+    old: String,
+    /// What it is now.
+    new: String,
 }
 
 /// One variant waiting to be joined, as a streamed record.
@@ -1763,6 +1974,9 @@ fn emit_status(result: &ResultStatus) {
             untracked: line.untracked,
             conflicts: line.conflicts,
         });
+    }
+    for entry in &result.entries {
+        render!(entry);
     }
     for item in &result.merging {
         render!(&StatusMergingRecord {
@@ -2081,6 +2295,7 @@ pub fn render_result_status(result: ResultStatus) {
     // another: a workspace with nothing unrecorded can still be behind the Vault.
     let local = structural > 0
         || content > 0
+        || !result.entries.is_empty()
         || !result.unowned.is_empty()
         || !result.unclaimed.is_empty()
         || !result.merging.is_empty()
@@ -2297,6 +2512,25 @@ pub fn render_result_status(result: ResultStatus) {
             }
         }
 
+        // Each position of a tree is a place a `Uuid` sits in its own right, so a change at one is
+        // a line of its own rather than a count inside the tree's line.
+        if !result.entries.is_empty() {
+            // A blank line separates the blocks; the first block has none before it.
+            if unowned || unclaimed || merging || structural > 0 || content > 0 {
+                r_println!("");
+            }
+
+            r_println!(
+                "{}",
+                trd!(t!("status.header_entries", count = result.entries.len())).trim()
+            );
+            r_println!("");
+
+            for entry in &result.entries {
+                r_println!("{}", trd!(entry_line(entry)));
+            }
+        }
+
         if let Some(vault) = &result.vault {
             // The block is its own reading, so it is set off from what the worktree holds, and the
             // sentence says what the list is about before the list says which paths.
@@ -2411,6 +2645,7 @@ pub fn probe_status_workspace(kind: usize) -> ResultStatus {
         unclaimed: Vec::new(),
         trees_structural: Vec::new(),
         trees_content: Vec::new(),
+        entries: Vec::new(),
         merging: Vec::new(),
         broken: Vec::new(),
         broken_items: Vec::new(),
@@ -2457,6 +2692,32 @@ pub fn probe_status_workspace(kind: usize) -> ResultStatus {
                 conflicts: 1,
                 unstaged_change: TreeChange::Modified,
             }],
+            entries: vec![
+                StatusEntryRecord {
+                    kind: "entry",
+                    path: "Renders/doc.psd".to_owned(),
+                    staged: true,
+                    change: "modified".to_owned(),
+                    uuid: "00000000-0000-0000-0000-000000000007".to_owned(),
+                    version: "blake3:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa".to_owned(),
+                    target_kind: "file".to_owned(),
+                    update: Some(StatusEntryMove {
+                        kind: "V".to_owned(),
+                        old: "blake3:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb".to_owned(),
+                        new: "blake3:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa".to_owned(),
+                    }),
+                },
+                StatusEntryRecord {
+                    kind: "entry",
+                    path: "Renders/plain.txt".to_owned(),
+                    staged: false,
+                    change: "modified".to_owned(),
+                    uuid: "00000000-0000-0000-0000-000000000008".to_owned(),
+                    version: "blake3:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc".to_owned(),
+                    target_kind: "file".to_owned(),
+                    update: None,
+                },
+            ],
             merging: vec![MergingItem {
                 target: "Assets/hero.psd".to_owned(),
                 variant: "9f3a2c4d5e6f".to_owned(),
@@ -2516,12 +2777,24 @@ pub fn probe_status_tree(kind: usize) -> ResultStatusTree {
                     kind: EntryKind::File,
                     change: ChangeKind::Added,
                     old_path: None,
+                    record: None,
+                    update: None,
                 },
                 Change {
                     path: "Assets/old.psd".to_owned(),
                     kind: EntryKind::File,
                     change: ChangeKind::Deleted,
                     old_path: None,
+                    record: None,
+                    update: None,
+                },
+                Change {
+                    path: "Assets/doc.psd".to_owned(),
+                    kind: EntryKind::Entry,
+                    change: ChangeKind::Modified,
+                    old_path: None,
+                    record: None,
+                    update: None,
                 },
             ],
             unstaged: vec![
@@ -2530,12 +2803,16 @@ pub fn probe_status_tree(kind: usize) -> ResultStatusTree {
                     kind: EntryKind::File,
                     change: ChangeKind::Modified,
                     old_path: None,
+                    record: None,
+                    update: None,
                 },
                 Change {
                     path: "Assets/hero-final.psd".to_owned(),
                     kind: EntryKind::File,
                     change: ChangeKind::Renamed,
                     old_path: Some("Assets/hero.psd".to_owned()),
+                    record: None,
+                    update: None,
                 },
             ],
             untracked: vec![Untracked {

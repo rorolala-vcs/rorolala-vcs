@@ -1143,6 +1143,7 @@ mod tests {
             unjoined: Vec::new(),
             standing: None,
             local: None,
+            owner: None,
             sources: Vec::new(),
             refs: Vec::new(),
         }

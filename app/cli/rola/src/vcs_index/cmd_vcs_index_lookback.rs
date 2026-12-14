@@ -393,6 +393,7 @@ pub fn from_object(
         unjoined,
         standing: None,
         local: None,
+        owner: None,
         sources: Vec::new(),
         refs: Vec::new(),
     })
@@ -485,6 +486,12 @@ pub struct ResultVcsIndexLookback {
     /// The path this side names the file by, when the chain was drawn for an entry.
     #[serde(skip)]
     pub(crate) local: Option<String>,
+    /// Who holds the entry the chain was drawn for, when one was named and this build knows.
+    ///
+    /// A path of the Layout is answered from the Layout, and a position of a tree from the record
+    /// the position carries; the Layout is what wins when it names the same `Uuid`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) owner: Option<String>,
     /// The entries the graph window names, which are the sources a row's capsule shows.
     #[serde(skip)]
     pub(crate) sources: Vec<SourceEntry>,
@@ -534,6 +541,13 @@ impl ResultVcsIndexLookback {
 
 #[renderer(buffer)]
 pub fn render_result_vcs_index_lookback(result: ResultVcsIndexLookback, lookback: &ResLookback) {
+    // Who holds the entry is said before the chain it pins: the chain is what the entry stands on,
+    // and the holder is who the standing is for.
+    if let Some(owner) = &result.owner {
+        r_println!("{}", t!("status.entry_owner", owner = owner).trim());
+        r_println!("");
+    }
+
     let hints = if lookback.hint() {
         hints(&result)
     } else {
@@ -769,6 +783,7 @@ pub fn probe_status_file(kind: usize) -> ResultVcsIndexLookback {
         ]),
         unjoined: Vec::new(),
         local: Some("Assets/hero.psd".to_owned()),
+        owner: None,
         sources: vec![
             SourceEntry {
                 variant: "a3f1c2d".to_owned(),

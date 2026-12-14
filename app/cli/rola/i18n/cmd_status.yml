@@ -339,6 +339,14 @@ status:
     en: "Also, %{count} content changes need confirmation:"
     zh-CN: "另外，%{count} 项内容变更需要确认："
 
+  header_entries:
+    en: "The positions your trees hold have %{count} changes to confirm"
+    zh-CN: "树内条目存在 %{count} 项变更，需要确认"
+
+  entry_owner:
+    en: "held by %{owner}"
+    zh-CN: "由 %{owner} 持有"
+
   tree_object:
     en: tree object
     zh-CN: 树对象

@@ -65,9 +65,10 @@ pub fn complete_tree_ls_tree(ctx: ShellContext) -> Suggest {
 ///
 /// `TARGET` names the tree, or a version hash. With no target the tree the run is standing in is
 /// read at the version the Layout names. A directory is answered as `040000 tree -`, a file as
-/// `100644 blob <storage>` or `100755 blob <storage>`, and a symbolic link as `120000 link <target>`
-/// followed by its path. Every entry is listed, since a tree structure is already flat and the
-/// directory entries are part of what it records.
+/// `100644 blob <storage>` or `100755 blob <storage>`, a symbolic link as `120000 link <target>`,
+/// and a position as `160000 entry <uuid>@<version>`, each followed by its path. Every entry is
+/// listed, since a tree structure is already flat and the directory entries are part of what it
+/// records.
 ///
 /// `--json` answers with the same entries as data.
 ///

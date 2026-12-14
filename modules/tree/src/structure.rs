@@ -194,7 +194,7 @@ impl EntryRecord {
     clippy::trivially_copy_pass_by_ref,
     reason = "the signature is serde's, which passes every field by reference"
 )]
-fn serialize_target_kind<S: serde::Serializer>(
+pub fn serialize_target_kind<S: serde::Serializer>(
     kind: &TargetKind,
     serializer: S,
 ) -> Result<S::Ok, S::Error> {
@@ -208,7 +208,7 @@ fn serialize_target_kind<S: serde::Serializer>(
 ///
 /// The digest as thirty-two numbers would be unreadable on its own; read back it is the same key a
 /// version sits under.
-fn serialize_version<S: serde::Serializer>(
+pub fn serialize_version<S: serde::Serializer>(
     version: &Blake3Hash,
     serializer: S,
 ) -> Result<S::Ok, S::Error> {

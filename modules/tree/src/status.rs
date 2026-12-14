@@ -6,7 +6,8 @@ use rorolala_storage::Key;
 
 use crate::consts::CONFLICT_MARK;
 use crate::node::{NodeEntry, NodeEntryKind, TreeNodes};
-use crate::structure::{EntryKind, TreeEntry, TreeStructure};
+use crate::staging::EntryUpdate;
+use crate::structure::{EntryKind, EntryRecord, TreeEntry, TreeStructure};
 
 /// What happened to one path.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
@@ -40,6 +41,19 @@ pub struct Change {
 
     /// Where it was, for a rename.
     pub old_path: Option<String>,
+
+    /// What a position records, when the change is to one.
+    ///
+    /// Its fields are the change's own in data: `uuid`, `version` and `target_kind` name the
+    /// position the change is about, whichever side of the change still holds one.
+    #[serde(flatten)]
+    pub record: Option<EntryRecord>,
+
+    /// What moved at the position, as a staging area writes it down: `U` for a `Uuid` that changed
+    /// and `V` for a version that moved. A path that stopped being a position says nothing here:
+    /// what it no longer is is the change itself.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub update: Option<EntryUpdate>,
 }
 
 impl Change {
@@ -186,6 +200,9 @@ fn difference(before: &TreeStructure, after: &TreeStructure) -> Vec<Change> {
 }
 
 /// Walks the nodes two versions are made of, skipping a subtree whose key both share.
+// The walk is one pass over the nodes: splitting it would scatter the view of what is a position,
+// what is a file and what is a directory across helpers that each have to restate the rest.
+#[allow(clippy::too_many_lines)]
 fn compare_nodes(
     before: &TreeNodes,
     before_key: Key,
@@ -225,11 +242,16 @@ fn compare_nodes(
                 // change of what the path is.
                 if one.entry_kind() == EntryKind::Entry || other.entry_kind() == EntryKind::Entry {
                     if position_changed(one, other) {
+                        let was = record_of(one);
+                        let now = record_of(other);
+                        let update = update_of(&at, was, now);
                         changes.push(Change {
                             path: at,
                             kind: EntryKind::Entry,
                             change: ChangeKind::Modified,
                             old_path: None,
+                            record: now.or(was).cloned(),
+                            update,
                         });
                     }
 
@@ -242,6 +264,8 @@ fn compare_nodes(
                         kind: other.entry_kind(),
                         change: ChangeKind::TypeChanged,
                         old_path: None,
+                        record: None,
+                        update: None,
                     });
 
                     continue;
@@ -264,6 +288,8 @@ fn compare_nodes(
                                 kind: EntryKind::File,
                                 change: ChangeKind::Modified,
                                 old_path: None,
+                                record: None,
+                                update: None,
                             });
                         } else if was != now {
                             changes.push(Change {
@@ -271,6 +297,8 @@ fn compare_nodes(
                                 kind: EntryKind::File,
                                 change: ChangeKind::Metadata,
                                 old_path: None,
+                                record: None,
+                                update: None,
                             });
                         }
                     }
@@ -284,6 +312,8 @@ fn compare_nodes(
                                 kind: EntryKind::Symlink,
                                 change: ChangeKind::Modified,
                                 old_path: None,
+                                record: None,
+                                update: None,
                             });
                         }
                     }
@@ -318,6 +348,46 @@ fn position_changed(one: &NodeEntry, other: &NodeEntry) -> bool {
     )
 }
 
+/// The position `entry` records, when it is one.
+const fn record_of(entry: &NodeEntry) -> Option<&EntryRecord> {
+    match entry.kind() {
+        NodeEntryKind::Entry { record } => Some(record),
+        _ => None,
+    }
+}
+
+/// What moved at a position between the two records, as a staging area writes it down.
+///
+/// It is the same reading `updates_between` makes: a path that stopped being a position says
+/// nothing, a path that became one names no `Uuid` before it, and a position that kept its `Uuid`
+/// is a version change when the version moved.
+fn update_of(
+    at: &str,
+    was: Option<&EntryRecord>,
+    now: Option<&EntryRecord>,
+) -> Option<EntryUpdate> {
+    match (was, now) {
+        (Some(was), Some(now)) if was.id() == now.id() => (was.version() != now.version())
+            .then_some(EntryUpdate::Version {
+                path: at.to_owned(),
+                id: now.id(),
+                old: was.version(),
+                new: now.version(),
+            }),
+        (Some(was), Some(now)) => Some(EntryUpdate::Uuid {
+            path: at.to_owned(),
+            old: Some(was.id()),
+            new: now.id(),
+        }),
+        (None, Some(now)) => Some(EntryUpdate::Uuid {
+            path: at.to_owned(),
+            old: None,
+            new: now.id(),
+        }),
+        _ => None,
+    }
+}
+
 /// Adds every path `entry` holds to `changes` as deleted.
 fn removed(nodes: &TreeNodes, entry: &NodeEntry, at: &str, changes: &mut Vec<Change>) {
     changes.push(Change {
@@ -325,6 +395,8 @@ fn removed(nodes: &TreeNodes, entry: &NodeEntry, at: &str, changes: &mut Vec<Cha
         kind: entry.entry_kind(),
         change: ChangeKind::Deleted,
         old_path: None,
+        record: record_of(entry).cloned(),
+        update: None,
     });
 
     if let Some(key) = entry.node()
@@ -338,11 +410,18 @@ fn removed(nodes: &TreeNodes, entry: &NodeEntry, at: &str, changes: &mut Vec<Cha
 
 /// Adds every path `entry` holds to `changes` as added.
 fn gained(nodes: &TreeNodes, entry: &NodeEntry, at: &str, changes: &mut Vec<Change>) {
+    let record = record_of(entry);
     changes.push(Change {
         path: at.to_owned(),
         kind: entry.entry_kind(),
         change: ChangeKind::Added,
         old_path: None,
+        record: record.cloned(),
+        update: record.map(|record| EntryUpdate::Uuid {
+            path: at.to_owned(),
+            old: None,
+            new: record.id(),
+        }),
     });
 
     if let Some(key) = entry.node()
@@ -427,6 +506,8 @@ fn detect_renames(
             kind: entry.kind(),
             change: ChangeKind::Renamed,
             old_path: Some(from.clone()),
+            record: entry.record().cloned(),
+            update: change.update.clone(),
         });
         paired_from.push(from);
         paired_to.push(change.path.clone());
@@ -682,6 +763,9 @@ mod tests {
 
 #[cfg(test)]
 mod shape_tests {
+    use rorolala_layout::MutableData;
+    use uuid::Uuid;
+
     use super::*;
     use crate::structure::EntryKind;
 
@@ -695,6 +779,8 @@ mod shape_tests {
                 kind: EntryKind::File,
                 change: ChangeKind::Modified,
                 old_path: None,
+                record: None,
+                update: None,
             }],
             unstaged: Vec::new(),
             untracked: vec![Untracked {
@@ -714,5 +800,41 @@ mod shape_tests {
         assert_eq!(value["staged"][0]["change"], "modified");
         assert_eq!(value["untracked"][0]["path"], "b.psd");
         assert_eq!(value["conflicts"][0]["theirs"], "c~theirs.psd");
+    }
+
+    /// A change to a position is the shape the reading says it by: kind `entry`, with the `Uuid`,
+    /// the version and the target kind beside the move the staging area names.
+    #[test]
+    fn a_change_to_a_position_carries_its_record_and_its_move() {
+        let record = EntryRecord::of(
+            Uuid::from_u128(7),
+            &MutableData::new(None, [1; 32], String::new()),
+            Key::new([2; 32]),
+        )
+        .expect("a record");
+        let change = Change {
+            path: "doc.psd".to_owned(),
+            kind: EntryKind::Entry,
+            change: ChangeKind::Modified,
+            old_path: None,
+            record: Some(record),
+            update: Some(EntryUpdate::Version {
+                path: "doc.psd".to_owned(),
+                id: Uuid::from_u128(7),
+                old: [1; 32],
+                new: [3; 32],
+            }),
+        };
+
+        let value = serde_json::to_value(&change).expect("the change as data");
+        let version = serde_json::to_value(Key::new([1; 32])).expect("a version as data");
+        let moved = serde_json::to_value(Key::new([3; 32])).expect("a version as data");
+
+        assert_eq!(value["kind"], "entry");
+        assert_eq!(value["uuid"], Uuid::from_u128(7).to_string());
+        assert_eq!(value["target_kind"], "file");
+        assert_eq!(value["version"], version);
+        assert_eq!(value["update"]["version"]["old"], version);
+        assert_eq!(value["update"]["version"]["new"], moved);
     }
 }

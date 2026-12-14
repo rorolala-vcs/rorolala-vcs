@@ -841,6 +841,7 @@ internal sealed class TreePanelView : UserControl
             .Select(change => new Leaf(
                 Path: change.Path,
                 Change: change.Change,
+                Kind: change.Kind,
                 OldPath: change.OldPath,
                 Staged: true,
                 Check: () => Unstage(tree, PathsOf(change)),
@@ -1042,7 +1043,11 @@ internal sealed class TreePanelView : UserControl
 
         var name = new TextBlock
         {
-            Text = item.Name,
+            // A position is a place a `Uuid` sits rather than a file of its own: it is drawn as a
+            // leaf of the tree, with the mark that says what it is.
+            Text = string.Equals(leaf.Kind, "entry", StringComparison.Ordinal)
+                ? $"{item.Name} · entry"
+                : item.Name,
             VerticalAlignment = VerticalAlignment.Center,
             TextTrimming = TextTrimming.CharacterEllipsis,
         };
@@ -1267,6 +1272,7 @@ internal sealed class TreePanelView : UserControl
                 new Leaf(
                     Path: conflict.Path,
                     Change: "conflict",
+                    Kind: null,
                     OldPath: null,
                     Staged: false,
                     Check: () => Begin(
@@ -1372,6 +1378,7 @@ internal sealed class TreePanelView : UserControl
         return new Leaf(
             Path: change.Path,
             Change: change.Change,
+            Kind: change.Kind,
             OldPath: change.OldPath,
             Staged: false,
             Check: check,
@@ -1390,6 +1397,7 @@ internal sealed class TreePanelView : UserControl
         new(
             Path: entry.Path,
             Change: "added",
+            Kind: entry.Kind,
             OldPath: null,
             Staged: false,
             Check: () => Begin(
@@ -2318,6 +2326,7 @@ internal sealed class TreePanelView : UserControl
     /// <summary>One path in a tree: what it is, and what its row does.</summary>
     /// <param name="Path">The path under the tree, with forward slashes.</param>
     /// <param name="Change">What happened to it.</param>
+    /// <param name="Kind">What the path is: `file`, `directory`, `symlink` or `entry`.</param>
     /// <param name="OldPath">Where it was, for a rename.</param>
     /// <param name="Staged">Whether its checkbox is checked.</param>
     /// <param name="Check">What checking or unchecking it does.</param>
@@ -2326,6 +2335,7 @@ internal sealed class TreePanelView : UserControl
     private sealed record Leaf(
         string Path,
         string Change,
+        string? Kind,
         string? OldPath,
         bool Staged,
         Action Check,

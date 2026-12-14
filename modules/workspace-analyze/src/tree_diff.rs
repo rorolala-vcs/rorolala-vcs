@@ -66,6 +66,51 @@ pub struct PathRename {
     pub strong: bool,
 }
 
+/// One change to a position of a tree, as a Workspace reading says it.
+///
+/// A position is a path inside a tree that pins one version of one `Uuid`. The walk that reads a
+/// Workspace against its Layout does not read inside a tree, so a change to one is what the reading
+/// that has the tree crate beside it fills in, the way [`TreeDiff::trees_modified`] is filled.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EntryChange {
+    /// Where the position sits in the Workspace: the tree's path, and the position's path under it.
+    pub path: String,
+
+    /// Whether the change is between the recorded version and what is staged (`true`), or between
+    /// what is staged and the work on disk (`false`).
+    pub staged: bool,
+
+    /// What happened to it: `added`, `modified`, `deleted`, `metadata`, `type_changed` or
+    /// `renamed`.
+    pub change: String,
+
+    /// The identity the position follows, as `Uuid` names it.
+    pub uuid: uuid::Uuid,
+
+    /// The version it pins, as every other key is written: `blake3:<hex>`.
+    pub version: String,
+
+    /// What the position projects to: `file` or `tree`.
+    pub target_kind: String,
+
+    /// What moved at the position, as a staging area writes it: `U` for a `Uuid` that changed and
+    /// `V` for a version that moved, with what it was and what it is now.
+    pub update: Option<EntryMove>,
+}
+
+/// What moved at a position, as a staging area writes it down.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EntryMove {
+    /// `U` for a `Uuid` that changed, `V` for a version that moved.
+    pub kind: String,
+
+    /// What it was before, as a key or a `Uuid` writes it, or `-` for a path that held no position.
+    pub old: String,
+
+    /// What it is now.
+    pub new: String,
+}
+
 /// A path the reading could not look at.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FailedPath {
@@ -114,6 +159,13 @@ pub struct TreeDiff {
     /// that has no tree crate beside it leaves this empty. A tree with unrecorded work is then
     /// reported as itself rather than as a lost path or a gain.
     pub trees_modified: Vec<LayoutPath>,
+
+    /// Changes to the positions the trees hold, each of them one place a `Uuid` is pinned at.
+    ///
+    /// The walk does not read inside a tree either, so this is what the reading that has the tree
+    /// crate beside it fills: every change a tree's own reading finds at one of its positions, the
+    /// ones inside a pinned tree included.
+    pub entries: Vec<EntryChange>,
 
     /// Directories that are trees and that no Layout entry names.
     pub untagged_trees: Vec<LayoutPath>,
@@ -464,6 +516,7 @@ fn tree_diff_with(
         renamed,
         modified,
         trees_modified,
+        entries: Vec::new(),
         untagged_trees,
         failed,
     })

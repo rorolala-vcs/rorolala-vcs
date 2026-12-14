@@ -2515,6 +2515,30 @@ fn tree_entries(rola: &Rola, dir: &Path, checked: &mut Checked) {
     checked.exits("the tree's reading is drawn", &ran, 0);
     checked.stdout_has("the staged place is a change", &ran, "plain.txt");
 
+    // A change to a position says what the position is: kind `entry`, with the `Uuid` it follows,
+    // the version it pins, the target kind, and the move the staging area names.
+    let ran = rola.run(dir, &["tree", "status", "tree", "--json"]);
+    checked.exits("the tree's reading is drawn as data", &ran, 0);
+    checked.wants(
+        "the staged place is a change of an entry, with the record it pins",
+        ran.stdout.contains("\"kind\":\"entry\"")
+            && ran.stdout.contains("target_kind")
+            && ran.stdout.contains("\"update\""),
+        &said(&ran),
+    );
+
+    let ran = rola.run(dir, &["status", "--json"]);
+    checked.exits("the Workspace is read as data", &ran, 0);
+    checked.wants(
+        "the Workspace lists the place as an entry change",
+        ran.stdout.contains("\"kind\":\"entry\"") && ran.stdout.contains("tree/plain.txt"),
+        &said(&ran),
+    );
+
+    // A name that is a position is answered: the chain it pins is drawn rather than a refusal.
+    let ran = rola.run(dir, &["status", "tree/plain.txt"]);
+    checked.exits("a position of a tree is answered", &ran, 0);
+
     let ran = rola.run(dir, &["layout", "entries", "--json"]);
     checked.exits("the Layout is read after the place", &ran, 0);
     checked.wants(

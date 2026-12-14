@@ -386,10 +386,19 @@ pub fn render_result_tree_diff_stat(
         );
 
         for change in &result.changes {
+            // A change to a position says what the position pins: it is a place a `Uuid` sits
+            // rather than content of its own.
+            let held = change.record.as_ref().map_or_else(String::new, |record| {
+                format!(
+                    "  entry {}@{}",
+                    record.id(),
+                    librorolala::storage::Key::new(record.version())
+                )
+            });
             r_println!(
                 "{}",
                 trd!(format!(
-                    "  [[{}]]{}[[/]] {}",
+                    "  [[{}]]{}[[/]] {}{held}",
                     letter_colour(change.change),
                     letter(change.change),
                     change.path

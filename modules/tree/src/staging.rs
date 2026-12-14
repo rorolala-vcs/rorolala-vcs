@@ -24,7 +24,12 @@ use crate::structure::{TreeEntry, TreeStructure};
 /// A tree version records the positions it holds; it does not record that one of them came from
 /// another `Uuid` or moved to another version. A commit names those, so the staging area keeps them
 /// beside the structure until the commit writes them into the version.
-#[derive(Debug, Clone, PartialEq, Eq)]
+///
+/// Its serde shape is what a reading says about a change to a position: `{"uuid": {...}}` for a
+/// `Uuid` that changed and `{"version": {...}}` for a version that moved, with the versions written
+/// the way every other key is.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum EntryUpdate {
     /// The `Uuid` at `path` became another one, or a path that held no position became one.
     Uuid {
@@ -42,8 +47,10 @@ pub enum EntryUpdate {
         /// The `Uuid` the path pins.
         id: Uuid,
         /// The version it pinned.
+        #[serde(serialize_with = "crate::structure::serialize_version")]
         old: Blake3Hash,
         /// The version it pins now.
+        #[serde(serialize_with = "crate::structure::serialize_version")]
         new: Blake3Hash,
     },
 }

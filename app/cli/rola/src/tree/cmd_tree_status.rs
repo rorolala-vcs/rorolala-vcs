@@ -6,8 +6,8 @@
 
 use librorolala::layout::Layout;
 use librorolala::status::tree_is_wrong;
-use librorolala::storage::StorageSet;
-use librorolala::tree::{Change, ChangeKind, Conflict, Tree, TreeStatus};
+use librorolala::storage::{Key, StorageSet};
+use librorolala::tree::{Change, ChangeKind, Conflict, EntryUpdate, Tree, TreeStatus};
 use librorolala::vcs::VCSIndex;
 use librorolala::workspace::Workspace;
 use mingling::{
@@ -216,12 +216,42 @@ const fn mark(change: ChangeKind) -> (&'static str, char) {
 }
 
 /// One change of a tree, as a line of the reading.
+///
+/// A change to a position says what the position is: the `Uuid` it follows, the version it pins and
+/// what it projects to, with the move the staging area names when there is one.
 fn change_line(change: &Change) -> String {
     let (colour, symbol) = mark(change.change);
 
+    let held = change.record.as_ref().map_or_else(String::new, |record| {
+        let moved = change.update.as_ref().map_or_else(String::new, |update| {
+            let (kind, old, new) = match update {
+                EntryUpdate::Uuid { old, new, .. } => (
+                    "U",
+                    old.map_or_else(|| "-".to_owned(), |was| was.to_string()),
+                    new.to_string(),
+                ),
+                EntryUpdate::Version { old, new, .. } => {
+                    ("V", Key::new(*old).to_string(), Key::new(*new).to_string())
+                }
+            };
+
+            format!(" ({kind}: {old} -> {new})")
+        });
+
+        format!(
+            "  entry {}@{} {}{moved}",
+            record.id(),
+            Key::new(record.version()),
+            match record.kind() {
+                librorolala::layout::EntryKind::File => "file",
+                librorolala::layout::EntryKind::Tree => "tree",
+            }
+        )
+    });
+
     change.old_path.as_ref().map_or_else(
-        || format!("  [[{colour}]]{symbol}[[/]] {}", change.path),
-        |old| format!("  [[{colour}]]{symbol}[[/]] {old} -> {}", change.path),
+        || format!("  [[{colour}]]{symbol}[[/]] {}{held}", change.path),
+        |old| format!("  [[{colour}]]{symbol}[[/]] {old} -> {}{held}", change.path),
     )
 }
 
