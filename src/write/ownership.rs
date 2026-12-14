@@ -7,13 +7,15 @@ use rorolala_auth::Account;
 use rorolala_ignore::IgnoreRuleSet;
 use rorolala_layout::{EntryKind, Layout, LayoutPath, MutableData};
 use rorolala_protocol::VaultAddress;
-use rorolala_tree::Tree;
+use rorolala_storage::{Blake3Hash, Key};
+use rorolala_tree::{EntryRecord, Tree, TreeEntry, TreeReader, TreeRules, TreeStructure, scan};
 use rorolala_utils_constants::WORKSPACE_IGNORE_RULES_DIR;
 use rorolala_utils_lazyffi::{StrSpan, lazyffi};
 use rorolala_utils_location::{Locate as _, normalize};
 use rorolala_utils_progress::Progress;
+use rorolala_vcs::VCSIndex;
 use rorolala_workspace::Workspace;
-use rorolala_workspace_analyze::{TreeDiff, tree_diff, walk};
+use rorolala_workspace_analyze::{Cache, TreeDiff, fingerprint, tree_diff, walk};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -21,6 +23,7 @@ use crate::daemon::{
     Ownership, OwnershipChange, action_fetch_layout, action_giveup_ownership_async,
     action_request_ownership_async,
 };
+use crate::write::entry::{self, Position};
 use crate::write::layout::{cached_copy, set_cached_owners};
 use crate::write::request::{Common, WriteCommon};
 use crate::write::{Cancellation, WriteError, WriteProgress};
@@ -58,13 +61,37 @@ pub struct Named {
     pub direct: bool,
 }
 
+/// One place a `Uuid` sits in the Workspace.
+///
+/// A `Uuid` the Layout names sits at one path of its own, and one a tree holds may sit at any
+/// position, of any tree, the positions inside a pinned tree included. What each says about the
+/// version it pins is read where it sits: the Layout entry for a Layout place, and the record the
+/// tree's staging holds, or what it records when nothing is staged, for a position.
+#[derive(Debug, Clone)]
+pub struct Occurrence {
+    /// Where it sits, as the Workspace names it: a Layout path, or a tree's path with the
+    /// position's path inside the tree joined under it.
+    pub path: String,
+    /// Where the place is.
+    pub position: Position,
+    /// The version this place pins.
+    pub version: Blake3Hash,
+    /// What a position records. Only a position of a tree has one.
+    pub record: Option<EntryRecord>,
+}
+
 /// One entry a run is about to move.
 #[derive(Debug, Clone)]
 pub struct Wanted {
-    /// Where it sits in the Layout.
+    /// Where the run named it.
     pub path: LayoutPath,
     /// The `Uuid` ownership is about.
     pub id: Uuid,
+    /// Every place the `Uuid` sits: the Layout path and every position of every tree, the ones
+    /// inside a pinned tree included.
+    pub occurrences: Vec<Occurrence>,
+    /// The places the run named outright, which is what a claim reads the version against.
+    pub named: Vec<Occurrence>,
 }
 
 /// Why an entry's ownership may not be moved.
@@ -104,7 +131,8 @@ pub enum Refusal {
 /// One entry whose ownership the Vault agreed to move.
 ///
 /// Its serde shape is what a C caller reads: `{"path":"a/b.psd","uuid":"...","owner":"bob"}`,
-/// with `owner` null when nobody holds the entry.
+/// with `owner` null when nobody holds the entry, and `occurrences` naming every place the `Uuid`
+/// sat at the time of the move.
 #[derive(Debug, Clone, Serialize)]
 pub struct Item {
     /// The path the entry is named at.
@@ -113,6 +141,8 @@ pub struct Item {
     pub uuid: String,
     /// The owner the Vault answered with.
     pub owner: Option<String>,
+    /// Every place the `Uuid` sat, in the order the run read them.
+    pub occurrences: Vec<String>,
 }
 
 /// What a moving run came to.
@@ -213,15 +243,23 @@ pub fn apply(
     let mut entries = Vec::with_capacity(wanted.len());
     let mut failed = Vec::new();
     let mut changes = Vec::with_capacity(wanted.len());
+    let mut moved = Vec::with_capacity(wanted.len());
 
     for (item, outcome) in wanted.into_iter().zip(outcomes) {
+        let shown = item
+            .occurrences
+            .iter()
+            .map(|place| place.path.clone())
+            .collect::<Vec<_>>();
         match outcome {
             Ownership::Owner(owner) => {
                 changes.push((item.id, owner.clone()));
+                moved.push((item.id, owner.clone(), item.occurrences));
                 entries.push(Item {
                     path: item.path.as_str().to_owned(),
                     uuid: item.id.to_string(),
                     owner,
+                    occurrences: shown,
                 });
             }
             Ownership::Missing => failed.push(Refusal::Upstream(item.path.as_str().to_owned())),
@@ -237,12 +275,78 @@ pub fn apply(
         failed.push(Refusal::Failed(error.to_string()));
     }
 
+    // Every place the `Uuid` sits is told the new owner, so a reading of the work agrees with the
+    // Vault without a refresh: the Layout copy above, and the staging of every tree that holds a
+    // position. The version of a tree is still one the run that names its root commits.
+    failed.extend(write_owners(workspace, kind, &moved, account));
+
     Ok(Outcome { entries, failed })
+}
+
+/// Writes the owner each move came to into every position it names, in each tree's staging.
+///
+/// A position held inside a tree that is itself pinned is written as a version of that structure,
+/// which takes the run's account and words. What could not be written is answered as a refusal of
+/// its own: the Vault agreed to the move, and a write that did not land is said rather than hidden.
+fn write_owners(
+    workspace: &Workspace,
+    kind: Kind,
+    moved: &[(Uuid, Option<String>, Vec<Occurrence>)],
+    account: &Account,
+) -> Vec<Refusal> {
+    let Ok(Some(layout)) = workspace.layout_if_there() else {
+        return Vec::new();
+    };
+    let Some(index) = VCSIndex::locate(workspace.get_root()) else {
+        return Vec::new();
+    };
+    let Ok(store) = workspace.storage_set() else {
+        return Vec::new();
+    };
+    let Ok(runtime) = tokio::runtime::Runtime::new() else {
+        return Vec::new();
+    };
+    let scope = entry::Scope {
+        workspace,
+        layout: &layout,
+        index: &index,
+        store: &store,
+        runtime: &runtime,
+    };
+    let creator = account.name();
+    let message = match kind {
+        Kind::Hold => "hold entry",
+        Kind::Giveup => "giveup entry",
+    };
+
+    let mut failed = Vec::new();
+    for (id, owner, occurrences) in moved {
+        for occurrence in occurrences {
+            let Position::Entry { tree, path } = &occurrence.position else {
+                continue;
+            };
+            let Some(record) = &occurrence.record else {
+                continue;
+            };
+            let data = record.data().renewed(owner.clone(), record.version());
+            if let Err(error) =
+                entry::write_position(&scope, tree, path, *id, &data, &creator, message)
+            {
+                failed.push(Refusal::Failed(error.to_string()));
+            }
+        }
+    }
+
+    failed
 }
 
 /// Reads every gate for every path, and says what may move and what may not.
 ///
-/// Nothing is moved here: a batch is judged whole before any of it is done.
+/// Nothing is moved here: a batch is judged whole before any of it is done. What a name stands for
+/// is the `Uuid` it names: a path of the Layout, a position of a tree, or a plain path of a tree,
+/// which stands for the tree itself. A name that is a directory brings in the positions under it
+/// as well, each of them its own `Uuid`. Every `Uuid` is judged over every place it sits at, the
+/// positions inside a pinned tree included.
 ///
 /// # Errors
 ///
@@ -267,43 +371,96 @@ pub fn plan(
         return Err(WriteError::Cancelled);
     }
 
+    let root = normalize(workspace.get_root());
+    let index = VCSIndex::locate(workspace.get_root());
+    let store = workspace.storage_set().ok();
+    let runtime = tokio::runtime::Runtime::new().ok();
+    let scope = match (&index, &store, &runtime) {
+        (Some(index), Some(store), Some(runtime)) => Some(entry::Scope {
+            workspace,
+            layout,
+            index,
+            store,
+            runtime,
+        }),
+        _ => None,
+    };
+
     let mut wanted = Vec::new();
     let mut failed = Vec::new();
     let mut skipped = 0;
+
+    // The entries the run is about to move: one per `Uuid`, in the order the names named them,
+    // with every place the run named it at.
+    let mut order: Vec<Uuid> = Vec::new();
+    let mut grouped: BTreeMap<Uuid, Vec<Occurrence>> = BTreeMap::new();
 
     for Named { path, direct } in named {
         if cancellation.is_cancelled() {
             return Err(WriteError::Cancelled);
         }
 
-        let Some(id) = layout.id_of(path) else {
-            if *direct {
-                failed.push(Refusal::Path(path.as_str().to_owned()));
-            } else {
-                skipped += 1;
+        match target_of(scope.as_ref(), layout, &root, path)? {
+            Some((id, place)) => push_named(&mut order, &mut grouped, id, place),
+            None => {
+                if *direct {
+                    failed.push(Refusal::Path(path.as_str().to_owned()));
+                } else {
+                    skipped += 1;
+                }
             }
+        }
 
+        // A name that is a directory brings in every position under it, each its own `Uuid`.
+        if root.join(path.to_path_buf()).is_dir() {
+            for (id, place) in beneath(scope.as_ref(), layout, &root, path)? {
+                push_named(&mut order, &mut grouped, id, place);
+            }
+        }
+    }
+
+    for id in order {
+        if cancellation.is_cancelled() {
+            return Err(WriteError::Cancelled);
+        }
+
+        let Some(named_places) = grouped.remove(&id) else {
             continue;
         };
-
+        let Some(first) = named_places.first() else {
+            continue;
+        };
+        let first_path = first.path.clone();
         let Some(upstream) = copy.entry(id) else {
-            failed.push(Refusal::Upstream(path.as_str().to_owned()));
+            failed.push(Refusal::Upstream(first_path));
 
             continue;
         };
+
+        let places = occurrences_of(scope.as_ref(), layout, workspace, id)?;
 
         let settled = if options.force {
             Ok(())
         } else {
-            diff.map_or(Ok(()), |diff| {
-                settled(kind, workspace, path, layout, &upstream, diff, rules)
-            })
+            settled(
+                kind,
+                scope.as_ref(),
+                workspace,
+                layout,
+                diff,
+                rules,
+                &named_places,
+                &places,
+                &upstream,
+            )
         };
 
-        match settled.and_then(|()| free(kind, path, &upstream, me)) {
+        match settled.and_then(|()| free(kind, &first_path, &upstream, me)) {
             Ok(()) => wanted.push(Wanted {
-                path: path.clone(),
+                path: LayoutPath::new(&first_path).unwrap_or_else(|_| LayoutPath::root()),
                 id,
+                occurrences: places,
+                named: named_places,
             }),
             Err(refusal) => failed.push(refusal),
         }
@@ -312,11 +469,249 @@ pub fn plan(
     Ok((wanted, failed, skipped))
 }
 
+/// Adds one place the run named to the entry of its `Uuid`, keeping the order the names named in.
+fn push_named(
+    order: &mut Vec<Uuid>,
+    grouped: &mut BTreeMap<Uuid, Vec<Occurrence>>,
+    id: Uuid,
+    place: Occurrence,
+) {
+    let seen = grouped.entry(id).or_default();
+    if seen.iter().any(|held| held.path == place.path) {
+        return;
+    }
+
+    if seen.is_empty() {
+        order.push(id);
+    }
+
+    seen.push(place);
+}
+
+/// What a name stands for: the `Uuid` it names and the place it named it at.
+///
+/// The Layout is read first, because a path it names is an entry of its own even when a tree stands
+/// over the directory. A position of a tree is that position, and a plain path a tree holds has no
+/// `Uuid` of its own and stands for the tree.
+///
+/// # Errors
+///
+/// Returns [`WriteError::Tree`] or [`WriteError::Storage`] when a structure cannot be read.
+fn target_of(
+    scope: Option<&entry::Scope<'_>>,
+    layout: &Layout,
+    root: &Path,
+    path: &LayoutPath,
+) -> Result<Option<(Uuid, Occurrence)>, WriteError> {
+    if let Some(scope) = scope
+        && let Some(located) = entry::locate(scope, path)?
+    {
+        let place = Occurrence {
+            path: place_of(&located.position),
+            position: located.position,
+            version: located.data.version(),
+            record: None,
+        };
+
+        return Ok(Some((located.id, place)));
+    }
+
+    if let Some(id) = layout.id_of(path)
+        && let Some(data) = layout.entry(id)
+    {
+        return Ok(Some((
+            id,
+            Occurrence {
+                path: path.as_str().to_owned(),
+                position: Position::Layout(path.clone()),
+                version: data.version(),
+                record: None,
+            },
+        )));
+    }
+
+    // A plain path of a tree holds no `Uuid` of its own and stands for the tree.
+    if let Some(inside) = entry::tree_of(root, path)
+        && let Some(at) = inside.tree.layout_path().ok()
+        && let Some(id) = layout.id_of(&at)
+        && let Some(data) = layout.entry(id)
+    {
+        return Ok(Some((
+            id,
+            Occurrence {
+                path: at.as_str().to_owned(),
+                position: Position::Layout(at),
+                version: data.version(),
+                record: None,
+            },
+        )));
+    }
+
+    Ok(None)
+}
+
+/// The positions under `prefix`, each as the `Uuid` it names and the place it sits at.
+///
+/// They are read from the trees the Layout names: a position of any of them under the prefix is
+/// one the run named, the ones inside a pinned tree included.
+///
+/// # Errors
+///
+/// Returns [`WriteError::Tree`] or [`WriteError::Storage`] when a structure cannot be read.
+fn beneath(
+    scope: Option<&entry::Scope<'_>>,
+    layout: &Layout,
+    root: &Path,
+    prefix: &LayoutPath,
+) -> Result<Vec<(Uuid, Occurrence)>, WriteError> {
+    let mut found = Vec::new();
+    let Some(scope) = scope else {
+        return Ok(found);
+    };
+
+    for (id, data) in layout.entries() {
+        if data.kind() != EntryKind::Tree {
+            continue;
+        }
+
+        let Some(at) = layout.path_of(id) else {
+            continue;
+        };
+        let disk = root.join(at.to_path_buf());
+        let Ok(tree) = Tree::open(root, &disk) else {
+            continue;
+        };
+        let Ok(structure) = entry::base_structure(scope, &tree) else {
+            continue;
+        };
+
+        for place in entry::occurrences(scope, &structure)? {
+            let shown = beside(&at, &place.path);
+            if !under_shown(prefix.as_str(), &shown) {
+                continue;
+            }
+
+            found.push((
+                place.record.id(),
+                Occurrence {
+                    path: shown,
+                    position: Position::Entry {
+                        tree: tree.clone(),
+                        path: place.path,
+                    },
+                    version: place.record.version(),
+                    record: Some(place.record),
+                },
+            ));
+        }
+    }
+
+    Ok(found)
+}
+
+/// Every place `id` sits: the Layout path and every position of every tree, nested ones included.
+///
+/// # Errors
+///
+/// Returns [`WriteError::Tree`] or [`WriteError::Storage`] when a structure cannot be read.
+fn occurrences_of(
+    scope: Option<&entry::Scope<'_>>,
+    layout: &Layout,
+    workspace: &Workspace,
+    id: Uuid,
+) -> Result<Vec<Occurrence>, WriteError> {
+    let mut found = Vec::new();
+
+    if let Some(data) = layout.entry(id)
+        && let Some(at) = layout.path_of(id)
+    {
+        found.push(Occurrence {
+            path: at.as_str().to_owned(),
+            position: Position::Layout(at),
+            version: data.version(),
+            record: None,
+        });
+    }
+
+    let Some(scope) = scope else {
+        return Ok(found);
+    };
+
+    let root = normalize(workspace.get_root());
+    for (tree_id, data) in layout.entries() {
+        if data.kind() != EntryKind::Tree {
+            continue;
+        }
+
+        let Some(at) = layout.path_of(tree_id) else {
+            continue;
+        };
+        let disk = root.join(at.to_path_buf());
+        let Ok(tree) = Tree::open(&root, &disk) else {
+            continue;
+        };
+        let Ok(structure) = entry::base_structure(scope, &tree) else {
+            continue;
+        };
+
+        for place in entry::occurrences(scope, &structure)? {
+            if place.record.id() != id {
+                continue;
+            }
+
+            found.push(Occurrence {
+                path: beside(&at, &place.path),
+                position: Position::Entry {
+                    tree: tree.clone(),
+                    path: place.path,
+                },
+                version: place.record.version(),
+                record: Some(place.record),
+            });
+        }
+    }
+
+    Ok(found)
+}
+
+/// The name a place is known by: a Layout path as it stands, a position under its tree's path.
+fn place_of(position: &Position) -> String {
+    match position {
+        Position::Layout(at) => at.as_str().to_owned(),
+        Position::Entry { tree, path: at } => tree
+            .layout_path()
+            .ok()
+            .map_or_else(|| at.clone(), |tree| beside(&tree, at)),
+    }
+}
+
+/// `relative` under `at`, or `relative` alone when `at` is the Workspace's own root.
+fn beside(at: &LayoutPath, relative: &str) -> String {
+    if at.is_root() {
+        relative.to_owned()
+    } else {
+        format!("{}/{}", at.as_str(), relative)
+    }
+}
+
+/// Whether `shown` sits strictly under `prefix`, or `prefix` names everything.
+fn under_shown(prefix: &str, shown: &str) -> bool {
+    if prefix.is_empty() {
+        return true;
+    }
+
+    shown
+        .strip_prefix(prefix)
+        .is_some_and(|rest| rest.starts_with('/'))
+}
+
 /// The paths the names stand for.
 ///
 /// A name that is a file is that file; one that is a directory is every file under it, read the way
 /// the tree reading reads the tree, so what the Workspace keeps for itself is left out. A name
-/// that is both is one path.
+/// that is both is one path. A name inside a tree is kept as it stands rather than folded to the
+/// tree: the plan reads it as a position of its own, or folds it to the tree when the work there is
+/// a plain file.
 ///
 /// # Errors
 ///
@@ -333,14 +728,25 @@ pub fn expand(workspace: &Workspace, cwd: &Path, names: &[String]) -> Result<Vec
             .strip_prefix(&root)
             .map_err(|_| given.clone())?
             .to_path_buf();
+        let path = if relative.as_os_str().is_empty() {
+            LayoutPath::root()
+        } else {
+            LayoutPath::from_relative(&relative).map_err(|_| given.clone())?
+        };
 
-        if let Some(tree) = tree_under(&root, &disk) {
-            paths.insert(tree, true);
+        // A name that is a tree's root is the tree itself, named outright.
+        if tree_under(&root, &disk).is_some_and(|tree| tree == path) {
+            paths.insert(path, true);
+            continue;
+        }
+
+        // A name inside a tree is one path of the work: what it stands for is the plan's to read.
+        if entry::tree_of(&root, &path).is_some() {
+            paths.insert(path, true);
             continue;
         }
 
         if disk.is_file() {
-            let path = LayoutPath::from_relative(&relative).map_err(|_| given.clone())?;
             paths.insert(path, true);
             continue;
         }
@@ -353,10 +759,7 @@ pub fn expand(workspace: &Workspace, cwd: &Path, names: &[String]) -> Result<Vec
         let prefix = if relative.as_os_str().is_empty() {
             String::new()
         } else {
-            LayoutPath::from_relative(&relative)
-                .map_err(|_| given.clone())?
-                .as_str()
-                .to_owned()
+            path.as_str().to_owned()
         };
 
         for file in found.iter() {
@@ -1139,33 +1542,103 @@ impl WriteOwnershipApply {
     }
 }
 
-/// Reads the version and, for a giveup, the tree.
+/// Reads the versions and, for a giveup, the work, of every place the entry is at.
+///
+/// A claim is made over work written before it was locked, so a hold reads only the version of the
+/// places the run named. Letting go insists every place of the entry agrees with what is being
+/// handed over: each is at the Vault's version, and the work at each is what it records.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the run reads the gates of every place against the one version being handed over"
+)]
 fn settled(
     kind: Kind,
+    scope: Option<&entry::Scope<'_>>,
     workspace: &Workspace,
-    path: &LayoutPath,
     layout: &Layout,
-    upstream: &MutableData,
-    diff: &TreeDiff,
+    diff: Option<&TreeDiff>,
     rules: &IgnoreRuleSet,
+    named: &[Occurrence],
+    places: &[Occurrence],
+    upstream: &MutableData,
 ) -> Result<(), Refusal> {
-    let Some(id) = layout.id_of(path) else {
-        return Err(Refusal::Path(path.as_str().to_owned()));
+    let read = match kind {
+        Kind::Hold => named,
+        Kind::Giveup => places,
     };
 
-    if layout.entry(id).map(|data| data.version()) != Some(upstream.version()) {
-        return Err(Refusal::Version(path.as_str().to_owned()));
+    for place in read {
+        if place.version != upstream.version() {
+            return Err(Refusal::Version(place.path.clone()));
+        }
     }
 
     if kind == Kind::Hold {
         return Ok(());
     }
 
-    if diff.modified.contains(path) || tree_changed(workspace, layout, path, rules) {
-        return Err(Refusal::Changed(path.as_str().to_owned()));
+    for place in places {
+        if !clean(workspace, layout, scope, place, diff, rules) {
+            return Err(Refusal::Changed(place.path.clone()));
+        }
     }
 
     Ok(())
+}
+
+/// Whether the work at one place of an entry is what that place records.
+fn clean(
+    workspace: &Workspace,
+    layout: &Layout,
+    scope: Option<&entry::Scope<'_>>,
+    place: &Occurrence,
+    diff: Option<&TreeDiff>,
+    rules: &IgnoreRuleSet,
+) -> bool {
+    match &place.position {
+        Position::Layout(path) => {
+            !diff.is_some_and(|diff| diff.modified.contains(path))
+                && !tree_changed(workspace, layout, path, rules)
+        }
+        Position::Entry { tree, path } => {
+            let (Some(scope), Some(record)) = (scope, &place.record) else {
+                return false;
+            };
+            let Ok(at) = LayoutPath::new(path) else {
+                return false;
+            };
+
+            content_matches(scope, record, &tree.root().join(at.to_path_buf()), rules)
+        }
+    }
+}
+
+/// Whether the work at `disk` is the content `record` pins.
+///
+/// A position pinning a file is the bytes of the file, and one pinning a tree is the structure the
+/// work under the path builds. What is not that content is work of one's own and is left alone.
+fn content_matches(
+    scope: &entry::Scope<'_>,
+    record: &EntryRecord,
+    disk: &Path,
+    rules: &IgnoreRuleSet,
+) -> bool {
+    if record.is_tree() {
+        let Ok(inner) = scope
+            .runtime
+            .block_on(TreeReader::new(scope.store, *record.projection()).structure())
+        else {
+            return false;
+        };
+        let rules = TreeRules::empty(rules.clone());
+        let Ok(scanned) = scan(disk, &rules, &Cache::empty(), &inner, true) else {
+            return false;
+        };
+
+        return scanned.structure.entries() == inner.entries();
+    }
+
+    fingerprint::read(disk).is_ok_and(|found| Key::new(found.digest()) == *record.projection())
 }
 
 /// Whether a tree's work is not what the Layout records.
@@ -1189,7 +1662,11 @@ fn tree_changed(
         return true;
     };
 
-    if tree.pending().unwrap_or(true) {
+    let staging = tree.staging();
+    if staging.description().unwrap_or(None).is_some() {
+        return true;
+    }
+    if !staging.conflicts().unwrap_or_default().is_empty() {
         return true;
     }
 
@@ -1202,6 +1679,16 @@ fn tree_changed(
     let Ok(Some(recorded)) = runtime.block_on(tree.baseline().structure(&store)) else {
         return false;
     };
+
+    // What the staging holds on top of the recorded version is unrecorded work, save for who holds
+    // each position: ownership is written to the staging of the tree and is a cache of the Vault's
+    // own answer, so a handover of one's own does not make the tree one that disagrees.
+    if let Ok(Some(staged)) = staging.structure()
+        && beyond_owners(&recorded, &staged)
+    {
+        return true;
+    }
+
     let Ok(rules) = tree.rules(rules.clone()) else {
         return true;
     };
@@ -1212,9 +1699,35 @@ fn tree_changed(
     !crate::tree::diff(&recorded, &scanned.structure).is_empty()
 }
 
+/// Whether the two structures differ in more than who holds each position.
+fn beyond_owners(recorded: &TreeStructure, staged: &TreeStructure) -> bool {
+    crate::tree::diff(recorded, staged)
+        .into_iter()
+        .any(|change| {
+            let was = recorded.entry(&change.path).and_then(TreeEntry::record);
+            let now = staged.entry(&change.path).and_then(TreeEntry::record);
+
+            match (was, now) {
+                (Some(was), Some(now)) => !same_but_owner(was, now),
+                _ => true,
+            }
+        })
+}
+
+/// Whether the two records say the same, save for who holds the position.
+fn same_but_owner(was: &EntryRecord, now: &EntryRecord) -> bool {
+    was.id() == now.id()
+        && was.kind() == now.kind()
+        && was.version() == now.version()
+        && was.description() == now.description()
+        && was.preference() == now.preference()
+        && was.projection() == now.projection()
+        && was.pinned_description() == now.pinned_description()
+}
+
 /// Reads who holds it, which is the gate force does not move.
-fn free(kind: Kind, path: &LayoutPath, upstream: &MutableData, me: &str) -> Result<(), Refusal> {
-    let named = path.as_str().to_owned();
+fn free(kind: Kind, path: &str, upstream: &MutableData, me: &str) -> Result<(), Refusal> {
+    let named = path.to_owned();
 
     match (kind, upstream.owner()) {
         (Kind::Hold, None) => Ok(()),
@@ -1253,15 +1766,16 @@ fn under(prefix: &str, path: &LayoutPath) -> bool {
 #[cfg(test)]
 mod tests {
     use std::fs;
-    use std::path::PathBuf;
+    use std::path::{Path, PathBuf};
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     use rorolala_layout::{EntryKind, Layout, LayoutPath, MutableData};
-    use rorolala_tree::Staging;
+    use rorolala_storage::Key;
+    use rorolala_tree::{EntryRecord, Staging, TreeEntry, TreeStructure};
     use rorolala_utils_location::Locate as _;
     use rorolala_utils_progress::Progress;
     use rorolala_workspace::Workspace;
-    use rorolala_workspace_analyze::TreeDiff;
+    use rorolala_workspace_analyze::{TreeDiff, fingerprint};
     use uuid::Uuid;
 
     use super::{
@@ -1710,6 +2224,8 @@ mod tests {
                 vec![Wanted {
                     path: at("a.psd"),
                     id: Uuid::from_u128(1),
+                    occurrences: Vec::new(),
+                    named: Vec::new(),
                 }],
                 &workspace,
                 &copy,
@@ -1725,9 +2241,10 @@ mod tests {
         let _ = fs::remove_dir_all(&root);
     }
 
-    /// Naming a tree or anything under it names the tree's one Layout entry.
+    /// A tree's root is named outright, and a name under it is kept for the plan to read as a
+    /// position of its own or fold to the tree.
     #[test]
-    fn a_tree_and_everything_under_it_names_the_tree() {
+    fn a_tree_root_is_named_and_a_name_under_it_is_kept() {
         let root = scratch("tree");
         Workspace::create(&root).expect("a Workspace");
         let workspace = Workspace::locate(&root).expect("the Workspace is there");
@@ -1745,7 +2262,7 @@ mod tests {
         };
 
         assert_eq!(named("main"), vec![("main".to_owned(), true)]);
-        assert_eq!(named("main/sub"), vec![("main".to_owned(), true)]);
+        assert_eq!(named("main/sub"), vec![("main/sub".to_owned(), true)]);
         assert_eq!(named("beside.psd"), vec![("beside.psd".to_owned(), true)]);
 
         let _ = fs::remove_dir_all(&root);
@@ -1761,10 +2278,14 @@ mod tests {
             Wanted {
                 path: LayoutPath::new("a/b.psd").expect("a path"),
                 id: first,
+                occurrences: Vec::new(),
+                named: Vec::new(),
             },
             Wanted {
                 path: LayoutPath::new("c/d.psd").expect("a path"),
                 id: second,
+                occurrences: Vec::new(),
+                named: Vec::new(),
             },
         ];
         let view = |path: &str, uuid: &str| WantedView {
@@ -1798,6 +2319,306 @@ mod tests {
             &[view("c/d.psd", &second.to_string())]
         ));
         assert!(!same_entries(&wanted, &[]));
+    }
+
+    /// A tree at `at` with `entries` staged, the work already written where the paths name it.
+    fn tree_holding(root: &Path, at: &str, entries: Vec<(String, EntryRecord)>) {
+        let disk = root.join(at);
+        fs::create_dir_all(&disk).expect("a tree's directory");
+        Staging::new(&disk).ensure_store().expect("a tree's mark");
+        let structure = TreeStructure::build(
+            None,
+            entries
+                .into_iter()
+                .map(|(path, record)| TreeEntry::entry(path, record)),
+        )
+        .expect("a structure");
+        Staging::new(&disk)
+            .write_structure(&structure)
+            .expect("a staged structure");
+    }
+
+    /// The key `content` projects to, written down beside the work for a reading to hash.
+    fn projects(root: &Path, name: &str, content: &[u8]) -> Key {
+        let at = root.join(name);
+        fs::write(&at, content).expect("the pinned content");
+
+        Key::new(fingerprint::read(&at).expect("the content reads").digest())
+    }
+
+    /// The record of `id` at `version`, projecting to what `key` names.
+    fn pinning(id: u128, version: [u8; 32], key: Key) -> EntryRecord {
+        EntryRecord::of(
+            Uuid::from_u128(id),
+            &MutableData::new(None, version, String::new()),
+            key,
+        )
+        .expect("a record")
+    }
+
+    /// The same `Uuid` at the Layout and at two trees: a giveup judges every place it sits.
+    #[test]
+    fn a_giveup_reads_every_place_an_entry_sits_and_refuses_the_modified_one() {
+        let root = scratch("places");
+        Workspace::create(&root).unwrap();
+        let workspace = Workspace::locate(&root).unwrap();
+        let layout = Layout::open(root.join("layout")).unwrap();
+        let copy = Layout::open(root.join("copy")).unwrap();
+        for held in [&layout, &copy] {
+            lay(
+                held,
+                Uuid::from_u128(1),
+                "doc.psd",
+                [1; 32],
+                Some("me"),
+                EntryKind::File,
+            );
+        }
+        fs::write(root.join("doc.psd"), b"one").unwrap();
+        let pinned = projects(&root, "pinned-one", b"one");
+        for (at, number, work) in [
+            ("ta", 20_u128, b"one".as_slice()),
+            ("tb", 21, b"the work here is not what it pins"),
+        ] {
+            fs::create_dir_all(root.join(at)).unwrap();
+            fs::write(root.join(at).join("doc.psd"), work).unwrap();
+            tree_holding(
+                &root,
+                at,
+                vec![("doc.psd".to_owned(), pinning(1, [1; 32], pinned))],
+            );
+            for held in [&layout, &copy] {
+                lay(
+                    held,
+                    Uuid::from_u128(number),
+                    at,
+                    [2; 32],
+                    None,
+                    EntryKind::Tree,
+                );
+            }
+        }
+        let named = naming(&[("doc.psd", true)]);
+
+        let (wanted, refused, _) = plan(
+            Kind::Giveup,
+            Options::default(),
+            &workspace,
+            &layout,
+            &copy,
+            "me",
+            &named,
+            Some(&TreeDiff::default()),
+            &rorolala_ignore::IgnoreRuleSet::empty(),
+            &Cancellation::new(),
+        )
+        .unwrap();
+
+        assert!(wanted.is_empty());
+        assert!(
+            refused
+                .iter()
+                .any(|refusal| matches!(refusal, Refusal::Changed(path) if path == "tb/doc.psd"))
+        );
+
+        // `--force` moves past the work, and a holder it does not move past.
+        let (wanted, refused, _) = plan(
+            Kind::Giveup,
+            Options { force: true },
+            &workspace,
+            &layout,
+            &copy,
+            "me",
+            &named,
+            None,
+            &rorolala_ignore::IgnoreRuleSet::empty(),
+            &Cancellation::new(),
+        )
+        .unwrap();
+
+        assert_eq!(wanted.len(), 1);
+        assert_eq!(wanted[0].occurrences.len(), 3);
+        assert!(refused.is_empty());
+
+        copy.update_entry(
+            Uuid::from_u128(1),
+            MutableData::new(Some("bob".to_owned()), [1; 32], String::new())
+                .with_kind(EntryKind::File),
+        )
+        .unwrap();
+        let (_, refused, _) = plan(
+            Kind::Giveup,
+            Options { force: true },
+            &workspace,
+            &layout,
+            &copy,
+            "me",
+            &named,
+            None,
+            &rorolala_ignore::IgnoreRuleSet::empty(),
+            &Cancellation::new(),
+        )
+        .unwrap();
+
+        assert!(
+            refused
+                .iter()
+                .any(|refusal| matches!(refusal, Refusal::NotHeld { .. }))
+        );
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    /// A claim reads the version of the place it named, and nothing more; letting go reads them all.
+    #[test]
+    fn a_hold_reads_only_the_version_of_the_place_it_named() {
+        let root = scratch("named");
+        Workspace::create(&root).unwrap();
+        let workspace = Workspace::locate(&root).unwrap();
+        let layout = Layout::open(root.join("layout")).unwrap();
+        let copy = Layout::open(root.join("copy")).unwrap();
+        for held in [&layout, &copy] {
+            lay(
+                held,
+                Uuid::from_u128(1),
+                "doc.psd",
+                [1; 32],
+                None,
+                EntryKind::File,
+            );
+        }
+        fs::write(root.join("doc.psd"), b"one").unwrap();
+        // The position of `ta` is at another version than the Vault names.
+        let pinned = projects(&root, "pinned-one", b"one");
+        fs::create_dir_all(root.join("ta")).unwrap();
+        fs::write(root.join("ta").join("doc.psd"), b"one").unwrap();
+        tree_holding(
+            &root,
+            "ta",
+            vec![("doc.psd".to_owned(), pinning(1, [9; 32], pinned))],
+        );
+        for held in [&layout, &copy] {
+            lay(
+                held,
+                Uuid::from_u128(20),
+                "ta",
+                [2; 32],
+                None,
+                EntryKind::Tree,
+            );
+        }
+        let named = naming(&[("doc.psd", true)]);
+
+        let (wanted, refused, _) = plan(
+            Kind::Hold,
+            Options::default(),
+            &workspace,
+            &layout,
+            &copy,
+            "me",
+            &named,
+            Some(&TreeDiff::default()),
+            &rorolala_ignore::IgnoreRuleSet::empty(),
+            &Cancellation::new(),
+        )
+        .unwrap();
+
+        assert_eq!(wanted.len(), 1);
+        assert!(refused.is_empty());
+
+        // A giveup judges every place, so the one at another version refuses the move.
+        let (_, refused, _) = plan(
+            Kind::Giveup,
+            Options::default(),
+            &workspace,
+            &layout,
+            &copy,
+            "me",
+            &named,
+            Some(&TreeDiff::default()),
+            &rorolala_ignore::IgnoreRuleSet::empty(),
+            &Cancellation::new(),
+        )
+        .unwrap();
+
+        assert!(
+            refused
+                .iter()
+                .any(|refusal| matches!(refusal, Refusal::Version(path) if path == "ta/doc.psd"))
+        );
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    /// A name that is a directory brings in the positions under it, each of them its own `Uuid`.
+    #[test]
+    fn a_directory_name_brings_in_the_positions_under_it() {
+        let root = scratch("sweep");
+        Workspace::create(&root).unwrap();
+        let workspace = Workspace::locate(&root).unwrap();
+        let layout = Layout::open(root.join("layout")).unwrap();
+        let copy = Layout::open(root.join("copy")).unwrap();
+        for held in [&layout, &copy] {
+            lay(
+                held,
+                Uuid::from_u128(10),
+                "grove",
+                [9; 32],
+                None,
+                EntryKind::Tree,
+            );
+        }
+        let key_b = projects(&root, "pinned-b", b"b");
+        let key_c = projects(&root, "pinned-c", b"c");
+        fs::create_dir_all(root.join("grove")).unwrap();
+        fs::write(root.join("grove").join("b"), b"b").unwrap();
+        fs::write(root.join("grove").join("c"), b"c").unwrap();
+        tree_holding(
+            &root,
+            "grove",
+            vec![
+                ("b".to_owned(), pinning(11, [1; 32], key_b)),
+                ("c".to_owned(), pinning(12, [1; 32], key_c)),
+            ],
+        );
+        for (id, at) in [(11_u128, "b-copy"), (12, "c-copy")] {
+            lay(
+                &copy,
+                Uuid::from_u128(id),
+                at,
+                [1; 32],
+                None,
+                EntryKind::File,
+            );
+        }
+        let named = naming(&[("grove", true)]);
+
+        let (wanted, _, _) = plan(
+            Kind::Hold,
+            Options::default(),
+            &workspace,
+            &layout,
+            &copy,
+            "me",
+            &named,
+            None,
+            &rorolala_ignore::IgnoreRuleSet::empty(),
+            &Cancellation::new(),
+        )
+        .unwrap();
+
+        let holds = |wanted: &[Wanted], id: u128| wanted.iter().any(|item| item.id.as_u128() == id);
+        assert!(holds(&wanted, 10));
+        assert!(holds(&wanted, 11));
+        assert!(holds(&wanted, 12));
+        let swept = wanted
+            .iter()
+            .find(|item| item.id.as_u128() == 11)
+            .expect("the position under the directory");
+        assert_eq!(swept.path.as_str(), "grove/b");
+        assert_eq!(swept.named[0].path, "grove/b");
+
+        let _ = fs::remove_dir_all(&root);
     }
 }
 
@@ -1853,6 +2674,8 @@ mod ffi_tests {
         let wanted = WantedView::from(Wanted {
             path: LayoutPath::new("a").unwrap(),
             id: Uuid::from_u128(7),
+            occurrences: Vec::new(),
+            named: Vec::new(),
         });
         assert_eq!(wanted.path, "a");
         assert_eq!(wanted.uuid, Uuid::from_u128(7).to_string());
@@ -1929,11 +2752,13 @@ mod ffi_tests {
                     path: "a".to_owned(),
                     uuid: "u".to_owned(),
                     owner: Some("alice".to_owned()),
+                    occurrences: vec!["a".to_owned()],
                 },
                 Item {
                     path: "b".to_owned(),
                     uuid: "v".to_owned(),
                     owner: None,
+                    occurrences: vec!["b".to_owned(), "t/b".to_owned()],
                 },
             ],
             failed: vec![Refusal::Failed("bad".to_owned())],

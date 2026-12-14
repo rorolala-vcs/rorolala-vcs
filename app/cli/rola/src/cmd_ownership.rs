@@ -127,9 +127,11 @@ fn complete_ownership(ctx: &ShellContext) -> Suggest {
 ///
 /// Each `PATH` is where a file sits in the Layout being worked in; ownership is about the `Uuid`
 /// that Layout names the path by, in the Vault the Layout tracks. A `PATH` that is a directory is
-/// taken recursively, every file under it, and `.` is the directory the run was made in, so
-/// `rola hold .` claims everything in the work that is not already claimed. Files that directory
-/// brings in which the Layout does not name have no `Uuid` to be about, and are passed over.
+/// taken recursively, every file and every position of every tree under it, and `.` is the
+/// directory the run was made in, so `rola hold .` claims everything in the work that is not
+/// already claimed. Files that directory brings in which the Layout does not name have no `Uuid` to
+/// be about, and are passed over. A `Uuid` may sit at several places at once, and every place of
+/// the one being claimed is read.
 ///
 /// That Vault's Layout is fetched first, since every gate below is read against what it holds now,
 /// and every gate is read for every entry before any ownership moves:
@@ -250,9 +252,11 @@ pub fn desc_giveup() -> Description {
 ///
 /// Each `PATH` is where a file sits in the Layout being worked in; ownership is about the `Uuid`
 /// that Layout names the path by, in the Vault the Layout tracks. A `PATH` that is a directory is
-/// taken recursively, every file under it, and `.` is the directory the run was made in, so
-/// `rola giveup .` lets go of everything in the work this account holds. Files that directory
-/// brings in which the Layout does not name have no `Uuid` to be about, and are passed over.
+/// taken recursively, every file and every position of every tree under it, and `.` is the
+/// directory the run was made in, so `rola giveup .` lets go of everything in the work this
+/// account holds. Files that directory brings in which the Layout does not name have no `Uuid` to
+/// be about, and are passed over. A `Uuid` may sit at several places at once, and every place of
+/// the one being let go of is read.
 ///
 /// That Vault's Layout is fetched first, since every gate below is read against what it holds now,
 /// and every gate is read for every entry before any ownership moves:
@@ -550,6 +554,7 @@ fn change(
                 path: item.path,
                 uuid: item.uuid,
                 owner: item.owner,
+                occurrences: item.occurrences,
             })
             .collect(),
         skipped,
@@ -969,6 +974,8 @@ pub struct OwnershipItem {
     uuid: String,
     /// The account that holds it now, or nothing when nobody does.
     owner: Option<String>,
+    /// Every place the `Uuid` sat at the time of the move.
+    occurrences: Vec<String>,
 }
 
 /// Result: the ownership of the entries named was moved.
