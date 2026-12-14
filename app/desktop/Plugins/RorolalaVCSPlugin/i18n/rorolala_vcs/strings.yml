@@ -825,6 +825,9 @@ rorolala_vcs:
   # `forced` is said on a button when the key that changes a run is held, and `more` is the last button of the
   # row: what a run is to leave out. The three choices under it are named for what is carried rather than for
   # the flag that leaves it out, since a box a user ticks is what a sync does.
+  # The key changes the up button into a rewind of every held entry below the Vault's, which asks before it
+  # starts, while the other two keep the forced run; `rewind` is the tip that says what the up button does
+  # while the key is held, and `confirm_rewind_*` is the question it asks first.
   sync:
     up:
       en: Upload only
@@ -838,6 +841,15 @@ rorolala_vcs:
     forced:
       en: history may be changed (Shift held)
       zh-CN: 可改写历史（按住 Shift）
+    rewind:
+      en: move back every entry this account holds whose local version is below the Vault's (Shift held)
+      zh-CN: 回退本账号持有的、本地版本落后于保险库的所有条目（按住 Shift）
+    confirm_rewind_title:
+      en: Rewind entries behind the Vault?
+      zh-CN: 回退落后于保险库的条目？
+    confirm_rewind:
+      en: Holding Shift on the Upload only button moves back every entry this account holds whose local version is below the Vault's. Their newer versions stay in the Vault's history. Continue?
+      zh-CN: 在仅上传按钮上按住 Shift 会回退本账号持有的、本地版本落后于保险库的所有条目；它们更新的版本会留在保险库的历史里。是否继续？
     more:
       en: What the sync is to leave out
       zh-CN: 同步要跳过的部分

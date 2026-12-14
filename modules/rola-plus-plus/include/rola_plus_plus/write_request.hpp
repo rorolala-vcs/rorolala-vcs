@@ -132,7 +132,8 @@ enum class SyncDirection {
 };
 
 // Brings a Layout and the Vault it tracks together. The same request asks for
-// a plan and carries it out.
+// a plan and carries it out. A rewind moves back every entry this account holds
+// whose local version is below the Vault's, and moves no content.
 struct SyncRequest {
     WriteCommon common;
     SyncDirection direction = SyncDirection::both;
@@ -140,6 +141,7 @@ struct SyncRequest {
     bool storage = true;
     bool index = true;
     bool layout = true;
+    bool rewind_all = false;
 };
 
 // Which way an entry's ownership moves.

@@ -246,7 +246,7 @@ pub const VAULT_DEFAULT_PORT: u16 = 7717;
 /// run time from the `ROLA_ABI_VERSION` symbol. Adding, removing or changing an export or a
 /// transparent type moves the minor number.
 #[lazyffi(export = ROLA_ABI_VERSION)]
-pub const ABI_VERSION: u32 = 10300;
+pub const ABI_VERSION: u32 = 10301;
 
 /// The variable that names the port a daemon listens on.
 ///

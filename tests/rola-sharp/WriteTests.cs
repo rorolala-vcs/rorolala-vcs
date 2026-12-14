@@ -935,6 +935,67 @@ public sealed class WriteTests
         }
     }
 
+    /// <summary>A request that names every held entry is planned as a rewind of what is behind the Vault.</summary>
+    /// <remarks>
+    /// The copy of the Vault's Layout holds the second version while this Layout is put back on the first, so
+    /// the entry is behind the Vault. A run that names no rewind leaves it out of an upload; one that sets
+    /// <see cref="SyncRequest.RewindAll"/> asks the native side to name it as a rewind.
+    /// </remarks>
+    [Fact]
+    public void A_sync_plan_can_ask_to_rewind_every_held_entry()
+    {
+        var directory = Scratch();
+        try
+        {
+            RunRola(directory, "init");
+            RunRola(directory, "vault bind vault rola://127.0.0.1/");
+            var keys = Path.Combine(directory, ".rola", "auth");
+            Directory.CreateDirectory(keys);
+            File.WriteAllText(
+                Path.Combine(keys, "alice.pem"),
+                "a key this test never signs with"
+            );
+            File.WriteAllText(Path.Combine(directory, "a.psd"), "one");
+
+            var workspace = new WorkspaceScope(directory);
+            workspace.Read();
+            var writer = new WorkspaceWriter(workspace);
+            var first = writer.TrackFile("a.psd", "alice", "first", owner: "alice");
+            File.WriteAllText(Path.Combine(directory, "a.psd"), "two");
+            writer.TrackFile("a.psd", "alice", "second", owner: "alice");
+
+            // The Vault's copy keeps the second version; this Layout is put back on the first, which
+            // leaves the entry behind the Vault's.
+            var truth = Path.Combine(
+                RolaPaths.WorkspaceReadonlyLayouts(directory),
+                "vault",
+                RolaPaths.VaultLayoutName
+            );
+            CopyDirectory(RolaPaths.WorkspaceLayout(directory), truth);
+            writer.AlignEntry("a.psd", first.Version, "alice", "aligned", "share");
+
+            var request = new SyncRequest
+            {
+                Account = "alice",
+                Target = WriteTarget.Named("vault"),
+                Offline = true,
+                Direction = SyncDirection.Up,
+            };
+
+            var pulled = writer.PlanSync(request);
+            Assert.DoesNotContain(pulled.Entries, entry => entry.Kind == "rewind");
+
+            var rewound = writer.PlanSync(request with { RewindAll = true });
+            var entry = Assert.Single(rewound.Entries);
+            Assert.Equal("rewind", entry.Kind);
+            Assert.Equal(first.Version["blake3:".Length..], entry.LocalVersion);
+        }
+        finally
+        {
+            Directory.Delete(directory, true);
+        }
+    }
+
     [Fact]
     public void A_sync_run_refuses_an_address_that_does_not_read()
     {

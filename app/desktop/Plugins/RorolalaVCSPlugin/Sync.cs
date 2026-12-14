@@ -83,8 +83,15 @@ internal static class Sync
     /// <param name="way">Which way the run the plan is asked for would carry.</param>
     /// <param name="scope">What the run would carry.</param>
     /// <param name="force">Whether the run may change history rather than refuse.</param>
+    /// <param name="rewindAll">Whether every entry this account holds may be moved back to a version below the Vault's.</param>
     /// <returns>Whether there is work to carry, what to say when there is not, and the plan a run applies.</returns>
-    public static SyncPlan Plan(string directory, SyncWay way, SyncScope scope, bool force)
+    public static SyncPlan Plan(
+        string directory,
+        SyncWay way,
+        SyncScope scope,
+        bool force,
+        bool rewindAll
+    )
     {
         ArgumentNullException.ThrowIfNull(directory);
 
@@ -103,8 +110,8 @@ internal static class Sync
             // The account is read after the Workspace, so a directory that holds none is answered without
             // asking the user's own configuration about work that is not there.
             var account = UserScope.CurrentAccount;
-            var request = Request(directory, way, scope, force, account);
-            var planned = PlanRequest(directory, way, scope, force, account);
+            var request = Request(directory, way, scope, force, rewindAll, account);
+            var planned = PlanRequest(directory, way, scope, force, rewindAll, account);
 
             var writer = new WorkspaceWriter(workspace);
 
@@ -150,6 +157,7 @@ internal static class Sync
     /// <param name="way">Which way content may move.</param>
     /// <param name="scope">Which sides move.</param>
     /// <param name="force">Whether a version whose chain moved apart may go up.</param>
+    /// <param name="rewindAll">Whether every entry this account holds may be moved back to a version below the Vault's.</param>
     /// <param name="account">The account the run signs as.</param>
     /// <returns>The request, whose Workspace the writer replaces with the root it found.</returns>
     internal static SyncRequest Request(
@@ -157,6 +165,7 @@ internal static class Sync
         SyncWay way,
         SyncScope scope,
         bool force,
+        bool rewindAll,
         string account
     )
     {
@@ -175,6 +184,7 @@ internal static class Sync
                 _ => SyncDirection.Both,
             },
             Forced = force,
+            RewindAll = rewindAll,
             Index = scope.Index,
             Layout = scope.Layout,
             Storage = scope.Storage,
@@ -195,6 +205,7 @@ internal static class Sync
     /// <param name="way">Which way the run the plan is asked for would carry.</param>
     /// <param name="scope">Which sides the run moves.</param>
     /// <param name="force">Whether the run may change history rather than refuse.</param>
+    /// <param name="rewindAll">Whether every entry this account holds may be moved back to a version below the Vault's.</param>
     /// <param name="account">The account the run signs as.</param>
     /// <returns>The request, whose Layout is always read.</returns>
     internal static SyncRequest PlanRequest(
@@ -202,8 +213,9 @@ internal static class Sync
         SyncWay way,
         SyncScope scope,
         bool force,
+        bool rewindAll,
         string account
-    ) => Request(directory, way, scope, force, account) with { Layout = true };
+    ) => Request(directory, way, scope, force, rewindAll, account) with { Layout = true };
 
     /// <summary>
     /// Runs the plan a panel kept, saying what it is doing while it goes.

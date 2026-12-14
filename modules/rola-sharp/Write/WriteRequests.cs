@@ -401,6 +401,10 @@ public sealed record SyncRequest : WriteRequest
     [JsonPropertyName("forced")]
     public bool Forced { get; init; }
 
+    /// <summary>Whether every entry this account holds may be moved back to a version below the Vault's.</summary>
+    [JsonPropertyName("rewind_all")]
+    public bool RewindAll { get; init; }
+
     /// <summary>Whether the store moves, which it does when nothing is said.</summary>
     [JsonPropertyName("storage")]
     public bool Storage { get; init; } = true;

@@ -1036,9 +1036,9 @@ fn hex(digest: [u8; 32]) -> String {
 /// `forced` is the sync's own gate. The shared `force` field is not read here, because what a sync
 /// forces is a version whose chain moved apart rather than the gates the other workflows open.
 ///
-/// `rewind_all` and `rewind_path` are the one choice the command line has and a C caller does not:
-/// [`SyncInput`] carries neither, so a rewind is only reachable from the command line until the
-/// export grows the field, which would change `RolaWriteSyncRequest` for every caller.
+/// `rewind_all` is carried on the request a C caller fills; `rewind_path` is the command line's
+/// alone, since naming one path is not part of the request document and a caller that wants one
+/// entry moved back asks for all and lets the plan name what may move.
 // The struct is the command line's flags as a document, and each one is a switch a caller sets:
 // folding them into a state machine would make the wire shape a program has to read harder, not
 // easier, and the command line's own result struct is spelled the same way.
@@ -1087,6 +1087,8 @@ const fn yes() -> bool {
 /// released by the caller, so nothing here is freed when the call returns. `storage`, `index` and
 /// `layout` say which sides move: a caller that fills them with true moves every side, which is
 /// what the command line does when nothing is said, and a zeroed struct moves none of the three.
+/// `rewind_all` asks to move back every entry the account holds whose local version is below the
+/// Vault's; the plan names them as `rewind` and the run moves no content.
 #[lazyffi(export = RolaWriteSyncRequest, input)]
 #[allow(
     clippy::struct_excessive_bools,
@@ -1106,6 +1108,8 @@ pub struct SyncInput {
     pub index: bool,
     /// Whether the Vault's Layout is read and written.
     pub layout: bool,
+    /// Whether every entry this account holds may be moved back to a version below the Vault's.
+    pub rewind_all: bool,
 }
 
 impl From<SyncInput> for SyncRequest {
@@ -1114,9 +1118,9 @@ impl From<SyncInput> for SyncRequest {
             common: input.common.into(),
             direction: input.direction,
             forced: input.forced,
-            // A C caller cannot name a rewind: the export carries no field for one, so a request it
-            // fills moves nothing back, which is what every caller of this shape asked for.
-            rewind_all: false,
+            rewind_all: input.rewind_all,
+            // Naming one path is the command line's alone: a C caller asks for the whole rewind and
+            // reads from the plan which entries are behind the Vault.
             rewind_path: None,
             storage: input.storage,
             index: input.index,
@@ -1659,8 +1663,8 @@ mod tests {
     use rorolala_workspace::Workspace;
 
     use super::{
-        Direction, Kind, Relation, Relations, Rewind, chain_store_keys, create_remote_path, decide,
-        kept, plan, split_extension, store_of,
+        Direction, Kind, Relation, Relations, Rewind, SyncInput, SyncRequest, chain_store_keys,
+        create_remote_path, decide, kept, plan, split_extension, store_of,
     };
 
     const UUID: &str = "1a2b3c4d-0000-0000-0000-000000000000";
@@ -2051,6 +2055,28 @@ mod tests {
         assert!(matches!(error, WriteError::Cancelled));
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A C caller's request carries the rewind-all switch, while naming one path stays the
+    /// command line's alone.
+    #[test]
+    fn a_c_request_carries_rewind_all() {
+        let input = SyncInput {
+            common: crate::write::request::WriteCommon::default(),
+            direction: Direction::Up,
+            forced: false,
+            storage: true,
+            index: true,
+            layout: true,
+            rewind_all: true,
+        };
+
+        let request: SyncRequest = input.into();
+
+        assert_eq!(request.direction, Direction::Up);
+        assert!(request.rewind_all);
+        assert!(request.rewind_path.is_none());
+        assert!(!request.forced);
     }
 
     /// A Workspace that knows a Vault can plan against the copy it has and apply the plan it made:

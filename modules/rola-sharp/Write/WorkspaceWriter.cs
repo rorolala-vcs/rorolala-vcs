@@ -418,6 +418,7 @@ public sealed partial class WorkspaceWriter : Writer
             storage = NativeRequest.Flag(request.Storage),
             index = NativeRequest.Flag(request.Index),
             layout = NativeRequest.Flag(request.Layout),
+            rewind_all = NativeRequest.Flag(request.RewindAll),
         };
 
     /// <summary>Writes what an entry says, in one call.</summary>

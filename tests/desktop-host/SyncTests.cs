@@ -28,7 +28,7 @@ public sealed class SyncTests
     {
         _ = Host.Services();
 
-        var all = Sync.Request("/work", SyncWay.Both, SyncScope.All, force: false, account: "alice");
+        var all = Sync.Request("/work", SyncWay.Both, SyncScope.All, force: false, rewindAll: false, account: "alice");
 
         Assert.True(all.Index);
         Assert.True(all.Layout);
@@ -36,20 +36,20 @@ public sealed class SyncTests
         Assert.True(SyncScope.All.Everything);
 
         Assert.False(
-            Sync.Request("/work", SyncWay.Both, new SyncScope(Index: false, Layout: true, Storage: true), false, "alice")
+            Sync.Request("/work", SyncWay.Both, new SyncScope(Index: false, Layout: true, Storage: true), false, false, "alice")
                 .Index
         );
         Assert.False(
-            Sync.Request("/work", SyncWay.Both, new SyncScope(Index: true, Layout: false, Storage: true), false, "alice")
+            Sync.Request("/work", SyncWay.Both, new SyncScope(Index: true, Layout: false, Storage: true), false, false, "alice")
                 .Layout
         );
         Assert.False(
-            Sync.Request("/work", SyncWay.Both, new SyncScope(Index: true, Layout: true, Storage: false), false, "alice")
+            Sync.Request("/work", SyncWay.Both, new SyncScope(Index: true, Layout: true, Storage: false), false, false, "alice")
                 .Storage
         );
 
         // Every side is a switch of its own: one turned off leaves the two others as they were.
-        var none = Sync.Request("/work", SyncWay.Both, new SyncScope(false, false, false), false, "alice");
+        var none = Sync.Request("/work", SyncWay.Both, new SyncScope(false, false, false), false, false, "alice");
 
         Assert.False(none.Index);
         Assert.False(none.Layout);
@@ -57,17 +57,43 @@ public sealed class SyncTests
 
         Assert.Equal(
             SyncDirection.Up,
-            Sync.Request("/work", SyncWay.Up, SyncScope.All, force: false, account: "alice").Direction
+            Sync.Request("/work", SyncWay.Up, SyncScope.All, force: false, rewindAll: false, account: "alice").Direction
         );
         Assert.Equal(
             SyncDirection.Down,
-            Sync.Request("/work", SyncWay.Down, SyncScope.All, force: false, account: "alice").Direction
+            Sync.Request("/work", SyncWay.Down, SyncScope.All, force: false, rewindAll: false, account: "alice").Direction
         );
         Assert.Equal(SyncDirection.Both, all.Direction);
 
         // A chain that has moved apart is changed only when the key is held for it.
         Assert.False(all.Forced);
-        Assert.True(Sync.Request("/work", SyncWay.Both, SyncScope.All, force: true, account: "alice").Forced);
+        Assert.True(Sync.Request("/work", SyncWay.Both, SyncScope.All, force: true, rewindAll: false, account: "alice").Forced);
+
+        // Shift on the upload button asks to move every held entry back; the other two directions keep
+        // the forced run they have always offered.
+        var rewind = Sync.Request(
+            "/work",
+            SyncWay.Up,
+            SyncScope.All,
+            force: false,
+            rewindAll: true,
+            account: "alice"
+        );
+
+        Assert.True(rewind.RewindAll);
+        Assert.False(rewind.Forced);
+        Assert.Equal(SyncDirection.Up, rewind.Direction);
+        var forcedDown = Sync.Request(
+            "/work",
+            SyncWay.Down,
+            SyncScope.All,
+            force: true,
+            rewindAll: false,
+            account: "alice"
+        );
+
+        Assert.True(forcedDown.Forced);
+        Assert.False(forcedDown.RewindAll);
 
         Assert.Equal(WriteTargetKind.Tracked, all.Target.Kind);
         Assert.False(all.Offline);
@@ -90,15 +116,30 @@ public sealed class SyncTests
     {
         foreach (var scope in new[] { new SyncScope(true, false, true), new SyncScope(false, true, false), SyncScope.All })
         {
-            var run = Sync.Request("/work", SyncWay.Both, scope, force: false, account: "alice");
-            var planned = Sync.PlanRequest("/work", SyncWay.Both, scope, force: false, account: "alice");
+            var run = Sync.Request("/work", SyncWay.Both, scope, force: false, rewindAll: false, account: "alice");
+            var planned = Sync.PlanRequest("/work", SyncWay.Both, scope, force: false, rewindAll: false, account: "alice");
 
             Assert.True(planned.Layout);
+            Assert.False(planned.RewindAll);
 
             // The other two sides are the run's, since a plan is not about them; only the Layout is forced.
             Assert.Equal(run.Index, planned.Index);
             Assert.Equal(run.Storage, planned.Storage);
         }
+
+        // A plan is asked with the rewind the run is to carry, so what the key held named is what the
+        // plan names as rewind.
+        var rewind = Sync.PlanRequest(
+            "/work",
+            SyncWay.Up,
+            SyncScope.All,
+            force: false,
+            rewindAll: true,
+            account: "alice"
+        );
+
+        Assert.True(rewind.RewindAll);
+        Assert.True(rewind.Layout);
     }
 
     /// <summary>A plan is not asked about a place there is no work in, and not asked at all with every side off.</summary>
@@ -113,7 +154,7 @@ public sealed class SyncTests
         _ = Host.Services();
 
         var directory = Scratch.New("sync-plan");
-        var outside = Sync.Plan(directory, SyncWay.Both, SyncScope.All, force: false);
+        var outside = Sync.Plan(directory, SyncWay.Both, SyncScope.All, force: false, rewindAll: false);
 
         Assert.False(outside.Ready);
         Assert.Equal(PlinthI18N.Get("rorolala_vcs.not_a_workspace"), outside.Said);
@@ -122,7 +163,8 @@ public sealed class SyncTests
             "/a/directory/that/is/never/read",
             SyncWay.Both,
             new SyncScope(Index: false, Layout: false, Storage: false),
-            force: false
+            force: false,
+            rewindAll: false
         );
 
         Assert.False(none.Ready);
@@ -210,6 +252,39 @@ public sealed class SyncTests
         sync.Observe(false);
 
         Assert.False(sync.Pressable);
+    }
+
+    /// <summary>A shifted upload asks before it moves anything back.</summary>
+    /// <remarks>
+    /// The key held at the press names a rewind, and a rewind moves shared history back, so the question
+    /// comes before any plan is asked for or any content moves. The fetch is told the Vault answers, which
+    /// is what lets the question be reached, and the dialog is scripted so the test reads what was asked
+    /// rather than putting a window on the screen.
+    /// </remarks>
+    [Fact]
+    public void AShiftedUploadAsksBeforeItRewinds()
+    {
+        var host = Host.Services().For(new PluginId("rorolala.vcs"), 0);
+        var hub = new ProgressHub();
+        var fetch = new VaultFetch(host, hub);
+
+        // The fetch's reachability is the last answer's, which no loop asks for here, so the field the
+        // loop sets is set directly to let the question be reached.
+        var offline = typeof(VaultFetch).GetField(
+            "_offline",
+            System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic
+        );
+        Assert.NotNull(offline);
+        offline.SetValue(fetch, false);
+        var dialogs = new ScriptedDialogs();
+        var sync = new SyncWatcher(host, host.Log, hub, fetch, dialogs);
+
+        sync.Start(Scratch.New("sync-rewind"), SyncWay.Up, force: false, rewindAll: true);
+
+        var dialog = Assert.Single(dialogs.Shown);
+        Assert.Equal(PlinthI18N.Get("rorolala_vcs.sync.confirm_rewind_title"), dialog.Title);
+        Assert.Equal(PlinthI18N.Get("rorolala_vcs.sync.confirm_rewind"), dialog.Message);
+        Assert.False(sync.Running);
     }
 
     /// <summary>A run that carries everything is confirmed with nothing, and one that does not says what.</summary>

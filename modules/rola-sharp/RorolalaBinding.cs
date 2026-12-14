@@ -1490,6 +1490,8 @@ internal enum RolaWriteDirection : int
 /// released by the caller, so nothing here is freed when the call returns. `storage`, `index` and
 /// `layout` say which sides move: a caller that fills them with true moves every side, which is
 /// what the command line does when nothing is said, and a zeroed struct moves none of the three.
+/// `rewind_all` asks to move back every entry the account holds whose local version is below the
+/// Vault's; the plan names them as `rewind` and the run moves no content.
 /// </summary>
 [StructLayout(LayoutKind.Sequential)]
 internal struct RolaWriteSyncRequest
@@ -1518,6 +1520,10 @@ internal struct RolaWriteSyncRequest
     /// Whether the Vault's Layout is read and written.
     /// </summary>
     public byte layout;
+    /// <summary>
+    /// Whether every entry this account holds may be moved back to a version below the Vault's.
+    /// </summary>
+    public byte rewind_all;
 }
 
 /// <summary>

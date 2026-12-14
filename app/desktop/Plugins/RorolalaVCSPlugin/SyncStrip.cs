@@ -24,6 +24,11 @@ namespace RorolalaVCSPlugin;
 /// Reading the work again is drawn first, as it was when it was a command of the dock's own: what a reader
 /// reaches for about the whole work belongs in one row, and the sync is one of the things they reach for.
 /// </para>
+/// <para>
+/// A key held at the press changes what the three do: the up button publishes a rewind of every held
+/// entry below the Vault's, while the other two run as forced syncs. The colour says a key that
+/// changes history is held on all three; what each button changes is said on its own tip.
+/// </para>
 /// </remarks>
 internal sealed class SyncStrip : StackPanel
 {
@@ -122,7 +127,9 @@ internal sealed class SyncStrip : StackPanel
     /// <remarks>
     /// What the key says is read when the button is pressed rather than after the question that may follow it:
     /// a reader holds the key to mean "change history" and answers the question with the pointer, and the two
-    /// are not the same moment.
+    /// are not the same moment. On the up button the key makes the run a rewind of every entry this
+    /// account holds below the Vault's, which is asked before it starts; on the other two it keeps the
+    /// forced sync the strip has always offered.
     /// </remarks>
     /// <param name="way">Which way it carries.</param>
     private void Pressed(SyncWay way)
@@ -132,8 +139,24 @@ internal sealed class SyncStrip : StackPanel
             return;
         }
 
-        _sync.Start(directory, way, _shifted);
+        var (force, rewindAll) = Press(way, _shifted);
+
+        _sync.Start(directory, way, force, rewindAll);
     }
+
+    /// <summary>
+    /// What the key being held makes of a press on one of the three.
+    /// </summary>
+    /// <remarks>
+    /// The up button asks for a rewind of every entry this account holds below the Vault's; the
+    /// other two keep the forced sync they have always offered. Without the key neither runs
+    /// changed.
+    /// </remarks>
+    /// <param name="way">Which button was pressed.</param>
+    /// <param name="shifted">Whether the key that changes a run was held.</param>
+    /// <returns>Whether the run is forced, and whether it names every held entry for a rewind.</returns>
+    internal static (bool Force, bool RewindAll) Press(SyncWay way, bool shifted) =>
+        shifted ? (way != SyncWay.Up, way == SyncWay.Up) : (false, false);
 
     /// <summary>
     /// The button that opens what a run is to leave out.
@@ -188,12 +211,20 @@ internal sealed class SyncStrip : StackPanel
     /// <summary>Draws the strip as the state and the key held say it is.</summary>
     private void Paint()
     {
-        var said = _shifted ? PlinthI18N.Get("rorolala_vcs.sync.forced") : null;
-
         foreach (var (button, mark, label, way) in _ways)
         {
             button.IsEnabled = _sync.Pressable && WayPressable(way);
             mark[!Border.BackgroundProperty] = new DynamicResourceExtension(_shifted ? Held : Ink);
+
+            // The up button is the rewind while the key is held; the other two keep the forced run
+            // they have always been, so the tip names what the press will do.
+            var said = _shifted
+                ? PlinthI18N.Get(
+                    way == SyncWay.Up
+                        ? "rorolala_vcs.sync.rewind"
+                        : "rorolala_vcs.sync.forced"
+                )
+                : null;
 
             ToolTip.SetTip(button, Sentence(label, said, way));
         }

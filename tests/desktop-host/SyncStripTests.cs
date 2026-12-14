@@ -79,8 +79,8 @@ public sealed class SyncStripTests
     /// <remarks>
     /// A run made with the key held changes history rather than refusing, which is the one thing a reader has to
     /// see before pressing rather than after: the strip says so by turning the three the colour the look states
-    /// for a forced run. What is checked is the colour actually drawn on screen, which is the look's answer and
-    /// not this test's.
+    /// for a run that changes history. What is checked is the colour actually drawn on screen, which is the look's
+    /// answer and not this test's.
     /// </remarks>
     [Fact]
     public void TheThreeTurnToTheForceColourWhileTheKeyThatChangesARunIsHeld()
@@ -127,6 +127,62 @@ public sealed class SyncStripTests
         {
             Assert.Equal(plain, Colour(mark.Background));
         }
+    }
+
+    /// <summary>
+    /// Shift turns the upload button into a rewind and leaves the other two as forced runs.
+    /// </summary>
+    /// <remarks>
+    /// The colour says a key that changes history is held on all three. What the key changes differs by
+    /// button: the up button moves every entry this account holds back, which asks before it starts, while
+    /// the other two keep the forced sync they have always been. Each button's tip names what its press will
+    /// do, so a reader holding the key can tell which history change they are about to make.
+    /// </remarks>
+    [Fact]
+    public void ShiftMakesUploadARewindAndLeavesTheOtherTwoForced()
+    {
+        Assert.Equal((false, false), SyncStrip.Press(SyncWay.Up, false));
+        Assert.Equal((false, true), SyncStrip.Press(SyncWay.Up, true));
+        Assert.Equal((true, false), SyncStrip.Press(SyncWay.Down, true));
+        Assert.Equal((true, false), SyncStrip.Press(SyncWay.Both, true));
+
+        var (strip, window, _) = Drawn();
+        var buttons = strip.Children.OfType<Button>().Skip(1).Take(3).ToArray();
+        var up = PlinthI18N.Get("rorolala_vcs.sync.up");
+        var down = PlinthI18N.Get("rorolala_vcs.sync.down");
+        var both = PlinthI18N.Get("rorolala_vcs.sync.both");
+        var rewind = PlinthI18N.Get("rorolala_vcs.sync.rewind");
+        var forced = PlinthI18N.Get("rorolala_vcs.sync.forced");
+
+        Assert.Equal(up, ToolTip.GetTip(buttons[0]));
+        Assert.Equal(down, ToolTip.GetTip(buttons[1]));
+        Assert.Equal(both, ToolTip.GetTip(buttons[2]));
+
+        window.RaiseEvent(
+            new KeyEventArgs
+            {
+                RoutedEvent = InputElement.KeyDownEvent,
+                Key = Key.LeftShift,
+                KeyModifiers = KeyModifiers.Shift,
+            }
+        );
+
+        Assert.Equal($"{up}, {rewind}", ToolTip.GetTip(buttons[0]));
+        Assert.Equal($"{down}, {forced}", ToolTip.GetTip(buttons[1]));
+        Assert.Equal($"{both}, {forced}", ToolTip.GetTip(buttons[2]));
+
+        window.RaiseEvent(
+            new KeyEventArgs
+            {
+                RoutedEvent = InputElement.KeyUpEvent,
+                Key = Key.LeftShift,
+                KeyModifiers = KeyModifiers.None,
+            }
+        );
+
+        Assert.Equal(up, ToolTip.GetTip(buttons[0]));
+        Assert.Equal(down, ToolTip.GetTip(buttons[1]));
+        Assert.Equal(both, ToolTip.GetTip(buttons[2]));
     }
 
     /// <summary>A capsule is drawn for every command, and the whole bar adds up its own phases.</summary>

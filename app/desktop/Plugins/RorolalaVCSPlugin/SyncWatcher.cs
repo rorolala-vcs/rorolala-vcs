@@ -26,6 +26,9 @@ internal sealed class SyncWatcher
     /// <summary>The host, for the question a run is asked before it starts and for the files having changed.</summary>
     private readonly IPluginHost _host;
 
+    /// <summary>Where the questions a run is asked before it starts are put.</summary>
+    private readonly IDialogs _dialogs;
+
     /// <summary>Where a plan that could not be read is said, rather than in the window.</summary>
     private readonly ILog _log;
 
@@ -40,7 +43,14 @@ internal sealed class SyncWatcher
     /// <param name="log">Where a reading that could not be made is said.</param>
     /// <param name="hub">What every run this plugin makes is gathered in.</param>
     /// <param name="fetch">The one fetch of the Vault's Layout, which a carried run is followed by.</param>
-    public SyncWatcher(IPluginHost host, ILog log, IProgressHub hub, VaultFetch fetch)
+    /// <param name="dialogs">Where questions are put, or the host's own when none is named.</param>
+    public SyncWatcher(
+        IPluginHost host,
+        ILog log,
+        IProgressHub hub,
+        VaultFetch fetch,
+        IDialogs? dialogs = null
+    )
     {
         ArgumentNullException.ThrowIfNull(host);
         ArgumentNullException.ThrowIfNull(log);
@@ -48,6 +58,7 @@ internal sealed class SyncWatcher
         ArgumentNullException.ThrowIfNull(fetch);
 
         _host = host;
+        _dialogs = dialogs ?? host.Dialogs;
         _log = log;
         _hub = hub;
         _fetch = fetch;
@@ -210,7 +221,13 @@ internal sealed class SyncWatcher
 
             try
             {
-                plan = Sync.Plan(at, SyncWay.Both, SyncSettings.Chosen(), force: false);
+                plan = Sync.Plan(
+                    at,
+                    SyncWay.Both,
+                    SyncSettings.Chosen(),
+                    force: false,
+                    rewindAll: false
+                );
             }
             catch (Exception error) when (error is not OutOfMemoryException)
             {
@@ -274,7 +291,7 @@ internal sealed class SyncWatcher
         _told = said;
 
         FailureNotice.Show(
-            _host.Dialogs,
+            _dialogs,
             _host.Icons,
             PlinthI18N.Get("rorolala_vcs.sync.plan_failed"),
             said
@@ -282,19 +299,21 @@ internal sealed class SyncWatcher
     }
 
     /// <summary>
-    /// Begins a sync, asking first about what it leaves out.
+    /// Begins a sync, asking first about a rewind and about what it leaves out.
     /// </summary>
     /// <remarks>
     /// The question is put here rather than by the button, because what makes it necessary is the scope and not
     /// the button: which of the three parts is left out is what the warning is about, and a run that carries
-    /// everything is begun with nothing said. Whether history may be changed is settled by the key being held
-    /// when the button was pressed rather than when the question is answered, since the answer is given with the
-    /// pointer rather than the keyboard.
+    /// everything is begun with nothing said. A rewind moves shared history back, so a run that names one asks
+    /// first whatever the scope, and the omission warning follows when one applies. Whether history may be
+    /// changed is settled by the key being held when the button was pressed rather than when the question is
+    /// answered, since the answer is given with the pointer rather than the keyboard.
     /// </remarks>
     /// <param name="directory">Where the work is rooted.</param>
     /// <param name="way">Which way work is to be carried.</param>
     /// <param name="force">Whether a chain that has moved apart is to be changed rather than refused.</param>
-    public void Start(string directory, SyncWay way, bool force)
+    /// <param name="rewindAll">Whether every entry this account holds is to be moved back to a version below the Vault's.</param>
+    public void Start(string directory, SyncWay way, bool force, bool rewindAll)
     {
         ArgumentNullException.ThrowIfNull(directory);
 
@@ -309,7 +328,7 @@ internal sealed class SyncWatcher
         if (_fetch.Offline)
         {
             FailureNotice.Show(
-                _host.Dialogs,
+                _dialogs,
                 _host.Icons,
                 PlinthI18N.Get("rorolala_vcs.offline_title"),
                 PlinthI18N.Get("rorolala_vcs.offline")
@@ -320,20 +339,55 @@ internal sealed class SyncWatcher
 
         var scope = SyncSettings.Chosen();
 
-        if (SyncWarnings.Key(scope, way) is { } warning)
+        // A rewind moves shared history back, so the question is put before the run rather than
+        // after. The key held at the press named the operation and is already read into the flag,
+        // since the pointer answers the question rather than the keyboard.
+        if (rewindAll)
         {
-            _host.Dialogs.Show(
+            _dialogs.Show(
                 new Dialog(
-                    PlinthI18N.Get("rorolala_vcs.sync.confirm_title"),
-                    PlinthI18N.Get(warning),
-                    () => Begin(directory, way, scope, force)
+                    PlinthI18N.Get("rorolala_vcs.sync.confirm_rewind_title"),
+                    PlinthI18N.Get("rorolala_vcs.sync.confirm_rewind"),
+                    () => Warn(directory, way, scope, force, rewindAll)
                 )
             );
 
             return;
         }
 
-        Begin(directory, way, scope, force);
+        Warn(directory, way, scope, force, rewindAll);
+    }
+
+    /// <summary>
+    /// Asks about what a run leaves out, and begins it once the answer is yes.
+    /// </summary>
+    /// <param name="directory">Where the work is rooted.</param>
+    /// <param name="way">Which way work is to be carried.</param>
+    /// <param name="scope">What is carried.</param>
+    /// <param name="force">Whether history may be changed.</param>
+    /// <param name="rewindAll">Whether every entry this account holds is to be moved back to a version below the Vault's.</param>
+    private void Warn(
+        string directory,
+        SyncWay way,
+        SyncScope scope,
+        bool force,
+        bool rewindAll
+    )
+    {
+        if (SyncWarnings.Key(scope, way) is { } warning)
+        {
+            _dialogs.Show(
+                new Dialog(
+                    PlinthI18N.Get("rorolala_vcs.sync.confirm_title"),
+                    PlinthI18N.Get(warning),
+                    () => Begin(directory, way, scope, force, rewindAll)
+                )
+            );
+
+            return;
+        }
+
+        Begin(directory, way, scope, force, rewindAll);
     }
 
     /// <summary>Runs it, saying on the window's thread whatever the run says of itself.</summary>
@@ -341,7 +395,14 @@ internal sealed class SyncWatcher
     /// <param name="way">Which way work is carried.</param>
     /// <param name="scope">What is carried.</param>
     /// <param name="force">Whether history may be changed.</param>
-    private void Begin(string directory, SyncWay way, SyncScope scope, bool force)
+    /// <param name="rewindAll">Whether every entry this account holds is to be moved back to a version below the Vault's.</param>
+    private void Begin(
+        string directory,
+        SyncWay way,
+        SyncScope scope,
+        bool force,
+        bool rewindAll
+    )
     {
         Running = true;
         Changed?.Invoke(this, EventArgs.Empty);
@@ -354,7 +415,7 @@ internal sealed class SyncWatcher
         {
             // The plan is asked for at the press rather than kept from the dock's own preview: the work may have
             // moved since that answer, and this is the plan the run applies rather than a second one made inside it.
-            var planned = Sync.Plan(directory, way, scope, force);
+            var planned = Sync.Plan(directory, way, scope, force, rewindAll);
 
             // What the run says is read into the run's own records, and every record says so on the window's
             // thread: the run is on another one, and a control touched from there is a control touched by two
@@ -372,7 +433,7 @@ internal sealed class SyncWatcher
                 if (!done)
                 {
                     FailureNotice.Show(
-                        _host.Dialogs,
+                        _dialogs,
                         _host.Icons,
                         PlinthI18N.Get("rorolala_vcs.sync.failed"),
                         said

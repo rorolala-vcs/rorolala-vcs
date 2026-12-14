@@ -127,8 +127,11 @@ internal sealed class ScriptedDialogs : IDialogs
     /// <summary>The questions that were put, in order.</summary>
     public List<Choice> Questions { get; } = [];
 
+    /// <summary>The dialogs that were shown, in order.</summary>
+    public List<Dialog> Shown { get; } = [];
+
     /// <inheritdoc />
-    public void Show(Dialog dialog) { }
+    public void Show(Dialog dialog) => Shown.Add(dialog);
 
     /// <inheritdoc />
     public void Choose(Choice choice) { }

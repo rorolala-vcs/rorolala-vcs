@@ -589,6 +589,7 @@ public:
             .storage = request.storage,
             .index = request.index,
             .layout = request.layout,
+            .rewind_all = request.rewind_all,
         };
 
         auto answer = take<raw::write_sync_plan>(
@@ -644,6 +645,7 @@ public:
             .storage = request.storage,
             .index = request.index,
             .layout = request.layout,
+            .rewind_all = request.rewind_all,
         };
 
         std::vector<RolaWriteSyncAgreed> agreed;
