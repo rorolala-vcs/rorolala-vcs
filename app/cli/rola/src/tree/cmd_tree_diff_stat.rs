@@ -34,6 +34,7 @@ use crate::format::ResFormat;
 use crate::layout::chosen;
 use crate::tree::cmd_tree::{ErrorTreeShouldInWorkspace, locate};
 use crate::tree::cmd_tree_ls_tree::resolve_structure;
+use crate::tree::position;
 
 /// Compare the tree's staged structure rather than the version it records.
 const ARG_STAGED: PickerArg<'static, Flag> = arg![staged: Flag];
@@ -390,12 +391,7 @@ pub fn render_result_tree_diff_stat(
             // A change to a position says what the position pins: it is a place a `Uuid` sits
             // rather than content of its own.
             let held = change.record.as_ref().map_or_else(String::new, |record| {
-                format!(
-                    "  {} {}@{}",
-                    t!("status.entry"),
-                    record.id(),
-                    librorolala::storage::Key::new(record.version())
-                )
+                format!("  {}", position::position(record))
             });
             r_println!(
                 "{}",

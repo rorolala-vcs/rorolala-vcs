@@ -2539,6 +2539,70 @@ fn tree_entries(rola: &Rola, dir: &Path, checked: &mut Checked) {
     checked.exits("the tree's reading is drawn", &ran, 0);
     checked.stdout_has("the staged place is a change", &ran, "plain.txt");
 
+    // The default drawing names a position by the heads of its identifiers; the full values stay
+    // in the structured answer, and the workspace drawing leaves the detail to `tree status`.
+    let ran = rola.run(dir, &["tree", "status", "tree", "--json"]);
+    checked.exits("the tree's reading is read as data", &ran, 0);
+    let data: serde_json::Value =
+        serde_json::from_str(&ran.stdout).expect("the tree reading as JSON");
+    let position = &data["status"]["staged"][0];
+    let uuid = position["uuid"].as_str().expect("the position's uuid");
+    let version = position["version"]
+        .as_str()
+        .expect("the position's version")
+        .strip_prefix("blake3:")
+        .expect("the version's key prefix");
+    let uuid_head = &uuid[..8];
+    let version_head = &version[..7];
+
+    let ran = rola.run(dir, &["tree", "status", "tree"]);
+    checked.stdout_has(
+        "the position is drawn with the head of its uuid",
+        &ran,
+        uuid_head,
+    );
+    checked.stdout_has(
+        "the position is drawn with the head of its version",
+        &ran,
+        version_head,
+    );
+    checked.wants(
+        "the drawing does not print the full uuid",
+        !ran.stdout.contains(uuid),
+        &ran.stdout,
+    );
+    checked.wants(
+        "the drawing does not print the version's key prefix",
+        !ran.stdout.contains("blake3:"),
+        &ran.stdout,
+    );
+
+    let ran = rola.run(dir, &["status"]);
+    checked.exits("the workspace reading is drawn", &ran, 0);
+    checked.wants(
+        "the workspace drawing leaves position detail to tree status",
+        !ran.stdout.contains("plain.txt") && !ran.stdout.contains("entry"),
+        &ran.stdout,
+    );
+
+    let ran = rola.run(dir, &["tree", "diff-stat", "--staged", "tree"]);
+    checked.exits("the staged comparison is drawn", &ran, 0);
+    checked.stdout_has(
+        "the comparison names the position by the head of its uuid",
+        &ran,
+        uuid_head,
+    );
+    checked.stdout_has(
+        "the comparison names the position by the head of its version",
+        &ran,
+        version_head,
+    );
+    checked.wants(
+        "the comparison does not print the full uuid",
+        !ran.stdout.contains(uuid),
+        &ran.stdout,
+    );
+
     // A change to a position says what the position is: kind `entry`, with the `Uuid` it follows,
     // the version it pins, the target kind, and the move the staging area names.
     let ran = rola.run(dir, &["tree", "status", "tree", "--json"]);

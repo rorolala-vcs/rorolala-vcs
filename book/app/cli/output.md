@@ -27,7 +27,7 @@ With none of the flags, a command draws for a person. A listing of two or more r
 
 The human drawing is not a contract. It may gain color, shorten an identifier, or change its columns between versions. A script reads `--json` or `--format`, never the table.
 
-In a table, a hash is shown by its first seven hexadecimal characters and a UUID by its first eight. The full value is in `--json`, in `--format`, and in a command that answers with one value. A command that shows a short identifier accepts it back.
+In a table or a reading, a hash is shown by its first seven hexadecimal characters and a UUID by its first eight. The full value is in `--json`, in `--format`, and in a command that answers with one value. A command that shows a short identifier accepts it back.
 
 ## The data is the same
 

@@ -106,15 +106,25 @@ that position and not as a modified directory; staging a tree whose work matches
 stages nothing.
 
 A tree status reports a path whose position was changed as a modified position with kind `entry`,
-keeping the kind even when the work now reads as a file or a directory. A workspace status lists each
-change to a position as a line of its own, since a position is one place a `Uuid` sits rather than a
-file of the tree around it. A workspace status's structured answer carries `kind: "entry"`, the `uuid` the position
-follows, the `version` it pins, the `target_kind` and, when the staging area records a move, an
-`update` with `kind` `U` or `V` and the value before and after. `rola tree ls-tree` lists a position
-as `160000 entry <uuid>@<version>` and its path, separated by a tab, and `rola tree status` and
-`rola tree diff-stat` add the same identity to a position's line. Naming a position in
-`rola status <PATH>` draws the chain it pins together with who holds it, while a plain file inside a
-tree is still not a name of its own. The Desktop tree draws a position as a leaf with its entry mark.
+keeping the kind even when the work now reads as a file or a directory. `rola tree status`, and
+`rola status` inside a tree, draw each change at a position as a line of its own: the path, the
+`Uuid` it follows, the version it pins, what it targets and, when the staging area records a move,
+the move. The `Uuid` and version are shown by their heads, eight and seven hexadecimal characters,
+and those heads carry the identity and revision roles. A version update reads
+`<uuid>@<old> -> <new>`, a `Uuid` update reads `<old> -> <new>@<version>`, and a new position
+writes only its new `<uuid>@<version>`. `rola tree diff-stat` adds the same short identity to a
+position's line.
+
+A workspace status's structured answer carries `kind: "entry"`, the `uuid` the position follows, the
+`version` it pins, the `target_kind` and, when the staging area records a move, an `update` with
+`kind` `U` or `V` and the value before and after. The human workspace drawing does not list those
+positions: each tree's content line counts the work and `rola tree status` shows what changed at
+them. `rola tree ls-tree` lists a position as `160000 entry <uuid>@<version>` and its path,
+separated by a tab.
+
+Naming a position in `rola status <PATH>` draws the chain it pins together with who holds it, while
+a plain file inside a tree is still not a name of its own. The Desktop tree draws a position as a
+leaf with its entry mark.
 
 `rola tree add` on a changed position stages it as the plain file or directory it now reads as,
 which detaches the position. Recording a new version for it is `rola track` on the path or on the

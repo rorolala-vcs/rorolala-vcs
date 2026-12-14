@@ -6,8 +6,8 @@
 
 use librorolala::layout::Layout;
 use librorolala::status::tree_is_wrong;
-use librorolala::storage::{Key, StorageSet};
-use librorolala::tree::{Change, ChangeKind, Conflict, EntryUpdate, Tree, TreeStatus};
+use librorolala::storage::StorageSet;
+use librorolala::tree::{Change, ChangeKind, Conflict, Tree, TreeStatus};
 use librorolala::vcs::VCSIndex;
 use librorolala::workspace::Workspace;
 use mingling::{
@@ -22,7 +22,7 @@ use mingling::{
     res::ResExitCode,
 };
 use rorolala_cli_setups::{ResStorageSet, ResVCSIndex, ResVault, ResWorkspace};
-use rorolala_utils_cli_theme::{help_line, trd, warn_line};
+use rorolala_utils_cli_theme::{Role, help_line, trd, warn_line};
 use rust_i18n::t;
 
 use crate::Next;
@@ -31,6 +31,7 @@ use crate::complete::{strip_written, typing_flag};
 use crate::exit_codes::EC_HELP;
 use crate::layout::chosen;
 use crate::tree::cmd_tree::{ErrorTreeFailed, ErrorTreeShouldInWorkspace, locate, shown};
+use crate::tree::position;
 
 #[help(buffer)]
 pub fn help_tree_status(_: EntryTreeStatus, ec: &mut ResExitCode) {
@@ -218,43 +219,24 @@ const fn mark(change: ChangeKind) -> (&'static str, char) {
 /// One change of a tree, as a line of the reading.
 ///
 /// A change to a position says what the position is: the `Uuid` it follows, the version it pins and
-/// what it projects to, with the move the staging area names when there is one.
+/// what it projects to, with the move the staging area names when there is one. The `Uuid` and
+/// version are shown by their heads; the structured answer holds the whole values.
 fn change_line(change: &Change) -> String {
     let (colour, symbol) = mark(change.change);
 
     let held = change.record.as_ref().map_or_else(String::new, |record| {
-        let moved = change.update.as_ref().map_or_else(String::new, |update| {
-            let (kind, old, new) = match update {
-                EntryUpdate::Uuid { old, new, .. } => (
-                    t!("status.entry_uuid_updated").into_owned(),
-                    old.map_or_else(|| "-".to_owned(), |was| was.to_string()),
-                    new.to_string(),
-                ),
-                EntryUpdate::Version { old, new, .. } => (
-                    t!("status.entry_version_updated").into_owned(),
-                    Key::new(*old).to_string(),
-                    Key::new(*new).to_string(),
-                ),
-            };
-
-            format!(" ({kind}: {old} -> {new})")
-        });
-
-        format!(
-            "  {} {}@{} {}{moved}",
-            t!("status.entry"),
-            record.id(),
-            Key::new(record.version()),
-            match record.kind() {
-                librorolala::layout::EntryKind::File => t!("status.entry_target_file"),
-                librorolala::layout::EntryKind::Tree => t!("status.entry_target_tree"),
-            }
-        )
+        format!("  {}", position::change(record, change.update.as_ref()))
     });
+    let path = Role::Path.paint(&change.path);
 
     change.old_path.as_ref().map_or_else(
-        || format!("  [[{colour}]]{symbol}[[/]] {}{held}", change.path),
-        |old| format!("  [[{colour}]]{symbol}[[/]] {old} -> {}{held}", change.path),
+        || format!("  [[{colour}]]{symbol}[[/]] {path}{held}"),
+        |old| {
+            format!(
+                "  [[{colour}]]{symbol}[[/]] {} -> {path}{held}",
+                Role::Path.paint(old)
+            )
+        },
     )
 }
 

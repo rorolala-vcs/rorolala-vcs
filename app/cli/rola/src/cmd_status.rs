@@ -23,13 +23,13 @@ use std::collections::{BTreeSet, HashMap};
 use std::path::{Component, Path, PathBuf};
 
 use librorolala::ignore::IgnoreRuleSet;
-use librorolala::layout::{Layout, LayoutPath};
+use librorolala::layout::{EntryKind as TargetKind, Layout, LayoutPath, MutableData};
 use librorolala::status::{
     Broken, Relation, Status, VariantGraphFocus, VariantGraphSide, VariantGraphWindow, compare,
     every, locate_variant_graph_without_existence,
 };
 use librorolala::storage::{Blake3Hash, Key, StorageSet};
-use librorolala::tree::{Change, ChangeKind, EntryUpdate, Tree, TreeStatus};
+use librorolala::tree::{Change, ChangeKind, EntryRecord, EntryUpdate, Tree, TreeStatus};
 use librorolala::tree_refs;
 use librorolala::vcs::VCSIndex;
 use librorolala::workspace::{Merging, Pending, Workspace};
@@ -1454,8 +1454,9 @@ type TreeReading = (
 /// reading says how much is staged, changed, untracked or in conflict, and a clean tree is no line at
 /// all, since a reading of the Workspace is about what there is to do.
 ///
-/// The positions of those trees are their own lines: a change a tree's own reading finds at one of
-/// its positions is one place a `Uuid` sits, and a Workspace reading lists each of them.
+/// The positions of those trees are collected for the structured answer: a change a tree's own
+/// reading finds at one of its positions is one place a `Uuid` sits. The human drawing leaves that
+/// detail to `rola tree status` and lets the tree's content line stand for the counts.
 fn tree_reading(
     held: &Workspace,
     layout: &Layout,
@@ -1592,40 +1593,6 @@ fn under_tree(tree: &LayoutPath, relative: &str) -> String {
     } else {
         format!("{}/{}", tree.as_str(), relative)
     }
-}
-
-/// One change at a position, as a line of the reading.
-fn entry_line(entry: &StatusEntryRecord) -> String {
-    let (colour, symbol) = match entry.change.as_str() {
-        "added" => ("GREEN", '+'),
-        "deleted" => ("RED", '-'),
-        "metadata" | "type_changed" => ("YELLOW", 'T'),
-        "renamed" => ("BLUE", '>'),
-        _ => ("YELLOW", '*'),
-    };
-    let moved = entry.update.as_ref().map_or_else(String::new, |update| {
-        let label = if update.kind.as_str() == "U" {
-            t!("status.entry_uuid_updated")
-        } else {
-            t!("status.entry_version_updated")
-        };
-        format!(" ({label}: {} -> {})", update.old, update.new)
-    });
-    let path = match (&entry.old_path, entry.change.as_str()) {
-        (Some(old), "renamed") => format!("{old} -> {}", entry.path),
-        _ => entry.path.clone(),
-    };
-    let kind = t!("status.entry");
-    let target = if entry.target_kind == "tree" {
-        t!("status.entry_target_tree")
-    } else {
-        t!("status.entry_target_file")
-    };
-
-    format!(
-        "  [[{colour}]]{symbol}[[/]] {}  {kind} {}@{} {}{moved}",
-        path, entry.uuid, entry.version, target
-    )
 }
 
 /// Takes the trees out of the path lists, since a tree's structural line is the whole of what the
@@ -1808,6 +1775,9 @@ pub struct ResultStatus {
     /// Trees whose own reading finds work to record, one line each.
     trees_content: Vec<TreeContentLine>,
     /// Changes to the positions the trees hold, one place a `Uuid` sits each.
+    ///
+    /// The structured answer carries each change; the human drawing folds them into the tree's
+    /// content line, and `rola tree status` says what changed at them.
     entries: Vec<StatusEntryRecord>,
     /// Files a variant is waiting to be joined into, and the variant waiting.
     merging: Vec<MergingItem>,
@@ -2540,25 +2510,6 @@ pub fn render_result_status(result: ResultStatus) {
             }
         }
 
-        // Each position of a tree is a place a `Uuid` sits in its own right, so a change at one is
-        // a line of its own rather than a count inside the tree's line.
-        if !result.entries.is_empty() {
-            // A blank line separates the blocks; the first block has none before it.
-            if unowned || unclaimed || merging || structural > 0 || content > 0 {
-                r_println!("");
-            }
-
-            r_println!(
-                "{}",
-                trd!(t!("status.header_entries", count = result.entries.len())).trim()
-            );
-            r_println!("");
-
-            for entry in &result.entries {
-                r_println!("{}", trd!(entry_line(entry)));
-            }
-        }
-
         if let Some(vault) = &result.vault {
             // The block is its own reading, so it is set off from what the worktree holds, and the
             // sentence says what the list is about before the list says which paths.
@@ -2661,7 +2612,8 @@ pub fn render_result_status(result: ResultStatus) {
 /// A fabricated workspace reading for `rola renderer-probe status-workspace`.
 ///
 /// The cases are the shapes the drawing has to lay out: a clean worktree, one holding every kind of
-/// finding at once, and one whose only difference from the Vault is where the entries stand.
+/// finding at once, and one whose only difference from the Vault is where the entries stand. The
+/// positions are present in the reading's data; the human drawing folds them into the tree's line.
 #[must_use]
 pub fn probe_status_workspace(kind: usize) -> ResultStatus {
     let empty = |vault: Option<VaultRelation>| ResultStatus {
@@ -2720,6 +2672,7 @@ pub fn probe_status_workspace(kind: usize) -> ResultStatus {
                 conflicts: 1,
                 unstaged_change: TreeChange::Modified,
             }],
+            // The drawing folds these into the tree's content line; the structured reading keeps them.
             entries: vec![
                 StatusEntryRecord {
                     kind: "entry",
@@ -2789,13 +2742,35 @@ pub fn probe_status_workspace(kind: usize) -> ResultStatus {
     }
 }
 
+/// The record a fabricated position carries.
+fn probe_record(id: u128, kind: TargetKind, version: u8, projection: u8) -> EntryRecord {
+    let data =
+        MutableData::new(Some("alice".to_owned()), [version; 32], "a position").with_kind(kind);
+
+    // UNWRAP: the fixed version and projection are non-zero, so the record is well formed.
+    EntryRecord::of(Uuid::from_u128(id), &data, Key::new([projection; 32]))
+        .expect("a fabricated position record is well formed")
+}
+
 /// A fabricated tree reading for `rola renderer-probe status-tree`.
 ///
-/// Number 0 is a clean tree, 1 holds one path of every kind a reading can report, and 2 adds a
-/// tree that must not be recorded.
+/// Number 0 is a clean tree, 1 holds one path of every kind a reading can report, with positions
+/// whose `Uuid` and version moved, and 2 adds a tree that must not be recorded.
 #[must_use]
+#[allow(
+    clippy::too_many_lines,
+    reason = "one fabricated reading of every shape the drawing has to lay out"
+)]
 pub fn probe_status_tree(kind: usize) -> ResultStatusTree {
     use librorolala::tree::{Conflict, EntryKind, TreeStatus, Untracked};
+
+    // The leading digits give every position a distinct `Uuid` head.
+    const DOC: u128 = 0x1a2b_3c4d_0000_0000_0000_0000_0000_000d;
+    const COVER: u128 = 0x2b3c_4d5e_0000_0000_0000_0000_0000_000e;
+    const ADDED: u128 = 0x3c4d_5e6f_0000_0000_0000_0000_0000_000f;
+    const FORK: u128 = 0x4d5e_6f70_0000_0000_0000_0000_0000_0010;
+    const FORK_OLD: u128 = 0x5e6f_7081_0000_0000_0000_0000_0000_0011;
+    const MOVED: u128 = 0x6f70_8192_0000_0000_0000_0000_0000_0012;
 
     let status = if kind == 0 {
         TreeStatus::default()
@@ -2823,8 +2798,38 @@ pub fn probe_status_tree(kind: usize) -> ResultStatusTree {
                     kind: EntryKind::Entry,
                     change: ChangeKind::Modified,
                     old_path: None,
-                    record: None,
-                    update: None,
+                    record: Some(probe_record(DOC, TargetKind::File, 0x22, 0x0A)),
+                    update: Some(EntryUpdate::Version {
+                        path: "Assets/doc.psd".to_owned(),
+                        id: Uuid::from_u128(DOC),
+                        old: [0x11; 32],
+                        new: [0x22; 32],
+                    }),
+                },
+                Change {
+                    path: "Assets/cover".to_owned(),
+                    kind: EntryKind::Entry,
+                    change: ChangeKind::Modified,
+                    old_path: None,
+                    record: Some(probe_record(COVER, TargetKind::Tree, 0x44, 0x0B)),
+                    update: Some(EntryUpdate::Version {
+                        path: "Assets/cover".to_owned(),
+                        id: Uuid::from_u128(COVER),
+                        old: [0x33; 32],
+                        new: [0x44; 32],
+                    }),
+                },
+                Change {
+                    path: "Assets/added.psd".to_owned(),
+                    kind: EntryKind::Entry,
+                    change: ChangeKind::Added,
+                    old_path: None,
+                    record: Some(probe_record(ADDED, TargetKind::File, 0x55, 0x0C)),
+                    update: Some(EntryUpdate::Uuid {
+                        path: "Assets/added.psd".to_owned(),
+                        old: None,
+                        new: Uuid::from_u128(ADDED),
+                    }),
                 },
             ],
             unstaged: vec![
@@ -2842,6 +2847,26 @@ pub fn probe_status_tree(kind: usize) -> ResultStatusTree {
                     change: ChangeKind::Renamed,
                     old_path: Some("Assets/hero.psd".to_owned()),
                     record: None,
+                    update: None,
+                },
+                Change {
+                    path: "Assets/fork.psd".to_owned(),
+                    kind: EntryKind::Entry,
+                    change: ChangeKind::Modified,
+                    old_path: None,
+                    record: Some(probe_record(FORK, TargetKind::File, 0x66, 0x0D)),
+                    update: Some(EntryUpdate::Uuid {
+                        path: "Assets/fork.psd".to_owned(),
+                        old: Some(Uuid::from_u128(FORK_OLD)),
+                        new: Uuid::from_u128(FORK),
+                    }),
+                },
+                Change {
+                    path: "Assets/moved.psd".to_owned(),
+                    kind: EntryKind::Entry,
+                    change: ChangeKind::Renamed,
+                    old_path: Some("Assets/old-name.psd".to_owned()),
+                    record: Some(probe_record(MOVED, TargetKind::File, 0x77, 0x0E)),
                     update: None,
                 },
             ],
@@ -2878,6 +2903,29 @@ mod tests {
             .into_iter()
             .map(|path| path.as_str().to_owned())
             .collect()
+    }
+
+    #[test]
+    fn the_tree_probe_draws_position_heads_and_updates() {
+        let result = super::probe_status_tree(1);
+        let text = crate::tree::cmd_tree_status::drawing(&result.path, &result.status).join("\n");
+
+        assert!(
+            text.contains("entry 1a2b3c4d@1111111 -> 2222222 file"),
+            "{text}"
+        );
+        assert!(
+            text.contains("entry 2b3c4d5e@3333333 -> 4444444 tree"),
+            "{text}"
+        );
+        assert!(text.contains("entry 3c4d5e6f@5555555 file"), "{text}");
+        assert!(
+            text.contains("entry 5e6f7081 -> 4d5e6f70@6666666 file"),
+            "{text}"
+        );
+        assert!(text.contains("entry 6f708192@7777777 file"), "{text}");
+        assert!(!text.contains("0000-0000"), "{text}");
+        assert!(!text.contains("blake3:"), "{text}");
     }
 
     #[test]

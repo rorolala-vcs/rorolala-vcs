@@ -14,3 +14,4 @@ pub mod cmd_tree_rm_refs;
 pub mod cmd_tree_set_refs;
 pub mod cmd_tree_status;
 pub mod cmd_tree_write_desc;
+pub mod position;

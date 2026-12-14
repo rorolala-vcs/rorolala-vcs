@@ -349,21 +349,26 @@ moving merge adds a second `>` line naming the paths it moves between.
 The gray that marked a modified entry is gone, and every symbol is drawn in the bright form of its
 colour.
 
-### 17. [`app`] [`rola`] [`status`] Present the positions of a tree as their own changes
+### 17. [`app`] [`rola`] [`status`] Present positions as their own changes in tree status
 
-A position inside a tree is one place its `Uuid` sits, so `rola status` now lists the changes at a
-tree's positions as lines of their own, beside the trees that hold them. Each line names the
-position's path, the `Uuid` it follows, the version it pins, what it targets and, when the staging
-area records a move, `U` or `V` with the value before and after. Structured workspace status
-output carries `kind: "entry"`, `uuid`, `version`, `target_kind` and `update` for a change, and the
-human list draws a block whose header counts the position changes to confirm.
+A position inside a tree is one place its `Uuid` sits. `rola tree status`, and `rola status` inside a
+tree, draw each change at a position as a line of its own. Each line names the position's path, the
+`Uuid` it follows, the version it pins, what it targets and, when the staging area records a move,
+the move: a version update reads `<uuid>@<old> -> <new>`, a `Uuid` update reads
+`<old> -> <new>@<version>`, and a new position writes only its new `<uuid>@<version>`. The `Uuid`
+and version are shortened to their heads, eight and seven hexadecimal characters, with the identity
+and revision roles; `rola tree diff-stat` adds the same short identity, and the whole values stay
+in structured output.
+
+Structured workspace status output carries `kind: "entry"`, `uuid`, `version`, `target_kind` and
+`update` for each change. The human workspace drawing folds those positions into each tree's
+content line and leaves the detail to `rola tree status`.
 
 A named entry's chain now names who holds it, in `rola status <PATH>` and in
 `rola vcs-index lookback`; a plain file inside a tree is still not a name of its own.
-`rola tree status` and `rola tree diff-stat` add the `Uuid` and version a position pins to its
-line, and `rola tree ls-tree` lists a position as `160000 entry <uuid>@<version>` and its path.
-The library's `TreeDiff` gains `entries` for changes to positions, since the Layout walk does not
-read inside a tree.
+`rola tree ls-tree` lists a position as `160000 entry <uuid>@<version>` and its path. The library's
+`TreeDiff` gains `entries` for changes to positions, since the Layout walk does not read inside a
+tree.
 
 ### 18. [`app`] [`rola`] [`support`] Add `rola support` to print what this build reads and what the place states
 
