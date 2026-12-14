@@ -76,12 +76,15 @@ pub fn complete_fetch(ctx: ShellContext, remote: &mut LazyRes<ResCurrentRemoteVa
 /// reaches for by default. The copy is written under `.rola/cache/readonly-layouts/<VAULT>/` and
 /// replaces whatever was there. The Vault's whole version control index is brought down into
 /// `.rola/index/` after the Layout and its ignore rules, so the copy's versions are readable here;
-/// `--no-index` leaves the index as it is. A fetch reads, so the index moves one way only.
+/// `--no-index` leaves the index as it is, and a `--with` target whose version the index lacks is
+/// then refused instead of syncing it. A fetch reads, so the index moves one way only.
 ///
 /// `--with` brings the content of the entries its words name, `--shallow` (the default) taking the
 /// version each entry is at and `--recursive` the whole chain behind it. A word that names no entry
-/// and no directory holding one is passed over. The path words are read in the Layout being worked
-/// in, which is the copy this fetch has just written when they name the Vault's own entries.
+/// and no directory holding one is passed over. The path and `Uuid` words are read in the copy this
+/// fetch has just written, or in the Layout being worked in when no copy is here; a word inside a
+/// tree the copy names is read from the structures the tree pins. A tree target brings the nodes
+/// and content of every position it reaches, and `--recursive` also brings their chains.
 ///
 /// # Errors
 ///
@@ -98,6 +101,8 @@ pub fn complete_fetch(ctx: ShellContext, remote: &mut LazyRes<ResCurrentRemoteVa
 /// variant or version,
 /// [`ErrorFetchWithChain`](crate::layout::cmd_layout_fetch::ErrorFetchWithChain) when the index
 /// holds no chain for a target,
+/// [`ErrorFetchWithNoIndex`](crate::layout::cmd_layout_fetch::ErrorFetchWithNoIndex) when the index
+/// lacks a version a target needs and `--no-index` leaves it as it is,
 /// [`ErrorFetchWithIncomplete`](crate::layout::cmd_layout_fetch::ErrorFetchWithIncomplete) when the
 /// content did not all arrive, and
 /// [`ErrorFetchWithFailed`](crate::layout::cmd_layout_fetch::ErrorFetchWithFailed) for the rest.

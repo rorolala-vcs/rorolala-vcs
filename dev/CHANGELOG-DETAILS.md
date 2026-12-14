@@ -180,8 +180,10 @@ Vault to change its own Layout. `--layout` names a Layout of the Workspace's own
 and a name written `NAME@VAULT` is an unknown name in every command, in the library and in the C ABI.
 Writing `--remote` beside `--layout` is refused where the flags are read.
 
-`rola fetch` and `rola layout fetch` lose `--layout`: the words of `--with` are read in the Layout
-being worked in, which is the copy a fetch has just written.
+`rola fetch` and `rola layout fetch` lose `--layout`: the path and `Uuid` words of `--with` are read
+in the copy of the Vault's Layout the fetch has just written, or in the Layout being worked in when
+no copy of that Vault is here; a word inside a tree the copy names is read from the structures the
+tree pins.
 
 The C ABI splits the surface by meaning. `rola_layout_entries` reads a Layout a place holds, and
 `rola_layout_entries_remote` reads the copy of a Vault's own by the Vault rather than by a compound
@@ -555,11 +557,14 @@ position that points back at what was already walked from being followed for eve
 back writes a tree position's projection as the tree it names, and removes the paths an old
 projection named that the new one does not, keeping work neither projection named.
 
-A fetch of a tree brings the content each position reaches, so a tree holding a tree position
-arrives whole in a store that had none of it. A collecting run keeps the version each position
-pins, so its index objects and the content it names stay live with the tree. An existence check
-follows the positions as well: a tree whose pinned content is missing from the store answers as not
-held.
+A fetch of a tree brings the content each position reaches and, for a recursive run, the chain each
+position stands on, so a tree holding a tree position arrives whole in a store that had none of it;
+what a position cannot read or fetch leaves the target reported as missing rather than counted as a
+success. A fetch also makes sure the index holds the version each position pins, syncing it when
+the run allows it and refusing when the run forbids the sync. A collecting run keeps the version
+each position pins, so its index objects and the content it names stay live with the tree. An
+existence check follows the positions as well: a tree whose pinned content is missing from the store
+answers as not held.
 
 ### 34. [`modules`] [`chunking`] [`policies`] Add the maya-binary-basic chunking policy
 
@@ -1009,13 +1014,13 @@ A path with no origin is cut at its first version, and a file holding an unrecor
 
 ### 9. [`app`] [`rola`] [`fetch`] Bring the Vault's index with a fetch
 
-`rola fetch` now brings the Vault's whole version control index down after the Layout and its ignore rules, so the Workspace's index holds every version, variant, creator and message object the Vault has. The index moves one way only, because a fetch reads. `--no-index` leaves the index as it is.
+`rola fetch` now brings the Vault's whole version control index down after the Layout and its ignore rules, so the Workspace's index holds every version, variant, creator and message object the Vault has. The index moves one way only, because a fetch reads. `--no-index` leaves the index as it is: a `--with` target whose version the index lacks is then refused rather than syncing it, and the refusal names `--no-index`.
 
 ### 10. [`app`] [`rola`] [`fetch`] Fetch the content of entries, variants and versions with rola fetch --with
 
-`rola fetch --with <ANY>...` brings the content its words name, so each can be produced here. A word is a path or a directory of the Layout, a `Uuid`, a variant's hash, or a version's hash, the last two whole or as the head of one; a hash is resolved among the objects the index holds, and one that names no variant or version ends the run rather than being passed over. `--shallow`, the default, brings the one version an entry is at or the content a variant points at; `--recursive` brings the whole chain behind either, so a variant's chain starts at the version it is based on. A path that names no entry is skipped, which leaves new files that were never recorded out of the fetch.
+`rola fetch --with <ANY>...` brings the content its words name, so each can be produced here. A word is a path or a directory of the Layout, or of a tree the Layout holds, a `Uuid`, a variant's hash, or a version's hash, the last two whole or as the head of one; a hash is resolved among the objects the index holds, and one that names no variant or version ends the run rather than being passed over. `--shallow`, the default, brings the one version an entry is at or the content a variant points at; `--recursive` brings the whole chain behind either, so a variant's chain starts at the version it is based on. A path that names no entry, no directory holding one and no position inside a tree is skipped, which leaves new files that were never recorded out of the fetch.
 
-`--layout` chooses where the path words are read, `truth@VAULT` naming the copy a fetch left, and a run that names only hashes reads no Layout at all. Both flags are also taken by `rola layout fetch`, which is the same command.
+Path and `Uuid` words are read in the copy of the Vault's Layout the fetch has just written, or in the Layout being worked in when no copy of that Vault is here; a word inside a tree the copy names is read from the structures the tree pins, so a path or a `Uuid` below a tree root resolves even though the Layout names only the tree. A tree target brings the nodes and content of every position it reaches, so a tree holding a tree position arrives whole; `--recursive` also walks the version chain of every position it reaches. A fetch of content needs the index for the versions it names, and a run with `--no-index` that lacks one refuses the target instead of syncing the index. `rola layout fetch` is the same command.
 
 ### 11. [`app`] [`rola`] [`fsck`] Add fsck to check that the store holds together
 
@@ -1331,7 +1336,7 @@ The operations `rola_history_operations` answers now carry the changes each run 
 
 ### 47. [`librorolala`] [`write`] Export the content fetch as rola_write_fetch_with
 
-`librorolala` carries the fetch of named entries' content as one workflow, `FetchWithRequest::fetch_with`, and the C ABI exports it as `rola_write_fetch_with`. It reads the Layout a fetch left, syncs the index down-only when a named version is not in the local one, and brings each version's content, and the whole chain when asked. The command line and a C# caller enter the same function, so the order they read and fetch in cannot drift.
+`librorolala` carries the fetch of named entries' content as one workflow, `FetchWithRequest::fetch_with`, and the C ABI exports it as `rola_write_fetch_with`. It reads the copy of the Vault's Layout a fetch left, or the Layout the Workspace works in when no copy is here, and reads path and `Uuid` words through the structures of the trees they name. A tree target brings every position's content and, when asked, the chain it stands on. It syncs the index down-only when a named version, or a version a position inside a tree pins, is not in the local one, and refuses rather than syncing when the request forbids it. The command line and a C# caller enter the same function, so the order they read and fetch in cannot drift.
 
 ### 48. [`librorolala`] [`write`] Move the Layout, storage and index writes into librorolala
 

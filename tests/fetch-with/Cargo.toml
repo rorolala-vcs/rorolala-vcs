@@ -6,6 +6,7 @@ publish = false
 
 [dependencies]
 librorolala = { path = "../.." }
+rorolala-utils-progress = { path = "../../utils/progress" }
 rorolala-utils-sandbox = { path = "../../utils/sandbox" }
 tokio = { version = "1.53.1", features = [
     "fs",

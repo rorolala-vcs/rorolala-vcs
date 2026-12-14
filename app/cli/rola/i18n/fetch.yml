@@ -46,6 +46,14 @@ fetch:
     en: A hash is written as hex, or with `blake3:` in front of it, and its head is enough
     zh-CN: 哈希写成十六进制，或前面加 `blake3:`，给出开头的一段就够
 
+  with_no_index:
+    en: "The index holds no version for `%{target}`, and `--no-index` leaves the index as it is"
+    zh-CN: "索引中没有 `%{target}` 的版本，而 `--no-index` 保持索引不变"
+
+  with_no_index_help:
+    en: Run the fetch without `--no-index`, or fetch the index first
+    zh-CN: 请去掉 `--no-index` 再取回，或先取回索引
+
   with_mode:
     en: "`--recursive` and `--shallow` cannot be given together"
     zh-CN: "`--recursive` 与 `--shallow` 不能同时给出"

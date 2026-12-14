@@ -151,12 +151,15 @@ pub const ARG_SHALLOW: PickerArg<'static, Flag> = arg![shallow: Flag];
 /// (the default) taking the version each entry is at or the content each variant points at, and
 /// `--recursive` the whole chain behind either. A word that names no entry and no directory holding
 /// one is passed over, and a word written as a hash is refused when it names no variant or version.
-/// The path words are read in the Layout being worked in, which is the copy this fetch has just
-/// written when they name the Vault's own entries.
+/// The path and `Uuid` words are read in the copy this fetch has just written, or in the Layout
+/// being worked in when no copy is here; a path or `Uuid` inside a tree the copy names is read from
+/// the structures the tree pins. A tree target brings the nodes and content of every position it
+/// reaches, and `--recursive` also brings the chains those positions stand on.
 ///
 /// The Vault's whole version control index is brought down into `.rola/index/` after the Layout and
 /// its ignore rules, so the copy's versions are readable here; `--no-index` leaves the index as it
-/// is. A fetch reads, so the index moves one way only.
+/// is, and a `--with` target whose version the index lacks is then refused instead of syncing it.
+/// A fetch reads, so the index moves one way only.
 ///
 /// # Errors
 ///
@@ -167,6 +170,8 @@ pub const ARG_SHALLOW: PickerArg<'static, Flag> = arg![shallow: Flag];
 /// ([`ActionError`]). A fetch of content adds [`ErrorFetchWithMode`] when `--recursive` and
 /// `--shallow` are both given, [`ErrorFetchWithHash`] when a hash names no variant or version,
 /// [`ErrorFetchWithChain`] when the index holds no chain for a target,
+/// [`ErrorFetchWithNoIndex`] when the index lacks a version a target needs and `--no-index` leaves
+/// it as it is,
 /// [`ErrorFetchWithIncomplete`] when the content did not all arrive, and [`ErrorFetchWithFailed`]
 /// for the rest.
 ///
@@ -371,6 +376,7 @@ pub fn handle_layout_fetch(
         },
         words: state.with,
         recursive: state.recursive,
+        no_index: state.no_index,
     };
 
     let reporting = Reporting::start(*progress);
@@ -430,6 +436,7 @@ fn refused(refusal: FetchWithRefusal) -> Next {
         }
         .into(),
         FetchWithRefusal::Chain { target, reason } => ErrorFetchWithChain { target, reason }.into(),
+        FetchWithRefusal::NoIndex { target } => ErrorFetchWithNoIndex { target }.into(),
         FetchWithRefusal::Incomplete { entries } => ErrorFetchWithIncomplete { entries }.into(),
         FetchWithRefusal::Action(error) => error.to_chain(),
         FetchWithRefusal::Failed(WriteError::NoIndex) => ErrorVcsIndexNoIndex.into(),
@@ -584,6 +591,33 @@ pub fn render_error_fetch_with_chain(error: ErrorFetchWithChain, ec: &mut ResExi
     ec.exit_code = EC_ERR_FETCH_WITH_CHAIN;
 }
 
+/// Error: the index lacks a version the fetch needs, and `--no-index` leaves it as it is.
+#[derive(Grouped)]
+pub struct ErrorFetchWithNoIndex {
+    /// The target whose version the index lacks.
+    target: String,
+}
+
+impl Failure for ErrorFetchWithNoIndex {
+    fn name(&self) -> &'static str {
+        "error_fetch_with_no_index"
+    }
+
+    fn reason(&self) -> String {
+        t!("fetch.with_no_index", target = self.target)
+            .trim()
+            .to_owned()
+    }
+}
+
+failure!(ErrorFetchWithNoIndex);
+
+#[renderer(buffer)]
+pub fn render_error_fetch_with_no_index(error: ErrorFetchWithNoIndex, ec: &mut ResExitCode) {
+    r_eprintln!("{}", err_line!(error.reason()));
+    r_eprintln!("{}", help_line!(t!("fetch.with_no_index_help").trim()));
+    ec.exit_code = EC_ERR_FETCH_WITH_CHAIN;
+}
 /// Error: the content of some targets did not arrive.
 #[derive(Grouped)]
 pub struct ErrorFetchWithIncomplete {

@@ -23,6 +23,9 @@ use librorolala::tree::TreeReader;
 use librorolala::vault::{INDEX_DIR, KEYS_DIR, LAYOUT_DIR, Vault};
 use librorolala::vcs::{Creator, VCSIndex, VCSIndexObject};
 use librorolala::workspace::{Workspace, locate_workspace};
+use librorolala::write::fetch_with::FetchWithRequest;
+use librorolala::write::request::{Common, Target};
+use librorolala::write::{Cancellation, Labels};
 use rorolala_utils_sandbox::{Guard, Serving, command, run, serve};
 use uuid::Uuid;
 
@@ -44,6 +47,9 @@ const ARGUMENT: i32 = 191;
 /// The exit code a hashed word that names nothing ends with.
 const HASH_MISS: i32 = 245;
 
+/// The exit code an index that lacks a needed version ends with.
+const NO_INDEX: i32 = 242;
+
 #[tokio::main]
 async fn main() {
     let sandbox = Guard::new("fetch-with");
@@ -51,6 +57,11 @@ async fn main() {
     let root = sandbox.join("origin");
     let first = sandbox.join("ws1");
     let second = sandbox.join("ws2");
+    let third = sandbox.join("ws3");
+    let fourth = sandbox.join("ws4");
+    let fifth = sandbox.join("ws5");
+    let sixth = sandbox.join("ws6");
+    let seventh = sandbox.join("ws7");
 
     let mut checked = Checked::default();
 
@@ -60,6 +71,10 @@ async fn main() {
         .unwrap_or_else(|error| panic!("making {}: {error:?}", first.display()));
     Workspace::create(&second)
         .unwrap_or_else(|error| panic!("making {}: {error:?}", second.display()));
+    for workspace in [&third, &fourth, &fifth, &sixth, &seventh] {
+        Workspace::create(workspace)
+            .unwrap_or_else(|error| panic!("making {}: {error:?}", workspace.display()));
+    }
 
     let auth = first.join(".rola").join("auth");
     pair(&auth, NAME);
@@ -177,6 +192,16 @@ async fn main() {
     copy_identity(&auth, &second.join(".rola").join("auth"));
     run(&mut client(&second, &data, &["account", NAME])).expect_success();
     run(&mut client(&second, &data, &["bind", &link(ORIGIN, PORT)])).expect_success();
+    for workspace in [&third, &fourth, &fifth, &sixth, &seventh] {
+        copy_identity(&auth, &workspace.join(".rola").join("auth"));
+        run(&mut client(workspace, &data, &["account", NAME])).expect_success();
+        run(&mut client(
+            workspace,
+            &data,
+            &["bind", &link(ORIGIN, PORT)],
+        ))
+        .expect_success();
+    }
 
     // A fetch brings the Vault's whole index down unless `--no-index` says not to, and it is a pull:
     // what only this Workspace's index holds stays here.
@@ -456,6 +481,318 @@ async fn main() {
         &format!("it ended with {:?}: {}", said.code, said.stderr.trim()),
     );
 
+    // A tree holding a position with a chain, and a tree holding that tree as a position.
+    fs::create_dir_all(first.join("inner")).expect("an inner tree directory");
+    fs::write(first.join("inner").join("in.psd"), b"inner file").expect("an inner file");
+    fs::write(first.join("inner").join("deep.psd"), b"deep one").expect("a position's first save");
+    for args in [
+        vec!["tree", "init", "inner"],
+        vec!["tree", "add", "inner"],
+        vec!["track", "inner/deep.psd", "--message", "deep one"],
+        vec!["track", "inner", "--message", "inner one"],
+    ] {
+        run(&mut client(&first, &data, &args)).expect_success();
+    }
+    fs::write(first.join("inner").join("deep.psd"), b"deep two").expect("a position's second save");
+    for args in [
+        vec!["track", "inner/deep.psd", "--message", "deep two"],
+        vec!["track", "inner", "--message", "inner two"],
+    ] {
+        run(&mut client(&first, &data, &args)).expect_success();
+    }
+
+    fs::create_dir_all(first.join("outer")).expect("an outer tree directory");
+    fs::write(first.join("outer").join("own.psd"), b"outer own").expect("an outer file");
+    fs::write(first.join("outer").join("held.psd"), b"outer held").expect("an outer position");
+    for args in [
+        vec!["tree", "init", "outer"],
+        vec!["tree", "add", "outer"],
+        vec!["fs-ops", "mv", "inner", "outer/inner"],
+        vec!["track", "outer/held.psd", "--message", "held"],
+        vec!["track", "outer", "--message", "outer"],
+    ] {
+        run(&mut client(&first, &data, &args)).expect_success();
+    }
+    run(&mut client(&first, &data, &["sync"])).expect_success();
+
+    // What the Vault now says about the nested tree, its inner tree position and the position's
+    // chain: the keys a fetch of the outer tree has to bring, and the ones only a recursive run
+    // should reach.
+    let nested_layout = Layout::open(root.join(LAYOUT_DIR)).expect("the Vault's nested Layout");
+    let (_, outer_version) = entry(&nested_layout, "outer");
+    let outer_root = storage_of(&vault_index, outer_version).await;
+    let outer_structure = TreeReader::new(&vault_store, outer_root)
+        .structure()
+        .await
+        .expect("the outer structure");
+    let inner_record = outer_structure
+        .entry("inner")
+        .and_then(librorolala::tree::TreeEntry::record)
+        .expect("the inner tree position")
+        .clone();
+    let inner_id = inner_record.id();
+    let inner_version = inner_record.version();
+    let inner_projection = *inner_record.projection();
+    let inner_structure = TreeReader::new(&vault_store, inner_projection)
+        .structure()
+        .await
+        .expect("the inner structure");
+    let deep_record = inner_structure
+        .entry("deep.psd")
+        .and_then(librorolala::tree::TreeEntry::record)
+        .expect("the position inside the inner tree")
+        .clone();
+    let deep_versions = versions(&vault_index, deep_record.version()).await;
+    assert!(
+        deep_versions.len() >= 2,
+        "the deep position should have two versions"
+    );
+    let deep_now = storage_of(&vault_index, deep_versions[0]).await;
+    let deep_old = storage_of(&vault_index, deep_versions[1]).await;
+    let inner_versions = versions(&vault_index, inner_version).await;
+    assert!(
+        inner_versions.len() >= 2,
+        "the inner tree should have two versions"
+    );
+    let inner_old_root = storage_of(&vault_index, inner_versions[1]).await;
+    let mut current_keys = vec![outer_root, inner_projection, deep_now];
+    current_keys.extend(outer_structure.content_keys());
+    current_keys.extend(inner_structure.content_keys());
+
+    // A path word in a fresh Workspace is read from the fetched copy: the whole outer tree comes
+    // with the nodes and content the inner tree position reaches.
+    let said = run(&mut client(
+        &third,
+        &data,
+        &["fetch", "--with", "outer", "--shallow"],
+    ));
+    checked.wants(
+        "a tree path word is read from the fetched copy",
+        said.success() && said.stdout.contains("Fetched the content of 1 entries"),
+        &format!("it ended with {:?}: {}", said.code, said.stderr.trim()),
+    );
+    let presence = held(&third, &current_keys).await;
+    checked.wants(
+        "the tree and its nested position's nodes and content are here",
+        presence.iter().all(|held| *held),
+        "a key of the outer tree or its inner position is missing from the Workspace's store",
+    );
+    let presence = held(&third, &[deep_old, inner_old_root]).await;
+    checked.wants(
+        "a shallow tree fetch leaves the position's older chain behind",
+        presence.iter().all(|held| !held),
+        "a shallow tree fetch brought an older version of a position",
+    );
+    for version in [outer_version, inner_version] {
+        let said = run(&mut client(
+            &third,
+            &data,
+            &["vcs-index", "can-retrack-offline", &Key::new(version).hex()],
+        ));
+        checked.wants(
+            "the tree and its nested position are usable offline after a shallow fetch",
+            said.success() && said.stdout.trim().ends_with("yes"),
+            &format!("it ended with {:?}: {}", said.code, said.stderr.trim()),
+        );
+    }
+
+    // Recursive reaches the older versions of both trees and of the position's chain.
+    let said = run(&mut client(
+        &third,
+        &data,
+        &["fetch", "--with", "outer", "--recursive"],
+    ));
+    checked.wants(
+        "a recursive tree path fetch succeeds",
+        said.success(),
+        &format!("it ended with {:?}: {}", said.code, said.stderr.trim()),
+    );
+    let presence = held(&third, &[deep_old, inner_old_root]).await;
+    checked.wants(
+        "a recursive tree fetch carries the position's older chain",
+        presence.iter().all(|held| *held),
+        "an older version of the nested tree or its position is missing",
+    );
+
+    // A path inside a nested tree position resolves, and a directory word names that position.
+    let said = run(&mut client(
+        &fourth,
+        &data,
+        &["fetch", "--with", "outer/inner/deep.psd", "--shallow"],
+    ));
+    checked.wants(
+        "a path inside a nested tree position resolves",
+        said.success() && said.stdout.contains("Fetched the content of 1 entries"),
+        &format!("it ended with {:?}: {}", said.code, said.stderr.trim()),
+    );
+    let presence = held(&fourth, &[deep_now]).await;
+    checked.wants(
+        "the position the nested path names has its content here",
+        presence[0],
+        "the deep position's content is missing",
+    );
+    let said = run(&mut client(
+        &fourth,
+        &data,
+        &["fetch", "--with", "outer/inner", "--shallow"],
+    ));
+    checked.wants(
+        "a directory word inside an outer tree names the inner tree position",
+        said.success(),
+        &format!("it ended with {:?}: {}", said.code, said.stderr.trim()),
+    );
+    let mut inner_keys = vec![inner_projection, deep_now];
+    inner_keys.extend(inner_structure.content_keys());
+    let presence = held(&fourth, &inner_keys).await;
+    checked.wants(
+        "the inner tree position comes with its nodes and content",
+        presence.iter().all(|held| *held),
+        "a key of the inner tree position is missing",
+    );
+
+    // A `Uuid` inside a tree position resolves too, even though the Layout does not name it.
+    let said = run(&mut client(
+        &fifth,
+        &data,
+        &["fetch", "--with", &inner_id.to_string(), "--shallow"],
+    ));
+    checked.wants(
+        "a Uuid inside a tree position resolves",
+        said.success() && said.stdout.contains("Fetched the content of 1 entries"),
+        &format!("it ended with {:?}: {}", said.code, said.stderr.trim()),
+    );
+    let presence = held(&fifth, &inner_keys).await;
+    checked.wants(
+        "the entry a nested Uuid names comes with its content",
+        presence.iter().all(|held| *held),
+        "the entry a nested Uuid names is missing content",
+    );
+
+    // `--no-index` refuses a version the index lacks instead of syncing it.
+    let said = run(&mut client(
+        &sixth,
+        &data,
+        &["fetch", "--with", "outer", "--shallow", "--no-index"],
+    ));
+    checked.wants(
+        "--no-index refuses a version the index lacks",
+        said.code == Some(NO_INDEX),
+        &format!("it ended with {:?}: {}", said.code, said.stderr.trim()),
+    );
+    checked.wants(
+        "the refusal names --no-index",
+        said.stderr.contains("--no-index"),
+        &said.stderr,
+    );
+    let sixth_index = VCSIndex::create(sixth.join(".rola/index"));
+    let keys = sixth_index
+        .object_keys()
+        .await
+        .expect("the sixth Workspace's index");
+    checked.wants(
+        "--no-index leaves the index without the target version",
+        !keys.contains(&Key::new(outer_version)),
+        "the target's version arrived despite --no-index",
+    );
+    let said = run(&mut client(
+        &sixth,
+        &data,
+        &["fetch", "--with", "outer", "--shallow"],
+    ));
+    checked.wants(
+        "the same fetch without --no-index succeeds",
+        said.success(),
+        &format!("it ended with {:?}: {}", said.code, said.stderr.trim()),
+    );
+
+    // With the outer version already in the index and an inner position's version missing,
+    // `--no-index` refuses rather than bringing the nested version in.
+    let seventh_index = VCSIndex::create(seventh.join(".rola/index"));
+    let outer_variant_key = variant_of(&vault_index, outer_version).await;
+    let VCSIndexObject::Variant(outer_variant) = vault_index
+        .read(outer_variant_key)
+        .await
+        .expect("the outer variant")
+    else {
+        panic!("the outer variant object is a variant");
+    };
+    seventh_index
+        .write(outer_variant)
+        .await
+        .expect("the outer variant into the partial index");
+    let VCSIndexObject::Version(outer_version_object) = vault_index
+        .read(Key::new(outer_version))
+        .await
+        .expect("the outer version")
+    else {
+        panic!("the outer version object is a version");
+    };
+    seventh_index
+        .write(outer_version_object)
+        .await
+        .expect("the outer version into the partial index");
+    let said = run(&mut client(
+        &seventh,
+        &data,
+        &["fetch", "--with", "outer", "--shallow", "--no-index"],
+    ));
+    checked.wants(
+        "--no-index refuses a nested position version the index lacks",
+        said.code == Some(NO_INDEX) && said.stderr.contains("--no-index"),
+        &format!("it ended with {:?}: {}", said.code, said.stderr.trim()),
+    );
+    let keys = seventh_index
+        .object_keys()
+        .await
+        .expect("the seventh Workspace's index");
+    checked.wants(
+        "the refused nested fetch leaves the partial index as it was",
+        !keys.contains(&Key::new(inner_version)),
+        "the inner position's version arrived despite --no-index",
+    );
+    // The same partial index with the fetch allowed to sync: the workflow itself must bring the
+    // nested position's version in, even though the outer target version was already here.
+    let request = FetchWithRequest {
+        common: Common {
+            workspace: seventh.clone(),
+            account: NAME.to_owned(),
+            target: Target::Named {
+                name: ORIGIN.to_owned(),
+            },
+            offline: false,
+            force: false,
+            concurrency: 4,
+            labels: Labels::default(),
+        },
+        words: vec![Key::new(outer_version).hex()],
+        recursive: false,
+        no_index: false,
+    };
+    let progress = rorolala_utils_progress::Progress::silent();
+    let cancellation = Cancellation::new();
+    let outcome = std::thread::spawn(move || request.fetch_with(&progress, &cancellation))
+        .join()
+        .expect("the fetch thread finished");
+    checked.wants(
+        "a direct fetch with a partial index syncs a nested position's version",
+        outcome.is_ok(),
+        &format!("it ended with {outcome:?}"),
+    );
+    let keys = seventh_index
+        .object_keys()
+        .await
+        .expect("the seventh Workspace's synced index");
+    checked.wants(
+        "the nested position's version arrives in the index",
+        keys.contains(&Key::new(inner_version)),
+        "the inner position's version is still missing from the index",
+    );
+    let presence = held(&seventh, &current_keys).await;
+    checked.wants(
+        "the direct fetch brings the outer tree and its nested position whole",
+        presence.iter().all(|held| *held),
+        "a key of the outer tree or its nested position is missing",
+    );
     origin.stop();
     checked.report();
 }

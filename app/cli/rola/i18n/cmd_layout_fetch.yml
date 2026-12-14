@@ -6,22 +6,22 @@ cmd_layout_fetch:
       "# Bring a Vault's Layout here as a read-only copy"
       {fetch} [VAULT]
       :FLAGS
-      (--with <ANY>...) "Bring the content of the entries, variants or versions these paths, UUIDs or hashes name, read in the Layout being worked in; a UUID may be given by its head"
+      (--with <ANY>...) "Bring the content of the entries, variants or versions these paths, UUIDs or hashes name, read in the fetched copy of the Vault's Layout, or in the Layout being worked in when no copy is here; a UUID may be given by its head"
       (--recursive) "Follow each version back to its root and bring the whole chain"
       (--shallow) "Bring only the version each entry names, which is the default"
       (--no-ignore-rules) "Fetch only the Layout, leaving the Vault's ignore rules unfetched"
-      (--no-index) "Bring the Layout and its ignore rules without the full index sync"
+      (--no-index) "Bring the Layout and its ignore rules without the full index sync; `--with` refuses a version the index does not hold"
       (--offline) "This command needs to reach the Vault, and does not run when offline"
       (--concurrency <N>) "Carry the content N units at a time (default 4)"
     zh-CN: |
       "# 取回保险库的布局只读副本"
       {fetch} [保险库]
       :FLAGS
-      (--with <ANY>...) "取回这些路径、UUID 或哈希所命名的条目、变体或版本的内容，在当前的布局中读取；UUID 可以只写前几位"
+      (--with <ANY>...) "取回这些路径、UUID 或哈希所命名的条目、变体或版本的内容，在刚取回的保险库布局副本中读取；没有副本时在当前布局中读取；UUID 可以只写前几位"
       (--recursive) "把每个版本回溯到根，连同整条链一起取回"
       (--shallow) "只取回每个条目命中的版本，默认如此"
       (--no-ignore-rules) "只取回布局，不取保险库的忽略规则"
-      (--no-index) "只取回布局与忽略规则，不做全量索引同步"
+      (--no-index) "只取回布局与忽略规则，不做全量索引同步；`--with` 遇到索引中没有的版本时会拒绝"
       (--offline) "本命令需要访问保险库，离线时不执行"
       (--concurrency <N>) "每次同时搬运 N 份内容（默认 4）"
   description:

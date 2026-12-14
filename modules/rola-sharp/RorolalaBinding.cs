@@ -5164,8 +5164,11 @@ internal static partial class RorolalaBinding
     /// `target` is the `Uuid` an entry is known by, a variant's hash, or a version's hash; `path` is
     /// `.` for anything that is not an entry; `version` is the version the content is of.
     ///
-    /// A path word is read in the Layout the Workspace works in, so a caller outside the command line
-    /// opens that Layout first if it holds no work yet. A run that names only hashes reads no Layout.
+    /// A path or `Uuid` word is read in the copy of the Vault's Layout the fetch left, or in the Layout
+    /// the Workspace works in when no copy is here, so a caller outside the command line opens that
+    /// Layout first if it holds no work yet. A tree a word names is read through every position it
+    /// holds. The request has no `no_index`, so the index is synced down when a version it needs is not
+    /// here. A run that names only hashes reads no Layout.
     ///
     /// Returns a result:
     /// - `Ok`: `RolaWriteFetch *`, owned; release it with `free_rola_write_fetch`

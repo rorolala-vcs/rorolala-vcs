@@ -32,13 +32,14 @@
 //! a version or a variant says nothing of the kind, and what it names is tried instead, which is
 //! what the status reading does for the same targets.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::str::FromStr as _;
 
 use rorolala_errors::Failure as _;
 use rorolala_layout::{EntryKind, Layout, LayoutError, LayoutPath};
 use rorolala_storage::{Resolved, ShortHash, StorageBackend as _};
+use rorolala_utils_constants::VAULT_LAYOUT_NAME;
 use rorolala_utils_lazyffi::{StrSpan, lazyffi};
 use rorolala_utils_location::{Locate as _, normalize};
 use rorolala_utils_progress::Progress;
@@ -47,19 +48,22 @@ use rorolala_workspace::Workspace;
 use serde::Deserialize;
 use uuid::Uuid;
 
+use crate::auth::Account;
 use crate::daemon::{SyncDirection, SyncIndexAllRequest, action_sync_index_all_async};
 use crate::fetch::Sources;
 use crate::protocol::ActionError;
 use crate::storage::{Key, StorageSet};
+use crate::tree::{EntryRecord, MAX_DEPTH, TreeReader, TreeStructure};
 use crate::write::progress::{WriteProgress, watching};
-use crate::write::request::{Common, WriteCommon};
+use crate::write::request::{Common, Reached, WriteCommon};
 use crate::write::sync::{chain_store_keys, store_of};
 use crate::write::{Cancellation, WriteError};
 
 /// What a fetch of named content is asked for.
 ///
-/// The words are read in the Layout the Workspace works in when they are paths: a hashed word needs
-/// no Layout, so a run that names only hashes reads none.
+/// The words are read in the copy of the Vault's Layout the fetch left when one is here, and in the
+/// Layout the Workspace works in otherwise: a hashed word needs no Layout, so a run that names only
+/// hashes reads none.
 #[derive(Debug, Deserialize)]
 pub struct FetchWithRequest {
     /// The fields every write request carries.
@@ -71,6 +75,12 @@ pub struct FetchWithRequest {
     /// Whether each target comes with the chain behind it or alone.
     #[serde(default)]
     pub recursive: bool,
+    /// Whether the index is left as it is, refusing a version it does not hold.
+    ///
+    /// A request from C leaves this false, so a caller that cannot say `--no-index` keeps the
+    /// index sync the workflow has always made when it needs an object the index lacks.
+    #[serde(default)]
+    pub no_index: bool,
 }
 
 /// A content fetch a C caller asks for.
@@ -97,6 +107,7 @@ impl From<FetchInput> for FetchWithRequest {
             common: input.common.into(),
             words: input.words.into_vec(),
             recursive: input.recursive,
+            no_index: false,
         }
     }
 }
@@ -183,6 +194,11 @@ pub enum FetchWithRefusal {
         /// Why no chain could be read.
         reason: String,
     },
+    /// The index holds no version the fetch needs, and the run asked that it not be synced.
+    NoIndex {
+        /// The target whose version the index lacks.
+        target: String,
+    },
     /// The content of these targets is still not here.
     Incomplete {
         /// The targets still missing content.
@@ -197,12 +213,15 @@ pub enum FetchWithRefusal {
 impl FetchWithRequest {
     /// Brings the content the words name out of the Vaults, so each target can be produced here.
     ///
-    /// The Layout the Workspace works in is read where it is when a word is a path, the index is
-    /// moved whole when a version or a hash it must name is not here, and the content is asked of
-    /// whichever Vaults hold it. A path word that names no entry and no directory holding one is
-    /// passed over: a directory may hold files that were never recorded, and those are exactly the
-    /// words that name nothing yet. A hashed word that names no object is refused, since a hash is
-    /// meant for one.
+    /// The copy of the Vault's Layout the fetch left is read where it is when a word is a path, or
+    /// the Layout the Workspace works in when no copy is here. A path below a tree root or a
+    /// position inside one is read from the trees as well. The index is moved whole when a version
+    /// or a hash it must name is not here, unless the request set `no_index`. The content of a tree
+    /// carries the nodes and files of every position it reaches, and a recursive run carries the
+    /// chains those positions stand on. The content is asked of whichever Vaults hold it. A path
+    /// word that names nothing is passed over: a directory may hold files that were never recorded,
+    /// and those are exactly the words that name nothing yet. A hashed word that names no object is
+    /// refused, since a hash is meant for one.
     ///
     /// `progress` is what the exchanges say themselves to, and `cancellation` is checked before the
     /// run begins, after the index is asked for, and after the content is.
@@ -214,7 +233,8 @@ impl FetchWithRequest {
     /// [`FetchWithRefusal::NoLayout`] or [`FetchWithRefusal::LayoutFailed`] when the Layout the
     /// Workspace works in cannot be read, [`FetchWithRefusal::Hash`] when a hashed word names no one
     /// object, [`FetchWithRefusal::Chain`] when the index holds no chain for a target,
-    /// [`FetchWithRefusal::Action`] when moving the index failed,
+    /// [`FetchWithRefusal::NoIndex`] when the index lacks a version the fetch needs and `no_index`
+    /// forbids syncing it, [`FetchWithRefusal::Action`] when moving the index failed,
     /// [`FetchWithRefusal::Incomplete`] when the content of a target did not arrive, and
     /// [`FetchWithRefusal::Failed`] for a Workspace, a store, an index or a configuration that
     /// failed otherwise.
@@ -276,21 +296,33 @@ impl FetchWithRequest {
         let layout = if named_words.is_empty() {
             None
         } else {
-            Some(Self::layout_of(&workspace)?)
+            Some(Self::layout_of(&workspace, &reached)?)
         };
 
         let mut named = layout.as_ref().map_or_else(Vec::new, |layout| {
             resolve_words(layout, root, &cwd, &named_words)
         });
+        let unresolved = unresolved_words(layout.as_ref(), root, &cwd, &named_words);
 
         // Nothing named is nothing to fetch: a run that named only files never recorded is the same
         // as a run that named none at all.
-        if named.is_empty() && hashed_words.is_empty() {
+        if named.is_empty() && hashed_words.is_empty() && unresolved.is_empty() {
             return Ok(FetchWithReport {
                 entries: Vec::new(),
                 brought: Vec::new(),
             });
         }
+
+        let mut gate = SyncGate {
+            workspace: &workspace,
+            account: &account,
+            reached: &reached,
+            index: &index,
+            runtime: &runtime,
+            progress,
+            no_index: self.no_index,
+            synced: false,
+        };
 
         // What the index must say before a target can be turned into content: the versions the path
         // words name, and the objects the hashed words name. One exchange covers both, and it is
@@ -313,17 +345,15 @@ impl FetchWithRequest {
         }
 
         if absent {
-            runtime
-                .block_on(action_sync_index_all_async(
-                    &workspace,
-                    &account,
-                    reached.address.to_string(),
-                    SyncIndexAllRequest {
-                        direction: SyncDirection::Down,
-                    },
-                    progress.clone(),
-                ))
-                .map_err(FetchWithRefusal::Action)?;
+            if self.no_index {
+                let target = first_missing_target(&index, &runtime, &named)?
+                    .or_else(|| first_miss.as_ref().map(|(hash, _)| hash.clone()))
+                    .unwrap_or_else(|| "the index".to_owned());
+
+                return Err(FetchWithRefusal::NoIndex { target });
+            }
+
+            gate.sync()?;
 
             if cancellation.is_cancelled() {
                 return Err(FetchWithRefusal::Cancelled);
@@ -360,6 +390,42 @@ impl FetchWithRequest {
         }
 
         named.extend(resolved);
+
+        let candidates = self
+            .common
+            .candidates(&workspace)
+            .map_err(FetchWithRefusal::Failed)?;
+        let sources = Sources::new(&workspace, &account, candidates, false)
+            .map_err(|reason| FetchWithRefusal::Failed(WriteError::Internal { reason }))?
+            .with_concurrency(self.common.concurrency)
+            .reporting(progress.clone());
+
+        // A word that named nothing in the Layout may name a position inside one of its trees. The
+        // trees are read from the Vault so a path or a `Uuid` below a tree root resolves, and a word
+        // that still names nothing is passed over as before.
+        if !unresolved.is_empty()
+            && sources.can_ask()
+            && let Some(layout) = &layout
+        {
+            let trees = trees_for_words(layout, root, &cwd, &unresolved);
+            if !trees.is_empty() {
+                let named_trees: Vec<Named> =
+                    trees.iter().map(|(_, named)| named.clone()).collect();
+                gate.ensure(&named_trees)?;
+                let deep = read_deep_trees(&trees, &sources, &store, &index, &runtime)?;
+                let deep_targets = deep_words(&deep, root, &cwd, &unresolved);
+                gate.ensure(&deep_targets)?;
+                named.extend(deep_targets);
+            }
+        }
+
+        // Nothing named after the trees were read is the same as naming nothing at all.
+        if named.is_empty() {
+            return Ok(FetchWithReport {
+                entries: Vec::new(),
+                brought: Vec::new(),
+            });
+        }
 
         if cancellation.is_cancelled() {
             return Err(FetchWithRefusal::Cancelled);
@@ -418,21 +484,12 @@ impl FetchWithRequest {
             });
         }
 
-        let candidates = self
-            .common
-            .candidates(&workspace)
-            .map_err(FetchWithRefusal::Failed)?;
-        if candidates.is_empty() {
+        if !sources.can_ask() {
             return Err(FetchWithRefusal::Failed(WriteError::Precondition {
                 what: "the Vaults to ask".to_owned(),
                 reason: "the Workspace has bound none".to_owned(),
             }));
         }
-
-        let sources = Sources::new(&workspace, &account, candidates, false)
-            .map_err(|reason| FetchWithRefusal::Failed(WriteError::Internal { reason }))?
-            .with_concurrency(self.common.concurrency)
-            .reporting(progress.clone());
 
         // The first exchange brings every target's own content. What a key names is expanded by the
         // side holding it, so a content kept as chunks crosses with its manifest in one pass.
@@ -447,23 +504,46 @@ impl FetchWithRequest {
             return Err(FetchWithRefusal::Cancelled);
         }
 
-        // A structure is one version's inside, and what its entries hold is a second ask because
-        // the structure is what names them. Only a target whose content may be a structure is read
-        // as one: a file entry's kind is written down, so its bytes are never mistaken for one.
-        let mut contents: Vec<Key> = Vec::new();
-        for target in &wanted {
-            contents.extend(structure_keys(&sources, &store, target));
-        }
-        sort_dedup(&mut contents);
-        let _ = sources.bring(&store, &contents);
+        // A tree is its nodes and what those nodes name, and a position in it names a version and,
+        // when it pins a tree, another node tree. Walk each target's content; when a position pins a
+        // version the index does not hold, sync the index once if the run allows it and walk again.
+        let plans: Vec<Plan> = loop {
+            let plans: Vec<Plan> = wanted
+                .iter()
+                .map(|wanted| {
+                    Expansion::new(
+                        &sources,
+                        &store,
+                        &index,
+                        &runtime,
+                        self.recursive,
+                        wanted.target.clone(),
+                    )
+                    .run(wanted.keys.clone(), wanted.expand)
+                })
+                .collect();
+
+            let mut missing_versions: Vec<(String, [u8; 32])> = Vec::new();
+            for plan in &plans {
+                for (version, at) in &plan.versions {
+                    if !version_held_digest(&index, &runtime, version)? {
+                        missing_versions.push((at.clone(), *version));
+                    }
+                }
+            }
+
+            if missing_versions.is_empty() {
+                break plans;
+            }
+
+            gate.ensure_versions(missing_versions)?;
+        };
 
         // What did not arrive is said per target rather than per key: a caller branches on the thing
         // it asked for, and the keys behind it are this side's business.
         let mut missing: Vec<FetchWithMissing> = Vec::new();
-        for target in &wanted {
-            let mut keys = target.keys.clone();
-            keys.extend(structure_keys(&sources, &store, target));
-            sort_dedup(&mut keys);
+        for (target, plan) in wanted.iter().zip(&plans) {
+            let keys: Vec<Key> = plan.keys.iter().copied().collect();
 
             // A store that cannot answer is read as holding nothing, the way the fetch itself reads
             // one: what is not here is what is to be asked for.
@@ -471,7 +551,7 @@ impl FetchWithRequest {
                 .block_on(store.contains_keys(&keys))
                 .is_ok_and(|presence| (0..keys.len()).all(|index| presence.held(index)));
 
-            if !held {
+            if !held || plan.incomplete {
                 missing.push(FetchWithMissing {
                     target: target_name(&target.target),
                     path: shown_path(&target.target),
@@ -501,13 +581,26 @@ impl FetchWithRequest {
         Ok(FetchWithReport { entries, brought })
     }
 
-    /// The Layout the words are read in, which is the one the Workspace works in.
+    /// The Layout the words are read in: the Vault copy the fetch has just written, or the one
+    /// the Workspace works in when no copy of that Vault is here.
+    ///
+    /// A fetch brings the Vault's Layout here before its content, so the copy is the authoritative
+    /// reading for the Vault being fetched, and the names a run gives it include entries the
+    /// Workspace has never worked in. A caller that runs the workflow without that fetch, such as a
+    /// C ABI request, keeps reading the Layout the Workspace works in when there is no copy.
     ///
     /// # Errors
     ///
-    /// Returns [`FetchWithRefusal::NoLayout`] when the Workspace works in no Layout, and
-    /// [`FetchWithRefusal::LayoutFailed`] when the one it works in cannot be read.
-    fn layout_of(workspace: &Workspace) -> Result<Layout, FetchWithRefusal> {
+    /// Returns [`FetchWithRefusal::NoLayout`] when there is no copy and the Workspace works in no
+    /// Layout, and [`FetchWithRefusal::LayoutFailed`] when the one it works in cannot be read.
+    fn layout_of(workspace: &Workspace, reached: &Reached) -> Result<Layout, FetchWithRefusal> {
+        if !reached.name.is_empty()
+            && let Some(dir) = workspace.readonly_layout_copy(&reached.name, VAULT_LAYOUT_NAME)
+            && let Ok(layout) = Layout::open_existing(&dir)
+        {
+            return Ok(layout);
+        }
+
         workspace.layout().map_err(|error| match error {
             LayoutError::NotFound => FetchWithRefusal::NoLayout,
             other => FetchWithRefusal::LayoutFailed {
@@ -532,8 +625,11 @@ impl FetchWithRequest {
 /// `target` is the `Uuid` an entry is known by, a variant's hash, or a version's hash; `path` is
 /// `.` for anything that is not an entry; `version` is the version the content is of.
 ///
-/// A path word is read in the Layout the Workspace works in, so a caller outside the command line
-/// opens that Layout first if it holds no work yet. A run that names only hashes reads no Layout.
+/// A path or `Uuid` word is read in the copy of the Vault's Layout the fetch left, or in the Layout
+/// the Workspace works in when no copy is here, so a caller outside the command line opens that
+/// Layout first if it holds no work yet. A tree a word names is read through every position it
+/// holds. The request has no `no_index`, so the index is synced down when a version it needs is not
+/// here. A run that names only hashes reads no Layout.
 ///
 /// # Errors
 ///
@@ -723,6 +819,11 @@ impl From<FetchWithRefusal> for WriteError {
             FetchWithRefusal::Chain { target, reason } => Self::Index {
                 reason: format!("{target}: {reason}"),
             },
+            FetchWithRefusal::NoIndex { target } => Self::Precondition {
+                what: format!("the version of `{target}`"),
+                reason: "it is not in the index, and the request leaves the index as it is"
+                    .to_owned(),
+            },
             FetchWithRefusal::Incomplete { entries } => Self::NotFound {
                 what: entries
                     .iter()
@@ -738,8 +839,120 @@ impl From<FetchWithRefusal> for WriteError {
     }
 }
 
+/// The index sync a fetch may need, and whether the run allowed it.
+///
+/// Every target version, and every version a position inside a fetched tree pins, has to be in
+/// the index before its content can be named. One down-only sync brings them all; a run that said
+/// `--no-index` refuses the target instead of syncing. The gate remembers that a sync was made, so
+/// a version still missing afterwards is reported as a chain failure rather than retried for ever.
+struct SyncGate<'a> {
+    workspace: &'a Workspace,
+    account: &'a Account,
+    reached: &'a Reached,
+    index: &'a VCSIndex,
+    runtime: &'a tokio::runtime::Runtime,
+    progress: &'a Progress,
+    no_index: bool,
+    synced: bool,
+}
+
+impl SyncGate<'_> {
+    /// Moves the index down from the Vault, once.
+    fn sync(&mut self) -> Result<(), FetchWithRefusal> {
+        self.runtime
+            .block_on(action_sync_index_all_async(
+                self.workspace,
+                self.account,
+                self.reached.address.to_string(),
+                SyncIndexAllRequest {
+                    direction: SyncDirection::Down,
+                },
+                self.progress.clone(),
+            ))
+            .map_err(FetchWithRefusal::Action)?;
+        self.synced = true;
+
+        Ok(())
+    }
+
+    /// Whether each key is held by the index.
+    fn held(&self, keys: &[Key]) -> Result<Vec<bool>, FetchWithRefusal> {
+        let presence = self
+            .runtime
+            .block_on(self.index.contains_keys(keys))
+            .map_err(|error| {
+                FetchWithRefusal::Failed(WriteError::Index {
+                    reason: error.to_string(),
+                })
+            })?;
+
+        Ok((0..keys.len()).map(|at| presence.held(at)).collect())
+    }
+
+    /// Makes sure the index holds each target's version.
+    fn ensure(&mut self, targets: &[Named]) -> Result<(), FetchWithRefusal> {
+        let wanted = targets
+            .iter()
+            .filter_map(|target| match target {
+                Named::Entry { version, .. } => Some((target_name(target), *version)),
+                Named::Version { key } => Some((target_name(target), *key.digest())),
+                Named::Variant { .. } => None,
+            })
+            .collect();
+
+        self.ensure_versions(wanted)
+    }
+
+    /// Makes sure the index holds each `(label, version)` pair, syncing at most once.
+    fn ensure_versions(&mut self, wanted: Vec<(String, [u8; 32])>) -> Result<(), FetchWithRefusal> {
+        let mut entries: Vec<(Key, String)> = Vec::new();
+        for (label, version) in wanted {
+            let key = Key::new(version);
+            if !entries.iter().any(|(at, _)| *at == key) {
+                entries.push((key, label));
+            }
+        }
+        if entries.is_empty() {
+            return Ok(());
+        }
+
+        let keys: Vec<Key> = entries.iter().map(|(key, _)| *key).collect();
+        let first = |held: &[bool]| {
+            entries
+                .iter()
+                .enumerate()
+                .find(|(at, _)| !held[*at])
+                .map(|(_, (_, label))| label.clone())
+        };
+        let Some(label) = first(&self.held(&keys)?) else {
+            return Ok(());
+        };
+
+        if self.no_index {
+            return Err(FetchWithRefusal::NoIndex { target: label });
+        }
+        if self.synced {
+            return Err(FetchWithRefusal::Chain {
+                target: label,
+                reason: "the index holds no version for it".to_owned(),
+            });
+        }
+
+        self.sync()?;
+
+        let held = self.held(&keys)?;
+        if let Some(label) = first(&held) {
+            return Err(FetchWithRefusal::Chain {
+                target: label,
+                reason: "the index holds no version for it".to_owned(),
+            });
+        }
+
+        Ok(())
+    }
+}
 /// What one word of the request named, once it is resolved.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 enum Named {
     /// A Layout entry, at the version it records.
     Entry {
@@ -770,6 +983,337 @@ enum Named {
     },
 }
 
+/// The paths a word names as candidates, read from where the run was made and from the Layout root.
+fn layout_candidates(root: &Path, cwd: &Path, word: &str) -> Vec<LayoutPath> {
+    let mut paths: Vec<LayoutPath> = Vec::new();
+    if let Some(path) = from_disk(root, cwd, word) {
+        paths.push(path);
+    }
+    if let Ok(path) = LayoutPath::new(word)
+        && !paths.contains(&path)
+    {
+        paths.push(path);
+    }
+
+    paths
+}
+
+/// Whether a word can only be naming a `Uuid`.
+fn looks_like_uuid_word(word: &str) -> bool {
+    let word = word.trim();
+
+    Uuid::parse_str(word).is_ok()
+        || ((8..=32).contains(&word.len()) && word.bytes().all(|byte| byte.is_ascii_hexdigit()))
+}
+
+/// The Layout tree entries, each with what a fetch of it needs.
+fn layout_trees(layout: &Layout) -> Vec<(LayoutPath, Named)> {
+    let mut trees = Vec::new();
+    for (path, id) in layout.paths() {
+        let Some(data) = layout.entry(id) else {
+            continue;
+        };
+        if data.kind() != EntryKind::Tree {
+            continue;
+        }
+
+        trees.push((
+            path.clone(),
+            Named::Entry {
+                id,
+                path: Some(path),
+                version: data.version(),
+                kind: EntryKind::Tree,
+            },
+        ));
+    }
+
+    trees
+}
+
+/// The Layout trees an unresolved word could be naming something inside.
+fn trees_for_words(
+    layout: &Layout,
+    root: &Path,
+    cwd: &Path,
+    words: &[String],
+) -> Vec<(LayoutPath, Named)> {
+    let trees = layout_trees(layout);
+    let mut wanted: BTreeMap<String, (LayoutPath, Named)> = BTreeMap::new();
+
+    for word in words {
+        if looks_like_uuid_word(word) {
+            for (path, named) in &trees {
+                wanted.insert(path.as_str().to_owned(), (path.clone(), named.clone()));
+            }
+            continue;
+        }
+
+        for candidate in layout_candidates(root, cwd, word) {
+            let at = candidate.as_str();
+            for (path, named) in &trees {
+                let tree = path.as_str();
+                let encloses = if tree.is_empty() {
+                    !at.is_empty()
+                } else {
+                    at.strip_prefix(tree)
+                        .is_some_and(|rest| rest.starts_with('/'))
+                };
+                if encloses {
+                    wanted.insert(tree.to_owned(), (path.clone(), named.clone()));
+                }
+            }
+        }
+    }
+
+    wanted.into_values().collect()
+}
+
+/// The positions inside one Layout's trees, as far as the structures name them.
+#[derive(Default)]
+struct DeepTree {
+    /// The Layout tree entries read, by the path each sits at.
+    roots: BTreeMap<String, Named>,
+    /// Every position inside those trees, by its full path.
+    positions: BTreeMap<String, EntryRecord>,
+    /// Every path the trees hold, files, directories and positions alike.
+    paths: BTreeSet<String>,
+    /// Each `Uuid`'s positions, by full path.
+    by_id: BTreeMap<Uuid, BTreeSet<String>>,
+}
+
+impl DeepTree {
+    /// Whether the trees hold `path`, as a file, a directory or a position.
+    fn has_path(&self, path: &str) -> bool {
+        self.paths.contains(path)
+            || self.paths.iter().any(|at| {
+                at.strip_prefix(path)
+                    .is_some_and(|rest| rest.starts_with('/'))
+            })
+    }
+
+    /// The position at `path` or the nearest one above it.
+    fn position_at_or_above(&self, path: &str) -> Option<(&str, &EntryRecord)> {
+        self.positions
+            .iter()
+            .filter(|(at, _)| {
+                path == at.as_str()
+                    || path
+                        .strip_prefix(at.as_str())
+                        .is_some_and(|rest| rest.starts_with('/'))
+            })
+            .max_by_key(|(at, _)| at.len())
+            .map(|(at, record)| (at.as_str(), record))
+    }
+
+    /// The Layout tree entry `path` sits inside.
+    fn enclosing_root(&self, path: &str) -> Option<&Named> {
+        self.roots
+            .iter()
+            .filter(|(root, _)| {
+                root.is_empty()
+                    || path
+                        .strip_prefix(root.as_str())
+                        .is_some_and(|rest| rest.starts_with('/'))
+            })
+            .max_by_key(|(root, _)| root.len())
+            .map(|(_, named)| named)
+    }
+}
+
+/// The target a position at `path` names.
+fn position_target(path: &str, record: &EntryRecord) -> Option<Named> {
+    let path = LayoutPath::new(path).ok()?;
+    let kind = if record.is_tree() {
+        EntryKind::Tree
+    } else {
+        EntryKind::File
+    };
+
+    Some(Named::Entry {
+        id: record.id(),
+        path: Some(path),
+        version: record.version(),
+        kind,
+    })
+}
+
+/// Reads the structures of `trees` and every position inside them.
+fn read_deep_trees(
+    trees: &[(LayoutPath, Named)],
+    sources: &Sources<'_>,
+    store: &StorageSet,
+    index: &VCSIndex,
+    runtime: &tokio::runtime::Runtime,
+) -> Result<DeepTree, FetchWithRefusal> {
+    let mut deep = DeepTree::default();
+
+    for (path, named) in trees {
+        let Named::Entry { version, .. } = named else {
+            continue;
+        };
+        let target = target_name(named);
+        let shown = shown_path(named);
+        let root = runtime
+            .block_on(store_of(index, version))
+            .map_err(|reason| FetchWithRefusal::Chain {
+                target: target.clone(),
+                reason,
+            })?;
+        let Some(root) = root else {
+            return Err(FetchWithRefusal::Chain {
+                target,
+                reason: "the index holds no version for it".to_owned(),
+            });
+        };
+
+        let Ok(Some(structure)) = sources.bring_tree(store, root) else {
+            return Err(FetchWithRefusal::Incomplete {
+                entries: vec![FetchWithMissing {
+                    target,
+                    path: shown,
+                }],
+            });
+        };
+
+        deep.roots.insert(path.as_str().to_owned(), named.clone());
+        let mut stack = vec![root];
+        let prefix = path.as_str().to_owned();
+        collect_deep(
+            sources, store, &structure, &prefix, &mut stack, 0, &mut deep,
+        )
+        .map_err(|()| FetchWithRefusal::Incomplete {
+            entries: vec![FetchWithMissing {
+                target: target_name(named),
+                path: shown_path(named),
+            }],
+        })?;
+    }
+
+    Ok(deep)
+}
+
+/// Adds the positions of `structure` and of the tree positions it holds to `deep`.
+fn collect_deep(
+    sources: &Sources<'_>,
+    store: &StorageSet,
+    structure: &TreeStructure,
+    prefix: &str,
+    stack: &mut Vec<Key>,
+    depth: usize,
+    deep: &mut DeepTree,
+) -> Result<(), ()> {
+    if depth > MAX_DEPTH {
+        return Err(());
+    }
+
+    for entry in structure.entries() {
+        let path = if prefix.is_empty() {
+            entry.path().to_owned()
+        } else {
+            format!("{prefix}/{}", entry.path())
+        };
+        deep.paths.insert(path.clone());
+
+        let Some(record) = entry.record() else {
+            continue;
+        };
+        deep.positions.insert(path.clone(), record.clone());
+        deep.by_id
+            .entry(record.id())
+            .or_default()
+            .insert(path.clone());
+
+        if !record.is_tree() {
+            continue;
+        }
+
+        let projection = *record.projection();
+        if stack.contains(&projection) || stack.len() > MAX_DEPTH {
+            continue;
+        }
+        let Ok(Some(nested)) = sources.bring_tree(store, projection) else {
+            return Err(());
+        };
+        stack.push(projection);
+        collect_deep(sources, store, &nested, &path, stack, depth + 1, deep)?;
+        stack.pop();
+    }
+
+    Ok(())
+}
+
+/// The `Uuid`s inside the trees that a `Uuid` word names, when it names one.
+fn nested_uuid_ids(deep: &DeepTree, word: &str) -> Option<Vec<Uuid>> {
+    let word = word.trim();
+    if let Ok(id) = Uuid::parse_str(word) {
+        return deep.by_id.contains_key(&id).then_some(vec![id]);
+    }
+    if !(8..=32).contains(&word.len()) || !word.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return None;
+    }
+
+    let head = word.to_ascii_lowercase();
+    let ids: Vec<Uuid> = deep
+        .by_id
+        .keys()
+        .copied()
+        .filter(|id| id.simple().to_string().starts_with(&head))
+        .collect();
+
+    (ids.len() == 1).then_some(ids)
+}
+
+/// The targets the unresolved words name inside `deep`, and nothing for a word naming none.
+fn deep_words(deep: &DeepTree, root: &Path, cwd: &Path, words: &[String]) -> Vec<Named> {
+    let mut found: BTreeMap<(String, Uuid), Named> = BTreeMap::new();
+
+    for word in words {
+        if let Some(ids) = nested_uuid_ids(deep, word) {
+            for id in ids {
+                let Some(paths) = deep.by_id.get(&id) else {
+                    continue;
+                };
+                for path in paths {
+                    if let Some(record) = deep.positions.get(path)
+                        && let Some(target) = position_target(path, record)
+                    {
+                        found.insert((shown_path(&target), id), target);
+                    }
+                }
+            }
+            continue;
+        }
+
+        for candidate in layout_candidates(root, cwd, word) {
+            let at = candidate.as_str();
+            if !deep.has_path(at) {
+                continue;
+            }
+
+            if let Some((path, record)) = deep.position_at_or_above(at)
+                && let Some(target) = position_target(path, record)
+            {
+                found.insert((shown_path(&target), target_id(&target)), target);
+                continue;
+            }
+
+            if let Some(named) = deep.enclosing_root(at) {
+                found.insert((shown_path(named), target_id(named)), named.clone());
+            }
+        }
+    }
+
+    found.into_values().collect()
+}
+
+/// The `Uuid` or key a target is known by, for deduplicating resolved targets.
+const fn target_id(target: &Named) -> Uuid {
+    match target {
+        Named::Entry { id, .. } => *id,
+        Named::Version { .. } | Named::Variant { .. } => Uuid::nil(),
+    }
+}
 /// One target and the store keys its content is made of.
 struct Wanted {
     /// What was named.
@@ -780,6 +1324,147 @@ struct Wanted {
     expand: bool,
 }
 
+/// What one target's fetch must carry: every storage key, and the versions its positions pin.
+struct Plan {
+    /// What was named.
+    target: Named,
+    /// The keys the target is made of, all of which have to arrive.
+    keys: BTreeSet<Key>,
+    /// The versions pinned by positions the target reaches, each with the path that pins it.
+    versions: BTreeMap<[u8; 32], String>,
+    /// Whether a structure or node the target reaches could not be read.
+    incomplete: bool,
+}
+
+/// Walks one target's content, following tree positions and, for a recursive run, their chains.
+struct Expansion<'a, 'w> {
+    sources: &'a Sources<'w>,
+    store: &'a StorageSet,
+    index: &'a VCSIndex,
+    runtime: &'a tokio::runtime::Runtime,
+    recursive: bool,
+    plan: Plan,
+    seen_roots: BTreeSet<Key>,
+}
+
+impl<'a, 'w> Expansion<'a, 'w> {
+    /// A walk of `target`'s content.
+    const fn new(
+        sources: &'a Sources<'w>,
+        store: &'a StorageSet,
+        index: &'a VCSIndex,
+        runtime: &'a tokio::runtime::Runtime,
+        recursive: bool,
+        target: Named,
+    ) -> Self {
+        Self {
+            sources,
+            store,
+            index,
+            runtime,
+            recursive,
+            plan: Plan {
+                target,
+                keys: BTreeSet::new(),
+                versions: BTreeMap::new(),
+                incomplete: false,
+            },
+            seen_roots: BTreeSet::new(),
+        }
+    }
+
+    /// Collects the keys of `initial`, expanding them as structures when `expand` is set.
+    fn run(mut self, initial: Vec<Key>, expand: bool) -> Plan {
+        let base = shown_path(&self.plan.target);
+        for key in initial {
+            self.plan.keys.insert(key);
+        }
+        if expand {
+            let roots: Vec<Key> = self.plan.keys.iter().copied().collect();
+            for root in roots {
+                self.root(root, &base);
+            }
+        }
+
+        let keys: Vec<Key> = self.plan.keys.iter().copied().collect();
+        let _ = self.sources.bring(self.store, &keys);
+
+        self.plan
+    }
+
+    /// Adds `root`'s nodes and what the structure names, and walks every position inside it.
+    fn root(&mut self, root: Key, prefix: &str) {
+        self.plan.keys.insert(root);
+        if !self.seen_roots.insert(root) {
+            return;
+        }
+
+        match self.sources.bring_tree(self.store, root) {
+            Ok(Some(structure)) => self.structure(root, &structure, prefix),
+            Ok(None) => {}
+            Err(_) => self.plan.incomplete = true,
+        }
+    }
+
+    /// Adds one structure's nodes and content, and walks the positions it holds.
+    fn structure(&mut self, root: Key, structure: &TreeStructure, prefix: &str) {
+        for entry in structure.entries() {
+            if let Some(record) = entry.record() {
+                let at = join_path(prefix, entry.path());
+                self.position(&at, record);
+            }
+        }
+
+        match self
+            .runtime
+            .block_on(TreeReader::new(self.store, root).node_keys())
+        {
+            Ok(nodes) => self.plan.keys.extend(nodes),
+            Err(_) => self.plan.incomplete = true,
+        }
+
+        let inside = self.sources.bring_structure(self.store, structure);
+        self.plan.keys.extend(inside);
+    }
+
+    /// Walks the position at `path`: its projection, and for a recursive run its version chain.
+    fn position(&mut self, path: &str, record: &EntryRecord) {
+        self.plan
+            .versions
+            .entry(record.version())
+            .or_insert_with(|| path.to_owned());
+
+        if record.is_tree() {
+            self.root(*record.projection(), path);
+        }
+
+        if self.recursive {
+            match self.runtime.block_on(chain_store_keys(
+                self.index,
+                &record.version(),
+                None,
+                false,
+            )) {
+                Ok(keys) => {
+                    for key in keys {
+                        self.plan.keys.insert(key);
+                        self.root(key, path);
+                    }
+                }
+                Err(_) => self.plan.incomplete = true,
+            }
+        }
+    }
+}
+
+/// `path` under `prefix`, where a target at the root has no prefix to put in front.
+fn join_path(prefix: &str, path: &str) -> String {
+    if prefix.is_empty() || prefix == "." {
+        path.to_owned()
+    } else {
+        format!("{prefix}/{path}")
+    }
+}
 /// Whether `word` reads as an index object's name rather than as a path of a Layout.
 ///
 /// A whole key and the head of one are both hashes; a path spelled entirely in hex digits of the
@@ -843,17 +1528,7 @@ fn resolve_words(layout: &Layout, root: &Path, cwd: &Path, words: &[String]) -> 
             continue;
         }
 
-        let mut paths: Vec<LayoutPath> = Vec::new();
-        if let Some(path) = from_disk(root, cwd, word) {
-            paths.push(path);
-        }
-        if let Ok(path) = LayoutPath::new(word)
-            && !paths.contains(&path)
-        {
-            paths.push(path);
-        }
-
-        for path in paths {
+        for path in layout_candidates(root, cwd, word) {
             let prefix = path.as_str().to_owned();
 
             if let Some(id) = layout.id_of(&path)
@@ -892,6 +1567,23 @@ fn resolve_words(layout: &Layout, root: &Path, cwd: &Path, words: &[String]) -> 
     found.into_values().collect()
 }
 
+/// The words that named nothing in the Layout, which the trees may still hold.
+fn unresolved_words(
+    layout: Option<&Layout>,
+    root: &Path,
+    cwd: &Path,
+    words: &[String],
+) -> Vec<String> {
+    let Some(layout) = layout else {
+        return Vec::new();
+    };
+
+    words
+        .iter()
+        .filter(|word| resolve_words(layout, root, cwd, std::slice::from_ref(*word)).is_empty())
+        .cloned()
+        .collect()
+}
 /// The object `word` names, when it is a whole key or the head of one.
 ///
 /// A whole key is classified by what the index holds under it; the head of one is resolved among
@@ -1034,6 +1726,37 @@ fn version_held(
     Ok(presence.held(0))
 }
 
+/// The first target of `named` whose version is not in the index.
+fn first_missing_target(
+    index: &VCSIndex,
+    runtime: &tokio::runtime::Runtime,
+    named: &[Named],
+) -> Result<Option<String>, FetchWithRefusal> {
+    for target in named {
+        if !version_held(index, runtime, target)? {
+            return Ok(Some(target_name(target)));
+        }
+    }
+
+    Ok(None)
+}
+
+/// Whether the index holds `version`.
+fn version_held_digest(
+    index: &VCSIndex,
+    runtime: &tokio::runtime::Runtime,
+    version: &[u8; 32],
+) -> Result<bool, FetchWithRefusal> {
+    let presence = runtime
+        .block_on(index.contains_keys(&[Key::new(*version)]))
+        .map_err(|error| {
+            FetchWithRefusal::Failed(WriteError::Index {
+                reason: error.to_string(),
+            })
+        })?;
+
+    Ok(presence.held(0))
+}
 /// The store keys the version `version` names, and for a recursive run the chain it stands on.
 fn version_keys(
     index: &VCSIndex,
@@ -1060,26 +1783,6 @@ fn expands(target: &Named) -> bool {
         Named::Entry { kind, .. } => *kind == EntryKind::Tree,
         Named::Version { .. } | Named::Variant { .. } => true,
     }
-}
-
-/// What `target`'s content names, when it is a tree the store now holds.
-///
-/// The nodes of the tree are brought here first: a tree is one node per directory, and the root a
-/// target names says nothing of the files inside it until the nodes are here. A key that is not a
-/// node is a file's content, which names nothing inside itself.
-fn structure_keys(sources: &Sources<'_>, store: &StorageSet, target: &Wanted) -> Vec<Key> {
-    if !target.expand {
-        return Vec::new();
-    }
-
-    let mut keys = Vec::new();
-    for key in &target.keys {
-        if let Ok(Some(structure)) = sources.bring_tree(store, *key) {
-            keys.extend(structure.content_keys());
-        }
-    }
-
-    keys
 }
 
 /// What a target is named by, for a report and a failure.
