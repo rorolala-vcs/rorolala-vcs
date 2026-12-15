@@ -24,7 +24,10 @@ pub const LAYOUT_MODEL_VERSION: u16 = 1;
 pub const FIRST_LAYOUT_MODEL_VERSION: u16 = 1;
 
 /// The file a Layout states its model version in, inside the Layout's own directory.
-pub(crate) const MODEL_VERSION_FILE: &str = "model-version";
+///
+/// A Layout this build writes holds it even when nothing has been written to any shard, which is
+/// what lets a reader tell a directory holding a Layout from one holding none without opening it.
+pub const MODEL_VERSION_FILE: &str = "model-version";
 
 /// What a Layout this build writes states.
 pub(crate) fn text() -> String {

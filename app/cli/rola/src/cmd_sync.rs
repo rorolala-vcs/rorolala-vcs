@@ -32,10 +32,13 @@
 )]
 
 use librorolala::daemon::{FetchLayoutRequest, action_fetch_layout};
-use librorolala::layout::Layout;
+use librorolala::fetch::Sources;
+use librorolala::layout::{EntryKind, Layout, LayoutPath};
 use librorolala::storage::StorageSet;
 use librorolala::vcs::VCSIndex;
-use librorolala::write::refresh::RefreshRequest;
+use librorolala::write::WriteError;
+use librorolala::write::layout::cached_copy;
+use librorolala::write::refresh::{RefreshParts, refresh_many};
 use librorolala::write::request::{Common, Target};
 use librorolala::write::{Journal, Labels, LayoutSnapshot};
 use mingling::{
@@ -365,7 +368,7 @@ pub fn handle_sync(
         return ErrorSyncNoTrack.into();
     };
 
-    let vault_name = remote.get_ref().name_or_default(track)?;
+    let vault_name = remote.get_ref().name_or_default(track.clone())?;
     let target = remote.get_ref().vault_or_default(vault_name.clone())?;
 
     let account_name = current.get_ref().must_bind()?;
@@ -508,7 +511,7 @@ pub fn handle_sync(
             let refreshed = if state.tree_entries || state.direction == Direction::Up {
                 RefreshedTrees::default()
             } else {
-                refresh_trees(held, &layout, &account_name, state.concurrency)
+                refresh_trees(&carry, &track, state.concurrency)
             };
 
             done(
@@ -583,44 +586,106 @@ struct RefreshedTrees {
 
 /// Brings every tree the Layout names to the versions the Vault holds.
 ///
-/// A tree that cannot be refreshed is named rather than stopping the run: what a sync did to the
-/// Layout is done, and a tree it could not follow is one a person reads about and runs again.
-fn refresh_trees(
-    held: &librorolala::workspace::Workspace,
-    layout: &Layout,
-    account: &str,
-    concurrency: usize,
-) -> RefreshedTrees {
+/// The Workspace, the Layout, the index, the store, the Vault's copy, the sources and one runtime
+/// are opened once for the whole run: a Layout with many trees pays that fixed cost once rather
+/// than once per tree. A tree whose positions all already stand at the copy's versions is answered
+/// with nothing written and no work-tree scan. A tree that cannot be refreshed is named rather
+/// than stopping the run: what a sync did to the Layout is done, and a tree it could not follow is
+/// one a person reads about and runs again.
+fn refresh_trees(carry: &Carry<'_>, vault: &str, concurrency: usize) -> RefreshedTrees {
     let quiet =
         librorolala::write::progress::watching(&librorolala::write::progress::WriteProgress::new());
     let cancellation = librorolala::write::Cancellation::default();
     let mut refreshed = RefreshedTrees::default();
 
-    for (id, data) in layout.entries() {
-        if data.kind() != librorolala::layout::EntryKind::Tree {
-            continue;
+    // The trees the Layout names, each with the path the report names it by. Read before anything
+    // is opened, so a Layout naming no tree opens nothing and refreshes nothing.
+    let root = carry.workspace.get_root();
+    let trees: Vec<(LayoutPath, std::path::PathBuf)> = carry
+        .layout
+        .entries()
+        .into_iter()
+        .filter(|(_, data)| data.kind() == EntryKind::Tree)
+        .filter_map(|(id, _)| {
+            let path = carry.layout.path_of(id)?;
+            let at = root.join(path.to_path_buf());
+
+            Some((path, at))
+        })
+        .collect();
+    if trees.is_empty() {
+        return refreshed;
+    }
+
+    // The store is the one the run already holds when it has one, so opening it here is only for a
+    // run that has not reached a store yet.
+    let opened_store;
+    let store = match carry.store {
+        Some(store) => store,
+        None => match carry.workspace.storage_set() {
+            Ok(store) => {
+                opened_store = store;
+                &opened_store
+            }
+            Err(error) => {
+                name_error(&trees, &error.into(), &mut refreshed);
+
+                return refreshed;
+            }
+        },
+    };
+
+    let copy = match cached_copy(carry.workspace, vault) {
+        Ok(Some(copy)) => copy,
+        Ok(None) => {
+            name_error(&trees, &WriteError::NotCached, &mut refreshed);
+
+            return refreshed;
         }
-        let Some(path) = layout.path_of(id) else {
-            continue;
-        };
+        Err(error) => {
+            name_error(
+                &trees,
+                &WriteError::Layout {
+                    reason: error.to_string(),
+                },
+                &mut refreshed,
+            );
 
-        let request = RefreshRequest::new(
-            Common {
-                workspace: held.get_root().to_path_buf(),
-                account: account.to_owned(),
-                target: Target::Tracked,
-                offline: false,
-                force: false,
-                concurrency,
-                labels: Labels::default(),
-            },
-            held.get_root()
-                .join(path.to_path_buf())
-                .display()
-                .to_string(),
-        );
+            return refreshed;
+        }
+    };
 
-        match request.run(&quiet, &cancellation) {
+    let common = Common {
+        workspace: root.to_path_buf(),
+        account: carry.account.name(),
+        target: Target::Tracked,
+        offline: false,
+        force: false,
+        concurrency,
+        labels: Labels::default(),
+    };
+    let candidates = common.candidates(carry.workspace).unwrap_or_default();
+    let sources = Sources::new(carry.workspace, carry.account, candidates, false)
+        .ok()
+        .map(|sources| sources.with_concurrency(concurrency));
+
+    let parts = RefreshParts {
+        workspace: carry.workspace,
+        layout: carry.layout,
+        index: carry.index,
+        store,
+        copy: &copy,
+        account: Some(carry.account),
+        sources: sources.as_ref(),
+        runtime: carry.runtime,
+        common: &common,
+        progress: &quiet,
+    };
+    let paths: Vec<std::path::PathBuf> = trees.iter().map(|(_, at)| at.clone()).collect();
+    let results = refresh_many(&parts, &paths, &cancellation);
+
+    for ((path, _), result) in trees.iter().zip(results) {
+        match result {
             Ok(done) => {
                 refreshed.updated += done.updated.len();
                 refreshed.blocked.extend(done.blocked.into_iter().map(|at| {
@@ -638,6 +703,19 @@ fn refresh_trees(
     }
 
     refreshed
+}
+
+/// Names a failure that hit every tree of the run, one line per tree the way a per-tree failure is.
+fn name_error(
+    trees: &[(LayoutPath, std::path::PathBuf)],
+    error: &WriteError,
+    refreshed: &mut RefreshedTrees,
+) {
+    for (path, _) in trees {
+        refreshed
+            .blocked
+            .push(format!("{}: {error}", path.as_str()));
+    }
 }
 
 /// What a run that only wants to know asks for: the plan, and nothing done.

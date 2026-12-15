@@ -3091,10 +3091,9 @@ fn retrack_tree(
     let tree_root = root.join(path.to_path_buf());
     let tree = Tree::open(root, &tree_root).map_err(|error| tree_error(&error))?;
 
-    let target = run
-        .runtime
-        .block_on(read_structure(run.index, store, &target_hash))
-        .map_err(|error| tree_error(&error))?;
+    // A version moved to may be a structure this side has never read, whose directory nodes are not
+    // in the store yet: the reading brings them from the Vaults the run may reach.
+    let target = structure_here(run, store, target_hash)?;
 
     let recorded = run
         .runtime

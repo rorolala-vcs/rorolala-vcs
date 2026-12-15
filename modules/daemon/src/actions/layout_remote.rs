@@ -31,25 +31,6 @@ use super::sync_storage::{Side, carry_blob};
 /// the start of a comment.
 const MARKERS: &[&str] = &["new", "removed"];
 
-/// The smallest log, in bytes, that is compacted for its own sake.
-///
-/// A compaction writes every shard's snapshot down and raises the age beside each log, so what it
-/// costs is a flush per shard rather than a flush per change. Reading a log costs far less than
-/// writing a snapshot, so a layout whose history is short is left alone: below this a log is many
-/// thousands of changes, and replaying them is cheaper than folding them, and a layout that small
-/// is one whose open is a few milliseconds either way.
-const COMPACT_AT: u64 = 1024 * 1024;
-
-/// How many times its own snapshots a log may hold before it is compacted.
-///
-/// What an open replays is the log, and what it reads whole is the snapshots, so the two are the
-/// same kind of cost once the log is longer: a log shorter than the snapshots beside it adds less to
-/// an open than the snapshots do, and one that is longer is most of it. A log no longer than them is
-/// where the fold is worth its flush: at twenty thousand entries a snapshot is about a mebibyte, so
-/// the log is folded back to that every eighteen thousand changes or so, a compaction of under a
-/// tenth of a second, spread over changes that each cost microseconds.
-const LOG_PER_SNAPSHOT: u64 = 1;
-
 /// What became of a request to take or let go of an entry.
 ///
 /// It is the answer of a Vault-side change, and the Workspace reads it to know whether to touch
@@ -214,7 +195,8 @@ impl OwnershipOutcome {
 /// This is the one door a Vault-side action opens the Layout by, which is what makes it the place a
 /// layout that has grown too long a history is folded back down: what an open replays is paid by
 /// every action, and paying it forever is what turns a log kept on purpose into a log nobody can
-/// afford.
+/// afford. A write folds the layout once by itself, so this asks again for one that grew while only
+/// being read.
 pub(crate) fn local_layout(ctx: &ActionContext<'_>) -> Result<Layout, ActionError> {
     let vault = ctx
         .current_vault()
@@ -235,26 +217,9 @@ pub(crate) fn local_layout(ctx: &ActionContext<'_>) -> Result<Layout, ActionErro
         other => ActionError::Store(format!("`{}`: {other}", dir.display())),
     })?;
 
-    compact_if_stale(&layout);
+    layout.compact_if_stale();
 
     Ok(layout)
-}
-
-/// Folds a layout's log into its snapshots when the log has grown past what reading it costs.
-///
-/// A failure here is left to the next action rather than failing this one: a compaction is
-/// maintenance the action did not ask for, and what a bad one costs is an open that replays what it
-/// could not fold, the change that follows is still the change that was asked for. What it may not
-/// do is fail where the action would otherwise succeed, which is why nothing is returned.
-fn compact_if_stale(layout: &Layout) {
-    let sizes = layout.sizes();
-    let stale = sizes.logs > COMPACT_AT.max(sizes.snapshots.saturating_mul(LOG_PER_SNAPSHOT));
-
-    if stale {
-        // The layout is held for the whole of this by every shard's own lock, so a concurrent action
-        // waiting on a shard waits for that shard's compaction and not for all sixteen of them.
-        let _ = layout.compact();
-    }
 }
 
 /// The path the side this action runs on names `id` by, when it names one.

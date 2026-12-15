@@ -19,6 +19,8 @@ use std::process;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use rorolala_layout::MODEL_VERSION_FILE;
+
 use crate::Workspace;
 
 /// The file, inside a copy's container, that names the generation a reader is to open.
@@ -41,12 +43,20 @@ const STAGING: &str = ".staging";
 /// part of the way through writing.
 const LEFTOVER_AGE: Duration = Duration::from_secs(600);
 
-/// The one file a Layout's own directory always holds, which says a directory is a copy of one.
+/// The log file a copy's own directory held before Layouts stated their model version in a file.
 ///
-/// [`Layout::open_existing`](rorolala_layout::Layout::open_existing) is what a reader opens a copy
-/// with, and it refuses a directory that holds none of the Layout's files; this is the name it
-/// looks for first, so asking about it says whether a directory is a copy without opening one.
+/// Such a Layout made all sixteen logs when it was opened, so `log-0.wal` says an old copy is here.
 const FIRST_LOG: &str = "log-0.wal";
+
+/// Whether `dir` holds a Layout's own files, which is what makes a legacy container a copy.
+///
+/// A Layout opened lazily holds only its model version until something is written to a shard, and
+/// a copy from before model versions holds `log-0.wal`. Looking for the two says whether a
+/// directory is a copy without opening a Layout, which would open the copy twice on every read,
+/// while a directory holding neither is not a copy.
+fn holds_layout(dir: &Path) -> bool {
+    dir.join(MODEL_VERSION_FILE).is_file() || dir.join(FIRST_LOG).is_file()
+}
 
 /// The read-only copy of one Vault's Layout, as one Workspace keeps it.
 ///
@@ -88,10 +98,7 @@ impl LayoutCopy {
             return path.is_dir().then_some(path);
         }
 
-        self.container
-            .join(FIRST_LOG)
-            .is_file()
-            .then(|| self.container.clone())
+        holds_layout(&self.container).then(|| self.container.clone())
     }
 
     /// A directory a new generation is to be written into, named so no other run uses it.
@@ -239,7 +246,9 @@ mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::time::SystemTime;
 
+    use rorolala_layout::{Layout, MODEL_VERSION_FILE, MutableData};
     use rorolala_utils_location::Locate as _;
+    use uuid::Uuid;
 
     use crate::Workspace;
 
@@ -322,6 +331,42 @@ mod tests {
 
         assert!(workspace.readonly_layout_copy("vault", "truth").is_none());
 
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_legacy_copy_made_by_a_lazy_layout_is_read_as_it_stands() {
+        let (root, workspace) = scratch("legacy-lazy");
+        let legacy = container(&workspace);
+        fs::create_dir_all(&legacy).unwrap();
+
+        // A container holding none of the Layout's files is not a copy.
+        assert!(workspace.readonly_layout_copy("vault", "truth").is_none());
+
+        // A legacy copy is the container itself, and a lazily opened Layout holds only its model
+        // version until a shard is written to.
+        let layout = Layout::open(&legacy).unwrap();
+        assert!(legacy.join(MODEL_VERSION_FILE).is_file());
+        assert!(!legacy.join("log-0.wal").exists());
+        assert_eq!(
+            workspace.readonly_layout_copy("vault", "truth").as_deref(),
+            Some(legacy.as_path())
+        );
+
+        // A write to a shard other than the first makes that shard's log and still leaves the
+        // directory read as a copy, which a check of `log-0.wal` alone would miss.
+        let id = Uuid::from_u128(0x0100_0000_0000_0000_0000_0000_0000_0001);
+        layout
+            .create_entry(id, MutableData::new(None, [1; 32], String::new()))
+            .unwrap();
+        assert!(legacy.join("log-1.wal").is_file());
+        assert!(!legacy.join("log-0.wal").exists());
+        assert_eq!(
+            workspace.readonly_layout_copy("vault", "truth").as_deref(),
+            Some(legacy.as_path())
+        );
+
+        drop(layout);
         let _ = fs::remove_dir_all(&root);
     }
 

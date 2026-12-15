@@ -448,7 +448,10 @@ impl FileStates {
     #[must_use]
     pub fn under(path: impl AsRef<Path>) -> Self {
         let mut files = BTreeMap::new();
-        collect_files(path.as_ref(), &mut files);
+
+        for file in files_under(path.as_ref()) {
+            files.insert(file.display().to_string(), content_of(&file));
+        }
 
         Self { files }
     }
@@ -494,17 +497,29 @@ impl FileStates {
 ///
 /// A directory is not a file of its own, so it reads as nothing: a tree is recorded as one entry
 /// rather than as the files under it.
-fn content_of(path: &Path) -> Option<String> {
+pub(crate) fn content_of(path: &Path) -> Option<String> {
     key_of_file(path).ok().map(|key| key.hex())
 }
 
-/// Adds every file under `at` to `files`, leaving out the control directories a tree keeps.
-fn collect_files(at: &Path, files: &mut BTreeMap<String, Option<String>>) {
+/// The regular files `at` names, with a directory standing for every work file under it.
+///
+/// A link, a path that is not there and a control directory a tree keeps are left out: an effect is
+/// a file the work holds, and a tree's control files are not work.
+pub(crate) fn files_under(at: &Path) -> Vec<PathBuf> {
+    let mut files = Vec::new();
+    collect_file_paths(at, &mut files);
+
+    files
+}
+
+/// Adds every regular file under `at` to `files`, or `at` itself when it is one, leaving out the
+/// control directories a tree keeps.
+fn collect_file_paths(at: &Path, files: &mut Vec<PathBuf>) {
     let Ok(meta) = fs::symlink_metadata(at) else {
         return;
     };
     if meta.is_file() {
-        files.insert(at.display().to_string(), content_of(at));
+        files.push(at.to_path_buf());
         return;
     }
     if !meta.is_dir() {
@@ -520,7 +535,7 @@ fn collect_files(at: &Path, files: &mut BTreeMap<String, Option<String>>) {
         if name == DATA || name == MARK {
             continue;
         }
-        collect_files(&entry.path(), files);
+        collect_file_paths(&entry.path(), files);
     }
 }
 

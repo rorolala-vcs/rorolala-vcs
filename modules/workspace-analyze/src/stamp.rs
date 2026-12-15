@@ -160,18 +160,25 @@ fn details(_disk: &Path, meta: &fs::Metadata) -> (Option<Time>, Option<Identity>
 /// The change time and identity of the file at `disk`, read through Win32.
 ///
 /// `std` exposes neither the change time nor the file identity, so the file is opened and the two
-/// are read from its handle. A file that cannot be opened keeps the times and length alone, which
-/// is what a metadata read that raced with a removal looks like.
+/// are read from its handle. The handle asks for attributes alone rather than data access: a stamp
+/// probe needs no content, and a read access is what a scanner or another handle's sharing mode
+/// can refuse or slow down. A file that cannot be opened keeps the times and length alone, which is
+/// what a metadata read that raced with a removal looks like.
 #[cfg(windows)]
 fn details(disk: &Path, _meta: &fs::Metadata) -> (Option<Time>, Option<Identity>) {
+    use std::fs::OpenOptions;
+    use std::os::windows::fs::OpenOptionsExt as _;
     use std::os::windows::io::AsRawHandle as _;
 
     use windows_sys::Win32::Storage::FileSystem::{
-        BY_HANDLE_FILE_INFORMATION, FILE_BASIC_INFO, FileBasicInfo, GetFileInformationByHandle,
-        GetFileInformationByHandleEx,
+        BY_HANDLE_FILE_INFORMATION, FILE_BASIC_INFO, FILE_READ_ATTRIBUTES, FileBasicInfo,
+        GetFileInformationByHandle, GetFileInformationByHandleEx,
     };
 
-    let Ok(file) = fs::File::open(disk) else {
+    let Ok(file) = OpenOptions::new()
+        .access_mode(FILE_READ_ATTRIBUTES)
+        .open(disk)
+    else {
         return (None, None);
     };
     let handle = file.as_raw_handle();
@@ -235,4 +242,73 @@ fn filetime(ticks: i64) -> Time {
 #[cfg(not(any(unix, windows)))]
 const fn details(_disk: &Path, _meta: &fs::Metadata) -> (Option<Time>, Option<Identity>) {
     (None, None)
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    use std::fs;
+    use std::path::PathBuf;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use super::{Stamp, Time};
+
+    /// A directory of its own, emptied first so a rerun starts clean.
+    fn scratch(label: &str) -> PathBuf {
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+
+        let dir = std::env::temp_dir().join(format!(
+            "rorolala-workspace-analyze-stamp-{}-{label}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+
+        dir
+    }
+
+    #[test]
+    fn the_stamp_keeps_the_metadata_fields_the_metadata_only_handle_reads() {
+        let dir = scratch("fields");
+        let disk = dir.join("file.txt");
+        fs::write(&disk, b"hello").unwrap();
+
+        let meta = fs::metadata(&disk).unwrap();
+        let stamp = Stamp::of(&disk, &meta);
+
+        assert_eq!(stamp.size(), 5);
+        assert_eq!(stamp.modified(), Time::of(meta.modified().unwrap()));
+        assert!(
+            stamp.change().is_some(),
+            "a metadata-only handle still reports the change time"
+        );
+        assert!(
+            stamp.identity().is_some(),
+            "a metadata-only handle still reports the file identity"
+        );
+        assert_eq!(
+            stamp,
+            Stamp::of(&disk, &meta),
+            "two probes of the same file agree on every field"
+        );
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_different_file_has_a_different_identity() {
+        let dir = scratch("identity");
+        let one = dir.join("one.txt");
+        let two = dir.join("two.txt");
+        fs::write(&one, b"one").unwrap();
+        fs::write(&two, b"two").unwrap();
+
+        let first = Stamp::of(&one, &fs::metadata(&one).unwrap());
+        let second = Stamp::of(&two, &fs::metadata(&two).unwrap());
+
+        assert_ne!(first.identity(), second.identity());
+
+        let _ = fs::remove_dir_all(&dir);
+    }
 }

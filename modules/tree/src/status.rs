@@ -140,11 +140,34 @@ pub fn compare(
     work: &TreeStructure,
     conflicts: &[String],
 ) -> TreeStatus {
-    let mut staged_changes = difference(recorded, staged);
-    detect_renames(&mut staged_changes, recorded, staged, false);
+    // Each structure is read into its nodes once, so a clean tree does not rebuild the same
+    // structure for each side of each comparison. A side that stands as the other does is no
+    // change and no move to look for.
+    let recorded_nodes = nodes_of(recorded);
+    let staged_nodes = nodes_of(staged);
+    let work_nodes = nodes_of(work);
 
-    let mut work_changes = difference(staged, work);
-    let untracked = detect_renames(&mut work_changes, staged, work, true);
+    let same_recorded = recorded == staged;
+    let mut staged_changes = if same_recorded {
+        Vec::new()
+    } else {
+        difference_nodes(recorded_nodes.as_ref(), staged_nodes.as_ref())
+    };
+    if !same_recorded {
+        detect_renames(&mut staged_changes, recorded, staged, false);
+    }
+
+    let same_work = staged == work;
+    let mut work_changes = if same_work {
+        Vec::new()
+    } else {
+        difference_nodes(staged_nodes.as_ref(), work_nodes.as_ref())
+    };
+    let untracked = if same_work {
+        Vec::new()
+    } else {
+        detect_renames(&mut work_changes, staged, work, true)
+    };
 
     TreeStatus {
         staged: staged_changes,
@@ -177,18 +200,26 @@ pub fn diff(before: &TreeStructure, after: &TreeStructure) -> Vec<Change> {
 /// names with the same content, so a subtree both versions share is skipped whole and only the
 /// nodes that differ are looked into. What comes back is the same list of paths either way.
 fn difference(before: &TreeStructure, after: &TreeStructure) -> Vec<Change> {
-    let (Ok(before_nodes), Ok(after_nodes)) = (
-        TreeNodes::from_structure(before),
-        TreeNodes::from_structure(after),
-    ) else {
+    let before_nodes = nodes_of(before);
+    let after_nodes = nodes_of(after);
+
+    difference_nodes(before_nodes.as_ref(), after_nodes.as_ref())
+}
+
+/// The changes from the nodes of `before` to the nodes of `after`, path by path.
+fn difference_nodes(before: Option<&TreeNodes>, after: Option<&TreeNodes>) -> Vec<Change> {
+    #[cfg(test)]
+    DIFFERENCE_WALKS.with(|walks| walks.set(walks.get() + 1));
+
+    let (Some(before_nodes), Some(after_nodes)) = (before, after) else {
         return Vec::new();
     };
 
     let mut changes = Vec::new();
     compare_nodes(
-        &before_nodes,
+        before_nodes,
         before_nodes.root(),
-        &after_nodes,
+        after_nodes,
         after_nodes.root(),
         "",
         &mut changes,
@@ -197,6 +228,38 @@ fn difference(before: &TreeStructure, after: &TreeStructure) -> Vec<Change> {
     changes.sort_by(|left, right| left.path.cmp(&right.path));
 
     changes
+}
+
+/// The nodes `structure` is made of, or nothing when it cannot be read into them.
+fn nodes_of(structure: &TreeStructure) -> Option<TreeNodes> {
+    #[cfg(test)]
+    NODE_BUILDS.with(|builds| builds.set(builds.get() + 1));
+
+    TreeNodes::from_structure(structure).ok()
+}
+
+#[cfg(test)]
+thread_local! {
+    /// How many structures a comparison built nodes for on this test thread.
+    static NODE_BUILDS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// How many node walks a comparison made on this test thread.
+    static DIFFERENCE_WALKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Clears what a test thread counted before a comparison.
+#[cfg(test)]
+fn reset_counts() {
+    NODE_BUILDS.with(|builds| builds.set(0));
+    DIFFERENCE_WALKS.with(|walks| walks.set(0));
+}
+
+/// How many node builds and walks the comparison on this test thread made.
+#[cfg(test)]
+fn counts() -> (usize, usize) {
+    (
+        NODE_BUILDS.with(std::cell::Cell::get),
+        DIFFERENCE_WALKS.with(std::cell::Cell::get),
+    )
 }
 
 /// Walks the nodes two versions are made of, skipping a subtree whose key both share.
@@ -661,7 +724,7 @@ mod tests {
     use rorolala_storage::Key;
     use uuid::Uuid;
 
-    use super::{ChangeKind, compare, conflict_copy};
+    use super::{ChangeKind, TreeStatus, compare, conflict_copy};
     use crate::structure::{EntryKind, EntryRecord, FileMode, TreeEntry, TreeStructure};
 
     /// A key standing for content a test does not need to store.
@@ -909,6 +972,43 @@ mod tests {
         let status = compare(&recorded, &recorded, &recorded, &[]);
 
         assert!(status.is_clean());
+    }
+
+    /// A clean tree is read into its nodes once per structure and walked not at all, and it says
+    /// the same nothing it said before.
+    #[test]
+    fn a_clean_tree_is_read_into_nodes_once_and_keeps_its_answer() {
+        let structure = tree(&[
+            ("a.psd", 1),
+            ("art/b.psd", 2),
+            ("art/deep/c.psd", 3),
+            ("renders/d.psd", 4),
+        ]);
+
+        super::reset_counts();
+        let status = compare(&structure, &structure, &structure, &[]);
+
+        assert_eq!(super::counts(), (3, 0));
+        assert_eq!(status, TreeStatus::default());
+        assert!(status.is_clean());
+    }
+
+    /// A tree with changes on both sides builds each structure's nodes once and walks only the
+    /// comparisons that can hold a change.
+    #[test]
+    fn a_changed_tree_builds_each_structure_once() {
+        let recorded = tree(&[("a.psd", 1), ("b.psd", 2)]);
+        let staged = tree(&[("a.psd", 1), ("b.psd", 3)]);
+        let work = tree(&[("a.psd", 1), ("b.psd", 3), ("c.psd", 4)]);
+
+        super::reset_counts();
+        let status = compare(&recorded, &staged, &work, &[]);
+
+        assert_eq!(super::counts(), (3, 2));
+        assert_eq!(status.staged.len(), 1);
+        assert_eq!(status.unstaged, Vec::new());
+        assert_eq!(status.untracked.len(), 1);
+        assert_eq!(status.untracked[0].path, "c.psd");
     }
 }
 

@@ -32,10 +32,12 @@ use crate::{Creator, Hash, Message, Variant, Version};
 mod backend;
 mod object;
 mod pack;
+mod summary;
 
 pub use object::{VCSIndexKind, VCSWrite};
 use pack::Source;
 pub use pack::{CollectPlan, CollectReport, VCSIndexBatch};
+pub use summary::{VCSIndexSummary, key_set_digest};
 
 // The laying-out and the collecting say their work through a `Progress`, so the type a caller
 // hands in is named here rather than making a caller reach into the crate it comes from.

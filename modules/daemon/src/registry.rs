@@ -74,6 +74,7 @@ pub fn build_action_registry() -> Vec<std::option::Option<std::boxed::Box<dyn Ac
         std::option::Option::Some(std::boxed::Box::new(ActionRemoveRemotePath)),
         std::option::Option::Some(std::boxed::Box::new(ActionSyncTree)),
         std::option::Option::Some(std::boxed::Box::new(ActionCapabilities)),
+        std::option::Option::Some(std::boxed::Box::new(ActionRemotePresence)),
     ]
 }
 
@@ -94,6 +95,7 @@ pub const APIS: &[(&str, u16, u16)] = &[
     ("ls-remote", 1, 6),
     ("move-remote-path", 1, 13),
     ("read-remote-index", 1, 9),
+    ("remote-presence", 1, 22),
     ("remove-remote-path", 1, 19),
     ("request-ownership", 1, 11),
     ("set-remote-version", 1, 15),

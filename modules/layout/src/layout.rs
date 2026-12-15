@@ -22,13 +22,22 @@
 //! from where it had got to, so a compaction **ages** the log: a reader holding an offset into the
 //! age before it starts again from the beginning.
 //!
-//! Reads are answered from memory. Opening the layout reads every shard's snapshot and replays its
-//! log into memory, and [`Layout::refresh`] replays whatever has been appended since, so a reader
-//! that wants what another process has just written calls it, and a reader that does not pays
-//! nothing.
+//! Reads are answered from memory. Opening the layout reads the snapshot of every shard that has
+//! one and replays its log into memory, and [`Layout::refresh`] replays whatever has been appended
+//! since, so a reader that wants what another process has just written calls it, and a reader that
+//! does not pays nothing. A shard with nothing written down yet is opened only when it gets
+//! something to write or to read, so opening a layout pays for the shards it holds rather than for
+//! all sixteen.
+//!
+//! A log that has grown past what replaying it costs is folded into its snapshot on its own: the
+//! first write a [`Layout`] makes checks the sizes of its logs and snapshots and compacts when the
+//! logs have outgrown them. Opening and reading never compact, so a reader that only reads leaves
+//! the files as they are, and a layout being read beside writers is rewritten only by a write.
 
 use std::collections::HashMap;
+use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard};
 
 use uuid::Uuid;
@@ -52,6 +61,25 @@ const LOG_SUFFIX: &str = ".wal";
 const SNAPSHOT_PREFIX: &str = "snap-";
 const SNAPSHOT_SUFFIX: &str = ".bin";
 
+/// The smallest log, in bytes, that is compacted for its own sake.
+///
+/// A compaction writes every shard's snapshot down and raises the age beside each log, so what it
+/// costs is a flush per shard rather than a flush per change. Reading a log costs far less than
+/// writing a snapshot, so a layout whose history is short is left alone: below this a log is many
+/// thousands of changes, and replaying them is cheaper than folding them, and a layout that small
+/// is one whose open is a few milliseconds either way.
+const COMPACT_AT: u64 = 1024 * 1024;
+
+/// How many times its own snapshots a log may hold before it is compacted.
+///
+/// What an open replays is the log, and what it reads whole is the snapshots, so the two are the
+/// same kind of cost once the log is longer: a log shorter than the snapshots beside it adds less to
+/// an open than the snapshots do, and one that is longer is most of it. A log no longer than them is
+/// where the fold is worth its flush: at twenty thousand entries a snapshot is about a mebibyte, so
+/// the log is folded back to that every eighteen thousand changes or so, a compaction of under a
+/// tenth of a second, spread over changes that each cost microseconds.
+const LOG_PER_SNAPSHOT: u64 = 1;
+
 /// A layout, kept in a directory and answered from memory.
 pub struct Layout {
     /// The directory the layout is kept in.
@@ -62,12 +90,21 @@ pub struct Layout {
 
     /// Which path names which `Uuid`, kept in step with the shards.
     index: RwLock<Index>,
+
+    /// Whether the first write has already checked whether the logs need compacting.
+    ///
+    /// Only the first write a layout handle makes checks: a run that writes many changes pays for
+    /// one look at the directory rather than one per change, and the next command opens the layout
+    /// again and checks again. Reads never check.
+    post_write_checked: AtomicBool,
 }
 
 /// One shard: the log of its changes, and everything about the `Uuid`s in it.
 struct Shard {
-    /// The log this shard's changes are appended to.
-    log: ShardLog,
+    /// The log this shard's changes are appended to, once the shard has something written down or
+    /// is written to; `None` while a shard with no snapshot and no log is only a place a change
+    /// could go.
+    log: Option<ShardLog>,
 
     /// What each `Uuid` in this shard is: its path and what it holds.
     slots: HashMap<Uuid, Slot>,
@@ -113,10 +150,13 @@ pub struct LayoutSizes {
 }
 
 impl Layout {
-    /// Opens the layout kept in `dir`, making the directory and its shards if they are not there.
+    /// Opens the layout kept in `dir`, making the directory and its model version if they are not
+    /// there.
     ///
-    /// Every shard's snapshot is read and its log replayed into memory, so what is answered
-    /// afterwards is the layout as the two describe it at the moment it was opened.
+    /// Every shard that has a snapshot or a non-empty log is read and replayed into memory, so what
+    /// is answered afterwards is the layout as the two describe it at the moment it was opened. A
+    /// shard with nothing written down is left empty, and its log is made when it is first written
+    /// to, so opening a layout does not create sixteen empty logs.
     ///
     /// `open` makes what it does not find, so a reader may not ask it about a copy it did not make:
     /// see [`Layout::open_existing`].
@@ -152,7 +192,9 @@ impl Layout {
     /// the two are written by a compaction in the order that makes them a pair only together: a
     /// snapshot written down whole and the log emptied after it. Read apart, an open that fell
     /// between the two would answer a layout missing every change the compaction had just folded
-    /// into the snapshot it did not see.
+    /// into the snapshot it did not see. A shard with neither a snapshot nor a non-empty log has
+    /// nothing to read under that lock, so no handle is opened for it until a write or a refresh
+    /// finds something there.
     ///
     /// # Errors
     ///
@@ -169,13 +211,26 @@ impl Layout {
         // would misread are refused here, while the directory is still untouched.
         crate::version::check(&dir, create)?;
 
+        let mut any_layout_file = false;
         let mut shards = Vec::with_capacity(SHARD_COUNT);
         for shard in 0..SHARD_COUNT {
-            let path = log_path(&dir, shard);
+            let (snapshot_there, log_length) = shard_files(&dir, shard)?;
+            any_layout_file |= snapshot_there || log_length.is_some();
+
+            // A shard with nothing written down has no snapshot to decode and no log to replay, and
+            // holding no handle for it is what keeps an open from paying for fifteen empty shards.
+            if !snapshot_there && log_length.is_none_or(|length| length == 0) {
+                shards.push(RwLock::new(Shard {
+                    log: None,
+                    slots: HashMap::new(),
+                }));
+                continue;
+            }
+
             let mut log = if create {
-                ShardLog::open(&path)?
+                ShardLog::open(&log_path(&dir, shard))?
             } else {
-                ShardLog::open_existing(&path)?
+                ShardLog::open_existing(&log_path(&dir, shard))?
             };
 
             let (snapshot, appended) = log.read_whole(&snapshot_path(&dir, shard))?;
@@ -187,7 +242,23 @@ impl Layout {
             let read = replay(&appended, &mut slots, &mut Vec::new())?;
             log.advance(read as u64);
 
-            shards.push(RwLock::new(Shard { log, slots }));
+            shards.push(RwLock::new(Shard {
+                log: Some(log),
+                slots,
+            }));
+        }
+
+        // An open that found none of the Layout's own files in the directory is the "nothing was
+        // fetched" refusal a reader of a copy relies on. The model version is a Layout file too: a
+        // layout that was made and nothing written to holds it and no log, and it is a Layout.
+        if !create
+            && !any_layout_file
+            && !dir.join(crate::version::MODEL_VERSION_FILE).try_exists()?
+        {
+            return Err(LayoutError::Io(io::Error::new(
+                io::ErrorKind::NotFound,
+                format!("no Layout files in `{}`", dir.display()),
+            )));
         }
 
         let index = derived_index(&shards);
@@ -196,6 +267,7 @@ impl Layout {
             dir,
             shards,
             index: RwLock::new(index),
+            post_write_checked: AtomicBool::new(false),
         })
     }
 
@@ -271,30 +343,87 @@ impl Layout {
     /// Reads and applies every change appended since the last read.
     ///
     /// It is what makes a reader see what another writer has just written, and what opening does to
-    /// read the logs back. A record that is not all there, a write a crash cut short, stops the
-    /// read where it began rather than failing, so what was written whole is what is applied.
+    /// read the logs back. A shard that was empty when this layout opened is opened here when it
+    /// now has a snapshot or a non-empty log, so a writer that created a shard after this reader
+    /// opened the layout is still seen. A record that is not all there, a write a crash cut short,
+    /// stops the read where it began rather than failing, so what was written whole is what is
+    /// applied.
     ///
     /// # Errors
     ///
     /// Returns [`LayoutError::Io`] if a log could not be read, and [`LayoutError::Malformed`] if a
     /// whole record on disk is not one this build wrote.
     pub fn refresh(&self) -> Result<(), LayoutError> {
-        for shard in 0..SHARD_COUNT {
-            let records = {
-                let mut held = lock_write(&self.shards[shard]);
-                let bytes = held.log.poll()?;
+        for (shard, shard_lock) in self.shards.iter().enumerate() {
+            let (restored, records) = {
+                let mut held = lock_write(shard_lock);
 
+                let (bytes, snapshot) = if let Some(mut log) = held.log.take() {
+                    let polled = log.poll()?;
+                    held.log = Some(log);
+
+                    (polled, None)
+                } else {
+                    let (snapshot_there, log_length) = shard_files(&self.dir, shard)?;
+                    if !snapshot_there && log_length.is_none_or(|length| length == 0) {
+                        // Nothing has been written down for this shard yet, so it stays empty and
+                        // unopened until something is.
+                        continue;
+                    }
+
+                    // This shard was empty when the layout opened, so its log is opened here and
+                    // its snapshot, if another run has compacted one, is read with the log after it
+                    // under the same lock.
+                    let mut log = ShardLog::open_existing(&log_path(&self.dir, shard))?;
+                    let (snapshot, appended) = log.read_whole(&snapshot_path(&self.dir, shard))?;
+                    held.log = Some(log);
+
+                    (appended, Some(snapshot))
+                };
+
+                let opened_lazily = snapshot.is_some();
+                if let Some(snapshot) = snapshot
+                    && !snapshot.is_empty()
+                {
+                    held.slots = crate::snapshot::decode(&snapshot)?;
+                }
+
+                // A shard opened lazily had no memory before this read, so what its snapshot and
+                // log describe is put into the index from the slots as they stand rather than from
+                // records this handle never saw written. Records of a shard already open are
+                // applied to the index as before.
                 let mut records = Vec::new();
-                let read = replay(&bytes, &mut held.slots, &mut records)?;
-                held.log.advance(read as u64);
+                let read = if opened_lazily {
+                    replay(&bytes, &mut held.slots, &mut Vec::new())?
+                } else {
+                    replay(&bytes, &mut held.slots, &mut records)?
+                };
+                if let Some(log) = held.log.as_mut() {
+                    log.advance(read as u64);
+                }
 
-                records
+                let restored = opened_lazily.then(|| {
+                    held.slots
+                        .iter()
+                        .filter_map(|(id, slot)| slot.path.clone().map(|path| (path, *id)))
+                        .collect::<Vec<_>>()
+                });
+
+                drop(held);
+                (restored, records)
             };
 
             let mut index = lock_write(&self.index);
-            for record in &records {
-                apply_index(&mut index, record)?;
+            if let Some(bindings) = restored {
+                for (path, id) in bindings {
+                    index.bind(path, id);
+                }
+            } else {
+                for record in &records {
+                    apply_index(&mut index, record)?;
+                }
             }
+            drop(index);
         }
 
         Ok(())
@@ -314,16 +443,28 @@ impl Layout {
     /// is being compacted, never globally; and because what is still in the log is folded into the
     /// snapshot before the log is emptied, a writer's change is never one the compaction did not see.
     ///
+    /// What another writer has appended since this handle last read is read in first, which also
+    /// opens any shard this handle left unopened when it was empty. A compaction therefore folds
+    /// every change that was already written down when it ran, not only the shards this handle
+    /// happened to have open.
+    ///
     /// # Errors
     ///
     /// Returns why a snapshot could not be written or a log could not be emptied.
     pub fn compact(&self) -> Result<(), LayoutError> {
-        for shard in 0..SHARD_COUNT {
-            let mut held = lock_write(&self.shards[shard]);
+        self.refresh()?;
+
+        for (shard, shard_lock) in self.shards.iter().enumerate() {
+            let mut held = lock_write(shard_lock);
 
             let mut done = Vec::new();
             {
                 let Shard { log, slots } = &mut *held;
+                let Some(log) = log.as_mut() else {
+                    // The refresh above left this shard empty: it has no snapshot and no log to
+                    // fold, and opening a handle for it would only say so.
+                    continue;
+                };
                 log.compact(|remaining| {
                     replay(remaining, slots, &mut done)?;
                     crate::snapshot::write(&snapshot_path(&self.dir, shard), slots)
@@ -338,6 +479,29 @@ impl Layout {
         }
 
         Ok(())
+    }
+
+    /// Compacts the layout when its logs have grown past what replaying them costs.
+    ///
+    /// A log is compacted when the logs together hold more than 1 MiB and more than the snapshots
+    /// beside them: what an open replays is the log, and what it reads whole is the snapshots, so
+    /// folding a short log costs more than the replay it saves. The check is what a write makes
+    /// once, on its first successful write through this layout handle, and what a caller that
+    /// opens a layout it is about to change asks before it does. Reading never checks.
+    ///
+    /// A failure is left to the next attempt rather than reported: the change that led here is
+    /// already written, and a compaction is maintenance the caller did not ask for. What a failed
+    /// compaction costs is an open that replays what it could not fold.
+    pub fn compact_if_stale(&self) {
+        let sizes = self.sizes();
+        let stale = sizes.logs > COMPACT_AT.max(sizes.snapshots.saturating_mul(LOG_PER_SNAPSHOT));
+
+        if stale {
+            // The layout is held for the whole of this by every shard's own lock, so a concurrent
+            // action waiting on a shard waits for that shard's compaction and not for all sixteen
+            // of them.
+            let _ = self.compact();
+        }
     }
 
     /// Binds `path` to `id`.
@@ -543,15 +707,43 @@ impl Layout {
     #[must_use]
     pub fn entries(&self) -> Vec<(Uuid, MutableData)> {
         let mut all = Vec::new();
+        self.for_each_entry(|id, data| all.push((id, data.clone())));
+
+        all
+    }
+
+    /// Calls `visit` for every entry with what it holds, one shard at a time, without copying it.
+    ///
+    /// It is what a caller that reads every entry to build something of its own wants: a listing
+    /// that has no use for a copy of what each entry holds, or a check that only needs the `Uuid`s.
+    /// Each shard is held only while its own entries are visited, so one shard's lock is not kept
+    /// across another shard's read.
+    pub fn for_each_entry(&self, mut visit: impl FnMut(Uuid, &MutableData)) {
         for shard in &self.shards {
             for (id, slot) in &lock_read(shard).slots {
                 if let Some(data) = &slot.data {
-                    all.push((*id, data.clone()));
+                    visit(*id, data);
                 }
             }
         }
+    }
 
-        all
+    /// Calls `visit` for every entry with the path it is at and what it holds, one shard at a time.
+    ///
+    /// The path is read from the same slot as the data, rather than looked up again by `Uuid`, so
+    /// a caller building a listing pays one shard lock per shard rather than one index lock per
+    /// entry. An entry at no path is visited with `None`.
+    pub fn entries_with_paths(
+        &self,
+        mut visit: impl FnMut(Uuid, &MutableData, Option<&LayoutPath>),
+    ) {
+        for shard in &self.shards {
+            for (id, slot) in &lock_read(shard).slots {
+                if let Some(data) = &slot.data {
+                    visit(*id, data, slot.path.as_ref());
+                }
+            }
+        }
     }
 
     /// What is half-made: entries no path names, and paths that name no entry.
@@ -588,11 +780,45 @@ impl Layout {
     /// The append is what makes the change durable; applying it is what makes it visible here. A
     /// change another process appended is not this call's to apply, [`refresh`](Self::refresh) is.
     fn change(&self, record: &Record) -> Result<(), LayoutError> {
-        lock_write(&self.shards[shard_of(record.id())])
-            .log
-            .append(&record.encode())?;
+        self.append_to_shard(shard_of(record.id()), &record.encode())?;
+        self.apply(record)?;
+        self.after_write();
 
-        self.apply(record)
+        Ok(())
+    }
+
+    /// Appends `bytes` to `shard`'s log, opening that log first when the shard was empty at open.
+    ///
+    /// A shard with nothing written down holds no log handle until its first write, which is what
+    /// keeps opening a layout from making sixteen logs; the write is where the handle and the file
+    /// come into being.
+    fn append_to_shard(&self, shard: usize, bytes: &[u8]) -> Result<(), LayoutError> {
+        let mut held = lock_write(&self.shards[shard]);
+        if held.log.is_none() {
+            held.log = Some(ShardLog::open(&log_path(&self.dir, shard))?);
+        }
+        // UNWRAP: the log above was just opened when it was not there.
+        held.log
+            .as_mut()
+            .expect("the shard's log is open")
+            .append(bytes)?;
+        drop(held);
+
+        Ok(())
+    }
+
+    /// Checks the logs once, on the first successful write this handle makes.
+    ///
+    /// The check is one-shot so a run that records many changes pays for one look at the directory
+    /// rather than one per change; the next command opens the layout again and checks again. It is
+    /// only a write path: opening and reading never compact, so a reader leaves the files as it
+    /// found them.
+    fn after_write(&self) {
+        if self.post_write_checked.swap(true, Ordering::AcqRel) {
+            return;
+        }
+
+        self.compact_if_stale();
     }
 
     /// Makes `record` true in memory.
@@ -790,6 +1016,9 @@ impl Batch<'_> {
 
     /// Writes every change down: one read of what others wrote, one flushed write per shard.
     ///
+    /// The first successful commit of a layout handle checks whether the logs have grown past what
+    /// replaying them costs and compacts them, as the first single change does.
+    ///
     /// # Errors
     ///
     /// Returns whatever reading what others wrote, or writing a shard, fails with.
@@ -817,12 +1046,14 @@ impl Batch<'_> {
             for record in &records {
                 bytes.extend_from_slice(&record.encode());
             }
-            lock_write(&layout.shards[shard]).log.append(&bytes)?;
+            layout.append_to_shard(shard, &bytes)?;
 
             for record in &records {
                 layout.apply(record)?;
             }
         }
+
+        layout.after_write();
 
         Ok(())
     }
@@ -998,6 +1229,22 @@ fn log_path(dir: &Path, shard: usize) -> PathBuf {
     dir.join(log_name(shard))
 }
 
+/// Whether the snapshot of `shard` is there and how many bytes its log holds, or `None` when the
+/// log is not there.
+///
+/// This is what tells an empty shard from one with something to read: a shard with no snapshot and
+/// no log bytes has nothing to decode or replay, so opening it costs no file handles.
+fn shard_files(dir: &Path, shard: usize) -> io::Result<(bool, Option<u64>)> {
+    let snapshot_there = snapshot_path(dir, shard).try_exists()?;
+    let log_length = match std::fs::metadata(log_path(dir, shard)) {
+        Ok(meta) => Some(meta.len()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+        Err(error) => return Err(error),
+    };
+
+    Ok((snapshot_there, log_length))
+}
+
 /// How many bytes the file at `path` holds, or none when it is not there.
 fn size_of(path: &Path) -> u64 {
     std::fs::metadata(path).map_or(0, |meta| meta.len())
@@ -1015,12 +1262,12 @@ fn lock_write<T>(lock: &RwLock<T>) -> RwLockWriteGuard<'_, T> {
 
 #[cfg(test)]
 mod tests {
-    use std::path::PathBuf;
+    use std::path::{Path, PathBuf};
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     use uuid::Uuid;
 
-    use super::Layout;
+    use super::{COMPACT_AT, Layout, SHARD_COUNT, log_path, shard_of};
     use crate::data::MutableData;
     use crate::error::LayoutError;
     use crate::path::LayoutPath;
@@ -1052,6 +1299,23 @@ mod tests {
     /// The seed a `Uuid` is written down with, so a test can say what an entry should hold.
     fn seed_of(id: Uuid) -> u8 {
         u8::try_from(id.as_u128() % 256).unwrap_or_default()
+    }
+
+    /// A layout whose log is past the compaction threshold, left uncompacted.
+    ///
+    /// The first write consumes the one-shot threshold check before the log has grown, so the
+    /// large write after it is not checked and leaves a long log for a later open to meet.
+    fn layout_with_long_log(dir: &Path) -> (Layout, Uuid) {
+        let layout = Layout::open(dir).unwrap();
+        let id = Uuid::from_u128(0x0102_0304_0506_0708_090a_0b0c_0d0e_0f11);
+        let big = "x".repeat(usize::try_from(COMPACT_AT).unwrap_or_default() + 1);
+
+        layout.create_entry(id, data(seed_of(id))).unwrap();
+        layout
+            .update_entry(id, MutableData::new(Some("alice".to_owned()), [1; 32], big))
+            .unwrap();
+
+        (layout, id)
     }
 
     #[test]
@@ -1150,7 +1414,28 @@ mod tests {
     }
 
     #[test]
-    fn a_layout_that_is_there_opens_for_reading_as_it_is() {
+    fn an_empty_layout_written_down_opens_for_reading_as_it_is() {
+        let dir = scratch("empty-existing");
+        {
+            let layout = Layout::open(&dir).unwrap();
+            // A layout with nothing written to it states its version and nothing else: the shard
+            // logs are made by writes, not by the open that makes the layout.
+            assert_eq!(layout.sizes().logs, 0);
+            assert_eq!(layout.sizes().snapshots, 0);
+        }
+
+        let layout = Layout::open_existing(&dir).unwrap();
+
+        assert_eq!(layout.entries(), Vec::new());
+        assert_eq!(layout.paths(), Vec::new());
+        assert!(
+            (0..SHARD_COUNT).all(|shard| !log_path(&dir, shard).exists()),
+            "reading an empty layout made a shard log"
+        );
+    }
+
+    #[test]
+    fn a_single_entry_layout_opens_for_reading_as_it_is() {
         let dir = scratch("read-only");
         let id = Uuid::from_u128(8);
 
@@ -1162,8 +1447,104 @@ mod tests {
 
         let layout = Layout::open_existing(&dir).unwrap();
 
+        assert_eq!(layout.entries(), vec![(id, data(8))]);
+        assert_eq!(layout.paths(), vec![(path("a.txt"), id)]);
         assert_eq!(layout.id_of(&path("a.txt")), Some(id));
         assert_eq!(layout.entry(id), Some(data(8)));
+    }
+
+    #[test]
+    fn a_shard_left_unopened_is_written_when_it_is_first_changed() {
+        let dir = scratch("lazy-write");
+        let id = Uuid::from_u128(0x0102_0304_0506_0708_090a_0b0c_0d0e_0f10);
+        let shard = shard_of(id);
+
+        let writer = Layout::open(&dir).unwrap();
+        let reader = Layout::open_existing(&dir).unwrap();
+
+        assert_eq!(writer.sizes().logs, 0);
+        assert!(
+            (0..SHARD_COUNT).all(|each| !log_path(&dir, each).exists()),
+            "opening an empty layout made a shard log"
+        );
+
+        writer.create_entry(id, data(seed_of(id))).unwrap();
+        writer.create_path(&path("lazy.txt"), id).unwrap();
+
+        // Only the shard written to has a log; the other fifteen stay unopened and absent.
+        let written: Vec<usize> = (0..SHARD_COUNT)
+            .filter(|&each| log_path(&dir, each).exists())
+            .collect();
+        assert_eq!(
+            written,
+            vec![shard],
+            "a write opened more than the shard it wrote to"
+        );
+
+        // The reader opened before the write meets it on refresh, which opens that shard on demand.
+        assert!(
+            reader.entry(id).is_none(),
+            "a reader saw a write before refreshing"
+        );
+        reader.refresh().unwrap();
+        assert_eq!(reader.entry(id), Some(data(seed_of(id))));
+        assert_eq!(reader.path_of(id), Some(path("lazy.txt")));
+        assert_eq!(reader.id_of(&path("lazy.txt")), Some(id));
+
+        // And a fresh open sees the same, with no other shard having gained a log.
+        let reopened = Layout::open_existing(&dir).unwrap();
+        assert_eq!(reopened.entry(id), Some(data(seed_of(id))));
+        assert_eq!(reopened.id_of(&path("lazy.txt")), Some(id));
+        let still: Vec<usize> = (0..SHARD_COUNT)
+            .filter(|&each| log_path(&dir, each).exists())
+            .collect();
+        assert_eq!(
+            still,
+            vec![shard],
+            "reading the layout made another shard's log"
+        );
+    }
+
+    #[test]
+    fn a_reader_that_opened_an_empty_layout_sees_a_shard_compacted_by_another() {
+        let dir = scratch("lazy-compacted");
+        let id = Uuid::from_u128(0x1112_1314_1516_1718_191a_1b1c_1d1e_1f20);
+
+        let reader = Layout::open(&dir).unwrap();
+        let writer = Layout::open(&dir).unwrap();
+        writer.create_entry(id, data(seed_of(id))).unwrap();
+        writer.create_path(&path("compacted.txt"), id).unwrap();
+        writer.compact().unwrap();
+
+        assert_eq!(writer.sizes().logs, 0);
+        assert!(writer.sizes().snapshots > 0, "the writer wrote no snapshot");
+
+        // The shard the reader never opened now holds only a snapshot, so its memory and its index
+        // both have to come from the snapshot rather than from records the reader saw written.
+        reader.refresh().unwrap();
+        assert_eq!(reader.entry(id), Some(data(seed_of(id))));
+        assert_eq!(reader.id_of(&path("compacted.txt")), Some(id));
+        assert_eq!(reader.path_of(id), Some(path("compacted.txt")));
+    }
+
+    #[test]
+    fn a_compaction_reaches_shards_left_unopened_by_its_handle() {
+        let dir = scratch("lazy-compact-open");
+        let id = Uuid::from_u128(0x2122_2324_2526_2728_292a_2b2c_2d2e_2f30);
+
+        // A compactor that opened the layout before anything was written has every shard empty.
+        let compactor = Layout::open(&dir).unwrap();
+        let writer = Layout::open(&dir).unwrap();
+        writer.create_entry(id, data(seed_of(id))).unwrap();
+        writer.create_path(&path("compactor.txt"), id).unwrap();
+
+        // Compacting folds the shard the writer created even though this handle never opened it.
+        compactor.compact().unwrap();
+
+        assert_eq!(compactor.sizes().logs, 0);
+        assert!(compactor.sizes().snapshots > 0, "no snapshot was written");
+        assert_eq!(compactor.entry(id), Some(data(seed_of(id))));
+        assert_eq!(compactor.id_of(&path("compactor.txt")), Some(id));
     }
 
     #[test]
@@ -1340,6 +1721,155 @@ mod tests {
         // A shard whose log is empty has nothing to fold, and asking again changes nothing.
         layout.compact().unwrap();
         assert_eq!(layout.sizes(), after);
+    }
+
+    #[test]
+    fn the_first_write_past_the_log_threshold_compacts_the_layout() {
+        let dir = scratch("first-write-compact");
+        let id = Uuid::from_u128(60);
+        let big = "x".repeat(usize::try_from(COMPACT_AT).unwrap_or_default() + 1);
+        let layout = Layout::open(&dir).unwrap();
+
+        layout
+            .create_entry(id, MutableData::new(Some("alice".to_owned()), [9; 32], big))
+            .unwrap();
+
+        let after = layout.sizes();
+        assert_eq!(
+            after.logs, 0,
+            "the first write past the threshold left its log unfolded"
+        );
+        assert!(after.snapshots > 0, "no snapshot was written");
+        assert_eq!(layout.entry(id).map(|held| held.version()), Some([9; 32]));
+
+        let reopened = Layout::open_existing(&dir).unwrap();
+        assert_eq!(reopened.entry(id).map(|held| held.version()), Some([9; 32]));
+    }
+
+    #[test]
+    fn the_first_batch_commit_past_the_log_threshold_compacts_the_layout() {
+        let dir = scratch("first-commit-compact");
+        let id = Uuid::from_u128(61);
+        let big = "x".repeat(usize::try_from(COMPACT_AT).unwrap_or_default() + 1);
+        let layout = Layout::open(&dir).unwrap();
+
+        let mut batch = layout.batch();
+        batch
+            .create_entry(
+                id,
+                MutableData::new(Some("alice".to_owned()), [10; 32], big),
+            )
+            .unwrap();
+        batch.commit().unwrap();
+
+        let after = layout.sizes();
+        assert_eq!(
+            after.logs, 0,
+            "the first commit past the threshold left its log unfolded"
+        );
+        assert!(after.snapshots > 0, "no snapshot was written");
+        assert_eq!(layout.entry(id).map(|held| held.version()), Some([10; 32]));
+    }
+
+    #[test]
+    fn a_layout_opened_with_a_long_log_compacts_on_its_first_write() {
+        let dir = scratch("long-log-first-write");
+        let (writer, id) = layout_with_long_log(&dir);
+        let before = writer.sizes();
+        assert!(
+            before.logs > COMPACT_AT,
+            "the log was not past the threshold"
+        );
+        assert_eq!(before.snapshots, 0, "the long log was compacted early");
+        drop(writer);
+
+        let layout = Layout::open(&dir).unwrap();
+        assert_eq!(
+            layout.sizes(),
+            before,
+            "opening the layout compacted its log"
+        );
+
+        layout.update_entry(id, data(seed_of(id))).unwrap();
+
+        let after = layout.sizes();
+        assert_eq!(after.logs, 0, "the first write left the long log unfolded");
+        assert!(after.snapshots > 0, "the first write compacted nothing");
+        assert_eq!(layout.entry(id), Some(data(seed_of(id))));
+
+        let reopened = Layout::open_existing(&dir).unwrap();
+        assert_eq!(reopened.entry(id), Some(data(seed_of(id))));
+        assert_eq!(reopened.sizes().logs, 0);
+    }
+
+    #[test]
+    fn a_read_only_open_of_a_long_log_does_not_compact_it() {
+        let dir = scratch("long-log-read");
+        let (writer, id) = layout_with_long_log(&dir);
+        let before = writer.sizes();
+        assert!(
+            before.logs > COMPACT_AT,
+            "the log was not past the threshold"
+        );
+        assert_eq!(before.snapshots, 0, "the long log was compacted early");
+        drop(writer);
+
+        let reader = Layout::open_existing(&dir).unwrap();
+        assert_eq!(
+            reader.sizes(),
+            before,
+            "opening for reading compacted the log"
+        );
+        assert_eq!(reader.entry(id).map(|held| held.version()), Some([1; 32]));
+        assert_eq!(reader.entries().len(), 1);
+        reader.refresh().unwrap();
+        assert_eq!(reader.sizes(), before, "reading compacted the log");
+    }
+
+    #[test]
+    fn only_the_first_write_of_a_layout_checks_the_threshold() {
+        let dir = scratch("one-shot-check");
+        let (layout, id) = layout_with_long_log(&dir);
+        let sizes = layout.sizes();
+
+        assert!(sizes.logs > COMPACT_AT, "the log is not past the threshold");
+        assert_eq!(
+            sizes.snapshots, 0,
+            "a later write checked the threshold a second time"
+        );
+        assert_eq!(layout.entry(id).map(|held| held.version()), Some([1; 32]));
+    }
+
+    #[test]
+    fn streaming_every_entry_matches_the_whole_listing_and_its_paths() {
+        let layout = Layout::open(scratch("iterate")).unwrap();
+        let placed = Uuid::from_u128(71);
+        let unplaced = Uuid::from_u128(72);
+
+        layout.create_entry(placed, data(71)).unwrap();
+        layout.create_path(&path("a/b.txt"), placed).unwrap();
+        layout.create_entry(unplaced, data(72)).unwrap();
+
+        let mut listed = layout.entries();
+        listed.sort_by_key(|(id, _)| *id);
+
+        let mut streamed = Vec::new();
+        layout.for_each_entry(|id, data| streamed.push((id, data.clone())));
+        streamed.sort_by_key(|(id, _)| *id);
+        assert_eq!(streamed, listed);
+
+        let mut with_paths = Vec::new();
+        layout.entries_with_paths(|id, data, path| {
+            with_paths.push((id, data.clone(), path.cloned()));
+        });
+        with_paths.sort_by_key(|(id, _, _)| *id);
+
+        let expected: Vec<(Uuid, MutableData, Option<LayoutPath>)> = listed
+            .into_iter()
+            .map(|(id, data)| (id, data, layout.path_of(id)))
+            .collect();
+        assert_eq!(with_paths, expected);
+        assert_eq!(layout.path_of(unplaced), None);
     }
 
     #[test]

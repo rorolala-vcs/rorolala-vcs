@@ -28,12 +28,12 @@ use librorolala::daemon::{
     action_sync_index_all_async,
 };
 use librorolala::fetch::Sources;
-use librorolala::protocol::ActionError;
 use librorolala::tree_refs::{RefName, TreeRef};
+use librorolala::vcs::VCSIndex;
 use librorolala::workspace::Workspace;
 use librorolala::write::bring::{
     BringMode, BringVariantRequest, HashMiss as VariantHashMiss, Messages, Refusal, VariantRefusal,
-    bring_in, resolve, resolve_root_tree,
+    Wanted, bring_in, missing_index_keys, resolve, resolve_root_tree,
 };
 use librorolala::write::request::{Common, Target};
 use librorolala::write::{FileStates, Journal, Labels, LayoutSnapshot, WriteError};
@@ -398,16 +398,19 @@ pub fn handle_bring(
         Err(error) => return error.into(),
     };
 
-    // The index is what names the objects a bring reads, and it is the light half: it is moved
-    // whole, while the content is asked for by what `bring_in` finds it needs. Both are the run's
-    // progress: the index crosses first and every content after it, so a reader watching the
-    // capsule sees the blocks arrive rather than a bar that stops at the index.
+    // The index is what names the objects a bring reads, and it is moved down only when a target
+    // needs a version or variant the local index lacks, while the content is asked for by what
+    // `bring_in` finds it needs. Both are the run's progress: the index crosses first and every
+    // content after it, so a reader watching the capsule sees the blocks arrive rather than a bar
+    // that stops at the index.
     let reporting = Reporting::start(*progress);
 
     if let Err(error) = pull(
         held,
         &account,
         &target.to_string(),
+        index,
+        &wanted,
         &runtime,
         &reporting,
         **offline,
@@ -679,34 +682,47 @@ fn join_failed(target: &str, cause: impl Into<String>) -> Next {
     .into()
 }
 
-/// Moves the index to what the Vault holds, which is what names the objects a bring reads.
+/// Moves the index down to what the Vault holds when a target needs a version, a variant or a tree
+/// chain key that is not here, which is what names the objects a bring reads.
 ///
 /// Only the index: it is light, and it is what tells a version from its content. The content itself
 /// is asked for one object at a time, by what [`bring_in`] finds it needs, see [`Sources`].
 ///
-/// An offline run moves nothing: what the index already holds is what the versions are read from,
-/// and one that is not here fails where it is read rather than being fetched.
+/// A bring reads the Vault's index and never pushes its own up, so the sync is down-only; an index
+/// that already holds every target version and variant is left as it is. An offline run moves
+/// nothing: what the index already holds is what the versions are read from, and one that is not
+/// here fails where it is read rather than being fetched.
 fn pull(
     held: &librorolala::workspace::Workspace,
     account: &librorolala::auth::Account,
     target: &str,
+    index: &VCSIndex,
+    wanted: &[Wanted],
     runtime: &tokio::runtime::Runtime,
     reporting: &Reporting,
     offline: bool,
-) -> Result<(), ActionError> {
+) -> Result<(), WriteError> {
     if offline {
         return Ok(());
     }
 
-    runtime.block_on(action_sync_index_all_async(
-        held,
-        account,
-        target.to_owned(),
-        SyncIndexAllRequest {
-            direction: SyncDirection::Both,
-        },
-        reporting.progress(),
-    ))?;
+    if missing_index_keys(index, runtime, wanted)?.is_empty() {
+        return Ok(());
+    }
+
+    runtime
+        .block_on(action_sync_index_all_async(
+            held,
+            account,
+            target.to_owned(),
+            SyncIndexAllRequest {
+                direction: SyncDirection::Down,
+            },
+            reporting.progress(),
+        ))
+        .map_err(|error| WriteError::Action {
+            reason: error.to_string(),
+        })?;
 
     Ok(())
 }

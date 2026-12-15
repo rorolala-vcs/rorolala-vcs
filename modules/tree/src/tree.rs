@@ -310,6 +310,9 @@ impl Tree {
 
     /// The rules the tree's work is read by.
     ///
+    /// A reading that walks the tree for its work uses a workspace-mode set instead, see
+    /// [`TreeRules::workspace`], so one traversal finds both the rules and the work they govern.
+    ///
     /// # Errors
     ///
     /// Returns [`TreeError::Io`] when the tree's own rules file cannot be read.
@@ -355,6 +358,9 @@ impl Tree {
 
     /// Reads the work the tree holds against `positions`, positions inside pinned trees included.
     ///
+    /// A workspace-mode `rules` reads each directory's rules as the walk enters it; rules from
+    /// [`rules`](Self::rules) are used as they are.
+    ///
     /// # Errors
     ///
     /// Returns what [`crate::scan_positions`] does.
@@ -392,7 +398,7 @@ impl Tree {
         let rules = if include_ignored {
             TreeRules::empty(workspace)
         } else {
-            self.rules(workspace)?
+            TreeRules::workspace(&self.root, workspace)
         };
         let positions = pinned_positions(store, &staged).await;
         let scanned = self.scan_positions(&positions, &rules, include_ignored)?;
@@ -552,6 +558,7 @@ mod tests {
 
     use super::*;
     use crate::node::TreeNodes;
+    use crate::structure::{FileMode, TreeEntry};
 
     static NEXT: AtomicUsize = AtomicUsize::new(0);
 
@@ -933,5 +940,43 @@ mod tests {
         assert_eq!(all.unstaged.len(), 0);
 
         let _ = fs::remove_dir_all(&held.dir);
+    }
+
+    /// Nodes written together as one batch read back through the store as the structure they were
+    /// built from, and make the same root key again.
+    #[tokio::test]
+    async fn tree_nodes_written_in_one_batch_read_back_as_the_same_structure() {
+        let dir = scratch("batch-nodes");
+        let store = StorageSet::sole(RorolalaStorage::create(dir.join("store")));
+        let structure = TreeStructure::build(
+            None,
+            [
+                TreeEntry::directory("art"),
+                TreeEntry::file("art/a.psd", FileMode::Regular, Key::new([1; 32])),
+                TreeEntry::file("b.psd", FileMode::Regular, Key::new([2; 32])),
+                TreeEntry::directory("empty"),
+            ],
+        )
+        .expect("a structure");
+        let nodes = TreeNodes::from_structure(&structure).expect("the nodes of the structure");
+
+        store
+            .write_trees(&nodes.encoded())
+            .await
+            .expect("the nodes written in one batch");
+
+        let read = TreeReader::new(&store, nodes.root())
+            .structure()
+            .await
+            .expect("the structure the batch wrote");
+        assert_eq!(read, structure);
+        assert_eq!(
+            TreeNodes::from_structure(&read)
+                .expect("the nodes read back")
+                .root(),
+            nodes.root()
+        );
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }

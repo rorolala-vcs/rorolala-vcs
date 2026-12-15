@@ -12,7 +12,6 @@ use std::collections::{BTreeSet, HashMap};
 
 use crate::auth::Account;
 use crate::daemon::{FetchLayoutRequest, action_fetch_layout};
-use crate::ignore::IgnoreRuleSet;
 use crate::layout::{EntryKind, Layout, LayoutPath};
 use crate::protocol::VaultAddress;
 use crate::storage::{Blake3Hash, Key, StorageSet};
@@ -20,7 +19,7 @@ use crate::tree::TreeReader;
 use crate::tree_refs::{self, RefName};
 use crate::vcs::{VCSIndex, VCSIndexObject, VCSIndexReadingError, Version};
 use crate::workspace::Workspace;
-use crate::workspace_analyze::tree_diff;
+use crate::workspace_analyze::tree_diff_modified;
 use crate::write::layout::cached_copy;
 use crate::write::progress::WriteProgress;
 use crate::write::request::{Common, Reached, WriteCommon};
@@ -31,9 +30,6 @@ use rorolala_utils_lazyffi::lazyffi;
 use rorolala_utils_location::Locate as _;
 use rorolala_utils_progress::Progress;
 use serde::{Deserialize, Serialize};
-
-/// How alike two text files have to be to count as the same file moved.
-const ALIKE: f32 = 0.6;
 
 /// The marker a remote path carries when the Vault has deprecated the file.
 const REMOVED_PREFIX: &str = "@/removed/";
@@ -289,13 +285,14 @@ pub async fn plan(
     }
 
     // A sync moves content between entries the Layouts name; what the tree gained and nobody
-    // recorded is not synced, so the ignore rules have nothing to govern here.
-    let diff = tree_diff(local, workspace, ALIKE, &IgnoreRuleSet::empty()).map_err(|error| {
-        WriteError::Layout {
+    // recorded is not synced, so only the tracked files whose stamp changed or that the cache has
+    // not seen are read, and the whole tree is not walked for untracked work or moves.
+    let modified: BTreeSet<LayoutPath> = tree_diff_modified(local, workspace)
+        .map_err(|error| WriteError::Layout {
             reason: error.to_string(),
-        }
-    })?;
-    let modified: BTreeSet<LayoutPath> = diff.modified.into_iter().collect();
+        })?
+        .into_iter()
+        .collect();
     let root_name = tree_refs::current(workspace.get_root()).map_err(|error| WriteError::Tree {
         reason: error.to_string(),
     })?;
@@ -2671,6 +2668,86 @@ mod tests {
                     && entry.planned_path.as_deref() == Some("new.psd")),
             "a creation is planned at the path it is tracked at"
         );
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A sync plan reads the tracked work whose stamp moved and marks it modified: a file changed
+    /// here that the Vault is ahead on is blocked rather than pulled over.
+    #[test]
+    fn a_plan_marks_work_changed_here_against_a_vault_that_is_ahead() {
+        let dir = std::env::temp_dir().join(format!(
+            "rola-cov-sync-plan-modified-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        Workspace::create(&dir).unwrap();
+        let workspace = Workspace::locate(&dir).unwrap();
+        let local = workspace.layout().unwrap();
+        let remote = Layout::open(dir.join("remote")).unwrap();
+        let index = index("plan-modified");
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+
+        // The version this side holds is in the index and the Vault's is not, so the Vault is ahead.
+        let (local_hex, _) = record(
+            &index,
+            &Version::root().new_variant([11_u8; 32], [0; 32], [0; 32]),
+        );
+        let local_version = digest(&local_hex);
+        let remote_version = [12_u8; 32];
+        let id = Uuid::from_u128(1);
+
+        let mut mine = local.batch();
+        mine.create_file(
+            id,
+            MutableData::new(Some("alice".to_owned()), local_version, String::new()),
+            &LayoutPath::new("a.psd").unwrap(),
+        )
+        .unwrap();
+        mine.commit().unwrap();
+        let mut theirs = remote.batch();
+        theirs
+            .create_file(
+                id,
+                MutableData::new(Some("alice".to_owned()), remote_version, String::new()),
+                &LayoutPath::new("a.psd").unwrap(),
+            )
+            .unwrap();
+        theirs.commit().unwrap();
+
+        // Read the unchanged file once so the cache remembers it, then change it on disk: the next
+        // reading sees the stamp moved and reads that file alone.
+        std::fs::write(dir.join("a.psd"), b"old").unwrap();
+        crate::workspace_analyze::tree_diff_remembering(
+            &local,
+            &workspace,
+            0.6,
+            &crate::ignore::IgnoreRuleSet::empty(),
+        )
+        .unwrap();
+        std::fs::write(dir.join("a.psd"), b"changed on disk").unwrap();
+
+        let planned = runtime
+            .block_on(plan(
+                &workspace,
+                &local,
+                &remote,
+                &index,
+                "alice",
+                Direction::Both,
+                false,
+                Rewind::Off,
+                &Cancellation::new(),
+            ))
+            .unwrap();
+        let entry = planned
+            .entries
+            .iter()
+            .find(|entry| entry.uuid == id.to_string())
+            .expect("the changed entry is planned");
+        assert_eq!(entry.kind, Kind::Blocked);
+        assert!(entry.modified);
 
         let _ = std::fs::remove_dir_all(&dir);
     }

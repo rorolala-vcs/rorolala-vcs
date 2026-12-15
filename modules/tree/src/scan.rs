@@ -43,14 +43,18 @@ pub struct Scanned {
 /// detach or record it. A reader that can read the store asks [`pinned_positions`] for the positions
 /// inside pinned trees too and uses [`scan_positions`].
 ///
+/// A workspace-mode `rules` reads each directory's own rules as the walk enters it; rules loaded
+/// ahead of the walk are used as they are.
+///
 /// A file whose time and length are what the cache holds is not read again; the rest are read, and
 /// what was read is the cache a caller writes back. A file that cannot be read is recorded rather
 /// than failing the whole reading.
 ///
 /// # Errors
 ///
-/// Returns [`TreeError::Io`] when the tree cannot be walked, [`TreeError::Path`] when a name is not
-/// one a tree may hold, and [`TreeError::Conflict`] when two names make one path.
+/// Returns [`TreeError::Io`] when a rules file of a directory the walk enters cannot be read,
+/// [`TreeError::Path`] when a name is not one a tree may hold, and [`TreeError::Conflict`] when two
+/// names make one path.
 // The walk is one pass over the tree: splitting it would scatter the view of what is control,
 // what is ignored and what is work across helpers that each have to restate the rest.
 #[allow(clippy::too_many_lines)]
@@ -165,10 +169,15 @@ pub async fn pinned_positions(store: &StorageSet, structure: &TreeStructure) -> 
 /// what was read is the cache a caller writes back. A file that cannot be read is recorded rather
 /// than failing the whole reading.
 ///
+/// A workspace-mode `rules` reads each directory's own rules as the walk enters it, so one pass
+/// finds both the rules and the work they govern. Rules loaded ahead of the walk are used as they
+/// are.
+///
 /// # Errors
 ///
-/// Returns [`TreeError::Io`] when the tree cannot be walked, [`TreeError::Path`] when a name is not
-/// one a tree may hold, and [`TreeError::Conflict`] when two names make one path.
+/// Returns [`TreeError::Io`] when a rules file of a directory the walk enters cannot be read,
+/// [`TreeError::Path`] when a name is not one a tree may hold, and [`TreeError::Conflict`] when two
+/// names make one path.
 #[allow(clippy::too_many_lines)]
 pub fn scan_positions(
     root: &Path,
@@ -185,9 +194,29 @@ pub fn scan_positions(
     // known whether the work under it is that tree.
     let mut pinning: Vec<(String, EntryRecord)> = Vec::new();
 
-    let mut stack = vec![(root.to_path_buf(), String::new())];
+    // The tree's own rules in effect for the directory being read, root first. A set loaded ahead
+    // of the walk already holds each directory's rules, so the walk adds none here.
+    let walking = !include_ignored && rules.walks();
+    let mut own: Vec<(String, rorolala_ignore::IgnoreRuleSet)> = Vec::new();
+    let mut stack = vec![Step::Enter(root.to_path_buf(), String::new())];
 
-    while let Some((directory, prefix)) = stack.pop() {
+    while let Some(step) = stack.pop() {
+        let (directory, prefix) = match step {
+            Step::Leave(rules_before) => {
+                own.truncate(rules_before);
+                continue;
+            }
+            Step::Enter(directory, prefix) => (directory, prefix),
+        };
+
+        // A directory's rules decide its own entries and those below it, so they are read before
+        // the entries and taken back once the directory and its subtree are left.
+        if walking {
+            let rules_before = own.len();
+            TreeRules::enter(&directory, &prefix, &mut own)?;
+            stack.push(Step::Leave(rules_before));
+        }
+
         let held = match fs::read_dir(&directory) {
             Ok(held) => held,
             Err(error) => {
@@ -254,7 +283,7 @@ pub fn scan_positions(
                     continue;
                 }
 
-                if !include_ignored && rules.ignored(&path, true) {
+                if !include_ignored && ignored(rules, &own, &path, true) {
                     continue;
                 }
 
@@ -265,14 +294,15 @@ pub fn scan_positions(
                 }
 
                 entries.push(TreeEntry::directory(path.clone()));
-                stack.push((disk, path));
+                stack.push(Step::Enter(disk, path));
                 continue;
             }
 
             // `.rolaignore` is work like any other file, and it is always read, since it is the file
             // that says what the rest of the rules are.
-            let keep =
-                name == crate::consts::IGNORE || include_ignored || !rules.ignored(&path, false);
+            let keep = name == crate::consts::IGNORE
+                || include_ignored
+                || !ignored(rules, &own, &path, false);
             if !keep {
                 continue;
             }
@@ -328,6 +358,32 @@ pub fn scan_positions(
         cache_changed,
         failed,
     })
+}
+
+/// One step of the walk over a tree's directories.
+enum Step {
+    /// Read the directory, whose rules are read first when the walk reads them as it goes.
+    Enter(PathBuf, String),
+    /// Leave a directory and take its rules back off the stack, down to `rules_before`.
+    Leave(usize),
+}
+
+/// Whether `path` is ignored by `rules`, with `own` the tree rules the walk is inside.
+///
+/// A loaded rules set already holds every directory's rules and answers on its own. A workspace-mode
+/// set has only the Workspace's rules of its own, so the walk supplies the directory rules it has
+/// read so far.
+fn ignored(
+    rules: &TreeRules,
+    own: &[(String, rorolala_ignore::IgnoreRuleSet)],
+    path: &str,
+    is_dir: bool,
+) -> bool {
+    if rules.walks() {
+        rules.ignored_with(own, path, is_dir)
+    } else {
+        rules.ignored(path, is_dir)
+    }
 }
 
 /// Replaces every directory holding a pinned tree with the position that pins it.
@@ -686,5 +742,100 @@ mod tests {
             scanned.structure.entry("a.psd").map(TreeEntry::kind),
             Some(EntryKind::File)
         );
+    }
+
+    /// Walking the tree with workspace-mode rules reads the same work as loading every rules file
+    /// first and walking with that, including nested rules that take back a root rule.
+    #[test]
+    fn a_walk_reads_the_same_rules_as_a_loaded_set() {
+        let root = scratch("walk-rules");
+        fs::write(root.join("a.psd"), b"a").unwrap();
+        fs::write(root.join("a.mb"), b"a").unwrap();
+        fs::write(root.join("notes.tmp"), b"tmp").unwrap();
+        fs::create_dir_all(root.join("sub/deep")).unwrap();
+        fs::write(root.join("sub/.rolaignore"), "!keep.mb\n/anchored.ma\n").unwrap();
+        fs::write(root.join("sub/a.psd"), b"b").unwrap();
+        fs::write(root.join("sub/keep.mb"), b"keep").unwrap();
+        fs::write(root.join("sub/deep/keep.mb"), b"deep keep").unwrap();
+        fs::write(root.join("sub/anchored.ma"), b"anchored").unwrap();
+        fs::write(root.join("sub/deep/anchored.ma"), b"deep").unwrap();
+        fs::create_dir_all(root.join("sub/scratch")).unwrap();
+        fs::write(root.join("sub/scratch/x.psd"), b"scratch").unwrap();
+        fs::create_dir_all(root.join("ignored")).unwrap();
+        fs::write(root.join("ignored/.rolaignore"), "!*.psd\n").unwrap();
+        fs::write(root.join("ignored/held.psd"), b"held").unwrap();
+        fs::create_dir_all(root.join("inner/.rola-tree")).unwrap();
+        fs::write(root.join("inner/.rolaignore"), "!*\n").unwrap();
+        fs::write(root.join("inner/inside.psd"), b"inside").unwrap();
+        fs::write(root.join(".rolaignore"), "*.mb\nignored/\n").unwrap();
+
+        let workspace = IgnoreRuleSet::from_text(&root, "*.tmp\nsub/scratch/\n").unwrap();
+        let loaded = TreeRules::load(&root, workspace.clone()).unwrap();
+        let walked = TreeRules::workspace(&root, workspace);
+        let by_loaded = scan(
+            &root,
+            &loaded,
+            &Cache::empty(),
+            &TreeStructure::empty(),
+            false,
+        )
+        .unwrap();
+        let by_walk = scan(
+            &root,
+            &walked,
+            &Cache::empty(),
+            &TreeStructure::empty(),
+            false,
+        )
+        .unwrap();
+
+        assert_eq!(by_walk.structure, by_loaded.structure);
+        assert_eq!(by_walk.failed, by_loaded.failed);
+        assert_eq!(by_walk.cache_changed, by_loaded.cache_changed);
+        assert!(by_walk.cache.same_entries(&by_loaded.cache));
+
+        let paths: Vec<&str> = by_walk
+            .structure
+            .entries()
+            .iter()
+            .map(TreeEntry::path)
+            .collect();
+        assert_eq!(
+            paths,
+            [
+                ".rolaignore",
+                "a.psd",
+                "sub",
+                "sub/.rolaignore",
+                "sub/a.psd",
+                "sub/deep",
+                "sub/deep/anchored.ma",
+                "sub/deep/keep.mb",
+                "sub/keep.mb",
+            ]
+        );
+    }
+
+    /// A rules file the walk cannot read is the same failure a loaded set gives, so a walk that
+    /// reads rules as it goes does not quietly leave a broken rule file out.
+    #[test]
+    fn a_rules_file_the_walk_cannot_read_fails_as_loading_it_does() {
+        let root = scratch("walk-rules-error");
+        fs::create_dir_all(root.join("sub")).unwrap();
+        fs::write(root.join("sub/.rolaignore"), [0xff_u8, 0xfe]).unwrap();
+        fs::write(root.join("sub/a.psd"), b"a").unwrap();
+
+        let load_error = TreeRules::load(&root, IgnoreRuleSet::empty()).err();
+        let walk_error = scan(
+            &root,
+            &TreeRules::workspace(&root, IgnoreRuleSet::empty()),
+            &Cache::empty(),
+            &TreeStructure::empty(),
+            false,
+        )
+        .err();
+
+        assert!(matches!(load_error, Some(crate::TreeError::Io(_))));
+        assert!(matches!(walk_error, Some(crate::TreeError::Io(_))));
     }
 }

@@ -13,7 +13,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use rorolala_storage::{Blake3Hash, Key};
+use rorolala_storage::{Blake3Hash, Key, StorageSet};
 use rorolala_tree::{EntryRecord, MAX_DEPTH, Tree, TreeReader, TreeStructure, read_storage};
 use rorolala_utils_location::{Locate as _, normalize};
 use rorolala_utils_progress::Progress;
@@ -23,6 +23,8 @@ use crate::auth::Account;
 use crate::fetch::Sources;
 use crate::ignore::IgnoreRuleSet;
 use crate::layout::{Layout, MutableData};
+use crate::vcs::VCSIndex;
+use crate::workspace::Workspace;
 use crate::write::WriteError;
 use crate::write::bring::{pull_index, write_worktree};
 use crate::write::entry::{self, Located, Position, Scope};
@@ -55,6 +57,189 @@ impl Refreshed {
     pub const fn current(&self) -> bool {
         self.updated.is_empty() && self.blocked.is_empty() && self.unknown.is_empty()
     }
+}
+
+/// The parts a refresh reads and writes through, opened once for every tree a run brings forward.
+///
+/// A sync that brings entries down moves the Layout and not the trees holding them, so it
+/// refreshes each tree the Layout names afterwards. Opening the Workspace, the Layout, the index,
+/// the store, the Vault's copy, the sources and one runtime for the whole run is what keeps a
+/// Layout with many trees from paying that fixed cost once per tree.
+pub struct RefreshParts<'a> {
+    /// The Workspace the trees stand in.
+    pub workspace: &'a Workspace,
+    /// The Layout the run is about.
+    pub layout: &'a Layout,
+    /// The index the versions are read through.
+    pub index: &'a VCSIndex,
+    /// The store the content and the tree nodes are read from.
+    pub store: &'a StorageSet,
+    /// The copy of the Vault's Layout the versions are read from.
+    pub copy: &'a Layout,
+    /// The account a version is made as, when the run acts as one.
+    pub account: Option<&'a Account>,
+    /// The Vaults a version or its content may be asked of, when a run can reach one.
+    pub sources: Option<&'a Sources<'a>>,
+    /// The runtime the asynchronous reads and exchanges wait on.
+    pub runtime: &'a tokio::runtime::Runtime,
+    /// The fields every write request carries, for the exchange that brings a version here.
+    pub common: &'a Common,
+    /// What the exchanges say about themselves while they run.
+    pub progress: &'a Progress,
+}
+
+/// Refreshes every tree at `trees`, answering what each came to.
+///
+/// `trees` are absolute paths to tree directories, the Workspace root for the root tree. A tree
+/// whose positions all already stand at the versions the copy holds is answered with an empty
+/// report without a work-tree scan; only a tree with a position to bring forward reads the work
+/// modified here.
+///
+/// # Errors
+///
+/// Each result is [`WriteError::NotATree`] when the path names no tree, and otherwise what a tree
+/// that cannot be read or written fails with, see [`RefreshRequest::run`]. Cancellation stops a
+/// tree between two positions, which leaves a [`WriteError::Cancelled`] in its place.
+pub fn refresh_many(
+    parts: &RefreshParts<'_>,
+    trees: &[PathBuf],
+    cancellation: &crate::write::Cancellation,
+) -> Vec<Result<Refreshed, WriteError>> {
+    let root = normalize(parts.workspace.get_root());
+
+    trees
+        .iter()
+        .map(|at| {
+            let tree = Tree::locate(&root, at).map_err(|_| WriteError::NotATree {
+                path: at.display().to_string(),
+            })?;
+
+            refresh_tree(parts, &tree, cancellation)
+        })
+        .collect()
+}
+
+/// Refreshes one located tree against the copy and answers what it wrote and left alone.
+fn refresh_tree(
+    parts: &RefreshParts<'_>,
+    tree: &Tree,
+    cancellation: &crate::write::Cancellation,
+) -> Result<Refreshed, WriteError> {
+    // A stop that arrived before the tree was reached leaves it unread, as the position walk would
+    // have: the fast path below returns before that walk, so the check cannot live only there.
+    if cancellation.is_cancelled() {
+        return Err(WriteError::Cancelled);
+    }
+
+    let scope = Scope {
+        workspace: parts.workspace,
+        layout: parts.layout,
+        index: parts.index,
+        store: parts.store,
+        runtime: parts.runtime,
+    };
+    let mut report = Refreshed {
+        tree: shown(tree),
+        ..Refreshed::default()
+    };
+    let structure = entry::base_structure(&scope, tree)?;
+
+    // A tree whose positions all stand at the copy's versions has nothing to write, and the work
+    // scan `tree.status` pays for is only needed to tell which differing positions are modified.
+    // The probe carries no modified paths because the fast path never asks about one.
+    let probe = Ctx {
+        scope: &scope,
+        copy: parts.copy,
+        tree,
+        common: parts.common,
+        account: parts.account,
+        sources: parts.sources,
+        modified: &[],
+        progress: parts.progress,
+    };
+    let mut seen = Vec::new();
+    if current(&probe, &structure, &mut seen) {
+        // A stop that arrived while the positions were compared must not read as a clean run.
+        if cancellation.is_cancelled() {
+            return Err(WriteError::Cancelled);
+        }
+
+        return Ok(report);
+    }
+
+    // A path of the tree whose work differs from what the tree staged is one the refresh leaves
+    // as it stands: what was written there is the person's, not the Vault's.
+    let status = parts
+        .runtime
+        .block_on(tree.status(
+            parts.layout,
+            parts.index,
+            parts.store,
+            IgnoreRuleSet::empty(),
+            false,
+        ))
+        .map_err(|error| tree_failure(&error))?;
+    let modified: Vec<String> = status
+        .unstaged
+        .iter()
+        .map(|change| change.path.clone())
+        .collect();
+
+    let ctx = Ctx {
+        modified: &modified,
+        ..probe
+    };
+    let mut walk = Walk {
+        ctx: &ctx,
+        report: &mut report,
+        seen: Vec::new(),
+        cancellation,
+    };
+    refresh_structure(&mut walk, &structure, "", true)?;
+
+    Ok(report)
+}
+
+/// Whether every position `structure` holds stands at the version the copy holds, and everything a
+/// position pinning a tree projects to does too.
+///
+/// This is what lets a refresh of a tree with nothing to bring forward skip the work-tree scan:
+/// only a tree with a position that differs needs to know which work was changed here. A position
+/// the copy names nothing for, a projection that cannot be read, or a walk that would revisit a
+/// projection or pass `MAX_DEPTH` is answered as not current, so the full refresh reports the
+/// `unknown` or `blocked` position it has a word for rather than this check swallowing it.
+fn current(ctx: &Ctx<'_, '_>, structure: &TreeStructure, seen: &mut Vec<Key>) -> bool {
+    for entry in structure.entries() {
+        let Some(record) = entry.record() else {
+            continue;
+        };
+        let Some(wanted) = ctx.copy.entry(record.id()) else {
+            return false;
+        };
+
+        if record.is_tree() {
+            let projection = *record.projection();
+            if seen.contains(&projection) || seen.len() >= MAX_DEPTH {
+                return false;
+            }
+
+            let Ok(inner) = read_structure(ctx, projection) else {
+                return false;
+            };
+            seen.push(projection);
+            let inside = current(ctx, &inner, seen);
+            seen.pop();
+            if !inside {
+                return false;
+            }
+        }
+
+        if wanted.version() != record.version() {
+            return false;
+        }
+    }
+
+    true
 }
 
 /// A tree whose entries are brought to the versions the Vault holds.
@@ -111,7 +296,10 @@ impl RefreshRequest {
         } else {
             normalize(&root.join(given))
         };
-        let tree = Tree::locate(&root, &at).map_err(|_| WriteError::NotATree {
+
+        // The tree is named before the Vault's copy is opened: a path that names no tree is a
+        // failure about the path, and a Workspace whose copy is not here is not what makes it one.
+        Tree::locate(&root, &at).map_err(|_| WriteError::NotATree {
             path: at.display().to_string(),
         })?;
 
@@ -135,52 +323,25 @@ impl RefreshRequest {
                 .map(|sources| sources.with_concurrency(self.common.concurrency))
         });
 
-        let scope = Scope {
+        let parts = RefreshParts {
             workspace: &workspace,
             layout: &layout,
             index: &index,
             store: &store,
-            runtime: &runtime,
-        };
-
-        // A path of the tree whose work differs from what the tree staged is one the refresh leaves
-        // as it stands: what was written there is the person's, not the Vault's.
-        let status = runtime
-            .block_on(tree.status(&layout, &index, &store, IgnoreRuleSet::empty(), false))
-            .map_err(|error| tree_failure(&error))?;
-        let modified: Vec<String> = status
-            .unstaged
-            .iter()
-            .map(|change| change.path.clone())
-            .collect();
-
-        let mut report = Refreshed {
-            tree: shown(&tree),
-            ..Refreshed::default()
-        };
-        let ctx = Ctx {
-            scope: &scope,
             copy: &copy,
-            tree: &tree,
-            common: &self.common,
             account: account.as_ref(),
             sources: sources.as_ref(),
-            modified: &modified,
+            runtime: &runtime,
+            common: &self.common,
             progress,
         };
+        let mut results = refresh_many(&parts, std::slice::from_ref(&at), cancellation);
 
-        let structure = entry::base_structure(&scope, &tree)?;
-        {
-            let mut walk = Walk {
-                ctx: &ctx,
-                report: &mut report,
-                seen: Vec::new(),
-                cancellation,
-            };
-            refresh_structure(&mut walk, &structure, "", true)?;
-        }
-
-        Ok(report)
+        results.pop().unwrap_or_else(|| {
+            Err(WriteError::Internal {
+                reason: "the refresh answered for no tree".to_owned(),
+            })
+        })
     }
 }
 
@@ -532,7 +693,7 @@ mod tests {
     use rorolala_workspace::Workspace;
     use uuid::Uuid;
 
-    use super::{RefreshRequest, Refreshed};
+    use super::{RefreshParts, RefreshRequest, Refreshed, refresh_many};
     use crate::write::index::write_file_version;
     use crate::write::progress::{WriteProgress, watching};
     use crate::write::request::{Common, Target};
@@ -715,6 +876,199 @@ mod tests {
     /// What the staging area of the tree at `at` names beside its structure.
     fn updates(held: &Held, at: &str) -> String {
         fs::read_to_string(held.dir.join(at).join(".rola-tree/staging/entries")).unwrap_or_default()
+    }
+
+    /// A conflict list that does not read, which makes `tree.status` fail before it compares any
+    /// position: a refresh that succeeds with it held did not run the work scan.
+    fn unreadable_conflicts(held: &Held, at: &str) {
+        fs::write(
+            held.dir.join(at).join(".rola-tree/conflicts"),
+            [0xff_u8, 0xfe],
+        )
+        .unwrap();
+    }
+
+    /// A tree whose positions all stand at the copy's versions is answered without a work scan.
+    #[test]
+    fn a_tree_whose_positions_all_match_the_copy_is_not_scanned() {
+        let held = held("current");
+        let (version, key) = file_version(&held, b"same");
+        tree(
+            &held,
+            "art",
+            vec![TreeEntry::entry("a.psd", record(1, version, key))],
+        );
+        fs::create_dir_all(held.dir.join("art")).unwrap();
+        fs::write(held.dir.join("art/a.psd"), b"same").unwrap();
+        copy(&held, &[(1, version)]);
+        unreadable_conflicts(&held, "art");
+
+        let done = request(&held, "art")
+            .run(&watching(&WriteProgress::new()), &Cancellation::default())
+            .unwrap();
+
+        assert!(done.current());
+        assert_eq!(done.tree, "art");
+        assert_eq!(done.updated, Vec::<String>::new());
+    }
+
+    /// A cancelled refresh of a tree with nothing to move still answers that it was stopped: the
+    /// fast path must not return a clean report for a run the caller already stopped.
+    #[test]
+    fn a_cancelled_refresh_does_not_answer_an_unchanged_tree_as_done() {
+        let held = held("cancelled-current");
+        let (version, key) = file_version(&held, b"same");
+        tree(
+            &held,
+            "art",
+            vec![TreeEntry::entry("a.psd", record(1, version, key))],
+        );
+        fs::create_dir_all(held.dir.join("art")).unwrap();
+        fs::write(held.dir.join("art/a.psd"), b"same").unwrap();
+        copy(&held, &[(1, version)]);
+        let stopped = Cancellation::default();
+        stopped.cancel();
+
+        let error = request(&held, "art")
+            .run(&watching(&WriteProgress::new()), &stopped)
+            .unwrap_err();
+
+        assert!(
+            matches!(error, WriteError::Cancelled),
+            "the stopped run answered {error:?}"
+        );
+    }
+
+    /// A tree with a position to bring forward still reads the work: the scan is what tells a
+    /// modified position from a clean one, and it runs before any position is written.
+    #[test]
+    fn a_tree_with_a_position_to_move_still_scans_the_work() {
+        let held = held("moving-scan");
+        let (old, old_key) = file_version(&held, b"old");
+        let (new, _) = file_version(&held, b"new");
+        tree(
+            &held,
+            "art",
+            vec![TreeEntry::entry("a.psd", record(1, old, old_key))],
+        );
+        fs::create_dir_all(held.dir.join("art")).unwrap();
+        fs::write(held.dir.join("art/a.psd"), b"old").unwrap();
+        copy(&held, &[(1, new)]);
+        unreadable_conflicts(&held, "art");
+
+        let error = request(&held, "art")
+            .run(&watching(&WriteProgress::new()), &Cancellation::default())
+            .unwrap_err();
+
+        assert!(
+            matches!(error, WriteError::Tree { .. }),
+            "the work scan ran and refused the conflict list: {error:?}"
+        );
+    }
+
+    /// A difference inside a position that pins a tree is not hidden by the outer position already
+    /// standing at the copy's version.
+    #[test]
+    fn a_pinned_tree_whose_inside_moved_is_not_current() {
+        let held = held("nested-current");
+        let (old, old_key) = file_version(&held, b"old");
+        let (new, _) = file_version(&held, b"new");
+        let inner =
+            TreeStructure::build(None, [TreeEntry::entry("x.psd", record(8, old, old_key))])
+                .unwrap();
+        let (sub, sub_key) = tree_version(&held, &inner, "the subtree");
+        tree(
+            &held,
+            "art",
+            vec![TreeEntry::entry(
+                "sub",
+                tree_record_described(&held, 7, sub, sub_key, "the subtree"),
+            )],
+        );
+        fs::create_dir_all(held.dir.join("art/sub")).unwrap();
+        fs::write(held.dir.join("art/sub/x.psd"), b"old").unwrap();
+        // The outer position already stands at the copy's version; only the position inside the
+        // pinned tree moved.
+        copy(&held, &[(7, sub), (8, new)]);
+        unreadable_conflicts(&held, "art");
+
+        let error = request(&held, "art")
+            .run(&watching(&WriteProgress::new()), &Cancellation::default())
+            .unwrap_err();
+
+        assert!(
+            matches!(error, WriteError::Tree { .. }),
+            "the inside was compared and the work scan reached: {error:?}"
+        );
+    }
+
+    /// One set of opened parts brings every tree the Layout names forward: each tree is refreshed
+    /// from the same copy, index, store and runtime.
+    #[test]
+    fn refresh_many_refreshes_every_tree_from_one_set_of_parts() {
+        let held = held("many");
+        let (old_one, key_one) = file_version(&held, b"old one");
+        let (new_one, _) = file_version(&held, b"new one");
+        let (old_two, key_two) = file_version(&held, b"old two");
+        let (new_two, _) = file_version(&held, b"new two");
+        let one = TreeStructure::build(
+            None,
+            [TreeEntry::entry("a.psd", record(1, old_one, key_one))],
+        )
+        .unwrap();
+        let two = TreeStructure::build(
+            None,
+            [TreeEntry::entry("b.psd", record(2, old_two, key_two))],
+        )
+        .unwrap();
+        tree(&held, "one", one.entries().to_vec());
+        tree(&held, "two", two.entries().to_vec());
+        fs::create_dir_all(held.dir.join("one")).unwrap();
+        fs::create_dir_all(held.dir.join("two")).unwrap();
+        fs::write(held.dir.join("one/a.psd"), b"old one").unwrap();
+        fs::write(held.dir.join("two/b.psd"), b"old two").unwrap();
+        copy(&held, &[(1, new_one), (2, new_two)]);
+
+        let layout = held.workspace.layout().unwrap();
+        let copy_dir = held
+            .workspace
+            .readonly_layouts_dir("studio", VAULT_LAYOUT_NAME);
+        let copy_layout = Layout::open(copy_dir).unwrap();
+        let common = Common {
+            workspace: held.dir.clone(),
+            account: String::new(),
+            target: Target::Tracked,
+            offline: true,
+            force: false,
+            concurrency: 1,
+            labels: Labels::default(),
+        };
+        let quiet = watching(&WriteProgress::new());
+        let parts = RefreshParts {
+            workspace: &held.workspace,
+            layout: &layout,
+            index: &held.index,
+            store: &held.store,
+            copy: &copy_layout,
+            account: None,
+            sources: None,
+            runtime: &held.runtime,
+            common: &common,
+            progress: &quiet,
+        };
+        let trees = [held.dir.join("one"), held.dir.join("two")];
+
+        let results = refresh_many(&parts, &trees, &Cancellation::default());
+
+        assert_eq!(results.len(), 2);
+        for (result, expected) in results.into_iter().zip(["one", "two"]) {
+            let done = result.unwrap();
+            assert_eq!(done.tree, expected);
+            assert_eq!(done.updated.len(), 1);
+            assert!(!done.current());
+        }
+        assert_eq!(fs::read(held.dir.join("one/a.psd")).unwrap(), b"new one");
+        assert_eq!(fs::read(held.dir.join("two/b.psd")).unwrap(), b"new two");
     }
 
     #[test]

@@ -5,8 +5,9 @@
 //! fetches is a copy, kept under the name the Vault was bound by and read rather than worked in.
 //!
 //! The Vault's index comes with the copy, since a version the copy names is only a meaning the
-//! index can read; `--no-index` leaves the index as it is. The index moves one way only, because a
-//! fetch reads.
+//! index can read; a `--with` run leaves the index to the content fetch, which brings it down once
+//! and only when a target's version is missing. `--no-index` leaves the index as it is. The index
+//! moves one way only, because a fetch reads.
 //!
 //! What the copy names is versions, and a version is only a meaning once its content is here. So
 //! the same command takes `--with`, which reads the words it is given as entries of the Layout and
@@ -29,7 +30,7 @@ use librorolala::write::fetch_with::{
     FetchWithMissing, FetchWithRefusal, FetchWithRequest, FetchWithSource,
     HashMiss as FetchHashMiss,
 };
-use librorolala::write::request::{Common, Target};
+use librorolala::write::request::{Common, Reached, Target};
 use librorolala::write::{Labels, WriteError};
 use mingling::{
     Grouped, LazyRes, Routable, ShellContext, StructuralData, Suggest,
@@ -157,9 +158,10 @@ pub const ARG_SHALLOW: PickerArg<'static, Flag> = arg![shallow: Flag];
 /// reaches, and `--recursive` also brings the chains those positions stand on.
 ///
 /// The Vault's whole version control index is brought down into `.rola/index/` after the Layout and
-/// its ignore rules, so the copy's versions are readable here; `--no-index` leaves the index as it
-/// is, and a `--with` target whose version the index lacks is then refused instead of syncing it.
-/// A fetch reads, so the index moves one way only.
+/// its ignore rules, so the copy's versions are readable here. A run with `--with` skips that
+/// pre-sync and lets the content fetch bring the index down once, only when a target's version is
+/// not here; `--no-index` leaves the index as it is, and a `--with` target whose version the index
+/// lacks is then refused instead of syncing it. A fetch reads, so the index moves one way only.
 ///
 /// # Errors
 ///
@@ -330,10 +332,12 @@ pub fn handle_layout_fetch(
         )?;
     }
 
-    // The index is what names the versions the copy records, so it comes down whole unless the run
-    // asked to leave it as it is. A fetch reads, so the index moves one way only: what this
-    // Workspace holds and the Vault does not stays here rather than going up.
-    if !state.no_index {
+    // The index is what names the versions the copy records, so a fetch of the Layout alone brings
+    // it down whole unless the run asked to leave it as it is. A run with `--with` leaves it to the
+    // content fetch, whose gate moves it down once and only when a target's version is missing. A
+    // fetch reads, so the index moves one way only: what this Workspace holds and the Vault does
+    // not stays here rather than going up.
+    if state.with.is_empty() && !state.no_index {
         let reporting = Reporting::start(*progress);
         let runtime =
             tokio::runtime::Runtime::new().map_err(|error| ActionError::Io(error.into()))?;
@@ -379,8 +383,33 @@ pub fn handle_layout_fetch(
         no_index: state.no_index,
     };
 
+    // The Workspace, the account and the runtime are the ones this run already has, and the store
+    // and the index are opened once here rather than again inside the fetch of content.
+    let store = match request.common.store(held) {
+        Ok(store) => store,
+        Err(error) => return refused(FetchWithRefusal::Failed(error)),
+    };
+    let index = match request.common.index(held) {
+        Ok(index) => index,
+        Err(error) => return refused(FetchWithRefusal::Failed(error)),
+    };
+    let runtime = tokio::runtime::Runtime::new().map_err(|error| ActionError::Io(error.into()))?;
+    let reached = Reached {
+        name: name.clone(),
+        address: target,
+    };
+
     let reporting = Reporting::start(*progress);
-    let outcome = request.fetch_with(&reporting.progress(), crate::cancel::on_ctrl_c());
+    let outcome = request.fetch_with_opened(
+        held,
+        &account,
+        &reached,
+        &store,
+        &index,
+        &runtime,
+        &reporting.progress(),
+        crate::cancel::on_ctrl_c(),
+    );
     reporting.finish();
 
     match outcome {

@@ -40,6 +40,9 @@ pub use move_remote_path::*;
 mod read_remote_index;
 pub use read_remote_index::*;
 
+mod remote_presence;
+pub use remote_presence::*;
+
 mod remove_remote_path;
 pub use remove_remote_path::*;
 

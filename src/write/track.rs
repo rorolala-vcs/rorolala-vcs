@@ -519,7 +519,7 @@ pub mod batch {
     use rorolala_vcs::{Creator, Message, VCSIndex, VCSIndexBatch, Variant, Version};
     use rorolala_workspace::{DATA_DIR, Merging, Pending, Workspace};
     use rorolala_workspace_analyze::{
-        Cache, PathRename, cache_path, entry_of, tree_diff, tree_diff_remembering, walk,
+        Cache, Entry, PathRename, Stamp, cache_path, entry_of, tree_diff_entries, walk,
     };
     use serde::Deserialize;
     use uuid::Uuid;
@@ -764,6 +764,12 @@ pub mod batch {
         unchanged: usize,
         /// What stops the run before anything is written, when anything does.
         refused: Option<Refusal>,
+        /// What the plan's reading found for the paths the cache write remembers, and nothing else.
+        ///
+        /// A plan reads the whole tree to find what changed, and an apply writes down only what the
+        /// reading reported as changed, gained, moved or lost: keeping the rest would make a plan of
+        /// one file carry the reading of a whole Workspace.
+        readings: BTreeMap<LayoutPath, Entry>,
     }
 
     impl Plan {
@@ -776,6 +782,7 @@ pub mod batch {
                 prefill: Vec::new(),
                 unchanged: 0,
                 refused: Some(refusal),
+                readings: BTreeMap::new(),
             }
         }
 
@@ -826,6 +833,12 @@ pub mod batch {
         /// The reading that says whether it changed is the reading that hashes it, so the digest is
         /// kept there rather than asked of the file a second time.
         digest: String,
+        /// What the plan's reading found at this path, when the reading looked at it.
+        ///
+        /// The reading that says whether the file changed has already hashed it and worked out its
+        /// spans, so they are kept here for the enumerating and the write to reuse instead of
+        /// reading the same bytes again.
+        reading: Option<Entry>,
         /// The `Uuid` it is known by: the one it holds, or the one it is about to be given.
         id: Uuid,
         /// What the Layout holds for it, when it holds anything.
@@ -874,6 +887,9 @@ pub mod batch {
         file: Changed,
         /// The key its content is stored under.
         storage: Key,
+        /// What the cache is to write down for the file's recording, when its path is one the cache
+        /// holds; a place of a tree is the tree's own reading and has no line here.
+        entry: Option<Entry>,
     }
 
     /// A file's recorded version, and what its variant holds.
@@ -890,7 +906,8 @@ pub mod batch {
     }
 
     /// Why an internal step stopped: a refusal the command words, or a write that failed.
-    enum Stop {
+    #[derive(Debug)]
+    pub(super) enum Stop {
         /// The run cannot be done as asked, for a reason the command words.
         Refused(Refusal),
         /// The run stopped for a reason the library reports.
@@ -952,11 +969,11 @@ pub mod batch {
 
         // The reading is the one that does not write: a plan is read before the editor is opened, so it
         // must leave the cache as it found it, and what the run does record is written down by `apply`.
-        let diff =
-            tree_diff(carry.layout, carry.workspace, ALIKE, carry.rules).map_err(|error| {
-                WriteError::Layout {
-                    reason: error.to_string(),
-                }
+        // It keeps what it read, so the candidates reuse those digests and spans instead of hashing
+        // the same files again.
+        let (diff, readings) = tree_diff_entries(carry.layout, carry.workspace, ALIKE, carry.rules)
+            .map_err(|error| WriteError::Layout {
+                reason: error.to_string(),
             })?;
 
         // Recording works on a tree that is settled: a path the Layout names and the tree does not hold
@@ -987,6 +1004,7 @@ pub mod batch {
             cwd,
             &file_names,
             &diff.renamed,
+            &readings,
             &ignored,
             options.include_ignored,
             options.policy,
@@ -1128,6 +1146,18 @@ pub mod batch {
             vec![String::new(); subjects.len()]
         };
 
+        // What the cache is told at the end of an apply is every reading the plan made that the cache
+        // does not already hold: a path that changed, a move's target, an untracked file, or a
+        // tracked file the cache has never described and whose move a later reading must still
+        // recognise. A reading the cache already holds is not carried, so a plan of one file does
+        // not carry a whole Workspace's readings, and a file the reading could not look at has
+        // nothing to write down.
+        let previous = Cache::read(&cache_path(&root, carry.layout));
+        let kept: BTreeMap<LayoutPath, Entry> = readings
+            .into_iter()
+            .filter(|(path, entry)| previous.get(path) != Some(entry))
+            .collect();
+
         Ok(Plan {
             files: changing,
             trees,
@@ -1135,6 +1165,7 @@ pub mod batch {
             prefill,
             unchanged,
             refused: None,
+            readings: kept,
         })
     }
 
@@ -1148,6 +1179,9 @@ pub mod batch {
     /// Each file's cut is settled here as well: the run's `policy` if it named one, else the preference
     /// the entry already has, else nothing. Settling it before anything is asked or written is what lets
     /// a preference this build cannot honour stop the run with the Workspace untouched.
+    ///
+    /// Each file carries the reading the plan already made of it, when it made one, so the recording
+    /// reuses the digests and spans it found rather than reading the file again.
     #[allow(
         clippy::too_many_arguments,
         clippy::too_many_lines,
@@ -1158,6 +1192,7 @@ pub mod batch {
         cwd: &Path,
         names: &[(usize, String)],
         renames: &[PathRename],
+        readings: &BTreeMap<LayoutPath, Entry>,
         ignored: &BTreeSet<LayoutPath>,
         include_ignored: bool,
         policy: Option<&'static str>,
@@ -1322,12 +1357,14 @@ pub mod batch {
             };
 
             let chosen = settle(policy, data.as_ref(), path.as_str())?;
+            let reading = readings.get(&path).cloned();
 
             prepared.push(Changed {
                 named_at,
                 path,
                 disk,
                 digest: String::new(),
+                reading,
                 id,
                 data,
                 policy: chosen,
@@ -1529,10 +1566,10 @@ pub mod batch {
 
     /// Reads every candidate file and says which of them changed, before anything is asked or written.
     ///
-    /// The content is read here, the whole of every candidate, because whether a file is worth a message
-    /// and a version is whether what is on disk differs from what the Layout names, and that is only
-    /// known by hashing it. The bar is drawn over that reading, since it is the part a reader waits
-    /// through.
+    /// Whether a file is worth a message and a version is whether what is on disk differs from what
+    /// the Layout names, and that is only known by hashing it. The reading the plan already made is
+    /// reused while the file's stamp is the one it read; a file that changed since is hashed again.
+    /// The bar is drawn over that reading, since it is the part a reader waits through.
     ///
     /// # Errors
     ///
@@ -1559,7 +1596,13 @@ pub mod batch {
                 return Err(WriteError::Cancelled.into());
             }
 
-            let size = size_of(&file.disk);
+            // What the file looks like now: the reading the plan made is reused while the file's
+            // stamp is still the one it read, and only a file that has moved on is hashed again.
+            let meta = std::fs::metadata(&file.disk).map_err(|error| WriteError::Storage {
+                reason: error.to_string(),
+            })?;
+            let size = meta.len();
+            let stamp = Stamp::of(&file.disk, &meta);
 
             let recorded = match &file.data {
                 Some(data) => Some(read_recorded(index, runtime, data.version())?),
@@ -1584,9 +1627,12 @@ pub mod batch {
                 }
             }
 
-            let key = key_of_file(&file.disk).map_err(|error| WriteError::Storage {
-                reason: error.to_string(),
-            })?;
+            let key = match &file.reading {
+                Some(reading) if reading.same_stamp(&stamp) => Key::new(reading.digest()),
+                _ => key_of_file(&file.disk).map_err(|error| WriteError::Storage {
+                    reason: error.to_string(),
+                })?,
+            };
             file.digest = key.hex();
             let changed = replace
                 || recorded
@@ -1642,7 +1688,14 @@ pub mod batch {
                 return Err(WriteError::Cancelled.into());
             }
 
-            let size = size_of(&file.disk);
+            // The stamp is read before the content is, as the cache reads it, so a file that changes
+            // while it is being written leaves an entry whose stamp predates what the store took and
+            // the next reading reads it again.
+            let meta = std::fs::metadata(&file.disk).map_err(|error| WriteError::Storage {
+                reason: error.to_string(),
+            })?;
+            let size = meta.len();
+            let stamp = Stamp::of(&file.disk, &meta);
 
             // What a file is cut with is settled per file, so the write is told which cut to
             // make. A file nothing settled is written by the store's own choosing.
@@ -1654,14 +1707,55 @@ pub mod batch {
                     reason: error.to_string(),
                 })?;
 
+            // Only a path of the Layout is remembered by the cache; a place of a tree is the tree's
+            // own reading, so nothing about it is written down here.
+            let entry = if file.entry.is_none() {
+                Some(committed_entry(&file, stamp, *storage.digest())?)
+            } else {
+                None
+            };
+
             if let Some(task) = &mut task {
                 task.advance_by(size);
             }
 
-            staged.push(Staged { file, storage });
+            staged.push(Staged {
+                file,
+                storage,
+                entry,
+            });
         }
 
         Ok(staged)
+    }
+
+    /// What the cache is to write down for a file the run put into the store.
+    ///
+    /// The digest is the one the store just wrote, and the agreement is that same digest: what the
+    /// Layout is about to name is what the file held. The spans are the ones the plan's reading
+    /// worked out while the content is still the content it read; a file whose content is not that
+    /// is read once more for its spans, since the reading that remembers it must describe what is
+    /// on disk now.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`WriteError::Internal`] when a file that was read before cannot be read again for
+    /// its spans.
+    fn committed_entry(file: &Changed, stamp: Stamp, recorded: [u8; 32]) -> Result<Entry, Stop> {
+        let entry = match file
+            .reading
+            .as_ref()
+            .filter(|reading| reading.digest() == recorded)
+        {
+            Some(reading) => {
+                Entry::from_stamp(stamp, recorded, reading.spans().map(ToOwned::to_owned))
+            }
+            None => entry_of(&file.disk).map_err(|error| WriteError::Internal {
+                reason: error.to_string(),
+            })?,
+        };
+
+        Ok(entry.with_agreed(Some(recorded)))
     }
 
     /// Carries a plan out, keeping the refusal the command is to word.
@@ -1709,6 +1803,7 @@ pub mod batch {
             prefill: _,
             unchanged: _,
             refused,
+            readings,
         } = plan;
 
         if let Some(refusal) = refused {
@@ -1837,13 +1932,10 @@ pub mod batch {
             }
 
             // A place of a tree is not a path of the Layout, so the cache the workspace reading
-            // keeps has nothing to record for it; the tree's own reading is what holds it.
-            if file.file.entry.is_none() {
-                committed.push((
-                    file.file.path.clone(),
-                    file.file.disk.clone(),
-                    *file.storage.digest(),
-                ));
+            // keeps has nothing to record for it; the tree's own reading is what holds it, and the
+            // write left no entry for it.
+            if let Some(entry) = &file.entry {
+                committed.push((file.file.path.clone(), entry.clone()));
             }
             item_slots[file_slots[at]] = Some(Item {
                 path: file.file.path.as_str().to_owned(),
@@ -1874,31 +1966,24 @@ pub mod batch {
         // Layout is committed, so a failure here leaves the Layout as it was.
         write_places(carry, &runtime, carry.creator, &placed)?;
 
-        // What was recorded is what the tree and the Layout now agree on, so the reading is told so
-        // before the whole cache is written below: a path recorded here must keep the digest just
-        // written, not the one the cache held before the file changed.
+        // What was recorded is what the tree and the Layout now agree on, so the cache is told so
+        // below: a path recorded here must keep the digest just written, not the one the cache held
+        // before the file changed.
         batch
             .commit()
             .map_err(|error| Stop::Refused(layout_refusal(error)))?;
 
         drop(placing);
 
-        remember(carry.layout, &root, &committed)?;
-
         merging.write(&root).map_err(|error| WriteError::Internal {
             reason: error.to_string(),
         })?;
 
-        // The reading this run made is what the next reading starts from, so it is written here, in
-        // the write: a plan writes nothing, and a file it saw but did not record, because the Layout
-        // already agreed with it, still has to be remembered for a later reading to recognise where
-        // it went. The agreement written above is what the whole-tree reading carries through, so a
-        // path recorded here keeps the digest just recorded rather than the one before the change.
-        tree_diff_remembering(carry.layout, carry.workspace, ALIKE, carry.rules).map_err(
-            |error| WriteError::Internal {
-                reason: error.to_string(),
-            },
-        )?;
+        // What the run recorded and what its reading found are written down once, in the write: a
+        // plan writes nothing, and the next reading starts from what this one found rather than
+        // walking the whole tree again to write down what it already read. A reading the cache does
+        // not hold is written even when no path changed, since a later move is recognised by it.
+        remember(carry.layout, &root, readings, &committed)?;
 
         // What the run wrote into the index is laid out with it, so a Workspace does not gather a loose
         // object per version it records. A run that recorded nothing has nothing to lay out.
@@ -1968,39 +2053,38 @@ pub mod batch {
 
     /// Writes down what a recording left the tree and the Layout agreeing on.
     ///
-    /// The digest carried is the one just recorded, not the one the cache held before the file
-    /// changed: a plan writes nothing, so the cache a run reads is from before its own reading, and
-    /// holding the old digest would make the file read as modified again on the very next status.
+    /// Two sets of entries are written, once, over one read of the cache: what the plan's reading
+    /// found for every path the run reported, and what the recording made of every file it wrote.
+    /// The recording wins where the two meet, since a plan writes nothing: the cache a run reads is
+    /// from before its own reading, and holding the digest the plan read would make a recorded file
+    /// read as modified again on the very next status.
+    ///
+    /// A reading the cache does not hold is written even when no path changed, since it is what the
+    /// next reading recognises a move by. When neither set has anything to write, the cache is left
+    /// where it is: a recording that changed nothing has not made it stale and does not pay for a
+    /// rewrite.
     ///
     /// # Errors
     ///
-    /// Returns a message when the cache cannot be read or written.
+    /// Returns a message when the cache cannot be written.
     fn remember(
         layout: &Layout,
         root: &Path,
-        committed: &[(LayoutPath, PathBuf, [u8; 32])],
+        readings: BTreeMap<LayoutPath, Entry>,
+        committed: &[(LayoutPath, Entry)],
     ) -> Result<(), Stop> {
-        if committed.is_empty() {
+        if readings.is_empty() && committed.is_empty() {
             return Ok(());
         }
 
         let path = cache_path(root, layout);
         let mut cache = Cache::read(&path);
 
-        for (layout_path, disk, recorded) in committed {
-            // A cached entry whose digest is already the recorded one can be taken as it stands; one
-            // from before the change is read again, since only the file says what it holds now.
-            let entry = match cache.get(layout_path) {
-                Some(read) if read.digest() == *recorded => {
-                    read.clone().with_agreed(Some(*recorded))
-                }
-                _ => entry_of(disk)
-                    .map_err(|error| WriteError::Internal {
-                        reason: error.to_string(),
-                    })?
-                    .with_agreed(Some(*recorded)),
-            };
-            cache.insert(layout_path.clone(), entry);
+        for (layout_path, entry) in readings {
+            cache.insert(layout_path, entry);
+        }
+        for (layout_path, entry) in committed {
+            cache.insert(layout_path.clone(), entry.clone());
         }
 
         cache.write(&path).map_err(|error| WriteError::Internal {
@@ -2490,6 +2574,31 @@ pub mod batch {
         Ok(staged.is_some() || description.is_some() || !conflicts.is_empty())
     }
 
+    /// Reads the work a tree holds against `pinned`, answering the structure it makes and the
+    /// digest cache the reading left.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`WriteError::Tree`] when the rules or the work cannot be read.
+    fn scan_tree(
+        store: &StorageSet,
+        runtime: &tokio::runtime::Runtime,
+        tree: &Tree,
+        pinned: &rorolala_tree::TreeStructure,
+        rules: &IgnoreRuleSet,
+        include_ignored: bool,
+    ) -> Result<rorolala_tree::Scanned, Stop> {
+        let rules = rorolala_tree::TreeRules::workspace(tree.root(), rules.clone());
+        let positions = runtime.block_on(rorolala_tree::pinned_positions(store, pinned));
+        let scanned = tree
+            .scan_positions(&positions, &rules, include_ignored)
+            .map_err(|error| WriteError::Tree {
+                reason: error.to_string(),
+            })?;
+
+        Ok(scanned)
+    }
+
     /// Records one tree's staged structure as a version, and makes the Layout name it.
     ///
     /// It answers the tree's path and whether the version is the first one.
@@ -2507,7 +2616,7 @@ pub mod batch {
         clippy::too_many_lines,
         reason = "a tree's commit needs everything the tree is read and written through beside its words, in one order that cannot be cut"
     )]
-    fn commit_tree(
+    pub(super) fn commit_tree(
         layout: &Layout,
         index: &VCSIndex,
         store: &StorageSet,
@@ -2583,38 +2692,42 @@ pub mod batch {
             return Err(Refusal::TreeConflict { path: shown }.into());
         }
 
-        let rules = tree
-            .rules(rules.clone())
-            .map_err(|error| WriteError::Tree {
+        // A tree with nothing staged and a version already keeps that version when it asks for no
+        // description: nothing reads the work, so the walk waits until it is needed.
+        if staged.is_none()
+            && let Some(recorded) = &recorded
+            && description.is_none()
+        {
+            staging.clear().map_err(|error| WriteError::Tree {
                 reason: error.to_string(),
             })?;
-        let pinned = staged
-            .clone()
-            .or_else(|| recorded.as_ref().map(|recorded| recorded.structure.clone()))
-            .unwrap_or_else(rorolala_tree::TreeStructure::empty);
-        let positions = runtime.block_on(rorolala_tree::pinned_positions(store, &pinned));
-        let scanned = tree
-            .scan_positions(&positions, &rules, include_ignored)
-            .map_err(|error| WriteError::Tree {
-                reason: error.to_string(),
-            })?;
+            align_refs(entry_id, recorded.version)?;
+
+            return Ok((shown, false));
+        }
 
         // What the version holds: what was staged, or the tree as it stands when this is its first
-        // version. A tree with nothing staged and a version already keeps that version.
-        let structure = match staged {
-            Some(staged) => staged,
-            None => match &recorded {
-                Some(recorded) if description.is_none() => {
-                    staging.clear().map_err(|error| WriteError::Tree {
-                        reason: error.to_string(),
-                    })?;
-                    align_refs(entry_id, recorded.version)?;
-
-                    return Ok((shown, false));
+        // version. Only a first record reads the work for its structure; a staged structure already
+        // holds what the version records.
+        let mut first_cache: Option<Cache> = None;
+        let structure = match &staged {
+            Some(staged) => staged.clone(),
+            None => {
+                if let Some(recorded) = &recorded {
+                    recorded.structure.clone()
+                } else {
+                    let scanned = scan_tree(
+                        store,
+                        runtime,
+                        tree,
+                        &rorolala_tree::TreeStructure::empty(),
+                        rules,
+                        include_ignored,
+                    )?;
+                    first_cache = Some(scanned.cache);
+                    scanned.structure
                 }
-                Some(recorded) => recorded.structure.clone(),
-                None => scanned.structure.clone(),
-            },
+            }
         };
 
         let description_key = match description {
@@ -2640,6 +2753,39 @@ pub mod batch {
             return Ok((shown, false));
         }
 
+        // What the baseline keeps of the work: the scan cache the staging run left, or the scan just
+        // made for a first record. A staged tree whose scan cache is gone is read once more, and a
+        // tree recorded before and only given a description is read as the old commit read it.
+        let baseline_entries = if let Some(cache) = first_cache {
+            cache
+        } else {
+            let cached = staging
+                .read_scan_cache()
+                .map_err(|error| WriteError::Tree {
+                    reason: error.to_string(),
+                })?;
+            match (&staged, cached) {
+                (Some(_), Some(cache)) => cache,
+                (Some(staged), None) => {
+                    scan_tree(store, runtime, tree, staged, rules, include_ignored)?.cache
+                }
+                (None, _) => match &recorded {
+                    Some(recorded) => {
+                        scan_tree(
+                            store,
+                            runtime,
+                            tree,
+                            &recorded.structure,
+                            rules,
+                            include_ignored,
+                        )?
+                        .cache
+                    }
+                    None => Cache::empty(),
+                },
+            }
+        };
+
         // The staging store's content is the work's now: it is carried into the Workspace's store before
         // anything names it, so a failure leaves content nothing refers to rather than a version whose
         // content is not here.
@@ -2661,13 +2807,12 @@ pub mod batch {
         let nodes = TreeNodes::from_structure(&structure).map_err(|error| WriteError::Tree {
             reason: error.to_string(),
         })?;
-        for (_, bytes) in nodes.encoded() {
-            runtime
-                .block_on(store.write_tree(&bytes))
-                .map_err(|error| WriteError::Tree {
-                    reason: error.to_string(),
-                })?;
-        }
+        let encoded = nodes.encoded();
+        runtime
+            .block_on(store.write_trees(&encoded))
+            .map_err(|error| WriteError::Tree {
+                reason: error.to_string(),
+            })?;
         let structure_key = nodes.root();
 
         let creator =
@@ -2743,12 +2888,7 @@ pub mod batch {
 
         let baseline = tree.baseline();
         baseline
-            .write_structure(&structure, version_key.digest())
-            .map_err(|error| WriteError::Tree {
-                reason: error.to_string(),
-            })?;
-        baseline
-            .write_entries(&scanned.cache)
+            .write_with_entries(&structure, version_key.digest(), &baseline_entries)
             .map_err(|error| WriteError::Tree {
                 reason: error.to_string(),
             })?;
@@ -3562,7 +3702,7 @@ mod tests {
     use rorolala_layout::{EntryKind, Layout, LayoutPath, MutableData};
     use rorolala_storage::{Codec, Key, StorageSet};
     use rorolala_tree::{
-        EntryRecord, EntryUpdate, FileMode, Staging, TreeEntry, TreeNodes, TreeReader,
+        EntryRecord, EntryUpdate, FileMode, Staging, Tree, TreeEntry, TreeNodes, TreeReader,
         TreeStructure,
     };
     use rorolala_utils_location::Locate as _;
@@ -3572,7 +3712,7 @@ mod tests {
     use rorolala_workspace::Workspace;
     use uuid::Uuid;
 
-    use super::batch::{Carry, Messages, Options, apply, plan};
+    use super::batch::{Carry, Messages, Options, apply, commit_tree, plan};
     use super::{TrackOptions, track_file, track_vault_file, trees_held_elsewhere};
 
     /// Writes `structure` into the store as a tree version, answering the version, the key of its
@@ -4203,6 +4343,200 @@ mod tests {
 
         let _ = fs::remove_dir_all(&dir);
     }
+
+    /// A Workspace holding one tree at `art`, its `a.psd` staged and the tree's scan cache left.
+    struct StagedTree {
+        dir: std::path::PathBuf,
+        layout: Layout,
+        index: VCSIndex,
+        store: StorageSet,
+        runtime: tokio::runtime::Runtime,
+        tree: Tree,
+    }
+
+    fn staged_tree(label: &str) -> StagedTree {
+        let dir = std::env::temp_dir().join(format!(
+            "rola-write-track-tree-{label}-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("art/.rola-tree")).unwrap();
+        fs::write(dir.join("art/a.psd"), b"one").unwrap();
+        fs::write(dir.join("art/.rolaignore"), "*.tmp\n").unwrap();
+        Workspace::create(&dir).unwrap();
+        let workspace = Workspace::locate(&dir).unwrap();
+        let layout = workspace.layout().unwrap();
+        let index = VCSIndex::locate(&dir).unwrap();
+        let store = workspace.storage_set().unwrap();
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let tree = Tree::open(&dir, &dir.join("art")).unwrap();
+
+        crate::write::tree::stage_paths(
+            &workspace,
+            &dir.join("art"),
+            "",
+            &["a.psd".to_owned()],
+            false,
+        )
+        .unwrap();
+
+        StagedTree {
+            dir,
+            layout,
+            index,
+            store,
+            runtime,
+            tree,
+        }
+    }
+
+    /// A staged tree commits from the scan cache the staging run left: work and rules changed
+    /// after staging do not make the commit walk the tree again, and what it records is what was
+    /// staged.
+    #[test]
+    fn a_staged_tree_commits_from_its_scan_cache_without_walking_the_work() {
+        let held = staged_tree("cache-hit");
+        let staged = held.tree.staging().structure().unwrap().unwrap();
+        let one = rorolala_workspace_analyze::fingerprint::digest(b"one");
+        let two = rorolala_workspace_analyze::fingerprint::digest(b"two");
+        assert_ne!(one, two);
+
+        // A walk would now fail on the broken rules file and read `a.psd` as "two".
+        fs::write(held.dir.join("art/.rolaignore"), [0xff_u8, 0xfe]).unwrap();
+        fs::write(held.dir.join("art/a.psd"), b"two").unwrap();
+
+        let rules = rorolala_ignore::IgnoreRuleSet::empty();
+        let (shown, added) = commit_tree(
+            &held.layout,
+            &held.index,
+            &held.store,
+            &held.runtime,
+            "alice",
+            &held.tree,
+            "first",
+            &rules,
+            false,
+        )
+        .unwrap();
+
+        assert_eq!(shown, "art");
+        assert!(added);
+
+        let baseline = held.tree.baseline();
+        assert_eq!(
+            baseline
+                .entries()
+                .get(&LayoutPath::new("a.psd").unwrap())
+                .map(rorolala_workspace_analyze::Entry::digest),
+            Some(one),
+            "the baseline keeps what the staging scan read, not what a later walk would"
+        );
+
+        let root = baseline.root().unwrap().expect("the baseline's root");
+        let structure = held
+            .runtime
+            .block_on(TreeReader::new(&held.store, root).structure())
+            .unwrap();
+        assert_eq!(structure, staged);
+        assert_eq!(
+            TreeNodes::from_structure(&structure).unwrap().root(),
+            root,
+            "the nodes written in one batch read back as the structure they came from"
+        );
+
+        let _ = fs::remove_dir_all(&held.dir);
+    }
+
+    /// A staged tree without its scan cache is read once more for the baseline entries, and the
+    /// structure recorded is still the staged one.
+    #[test]
+    fn a_staged_tree_without_its_scan_cache_falls_back_to_one_scan() {
+        let held = staged_tree("cache-missing");
+        let staged = held.tree.staging().structure().unwrap().unwrap();
+        fs::remove_file(held.tree.staging().scan_cache_path()).unwrap();
+
+        // The work changed after staging, so only a scan for the baseline entries sees "two".
+        fs::write(held.dir.join("art/a.psd"), b"two").unwrap();
+
+        let rules = rorolala_ignore::IgnoreRuleSet::empty();
+        let (_, added) = commit_tree(
+            &held.layout,
+            &held.index,
+            &held.store,
+            &held.runtime,
+            "alice",
+            &held.tree,
+            "first",
+            &rules,
+            false,
+        )
+        .unwrap();
+        assert!(added);
+
+        let baseline = held.tree.baseline();
+        assert_eq!(
+            baseline
+                .entries()
+                .get(&LayoutPath::new("a.psd").unwrap())
+                .map(rorolala_workspace_analyze::Entry::digest),
+            Some(rorolala_workspace_analyze::fingerprint::digest(b"two")),
+            "the fallback scan read the work as it stands now"
+        );
+
+        let root = baseline.root().unwrap().expect("the baseline's root");
+        let structure = held
+            .runtime
+            .block_on(TreeReader::new(&held.store, root).structure())
+            .unwrap();
+        assert_eq!(structure, staged);
+        assert_eq!(TreeNodes::from_structure(&structure).unwrap().root(), root);
+
+        let _ = fs::remove_dir_all(&held.dir);
+    }
+
+    /// A recorded tree with nothing staged and no description keeps its version without walking
+    /// the tree, so a rules file a walk could not read does not fail the recording.
+    #[test]
+    fn a_recorded_tree_with_nothing_to_record_does_not_walk_the_work() {
+        let dir =
+            std::env::temp_dir().join(format!("rola-write-track-tree-noop-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("art/.rola-tree")).unwrap();
+        fs::write(dir.join("art/a.psd"), b"one").unwrap();
+        Workspace::create(&dir).unwrap();
+        let workspace = Workspace::locate(&dir).unwrap();
+        let layout = workspace.layout().unwrap();
+        let index = VCSIndex::locate(&dir).unwrap();
+        let store = workspace.storage_set().unwrap();
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let tree = Tree::open(&dir, &dir.join("art")).unwrap();
+        let rules = rorolala_ignore::IgnoreRuleSet::empty();
+
+        let (_, added) = commit_tree(
+            &layout, &index, &store, &runtime, "alice", &tree, "first", &rules, false,
+        )
+        .unwrap();
+        assert!(added, "a first record walks the work once");
+        let recorded = runtime
+            .block_on(tree.baseline().structure(&store))
+            .unwrap()
+            .expect("the recorded structure");
+        assert!(
+            recorded.entry("a.psd").is_some(),
+            "the first record holds the work the walk found"
+        );
+
+        // A walk would fail on this rules file; nothing staged and no description means no walk.
+        fs::write(dir.join("art/.rolaignore"), [0xff_u8, 0xfe]).unwrap();
+        let (shown, added) = commit_tree(
+            &layout, &index, &store, &runtime, "alice", &tree, "", &rules, false,
+        )
+        .unwrap();
+        assert_eq!(shown, "art");
+        assert!(!added);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
 }
 
 /// Checks of the refusal, item and plan shapes a C caller reads, and of the gates a plan reads
@@ -4211,21 +4545,25 @@ mod tests {
 mod coverage_tests {
     use std::fs;
     use std::path::PathBuf;
+    use std::time::{Duration, SystemTime};
 
     use rorolala_ignore::IgnoreRuleSet;
     use rorolala_layout::{Layout, LayoutPath, MutableData};
-    use rorolala_storage::{Key, StorageSet};
+    use rorolala_storage::{Key, StorageSet, key_of_file};
     use rorolala_utils_location::Locate as _;
     use rorolala_utils_progress::Progress;
     use rorolala_vcs::VCSIndex;
     use rorolala_workspace::Workspace;
+    use rorolala_workspace_analyze::{Cache, cache_path, entry_of};
     use uuid::Uuid;
 
     use super::WriteTrackItem;
     use super::WriteTrackPlan;
     use super::WriteTrackRefusal;
     use super::WriteTrackedFile;
-    use super::batch::{Action, Carry, FileKind, Item, Messages, Options, Refusal, apply, plan};
+    use super::batch::{
+        Action, Carry, FileKind, Item, Messages, Options, Outcome, Plan, Refusal, apply, plan,
+    };
     use super::{TrackOptions, TrackedFile, track_file};
 
     /// One refusal and the shape it is handed over as.
@@ -4524,7 +4862,7 @@ mod coverage_tests {
             }
         }
 
-        fn read(&self, names: &[String], options: Options) -> super::batch::Plan {
+        fn read(&self, names: &[String], options: Options) -> Plan {
             plan(
                 &self.carry(),
                 &self.dir,
@@ -4534,6 +4872,26 @@ mod coverage_tests {
                 &crate::write::Cancellation::new(),
             )
             .unwrap()
+        }
+
+        fn apply(&self, plan: Plan, messages: &[String]) -> Outcome {
+            apply(
+                &self.carry(),
+                plan,
+                messages,
+                Options::default(),
+                &Progress::silent(),
+                &crate::write::Cancellation::new(),
+            )
+            .unwrap()
+        }
+
+        fn cache(&self) -> Cache {
+            Cache::read(&self.cache_file())
+        }
+
+        fn cache_file(&self) -> PathBuf {
+            cache_path(&self.dir, &self.layout)
         }
     }
 
@@ -4676,5 +5034,370 @@ mod coverage_tests {
 
         assert_eq!(outcome.items.len(), 0);
         assert_eq!(outcome.refused.len(), 0);
+    }
+
+    /// A changed file is recorded from the reading the plan made: the cache keeps the new digest,
+    /// the spans that were read and what the Layout now agrees with, and the next reading is clean.
+    #[test]
+    fn a_single_file_change_is_recorded_from_the_plan_reading() {
+        let parts = Parts::new("single-change");
+        fs::write(parts.dir.join("a.txt"), b"first line\nsecond line\n").unwrap();
+        let plan = parts.read(&["a.txt".to_owned()], Options::default());
+        let first = parts.apply(plan, &["first".to_owned()]);
+        assert!(first.refused.is_empty(), "{:?}", first.refused);
+
+        let path = LayoutPath::new("a.txt").unwrap();
+        let id = parts
+            .layout
+            .id_of(&path)
+            .expect("the first recording names the file");
+        let before = parts.layout.entry(id).expect("the entry is held").version();
+
+        fs::write(
+            parts.dir.join("a.txt"),
+            b"first line\nsecond line\nthird line\n",
+        )
+        .unwrap();
+        let plan = parts.read(&["a.txt".to_owned()], Options::default());
+        assert!(plan.refused().is_none(), "{:?}", plan.refused());
+        assert_eq!(plan.changed(), 1);
+        assert_eq!(plan.unchanged(), 0);
+
+        let outcome = parts.apply(plan, &["second".to_owned()]);
+        assert!(outcome.refused.is_empty(), "{:?}", outcome.refused);
+        assert_eq!(outcome.items.len(), 1);
+        assert_eq!(outcome.items[0].path, "a.txt");
+        assert_eq!(outcome.items[0].action, Action::Updated);
+
+        let disk = parts.dir.join("a.txt");
+        let key = key_of_file(&disk).unwrap();
+        let entry = parts
+            .cache()
+            .get(&path)
+            .cloned()
+            .expect("the recorded file is remembered");
+        assert_eq!(entry.digest(), *key.digest());
+        assert_eq!(entry.agreed(), Some(*key.digest()));
+        assert_eq!(
+            entry.spans(),
+            entry_of(&disk).unwrap().spans(),
+            "the spans the reading worked out are remembered"
+        );
+        assert!(entry.spans().is_some(), "a text file is cut into spans");
+        assert_ne!(
+            parts.layout.entry(id).expect("the entry is held").version(),
+            before,
+            "the recorded version names the new content"
+        );
+
+        let diff = rorolala_workspace_analyze::tree_diff(
+            &parts.layout,
+            &parts.workspace,
+            0.6,
+            &parts.rules,
+        )
+        .unwrap();
+        assert!(diff.modified.is_empty(), "{diff:?}");
+        assert!(diff.untagged.is_empty(), "{diff:?}");
+        assert!(diff.renamed.is_empty(), "{diff:?}");
+    }
+
+    /// A recording that changes nothing writes no cache entry: the cache is left as it was.
+    #[test]
+    fn an_unchanged_track_leaves_the_cache_alone() {
+        let parts = Parts::new("no-change");
+        fs::write(parts.dir.join("a.txt"), b"one\n").unwrap();
+        let plan = parts.read(&["a.txt".to_owned()], Options::default());
+        let first = parts.apply(plan, &["first".to_owned()]);
+        assert!(first.refused.is_empty(), "{:?}", first.refused);
+
+        let cache_file = parts.cache_file();
+        let before = fs::read(&cache_file).unwrap();
+        let aged = SystemTime::UNIX_EPOCH + Duration::from_secs(1_000_000);
+        fs::File::options()
+            .write(true)
+            .open(&cache_file)
+            .unwrap()
+            .set_modified(aged)
+            .unwrap();
+
+        let plan = parts.read(&["a.txt".to_owned()], Options::default());
+        assert!(plan.refused().is_none(), "{:?}", plan.refused());
+        assert_eq!(plan.changed(), 0);
+        assert_eq!(plan.unchanged(), 1);
+        assert!(plan.subjects().is_empty());
+
+        let outcome = parts.apply(plan, &[]);
+        assert!(outcome.items.is_empty());
+        assert!(outcome.refused.is_empty(), "{:?}", outcome.refused);
+
+        assert_eq!(
+            fs::metadata(&cache_file).unwrap().modified().unwrap(),
+            aged,
+            "a recording that changed nothing writes no cache"
+        );
+        assert_eq!(
+            fs::read(&cache_file).unwrap(),
+            before,
+            "the cache keeps what the reading left it"
+        );
+        let path = LayoutPath::new("a.txt").unwrap();
+        let entry = parts
+            .cache()
+            .get(&path)
+            .cloned()
+            .expect("the recorded file is still remembered");
+        assert_eq!(entry.agreed(), Some(entry.digest()));
+    }
+
+    /// A file moved and edited is still paired by the reading the cache remembered it by: the move
+    /// stays detected, the recording confirms it, and the target is remembered with its new digest,
+    /// spans and agreement.
+    #[test]
+    fn a_moved_and_edited_file_is_remembered_as_a_move() {
+        let parts = Parts::new("moved-edited");
+        fs::write(
+            parts.dir.join("a.txt"),
+            b"first line\nsecond line\nthird line\n",
+        )
+        .unwrap();
+        let plan = parts.read(&["a.txt".to_owned()], Options::default());
+        let first = parts.apply(plan, &["first".to_owned()]);
+        assert!(first.refused.is_empty(), "{:?}", first.refused);
+
+        fs::rename(parts.dir.join("a.txt"), parts.dir.join("b.txt")).unwrap();
+        fs::write(
+            parts.dir.join("b.txt"),
+            b"first line\nsecond line\nthird line\nfourth line\n",
+        )
+        .unwrap();
+
+        let from = LayoutPath::new("a.txt").unwrap();
+        let to = LayoutPath::new("b.txt").unwrap();
+        let diff = rorolala_workspace_analyze::tree_diff(
+            &parts.layout,
+            &parts.workspace,
+            0.6,
+            &parts.rules,
+        )
+        .unwrap();
+        assert_eq!(
+            diff.renamed,
+            vec![rorolala_workspace_analyze::PathRename {
+                from: from.clone(),
+                to: to.clone(),
+                strong: false,
+            }],
+            "{diff:?}"
+        );
+        assert!(diff.modified.contains(&to), "{diff:?}");
+
+        let plan = parts.read(&["b.txt".to_owned()], Options::default());
+        assert!(plan.refused().is_none(), "{:?}", plan.refused());
+        assert_eq!(plan.changed(), 1);
+        assert_eq!(plan.unchanged(), 0);
+        assert_eq!(plan.subjects().len(), 1);
+        assert_eq!(plan.subjects()[0].path, "b.txt");
+
+        let outcome = parts.apply(plan, &["moved and edited".to_owned()]);
+        assert!(outcome.refused.is_empty(), "{:?}", outcome.refused);
+        assert_eq!(outcome.items.len(), 1);
+        assert_eq!(outcome.items[0].path, "b.txt");
+        assert_eq!(outcome.items[0].action, Action::Updated);
+
+        assert_eq!(
+            parts.layout.id_of(&from),
+            None,
+            "the old path leaves the Layout"
+        );
+        assert!(
+            parts.layout.id_of(&to).is_some(),
+            "the new path is named by the Layout"
+        );
+
+        let disk = parts.dir.join("b.txt");
+        let key = key_of_file(&disk).unwrap();
+        let entry = parts
+            .cache()
+            .get(&to)
+            .cloned()
+            .expect("the moved target is remembered");
+        assert_eq!(entry.digest(), *key.digest());
+        assert_eq!(entry.agreed(), Some(*key.digest()));
+        assert_eq!(
+            entry.spans(),
+            entry_of(&disk).unwrap().spans(),
+            "the moved target keeps the spans its content has"
+        );
+        assert!(entry.spans().is_some());
+
+        let diff = rorolala_workspace_analyze::tree_diff(
+            &parts.layout,
+            &parts.workspace,
+            0.6,
+            &parts.rules,
+        )
+        .unwrap();
+        assert!(diff.modified.is_empty(), "{diff:?}");
+        assert!(diff.renamed.is_empty(), "{diff:?}");
+        assert!(diff.lost.is_empty(), "{diff:?}");
+        assert!(diff.untagged.is_empty(), "{diff:?}");
+    }
+
+    /// A write remembers a clean tracked file the cache never saw, so a later move of it is still
+    /// recognised by the content the reading found.
+    #[test]
+    fn a_write_remembers_a_clean_tracked_file_for_a_later_move() {
+        let parts = Parts::new("clean-tracked");
+        fs::write(parts.dir.join("hero.txt"), b"hero\n").unwrap();
+
+        // A tracked file named by hand, with no recording that would have written the cache.
+        let from = LayoutPath::new("hero.txt").unwrap();
+        let mut batch = parts.layout.batch();
+        batch
+            .create_file(
+                Uuid::from_u128(1),
+                MutableData::new(Some("alice".to_owned()), [1; 32], String::new()),
+                &from,
+            )
+            .unwrap();
+        batch.commit().unwrap();
+
+        let plan = parts.read(&["hero.txt".to_owned()], Options::default());
+        assert!(plan.refused().is_none(), "{:?}", plan.refused());
+        assert_eq!(plan.changed(), 0);
+        assert_eq!(plan.unchanged(), 1);
+        let outcome = parts.apply(plan, &[]);
+        assert!(outcome.items.is_empty());
+
+        let disk = parts.dir.join("hero.txt");
+        let entry = parts
+            .cache()
+            .get(&from)
+            .cloned()
+            .expect("a clean tracked file the cache never saw is remembered");
+        assert_eq!(entry.digest(), *key_of_file(&disk).unwrap().digest());
+        assert!(
+            entry.spans().is_some(),
+            "the spans the reading worked out are remembered"
+        );
+
+        let to = LayoutPath::new("moved.txt").unwrap();
+        fs::rename(&disk, parts.dir.join("moved.txt")).unwrap();
+        let diff = rorolala_workspace_analyze::tree_diff(
+            &parts.layout,
+            &parts.workspace,
+            0.6,
+            &parts.rules,
+        )
+        .unwrap();
+        assert_eq!(
+            diff.renamed,
+            vec![rorolala_workspace_analyze::PathRename {
+                from,
+                to,
+                strong: true,
+            }],
+            "{diff:?}"
+        );
+    }
+
+    /// A new untracked file is recorded from the reading the plan made, and remembered with its
+    /// digest, spans and agreement.
+    #[test]
+    fn a_new_untracked_file_is_recorded_from_the_plan_reading() {
+        let parts = Parts::new("new-untracked");
+        fs::write(parts.dir.join("new.txt"), b"one\ntwo\n").unwrap();
+        let disk = parts.dir.join("new.txt");
+        let key = key_of_file(&disk).unwrap();
+
+        let plan = parts.read(&["new.txt".to_owned()], Options::default());
+        assert!(plan.refused().is_none(), "{:?}", plan.refused());
+        assert_eq!(plan.changed(), 1);
+        assert_eq!(plan.unchanged(), 0);
+        assert_eq!(plan.subjects().len(), 1);
+        assert_eq!(plan.subjects()[0].path, "new.txt");
+        assert_eq!(
+            plan.subjects()[0].digest,
+            key.hex(),
+            "the plan carries the digest of the content it read"
+        );
+        assert!(
+            !parts.cache_file().exists(),
+            "a plan writes nothing into the cache the reading keeps"
+        );
+
+        let outcome = parts.apply(plan, &["added".to_owned()]);
+        assert!(outcome.refused.is_empty(), "{:?}", outcome.refused);
+        assert_eq!(outcome.items.len(), 1);
+        assert_eq!(outcome.items[0].path, "new.txt");
+        assert_eq!(outcome.items[0].action, Action::Added);
+
+        let path = LayoutPath::new("new.txt").unwrap();
+        let entry = parts
+            .cache()
+            .get(&path)
+            .cloned()
+            .expect("the new file is remembered");
+        assert_eq!(entry.digest(), *key.digest());
+        assert_eq!(entry.agreed(), Some(*key.digest()));
+        assert_eq!(
+            entry.spans(),
+            entry_of(&disk).unwrap().spans(),
+            "the spans the reading worked out are kept"
+        );
+        assert!(entry.spans().is_some());
+        assert!(parts.layout.id_of(&path).is_some());
+
+        let diff = rorolala_workspace_analyze::tree_diff(
+            &parts.layout,
+            &parts.workspace,
+            0.6,
+            &parts.rules,
+        )
+        .unwrap();
+        assert!(diff.modified.is_empty(), "{diff:?}");
+        assert!(diff.untagged.is_empty(), "{diff:?}");
+        assert!(diff.renamed.is_empty(), "{diff:?}");
+    }
+
+    /// A file that changes between the plan and the apply is recorded as it is at the apply: the
+    /// cache keeps the apply-time digest and spans, not the ones the plan read.
+    #[test]
+    fn a_file_changed_between_plan_and_apply_is_recorded_as_it_is_at_apply() {
+        let parts = Parts::new("changed-between");
+        fs::write(parts.dir.join("a.txt"), b"one\n").unwrap();
+        let plan = parts.read(&["a.txt".to_owned()], Options::default());
+        assert_eq!(plan.changed(), 1);
+
+        fs::write(parts.dir.join("a.txt"), b"two, longer\n").unwrap();
+        let outcome = parts.apply(plan, &["changed".to_owned()]);
+        assert!(outcome.refused.is_empty(), "{:?}", outcome.refused);
+        assert_eq!(outcome.items.len(), 1);
+
+        let disk = parts.dir.join("a.txt");
+        let key = key_of_file(&disk).unwrap();
+        let path = LayoutPath::new("a.txt").unwrap();
+        let entry = parts
+            .cache()
+            .get(&path)
+            .cloned()
+            .expect("the recorded file is remembered");
+        assert_eq!(
+            entry.digest(),
+            *key.digest(),
+            "the apply-time content is what the cache keeps"
+        );
+        assert_eq!(entry.agreed(), Some(*key.digest()));
+        assert_eq!(entry.spans(), entry_of(&disk).unwrap().spans());
+
+        let diff = rorolala_workspace_analyze::tree_diff(
+            &parts.layout,
+            &parts.workspace,
+            0.6,
+            &parts.rules,
+        )
+        .unwrap();
+        assert!(diff.modified.is_empty(), "{diff:?}");
     }
 }

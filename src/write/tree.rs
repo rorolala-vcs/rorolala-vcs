@@ -164,6 +164,12 @@ pub fn stage_paths(
 }
 
 /// Stages the paths, and answers what the staged structure changed.
+// The staging run is one sequence under one lock: it reads the base, scans the work, stages the
+// named paths and writes the scan cache beside the newly staged structure.
+#[allow(
+    clippy::too_many_lines,
+    reason = "one locked staging run reads the base, scans the work and writes the staged structure and its scan cache in one order"
+)]
 fn stage(
     tree: &Tree,
     layout: &rorolala_layout::Layout,
@@ -207,9 +213,7 @@ fn stage(
     } else {
         let rules = IgnoreRuleSet::load(&tree.root().join(WORKSPACE_IGNORE_RULES_DIR), tree.root())
             .unwrap_or_else(|_| IgnoreRuleSet::empty());
-        tree.rules(rules).map_err(|error| WriteError::Tree {
-            reason: error.to_string(),
-        })?
+        TreeRules::workspace(tree.root(), rules)
     };
     let positions = runtime.block_on(rorolala_tree::pinned_positions(store, &base));
     let scanned = tree
@@ -273,6 +277,17 @@ fn stage(
         .map_err(|error| WriteError::Tree {
             reason: error.to_string(),
         })?;
+
+    // The scan cache is kept only beside the structure this scan staged: writing it after the
+    // staging files are down means a run that fails before they are leaves no cache for a later
+    // commit to trust, and a run that staged nothing has nothing for the commit to reuse.
+    if structure != recorded {
+        staging
+            .write_scan_cache(&scanned.cache)
+            .map_err(|error| WriteError::Tree {
+                reason: error.to_string(),
+            })?;
+    }
 
     Ok(changes(&before, &structure))
 }
@@ -772,6 +787,33 @@ mod tests {
         .unwrap();
 
         assert!(changes.is_empty());
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// Staging a tree leaves the scan cache a commit reuses instead of walking the tree again.
+    #[test]
+    fn staging_a_tree_leaves_the_scan_cache_for_its_commit() {
+        let dir = std::env::temp_dir().join(format!("rola-write-add-cache-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("tree/.rola-tree")).unwrap();
+        fs::write(dir.join("tree/one.txt"), b"one").unwrap();
+        Workspace::create(&dir).unwrap();
+        let workspace = Workspace::locate(&dir).unwrap();
+        let tree = dir.join("tree");
+
+        stage_paths(&workspace, &tree, "", &["one.txt".to_owned()], false).unwrap();
+
+        let cache = Staging::new(&tree)
+            .read_scan_cache()
+            .unwrap()
+            .expect("a scan cache");
+        let path = rorolala_layout::LayoutPath::new("one.txt").unwrap();
+        let entry = cache.get(&path).expect("the staged file is cached");
+        assert_eq!(
+            entry.digest(),
+            rorolala_workspace_analyze::fingerprint::digest(b"one")
+        );
 
         let _ = fs::remove_dir_all(&dir);
     }

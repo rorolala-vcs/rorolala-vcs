@@ -30,10 +30,31 @@ pub fn tracked_vault(workspace: &Workspace) -> Option<String> {
 /// where none is there, so what was not fetched is not a copy with nothing in it.
 #[must_use]
 pub fn vault_copy(workspace: &Workspace) -> Option<Layout> {
-    let vault = tracked_vault(workspace)?;
-    let dir = workspace.readonly_layout_copy(&vault, VAULT_LAYOUT_NAME)?;
+    open_copy(workspace, tracked_vault(workspace).as_deref())
+        .ok()
+        .flatten()
+}
 
-    Layout::open(&dir).ok()
+/// The fetched copy of a Vault's Layout, reporting a copy that is there but cannot be read.
+///
+/// [`vault_copy`] answers nothing for a copy that does not open, which is what a reader showing
+/// what it can is left with; a reading that splits changes by whose they are has to tell a broken
+/// copy from an absent one, since the first is a failure and the second is no owner at all.
+pub(crate) fn open_copy(
+    workspace: &Workspace,
+    vault: Option<&str>,
+) -> Result<Option<Layout>, LayoutError> {
+    let Some(vault) = vault else {
+        return Ok(None);
+    };
+    let Some(dir) = workspace.readonly_layout_copy(vault, VAULT_LAYOUT_NAME) else {
+        return Ok(None);
+    };
+
+    #[cfg(test)]
+    counted::count_open();
+
+    Layout::open(&dir).map(Some)
 }
 
 /// The version the tracked Vault's fetched Layout records for `id`.
@@ -107,11 +128,26 @@ pub fn split(
         return Ok(Unowned::default());
     };
 
-    let Some(dir) = workspace.readonly_layout_copy(vault, VAULT_LAYOUT_NAME) else {
-        return Ok(Unowned::default());
+    let copy = open_copy(workspace, Some(vault))?;
+
+    Ok(split_with_copy(local, Some(me), diff, copy.as_ref()))
+}
+
+/// The paths among the tree's content changes that are not `me`'s to make, read against a copy that
+/// is already open.
+///
+/// It is the shared half of [`split`], [`unowned`] and a reading that opens the copy once and asks
+/// its ownership, standing and base questions of that one copy.
+pub(crate) fn split_with_copy(
+    local: &Layout,
+    me: Option<&str>,
+    diff: &TreeDiff,
+    copy: Option<&Layout>,
+) -> Unowned {
+    let (Some(me), Some(copy)) = (me, copy) else {
+        return Unowned::default();
     };
 
-    let copy = Layout::open(&dir)?;
     let moved_from: BTreeMap<&str, &LayoutPath> = diff
         .renamed
         .iter()
@@ -136,5 +172,29 @@ pub fn split(
         }
     }
 
-    Ok(split)
+    split
+}
+
+/// How many fetched copies a test's reading opened, so a test can prove it opened one.
+#[cfg(test)]
+pub(crate) mod counted {
+    use std::cell::Cell;
+
+    thread_local! {
+        static OPENS: Cell<usize> = const { Cell::new(0) };
+    }
+
+    /// Forgets every open counted so far on this thread.
+    pub(crate) fn reset() {
+        OPENS.with(|count| count.set(0));
+    }
+
+    /// How many copies were opened on this thread since the last reset.
+    pub(crate) fn opens() -> usize {
+        OPENS.with(Cell::get)
+    }
+
+    pub(super) fn count_open() {
+        OPENS.with(|count| count.set(count.get() + 1));
+    }
 }

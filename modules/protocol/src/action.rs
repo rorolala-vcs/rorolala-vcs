@@ -47,6 +47,13 @@ pub trait Action {
     /// same version.
     const VERSION: u16 = 1;
 
+    /// Whether the C ABI exports an entry point for this action.
+    ///
+    /// The daemon serves an action the build marks internal to its own exchanges: the action keeps
+    /// its id in the registry and the negotiated API table, so another action or a Rust caller
+    /// reaches it, while no blocking C entry point or header symbol is generated for it.
+    const EXPORT: bool = true;
+
     /// What the action runs on, carried as a [`OnlyWorkspace`].
     ///
     /// The input belongs to whoever asked for the action, so it is made on the

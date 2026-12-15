@@ -85,6 +85,9 @@ impl ShardLog {
     /// would read as "the layout is empty". What is not there is therefore
     /// [`io::ErrorKind::NotFound`] rather than a new file.
     ///
+    /// The layout calls this only for a shard that has a snapshot or a non-empty log, so a shard
+    /// nothing has been written to never reaches it and never holds the two handles this opens.
+    ///
     /// # Errors
     ///
     /// Returns [`io::ErrorKind::NotFound`] when the log is not there, and whatever else the open

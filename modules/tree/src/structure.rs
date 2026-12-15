@@ -3,7 +3,7 @@
 use rorolala_layout::{EntryKind as TargetKind, MutableData};
 use rorolala_storage::{Blake3Hash, Key};
 use serde::Serialize as _;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use uuid::Uuid;
 
 use crate::TreeError;
@@ -489,16 +489,20 @@ impl TreeStructure {
     /// An entry that pins a file names its projection here, since that is the file's content. An
     /// entry that pins a tree does not: its projection is the root of another node tree, which is
     /// followed the way this structure's own nodes are, not carried as content.
+    ///
+    /// A content key repeated across entries is named once, at the first entry that names it.
     #[must_use]
     pub fn content_keys(&self) -> Vec<Key> {
         let mut keys: Vec<Key> = Vec::new();
+        let mut named: HashSet<Key> = HashSet::new();
         if let Some(description) = &self.description {
             keys.push(*description);
+            named.insert(*description);
         }
 
         for entry in &self.entries {
             if let Some(held) = entry.content()
-                && !keys.contains(held)
+                && named.insert(*held)
             {
                 keys.push(*held);
             }
@@ -659,6 +663,7 @@ fn validate_entry(entry: &TreeEntry) -> Result<(), TreeError> {
 mod tests {
     use rorolala_layout::{EntryKind as TargetKind, MutableData};
     use rorolala_storage::Key;
+    use std::collections::HashSet;
     use uuid::Uuid;
 
     use super::{EntryKind, EntryRecord, FileMode, TreeEntry, TreeStructure, validate_entry};
@@ -888,6 +893,24 @@ mod tests {
         assert!(keys.contains(&key(2)));
     }
 
+    /// The description is named first even when files hold the same content, and is not named again.
+    #[test]
+    fn the_description_is_named_first_without_repeating_it() {
+        let description = key(9);
+        let structure = TreeStructure::build(
+            Some(description),
+            [
+                TreeEntry::file("a.psd", FileMode::Regular, key(9)),
+                TreeEntry::file("b.psd", FileMode::Regular, key(1)),
+                TreeEntry::file("c.psd", FileMode::Regular, key(9)),
+                TreeEntry::file("d.psd", FileMode::Regular, key(2)),
+            ],
+        )
+        .unwrap();
+
+        assert_eq!(structure.content_keys(), [description, key(1), key(2)]);
+    }
+
     /// An entry pins a version rather than holding content, and the record is the whole of it.
     #[test]
     fn an_entry_holds_the_version_it_pins() {
@@ -998,6 +1021,44 @@ mod tests {
 
         // The positions come in path order, and the one pinning a tree names no content.
         assert_eq!(keys, [key(2), key(1)]);
+    }
+
+    /// A large tree whose files and positions repeat content names each key once, in path order.
+    #[test]
+    fn content_keys_of_a_large_tree_with_repeated_content_are_unique_and_ordered() {
+        const COUNT: u32 = 4_096;
+        const DISTINCT: u8 = 64;
+
+        let description = key(200);
+        let mut entries: Vec<TreeEntry> = (0..COUNT)
+            .map(|at| {
+                let path = format!("file-{at:04}.psd");
+                let seed = 1 + u8::try_from(at % u32::from(DISTINCT)).unwrap();
+                if at % 5 == 0 {
+                    entry(&path, u128::from(at), 1, TargetKind::File, seed)
+                } else {
+                    TreeEntry::file(path, FileMode::Regular, key(seed))
+                }
+            })
+            .collect();
+        entries.push(TreeEntry::directory("empty"));
+        entries.push(TreeEntry::symlink("latest.psd", "file-0000.psd"));
+        entries.push(TreeEntry::file("zzz.psd", FileMode::Regular, description));
+
+        let structure = TreeStructure::build(Some(description), entries).unwrap();
+        let keys = structure.content_keys();
+
+        let mut expected = Vec::with_capacity(usize::from(DISTINCT) + 1);
+        expected.push(description);
+        expected.extend((1_u8..=DISTINCT).map(key));
+
+        assert_eq!(keys, expected);
+        assert_eq!(
+            keys.iter().copied().collect::<HashSet<_>>().len(),
+            keys.len(),
+            "no content key repeats"
+        );
+        assert_eq!(structure.content_keys(), keys, "the order is stable");
     }
 
     /// The record is part of what a tree says, so any field of it changing makes another structure.

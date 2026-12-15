@@ -13,12 +13,13 @@
 //! programs the way a caller meets them, over a real socket, with real daemons serving real Vaults.
 
 use std::fs;
-use std::path::Path;
-use std::process::Command;
-use std::time::Duration;
+use std::net::TcpStream;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::time::{Duration, Instant};
 
 use librorolala::layout::{Layout, LayoutPath};
-use librorolala::storage::Key;
+use librorolala::storage::{Codec, Key};
 use librorolala::tree::TreeReader;
 use librorolala::vault::{INDEX_DIR, KEYS_DIR, LAYOUT_DIR, Vault};
 use librorolala::vcs::{Creator, VCSIndex, VCSIndexObject};
@@ -26,11 +27,17 @@ use librorolala::workspace::{Workspace, locate_workspace};
 use librorolala::write::fetch_with::FetchWithRequest;
 use librorolala::write::request::{Common, Target};
 use librorolala::write::{Cancellation, Labels};
-use rorolala_utils_sandbox::{Guard, Serving, command, run, serve};
+use rorolala_utils_sandbox::{Guard, command, run};
 use uuid::Uuid;
 
 /// The port the Vault holding the work serves on.
 const PORT: u16 = 7945;
+
+/// The port the second Vault that serves a copied Layout and index serves on.
+const PRIMARY_PORT: u16 = 7946;
+
+/// The port the second Vault that holds some of the work serves on.
+const MIRROR_PORT: u16 = 7947;
 
 /// The namespace the Vault is registered under.
 const ORIGIN: &str = "origin";
@@ -62,6 +69,9 @@ async fn main() {
     let fifth = sandbox.join("ws5");
     let sixth = sandbox.join("ws6");
     let seventh = sandbox.join("ws7");
+    let eighth = sandbox.join("ws8");
+    let ninth = sandbox.join("ws9");
+    let tenth = sandbox.join("ws10");
 
     let mut checked = Checked::default();
 
@@ -71,7 +81,9 @@ async fn main() {
         .unwrap_or_else(|error| panic!("making {}: {error:?}", first.display()));
     Workspace::create(&second)
         .unwrap_or_else(|error| panic!("making {}: {error:?}", second.display()));
-    for workspace in [&third, &fourth, &fifth, &sixth, &seventh] {
+    for workspace in [
+        &third, &fourth, &fifth, &sixth, &seventh, &eighth, &ninth, &tenth,
+    ] {
         Workspace::create(workspace)
             .unwrap_or_else(|error| panic!("making {}: {error:?}", workspace.display()));
     }
@@ -151,8 +163,31 @@ async fn main() {
     ))
     .expect_success();
 
+    // A tree with several directories side by side and a file in each: the nodes one level holds
+    // are what a fetch of it has to ask for together.
+    fs::create_dir_all(first.join("wide")).expect("a directory to make a tree of");
+    for index in 0..8 {
+        let directory = first.join("wide").join(format!("d{index}"));
+        fs::create_dir_all(&directory).expect("a directory in the tree");
+        fs::write(directory.join("f.psd"), format!("wide file {index}")).expect("a tree file");
+    }
+    for args in [
+        vec!["tree", "init", "wide"],
+        vec!["tree", "add", "wide"],
+        vec!["track", "wide", "--message", "wide"],
+    ] {
+        run(&mut client(&first, &data, &args)).expect_success();
+    }
+    fs::write(first.join("wide/d0/f.psd"), b"wide changed").expect("the changed tree file");
+    for args in [
+        vec!["tree", "add", "wide"],
+        vec!["track", "wide", "--message", "wide two"],
+    ] {
+        run(&mut client(&first, &data, &args)).expect_success();
+    }
+
     register(&data, ORIGIN, &root);
-    let origin = serve_vault(&data, PORT);
+    let origin = serve_vault(&data, PORT, &sandbox.join("rola-daemon.log"));
 
     run(&mut client(&first, &data, &["sync"])).expect_success();
 
@@ -174,6 +209,8 @@ async fn main() {
     );
     let hashed_head = storage_of(&vault_index, hashed_versions[0]).await;
     let hashed_older = storage_of(&vault_index, hashed_versions[1]).await;
+    let (_, hero_version) = entry(&vault_layout, "hero.psd");
+    let hero_key = storage_of(&vault_index, hero_version).await;
     let hashed_head_variant = variant_of(&vault_index, hashed_versions[0]).await;
     let hashed_older_variant = variant_of(&vault_index, hashed_versions[1]).await;
     let hashed_older_short = hashed_older_variant.hex()[..7].to_owned();
@@ -192,7 +229,7 @@ async fn main() {
     copy_identity(&auth, &second.join(".rola").join("auth"));
     run(&mut client(&second, &data, &["account", NAME])).expect_success();
     run(&mut client(&second, &data, &["bind", &link(ORIGIN, PORT)])).expect_success();
-    for workspace in [&third, &fourth, &fifth, &sixth, &seventh] {
+    for workspace in [&third, &fourth, &fifth, &sixth, &seventh, &eighth] {
         copy_identity(&auth, &workspace.join(".rola").join("auth"));
         run(&mut client(workspace, &data, &["account", NAME])).expect_success();
         run(&mut client(
@@ -793,6 +830,247 @@ async fn main() {
         presence.iter().all(|held| *held),
         "a key of the outer tree or its nested position is missing",
     );
+
+    // A single-key fetch asks the Vault about the keys it needs, not for a listing of the store,
+    // and a `--with` run whose index is already here does not sync the index before it.
+    run(&mut client(&eighth, &data, &["fetch"])).expect_success();
+    let before = origin.mark();
+    let said = run(&mut client(
+        &eighth,
+        &data,
+        &["fetch", "--with", "hero.psd", "--shallow"],
+    ));
+    let window = origin.since(before);
+    checked.wants(
+        "a single-key fetch succeeds",
+        said.success() && said.stdout.contains("Fetched the content of 1 entries"),
+        &format!(
+            "it ended with {:?}: {} / {}",
+            said.code,
+            said.stdout.trim(),
+            said.stderr.trim()
+        ),
+    );
+    checked.wants(
+        "a single-key fetch asks presence for the target key rather than listing the store",
+        started(&window, "remote-presence") >= 1 && started(&window, "ls-remote") == 0,
+        &format!("the Vault logged:\n{window}"),
+    );
+    checked.wants(
+        "a fetch with --with whose index is here does not sync the index before fetching content",
+        started(&window, "sync-index-all") == 0,
+        &format!("the Vault logged:\n{window}"),
+    );
+
+    // A tree with several directories at one level asks for that level's nodes together, so the
+    // number of presence and carrying requests does not grow with the number of directories.
+    let before = origin.mark();
+    let said = run(&mut client(
+        &eighth,
+        &data,
+        &["fetch", "--with", "wide", "--shallow"],
+    ));
+    let window = origin.since(before);
+    checked.wants(
+        "a multi-directory tree fetch succeeds",
+        said.success() && said.stdout.contains("Fetched the content of 1 entries"),
+        &format!(
+            "it ended with {:?}: {} / {}",
+            said.code,
+            said.stdout.trim(),
+            said.stderr.trim()
+        ),
+    );
+    checked.wants(
+        "a multi-directory tree fetch asks for one level of nodes per request",
+        started(&window, "remote-presence") == 3 && started(&window, "sync-hashes") == 3,
+        &format!("the Vault logged:\n{window}"),
+    );
+    checked.wants(
+        "a multi-directory tree fetch lists nothing and leaves the synced index alone",
+        started(&window, "ls-remote") == 0 && started(&window, "sync-index-all") == 0,
+        &format!("the Vault logged:\n{window}"),
+    );
+
+    // A tree target whose head version and variant are local while its older chain is not: the
+    // bring moves the index down once and brings the older tree content the chain stands on.
+    copy_identity(&auth, &tenth.join(".rola").join("auth"));
+    run(&mut client(&tenth, &data, &["account", NAME])).expect_success();
+    run(&mut client(&tenth, &data, &["bind", &link(ORIGIN, PORT)])).expect_success();
+    run(&mut client(&tenth, &data, &["fetch", "--no-index"])).expect_success();
+    let tenth_index = VCSIndex::create(tenth.join(".rola/index"));
+    let (_, wide_head_version) = entry(&vault_layout, "wide");
+    let wide_head_variant = variant_of(&vault_index, wide_head_version).await;
+    let VCSIndexObject::Version(wide_head_object) = vault_index
+        .read(Key::new(wide_head_version))
+        .await
+        .expect("the head wide version")
+    else {
+        panic!("the head wide object is a version");
+    };
+    let VCSIndexObject::Variant(wide_head_variant_object) = vault_index
+        .read(wide_head_variant)
+        .await
+        .expect("the head wide variant")
+    else {
+        panic!("the head wide variant object is a variant");
+    };
+    let wide_older_version = *wide_head_variant_object.base_version();
+    let wide_older_variant = variant_of(&vault_index, wide_older_version).await;
+    let wide_older_root = storage_of(&vault_index, wide_older_version).await;
+    tenth_index
+        .write(wide_head_object)
+        .await
+        .expect("the head version into the tenth index");
+    tenth_index
+        .write(wide_head_variant_object)
+        .await
+        .expect("the head variant into the tenth index");
+
+    let before = origin.mark();
+    let said = run(&mut client(&tenth, &data, &["bring", "wide"]));
+    let window = origin.since(before);
+    checked.wants(
+        "a bring of a tree whose index holds only its head version succeeds",
+        said.success(),
+        &format!("it ended with {:?}: {}", said.code, said.stderr.trim()),
+    );
+    checked.wants(
+        "a tree bring whose older chain is missing syncs the index down once",
+        started(&window, "sync-index-all") == 1,
+        &format!("the Vault logged:\n{window}"),
+    );
+    let keys = tenth_index
+        .object_keys()
+        .await
+        .expect("the tenth Workspace's synced index");
+    checked.wants(
+        "the older tree version and variant arrive with the synced index",
+        keys.contains(&Key::new(wide_older_version)) && keys.contains(&wide_older_variant),
+        "the older tree version or variant is still missing from the tenth index",
+    );
+    let older_held = held(&tenth, &[wide_older_root]).await;
+    checked.wants(
+        "the older tree structure the chain names is here after the bring",
+        older_held[0],
+        "the older tree structure is missing from the tenth Workspace's store",
+    );
+    let said = run(&mut client(&tenth, &data, &["retrack", "wide", "~1"]));
+    checked.wants(
+        "the pointer moves back with the older tree content",
+        said.success()
+            && fs::read(tenth.join("wide/d0/f.psd")).is_ok_and(|bytes| bytes == b"wide file 0"),
+        &format!(
+            "it ended with {:?}: {} / {}",
+            said.code,
+            said.stdout.trim(),
+            said.stderr.trim()
+        ),
+    );
+
+    // Two more Vaults: one holds the Layout and index with no content, the other the content alone.
+    // The fetch asks the primary whether it holds the key, and takes the content only from the
+    // Vault that does.
+    let primary_root = sandbox.join("primary");
+    let mirror_root = sandbox.join("mirror");
+    for vault in [&primary_root, &mirror_root] {
+        Vault::create(vault)
+            .unwrap_or_else(|error| panic!("making {}: {error:?}", vault.display()));
+    }
+    copy_dir(&root.join(LAYOUT_DIR), &primary_root.join(LAYOUT_DIR));
+    copy_dir(&root.join(INDEX_DIR), &primary_root.join(INDEX_DIR));
+    publish(&auth, &primary_root, NAME);
+    publish(&auth, &mirror_root, NAME);
+    register(&data, "primary", &primary_root);
+    register(&data, "mirror", &mirror_root);
+    let primary = serve_vault(
+        &data,
+        PRIMARY_PORT,
+        &sandbox.join("rola-daemon-primary.log"),
+    );
+    let mirror = serve_vault(&data, MIRROR_PORT, &sandbox.join("rola-daemon-mirror.log"));
+    let mirror_store = Vault::at(mirror_root.as_path())
+        .get_current_rola_storage()
+        .expect("the mirror's store");
+    let bytes = vault_store
+        .read_object(&hero_key)
+        .await
+        .expect("the origin's hero content");
+    let placed = mirror_store
+        .write_object(&bytes, Codec::Raw)
+        .await
+        .expect("the mirror takes the hero content");
+    assert_eq!(
+        placed, hero_key,
+        "the mirror keeps the content under its own key"
+    );
+
+    copy_identity(&auth, &ninth.join(".rola").join("auth"));
+    run(&mut client(&ninth, &data, &["account", NAME])).expect_success();
+    run(&mut client(
+        &ninth,
+        &data,
+        &["bind", &link("primary", PRIMARY_PORT), "primary"],
+    ))
+    .expect_success();
+    run(&mut client(
+        &ninth,
+        &data,
+        &[
+            "bind",
+            &link("mirror", MIRROR_PORT),
+            "mirror",
+            "--no-set-default-vault",
+        ],
+    ))
+    .expect_success();
+    run(&mut client(&ninth, &data, &["fetch"])).expect_success();
+    let before_primary = primary.mark();
+    let before_mirror = mirror.mark();
+    let said = run(&mut client(
+        &ninth,
+        &data,
+        &["fetch", "--with", "hero.psd", "--shallow"],
+    ));
+    let primary_window = primary.since(before_primary);
+    let mirror_window = mirror.since(before_mirror);
+    checked.wants(
+        "a fetch whose primary Vault lacks the content succeeds from the Vault that holds it",
+        said.success() && said.stdout.contains("Fetched the content of 1 entries"),
+        &format!(
+            "it ended with {:?}: {} / {}",
+            said.code,
+            said.stdout.trim(),
+            said.stderr.trim()
+        ),
+    );
+    let content_held = held(&ninth, &[hero_key]).await;
+    checked.wants(
+        "the content of the target is here after it came from the second Vault",
+        content_held[0],
+        "the hero content is missing from the ninth Workspace's store",
+    );
+    checked.wants(
+        "only the Vault holding the content is asked to carry it",
+        started(&mirror_window, "remote-presence") >= 1
+            && started(&mirror_window, "sync-hashes") >= 1
+            && started(&primary_window, "remote-presence") >= 1
+            && started(&primary_window, "sync-hashes") == 0,
+        &format!("the primary logged:\n{primary_window}\nthe mirror logged:\n{mirror_window}"),
+    );
+    checked.wants(
+        "the fetch names the Vault that handed the content over",
+        said.stderr.contains("mirror"),
+        &format!("it said: {}", said.stderr.trim()),
+    );
+    checked.wants(
+        "neither Vault was listed for the target keys",
+        started(&primary_window, "ls-remote") == 0 && started(&mirror_window, "ls-remote") == 0,
+        &format!("the primary logged:\n{primary_window}\nthe mirror logged:\n{mirror_window}"),
+    );
+
+    primary.stop();
+    mirror.stop();
     origin.stop();
     checked.report();
 }
@@ -936,21 +1214,116 @@ fn publish(keys: &Path, vault: &Path, name: &str) {
         .unwrap_or_else(|error| panic!("publishing {}: {error}", public.display()));
 }
 
-/// Serves the Vault the namespace names, and waits until it is listening.
+/// Copies the directory tree `from` to `to`, making `to` where it is not there.
+fn copy_dir(from: &Path, to: &Path) {
+    fs::create_dir_all(to).expect("the copied directory");
+
+    for entry in fs::read_dir(from).expect("the copied directory's entries") {
+        let entry = entry.expect("an entry of the copied directory");
+        let target = to.join(entry.file_name());
+
+        if entry.file_type().expect("a file type").is_dir() {
+            copy_dir(&entry.path(), &target);
+        } else {
+            fs::copy(entry.path(), target).expect("a copied file");
+        }
+    }
+}
+
+/// A running daemon and the log it writes, so a run's exchange can be read back by action.
+struct LoggedServing {
+    /// The daemon process, stopped when this goes away.
+    child: Child,
+    /// Where the daemon writes its log.
+    log: PathBuf,
+}
+
+impl LoggedServing {
+    /// How many bytes the log holds now, so a later read names only what followed.
+    fn mark(&self) -> u64 {
+        fs::metadata(&self.log).map_or(0, |metadata| metadata.len())
+    }
+
+    /// What the daemon logged after `from`.
+    fn since(&self, from: u64) -> String {
+        let bytes = fs::read(&self.log).unwrap_or_default();
+        let from = usize::try_from(from).unwrap_or(usize::MAX);
+
+        String::from_utf8_lossy(bytes.get(from..).unwrap_or_default()).into_owned()
+    }
+
+    /// Stops the daemon now rather than when this goes out of scope.
+    fn stop(mut self) {
+        self.shut();
+    }
+
+    /// Kills the daemon and waits for it to be gone.
+    fn shut(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+impl Drop for LoggedServing {
+    fn drop(&mut self) {
+        self.shut();
+    }
+}
+
+/// Serves the Vault the namespace names, waits until it is listening, and keeps its log.
 ///
 /// The daemon belongs to the machine, so it is told where it sits through the user's own data
 /// directory: the sandbox's holds the table, which may name more than one Vault, and the account it
-/// proves itself with.
-fn serve_vault(data: &Path, port: u16) -> Serving {
-    serve(
-        command("rola-daemon")
-            .arg("--port")
-            .arg(port.to_string())
-            .env("XDG_DATA_HOME", data)
-            .env("ROLA_DATA_HOME", data),
-        ("127.0.0.1", port),
-        STARTUP,
-    )
+/// proves itself with. Its log is kept in a file so a run's actions can be read back by id.
+fn serve_vault(data: &Path, port: u16, log: &Path) -> LoggedServing {
+    let file = fs::File::create(log).expect("the daemon's log file");
+    let mut child = command("rola-daemon")
+        .arg("--port")
+        .arg(port.to_string())
+        .env("XDG_DATA_HOME", data)
+        .env("ROLA_DATA_HOME", data)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::from(file))
+        .spawn()
+        .expect("rola-daemon starts");
+
+    let deadline = Instant::now() + STARTUP;
+    loop {
+        if TcpStream::connect(("127.0.0.1", port)).is_ok() {
+            return LoggedServing {
+                child,
+                log: log.to_path_buf(),
+            };
+        }
+
+        if let Ok(Some(exit)) = child.try_wait() {
+            let logged = fs::read_to_string(log).unwrap_or_default();
+            panic!("rola-daemon stopped before it listened: {exit}\n{logged}");
+        }
+
+        if Instant::now() >= deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            let logged = fs::read_to_string(log).unwrap_or_default();
+            panic!("rola-daemon was not listening within {STARTUP:?}\n{logged}");
+        }
+
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// How many times `api` started in `window`, as the daemon logged it.
+fn started(window: &str, api: &str) -> usize {
+    let id = librorolala::APIS
+        .iter()
+        .find(|(name, _, _)| *name == api)
+        .map_or_else(
+            || panic!("the build serves the `{api}` API"),
+            |(_, _, id)| *id,
+        );
+
+    window.matches(&format!("action {id} started")).count()
 }
 
 /// Adds `namespace` naming `dir` to the table the daemons read, and gives them an account of their

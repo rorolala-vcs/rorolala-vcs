@@ -9,7 +9,7 @@
 
 use librorolala::layout::EntryKind;
 use librorolala::tree::Tree;
-use librorolala::workspace_analyze::tree_diff;
+use librorolala::workspace_analyze::tree_diff_entries;
 use mingling::{
     Grouped, LazyRes, ShellContext, StructuralData, Suggest,
     consts::UNMATCHED,
@@ -207,8 +207,11 @@ pub fn handle_layout_tree_diff(
     };
 
     let rules = crate::ignore::rules(held, include_ignored);
-    let diff = match tree_diff(&layout, held, alike, &rules) {
-        Ok(diff) => diff,
+    // This command draws the paths the reading could not look at, and an untracked file the
+    // read-only `tree_diff` leaves unopened cannot be one of them: the entry that keeps its readings
+    // reads the whole tree, so the failed list stays what it was.
+    let diff = match tree_diff_entries(&layout, held, alike, &rules) {
+        Ok((diff, _)) => diff,
         Err(error) => {
             return ErrorLayoutFailed {
                 cause: error.to_string(),

@@ -226,6 +226,10 @@ impl FetchWithRequest {
     /// `progress` is what the exchanges say themselves to, and `cancellation` is checked before the
     /// run begins, after the index is asked for, and after the content is.
     ///
+    /// This opens the Workspace, the store, the index, the account, the Vault and a runtime and
+    /// hands them to [`fetch_with_opened`](Self::fetch_with_opened); a caller that already holds
+    /// them, such as `rola layout fetch --with`, calls that directly.
+    ///
     /// # Errors
     ///
     /// Returns [`FetchWithRefusal::Cancelled`] when the run was asked to stop,
@@ -238,10 +242,6 @@ impl FetchWithRequest {
     /// [`FetchWithRefusal::Incomplete`] when the content of a target did not arrive, and
     /// [`FetchWithRefusal::Failed`] for a Workspace, a store, an index or a configuration that
     /// failed otherwise.
-    #[allow(
-        clippy::too_many_lines,
-        reason = "the run reads a Layout, resolves hashes, moves an index, gathers keys, fetches them in two exchanges and checks every target, in one order a caller has to be able to follow"
-    )]
     pub fn fetch_with(
         &self,
         progress: &Progress,
@@ -279,6 +279,59 @@ impl FetchWithRequest {
             })
         })?;
 
+        self.fetch_with_opened(
+            &workspace,
+            &account,
+            &reached,
+            &store,
+            &index,
+            &runtime,
+            progress,
+            cancellation,
+        )
+    }
+
+    /// The same fetch with the resources its run needs already opened.
+    ///
+    /// `workspace`, `account` and `reached` name what the words are read in and whom the exchange is
+    /// spoken as; `store` and `index` are the ones the Workspace works on; `runtime` is what the
+    /// exchanges are waited on. A caller that opened them for its own work hands them here rather
+    /// than paying for a second open and a second runtime, as `rola layout fetch --with` does after
+    /// fetching the Layout it then reads content against.
+    ///
+    /// `progress` and `cancellation` are what [`fetch_with`](Self::fetch_with) takes.
+    ///
+    /// # Errors
+    ///
+    /// Returns what [`fetch_with`](Self::fetch_with) names, except that the resources are already
+    /// open rather than opened here.
+    #[allow(
+        clippy::too_many_arguments,
+        clippy::too_many_lines,
+        reason = "the entry takes the resources a caller already opened beside the run's progress and cancellation, and follows one order of reading a Layout, resolving hashes, moving an index, fetching keys and checking every target that a caller has to be able to follow"
+    )]
+    pub fn fetch_with_opened(
+        &self,
+        workspace: &Workspace,
+        account: &Account,
+        reached: &Reached,
+        store: &StorageSet,
+        index: &VCSIndex,
+        runtime: &tokio::runtime::Runtime,
+        progress: &Progress,
+        cancellation: &Cancellation,
+    ) -> Result<FetchWithReport, FetchWithRefusal> {
+        if cancellation.is_cancelled() {
+            return Err(FetchWithRefusal::Cancelled);
+        }
+
+        // Content is not here to be read: it is elsewhere, and asking for it is the whole command.
+        // The wrapper refuses this before opening anything; a direct caller that already opened its
+        // resources is held to the same rule here.
+        if self.common.offline {
+            return Err(FetchWithRefusal::Failed(WriteError::Offline));
+        }
+
         // A hash is an object of the index, and every other word is a path of a Layout. The split is
         // what lets a run of hashes read no Layout at all.
         let mut named_words: Vec<String> = Vec::new();
@@ -296,7 +349,7 @@ impl FetchWithRequest {
         let layout = if named_words.is_empty() {
             None
         } else {
-            Some(Self::layout_of(&workspace, &reached)?)
+            Some(Self::layout_of(workspace, reached)?)
         };
 
         let mut named = layout.as_ref().map_or_else(Vec::new, |layout| {
@@ -314,11 +367,11 @@ impl FetchWithRequest {
         }
 
         let mut gate = SyncGate {
-            workspace: &workspace,
-            account: &account,
-            reached: &reached,
-            index: &index,
-            runtime: &runtime,
+            workspace,
+            account,
+            reached,
+            index,
+            runtime,
             progress,
             no_index: self.no_index,
             synced: false,
@@ -327,11 +380,11 @@ impl FetchWithRequest {
         // What the index must say before a target can be turned into content: the versions the path
         // words name, and the objects the hashed words name. One exchange covers both, and it is
         // made only when something is not here.
-        let mut absent = absent_versions(&index, &runtime, &named)?;
+        let mut absent = absent_versions(index, runtime, &named)?;
         let mut resolved = Vec::with_capacity(hashed_words.len());
         let mut first_miss: Option<(String, HashMiss)> = None;
         for word in &hashed_words {
-            match resolve_hash(&index, &runtime, word) {
+            match resolve_hash(index, runtime, word) {
                 Ok(target) => resolved.push(target),
                 Err(FetchWithRefusal::Hash { hash, miss }) => {
                     absent = true;
@@ -346,7 +399,7 @@ impl FetchWithRequest {
 
         if absent {
             if self.no_index {
-                let target = first_missing_target(&index, &runtime, &named)?
+                let target = first_missing_target(index, runtime, &named)?
                     .or_else(|| first_miss.as_ref().map(|(hash, _)| hash.clone()))
                     .unwrap_or_else(|| "the index".to_owned());
 
@@ -362,7 +415,7 @@ impl FetchWithRequest {
             // The versions are asked about again, and so is every hashed word: a short head that
             // named nothing here may name one object once the Vault's index has arrived.
             for target in &named {
-                if !version_held(&index, &runtime, target)? {
+                if !version_held(index, runtime, target)? {
                     return Err(FetchWithRefusal::Chain {
                         target: target_name(target),
                         reason: "the index holds no version for it".to_owned(),
@@ -373,7 +426,7 @@ impl FetchWithRequest {
             resolved.clear();
             first_miss = None;
             for word in &hashed_words {
-                match resolve_hash(&index, &runtime, word) {
+                match resolve_hash(index, runtime, word) {
                     Ok(target) => resolved.push(target),
                     Err(FetchWithRefusal::Hash { hash, miss }) => {
                         if first_miss.is_none() {
@@ -393,9 +446,9 @@ impl FetchWithRequest {
 
         let candidates = self
             .common
-            .candidates(&workspace)
+            .candidates(workspace)
             .map_err(FetchWithRefusal::Failed)?;
-        let sources = Sources::new(&workspace, &account, candidates, false)
+        let sources = Sources::new(workspace, account, candidates, self.common.offline)
             .map_err(|reason| FetchWithRefusal::Failed(WriteError::Internal { reason }))?
             .with_concurrency(self.common.concurrency)
             .reporting(progress.clone());
@@ -412,7 +465,7 @@ impl FetchWithRequest {
                 let named_trees: Vec<Named> =
                     trees.iter().map(|(_, named)| named.clone()).collect();
                 gate.ensure(&named_trees)?;
-                let deep = read_deep_trees(&trees, &sources, &store, &index, &runtime)?;
+                let deep = read_deep_trees(&trees, &sources, store, index, runtime)?;
                 let deep_targets = deep_words(&deep, root, &cwd, &unresolved);
                 gate.ensure(&deep_targets)?;
                 named.extend(deep_targets);
@@ -437,7 +490,7 @@ impl FetchWithRequest {
             let name = target_name(&target);
             let keys = match &target {
                 Named::Entry { version, .. } => {
-                    version_keys(&index, &runtime, version, self.recursive).map_err(|reason| {
+                    version_keys(index, runtime, version, self.recursive).map_err(|reason| {
                         FetchWithRefusal::Chain {
                             target: name.clone(),
                             reason,
@@ -445,7 +498,7 @@ impl FetchWithRequest {
                     })?
                 }
                 Named::Version { key } => {
-                    version_keys(&index, &runtime, key.digest(), self.recursive).map_err(
+                    version_keys(index, runtime, key.digest(), self.recursive).map_err(
                         |reason| FetchWithRefusal::Chain {
                             target: name.clone(),
                             reason,
@@ -458,7 +511,7 @@ impl FetchWithRequest {
                     if self.recursive {
                         keys.extend(
                             runtime
-                                .block_on(chain_store_keys(&index, base, None, false))
+                                .block_on(chain_store_keys(index, base, None, false))
                                 .map_err(|reason| FetchWithRefusal::Chain {
                                     target: name.clone(),
                                     reason,
@@ -498,7 +551,7 @@ impl FetchWithRequest {
             .flat_map(|wanted| wanted.keys.iter().copied())
             .collect();
         sort_dedup(&mut wanted_keys);
-        let _ = sources.bring(&store, &wanted_keys);
+        let _ = sources.bring(store, &wanted_keys);
 
         if cancellation.is_cancelled() {
             return Err(FetchWithRefusal::Cancelled);
@@ -513,20 +566,20 @@ impl FetchWithRequest {
                 .map(|wanted| {
                     Expansion::new(
                         &sources,
-                        &store,
-                        &index,
-                        &runtime,
+                        store,
+                        index,
+                        runtime,
                         self.recursive,
                         wanted.target.clone(),
                     )
-                    .run(wanted.keys.clone(), wanted.expand)
+                    .run(&wanted.keys, wanted.expand)
                 })
                 .collect();
 
             let mut missing_versions: Vec<(String, [u8; 32])> = Vec::new();
             for plan in &plans {
                 for (version, at) in &plan.versions {
-                    if !version_held_digest(&index, &runtime, version)? {
+                    if !version_held_digest(index, runtime, version)? {
                         missing_versions.push((at.clone(), *version));
                     }
                 }
@@ -1374,16 +1427,17 @@ impl<'a, 'w> Expansion<'a, 'w> {
     }
 
     /// Collects the keys of `initial`, expanding them as structures when `expand` is set.
-    fn run(mut self, initial: Vec<Key>, expand: bool) -> Plan {
+    fn run(mut self, initial: &[Key], expand: bool) -> Plan {
         let base = shown_path(&self.plan.target);
         for key in initial {
-            self.plan.keys.insert(key);
+            self.plan.keys.insert(*key);
         }
         if expand {
-            let roots: Vec<Key> = self.plan.keys.iter().copied().collect();
-            for root in roots {
-                self.root(root, &base);
+            let mut level = Vec::new();
+            for root in initial {
+                self.enqueue_root(&mut level, *root, &base);
             }
+            self.expand(level);
         }
 
         let keys: Vec<Key> = self.plan.keys.iter().copied().collect();
@@ -1392,28 +1446,55 @@ impl<'a, 'w> Expansion<'a, 'w> {
         self.plan
     }
 
-    /// Adds `root`'s nodes and what the structure names, and walks every position inside it.
-    fn root(&mut self, root: Key, prefix: &str) {
+    /// Adds `root` to the next level when it has not been expanded yet.
+    fn enqueue_root(&mut self, level: &mut Vec<(Key, String)>, root: Key, prefix: &str) {
         self.plan.keys.insert(root);
-        if !self.seen_roots.insert(root) {
-            return;
+        if self.seen_roots.insert(root) {
+            level.push((root, prefix.to_owned()));
         }
+    }
 
-        match self.sources.bring_tree(self.store, root) {
-            Ok(Some(structure)) => self.structure(root, &structure, prefix),
-            Ok(None) => {}
-            Err(_) => self.plan.incomplete = true,
+    /// Expands every root of one level together, collecting the roots of the next level.
+    ///
+    /// The missing nodes of all roots at a level cross in one bring, so a target that reaches many
+    /// trees at the same depth pays one exchange for them rather than one apiece.
+    fn expand(&mut self, mut level: Vec<(Key, String)>) {
+        while !level.is_empty() {
+            let roots: Vec<Key> = level.iter().map(|(root, _)| *root).collect();
+            let brought = self.sources.bring_trees(self.store, &roots);
+            let mut next = Vec::new();
+
+            for ((root, prefix), result) in level.into_iter().zip(brought) {
+                match result {
+                    Ok(Some(structure)) => self.structure(root, &structure, &prefix, &mut next),
+                    Ok(None) => {}
+                    Err(_) => self.plan.incomplete = true,
+                }
+            }
+
+            level = next;
         }
     }
 
     /// Adds one structure's nodes and content, and walks the positions it holds.
-    fn structure(&mut self, root: Key, structure: &TreeStructure, prefix: &str) {
+    fn structure(
+        &mut self,
+        root: Key,
+        structure: &TreeStructure,
+        prefix: &str,
+        next: &mut Vec<(Key, String)>,
+    ) {
         for entry in structure.entries() {
             if let Some(record) = entry.record() {
                 let at = join_path(prefix, entry.path());
-                self.position(&at, record);
+                self.position(&at, record, next);
             }
         }
+
+        // What the structure names is brought before the node walk asks for every node the tree
+        // owns, since that walk follows the tree positions too and those are fetched here.
+        let inside = self.sources.bring_structure(self.store, structure);
+        self.plan.keys.extend(inside);
 
         match self
             .runtime
@@ -1422,20 +1503,17 @@ impl<'a, 'w> Expansion<'a, 'w> {
             Ok(nodes) => self.plan.keys.extend(nodes),
             Err(_) => self.plan.incomplete = true,
         }
-
-        let inside = self.sources.bring_structure(self.store, structure);
-        self.plan.keys.extend(inside);
     }
 
     /// Walks the position at `path`: its projection, and for a recursive run its version chain.
-    fn position(&mut self, path: &str, record: &EntryRecord) {
+    fn position(&mut self, path: &str, record: &EntryRecord, next: &mut Vec<(Key, String)>) {
         self.plan
             .versions
             .entry(record.version())
             .or_insert_with(|| path.to_owned());
 
         if record.is_tree() {
-            self.root(*record.projection(), path);
+            self.enqueue_root(next, *record.projection(), path);
         }
 
         if self.recursive {
@@ -1447,8 +1525,7 @@ impl<'a, 'w> Expansion<'a, 'w> {
             )) {
                 Ok(keys) => {
                     for key in keys {
-                        self.plan.keys.insert(key);
-                        self.root(key, path);
+                        self.enqueue_root(next, key, path);
                     }
                 }
                 Err(_) => self.plan.incomplete = true,
@@ -1867,6 +1944,7 @@ mod tests {
     use rorolala_tree::{FileMode, TreeEntry, TreeNodes, TreeReader, TreeStructure};
     use rorolala_utils_constants::WORKSPACE_INDEX_DIR;
     use rorolala_utils_lazyffi::StrSpan;
+    use rorolala_utils_location::Locate as _;
     use rorolala_utils_progress::Progress;
     use rorolala_vcs::{VCSIndex, VCSWrite as _, Variant, Version};
     use uuid::Uuid;
@@ -1877,8 +1955,8 @@ mod tests {
         target_name, target_version, version_held, version_keys,
     };
     use crate::write::Cancellation;
-    use crate::write::WriteError;
-    use crate::write::request::WriteCommon;
+    use crate::write::request::{Common, Reached, Target, WriteCommon};
+    use crate::write::{Labels, WriteError};
 
     /// The `Uuid`s of the entries the tests lay down.
     const FIRST: Uuid = Uuid::from_u128(0x11_0000_0000_0000_0000_0000_0000_0001);
@@ -2221,6 +2299,111 @@ mod tests {
         assert!(matches!(
             request.fetch_with(&Progress::silent(), &Cancellation::new()),
             Err(FetchWithRefusal::Failed(WriteError::NoAccount))
+        ));
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    /// A fetch that may not move the index refuses a target version the local index lacks, and
+    /// does so before asking any Vault for anything.
+    #[test]
+    fn a_fetch_that_may_not_touch_the_index_refuses_a_missing_version() {
+        let root = std::env::temp_dir().join(format!(
+            "rola-cov-fetch-noindex-{}-{}",
+            std::process::id(),
+            Uuid::new_v4()
+        ));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+        rorolala_workspace::Workspace::create(&root).unwrap();
+        let workspace = rorolala_workspace::Workspace::locate(&root).unwrap();
+        let layout = workspace.layout().unwrap();
+        let id = Uuid::from_u128(7);
+        layout
+            .create_entry(id, MutableData::new(None, [7; 32], String::new()))
+            .unwrap();
+        layout
+            .create_path(&LayoutPath::new("a.psd").unwrap(), id)
+            .unwrap();
+        let keys = root.join(".rola/auth");
+        fs::create_dir_all(&keys).unwrap();
+        fs::write(keys.join("alice.pem"), "not really a key").unwrap();
+
+        let request = FetchWithRequest {
+            common: Common {
+                workspace: root.clone(),
+                account: "alice".to_owned(),
+                target: Target::Address {
+                    address: "127.0.0.1:1".to_owned(),
+                },
+                offline: false,
+                force: false,
+                concurrency: 0,
+                labels: Labels::default(),
+            },
+            words: vec!["a.psd".to_owned()],
+            recursive: false,
+            no_index: true,
+        };
+        let refused = request.fetch_with(&Progress::silent(), &Cancellation::new());
+
+        assert!(matches!(refused, Err(FetchWithRefusal::NoIndex { .. })));
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    /// A direct caller of the opened entry is held to the offline refusal the wrapper makes, so it
+    /// reaches no Vault even though its resources are already open.
+    #[test]
+    fn an_offline_fetch_with_opened_is_refused_before_the_vault() {
+        let root = std::env::temp_dir().join(format!(
+            "rola-cov-fetch-opened-offline-{}-{}",
+            std::process::id(),
+            Uuid::new_v4()
+        ));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+        rorolala_workspace::Workspace::create(&root).unwrap();
+        let workspace = rorolala_workspace::Workspace::locate(&root).unwrap();
+        let store = workspace.storage_set().unwrap();
+        let index = VCSIndex::create(root.join(WORKSPACE_INDEX_DIR));
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let account = rorolala_auth::Account::default();
+        let reached = Reached {
+            name: String::new(),
+            address: "127.0.0.1:1".parse().unwrap(),
+        };
+        let request = FetchWithRequest {
+            common: Common {
+                workspace: root.clone(),
+                account: String::new(),
+                target: Target::Address {
+                    address: "127.0.0.1:1".to_owned(),
+                },
+                offline: true,
+                force: false,
+                concurrency: 0,
+                labels: Labels::default(),
+            },
+            words: vec!["a.psd".to_owned()],
+            recursive: false,
+            no_index: false,
+        };
+
+        let refused = request.fetch_with_opened(
+            &workspace,
+            &account,
+            &reached,
+            &store,
+            &index,
+            &runtime,
+            &Progress::silent(),
+            &Cancellation::new(),
+        );
+
+        assert!(matches!(
+            refused,
+            Err(FetchWithRefusal::Failed(WriteError::Offline))
         ));
 
         let _ = fs::remove_dir_all(&root);

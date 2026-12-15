@@ -25,15 +25,15 @@ use std::path::{Component, Path, PathBuf};
 use librorolala::ignore::IgnoreRuleSet;
 use librorolala::layout::{EntryKind as TargetKind, Layout, LayoutPath, MutableData};
 use librorolala::status::{
-    Broken, Relation, Status, VariantGraphFocus, VariantGraphSide, VariantGraphWindow, compare,
-    every, locate_variant_graph_without_existence,
+    Broken, Relation, Status, StatusReadOptions, VariantGraphFocus, VariantGraphSide,
+    VariantGraphWindow, compare, locate_variant_graph_without_existence,
 };
 use librorolala::storage::{Blake3Hash, Key, StorageSet};
 use librorolala::tree::{Change, ChangeKind, EntryRecord, EntryUpdate, Tree, TreeStatus};
 use librorolala::tree_refs;
 use librorolala::vcs::VCSIndex;
 use librorolala::workspace::{Merging, Pending, Workspace};
-use librorolala::workspace_analyze::tree_diff;
+use librorolala::workspace_analyze::{modified_at, tree_diff};
 use librorolala::write::entry;
 use mingling::{
     Grouped, LazyRes, ShellContext, StructuralData, Suggest,
@@ -82,6 +82,9 @@ const DEFAULT_ALIKE: f32 = 0.6;
 /// Draw the chain without the lines that say where the file comes from and how it stands.
 const ARG_NO_HINT: PickerArg<'static, Flag> = arg![no_hint: Flag];
 
+/// Do not write the verified file stamps and digests to the Workspace's cache.
+const ARG_NO_CACHE: PickerArg<'static, Flag> = arg![no_cache: Flag];
+
 #[help(buffer)]
 pub fn help_status(_: EntryStatus, ec: &mut ResExitCode) {
     r_eprintln!(
@@ -115,6 +118,7 @@ pub fn complete_status(ctx: ShellContext) -> Suggest {
                 ARG_SHOW_UNJOINED_VARIANTS: t!("status.complete.show_unjoined_variants"),
                 ARG_SHOW_VARIANT_HASH: t!("status.complete.show_variant_hash"),
                 crate::ignore::ARG_INCLUDE_IGNORED: t!("ignore.complete.include_ignored"),
+                ARG_NO_CACHE: t!("status.complete.no_cache"),
             },
         );
     }
@@ -159,6 +163,7 @@ pub fn status(args: EntryStatus, lookback: &mut ResLookback) -> Next {
         .pick(ARG_SHOW_UNJOINED_VARIANTS)
         .pick(ARG_SHOW_VARIANT_HASH)
         .pick(crate::ignore::ARG_INCLUDE_IGNORED)
+        .pick(ARG_NO_CACHE)
         .pick(arg![Option<String>])
         .pick(&UNMATCHED)
         .to_result();
@@ -171,6 +176,7 @@ pub fn status(args: EntryStatus, lookback: &mut ResLookback) -> Next {
         show_unjoined_variants,
         show_variant_hash,
         include_ignored,
+        no_cache,
         target,
         unmatched,
     ) = match picked {
@@ -196,6 +202,7 @@ pub fn status(args: EntryStatus, lookback: &mut ResLookback) -> Next {
         target,
         show_unjoined_variants: matches!(show_unjoined_variants, Flag::Active),
         include_ignored: matches!(include_ignored, Flag::Active),
+        no_cache: matches!(no_cache, Flag::Active),
     }
     .into()
 }
@@ -209,6 +216,8 @@ pub struct StateStatus {
     show_unjoined_variants: bool,
     /// Whether what the ignore rules govern is read too rather than left out.
     include_ignored: bool,
+    /// Whether the reading leaves the analysis cache unwritten.
+    no_cache: bool,
 }
 
 // The handler is the command's reading end to end: the tree it may be standing in, the target it names,
@@ -221,6 +230,7 @@ pub fn handle_status(
     account: &mut LazyRes<ResCurrentAccount>,
     index: &mut LazyRes<ResVCSIndex>,
     storage: &mut LazyRes<ResStorageSet>,
+    lookback: &ResLookback,
     format: &ResFormat,
 ) -> Next {
     let layout = match chosen(workspace.get_ref(), vault.get_ref(), None, None) {
@@ -289,20 +299,41 @@ pub fn handle_status(
         }
 
         if state.show_unjoined_variants {
-            return unjoined_of(&target, &layout, held, index, me, cwd.as_deref(), &merging);
+            return unjoined_of(
+                &target,
+                &layout,
+                held,
+                index,
+                me,
+                cwd.as_deref(),
+                &merging,
+                lookback.source(),
+            );
         }
 
-        return lookback_of(&target, &layout, held, index, me, cwd.as_deref(), &merging);
+        return lookback_of(
+            &target,
+            &layout,
+            held,
+            index,
+            me,
+            cwd.as_deref(),
+            &merging,
+            lookback.source(),
+        );
     }
 
     let me = account.get_ref().must_bind().ok();
     let rules = crate::ignore::rules(held, state.include_ignored);
-    let status = match Status::read(
+    let status = match Status::read_with(
         held,
         &layout,
         me.as_deref(),
         index.get_ref().as_ref(),
         &rules,
+        StatusReadOptions {
+            cache: !state.no_cache,
+        },
     ) {
         Ok(status) => status,
         Err(error) => return ErrorLayoutFailed::new(error.to_string()).into(),
@@ -331,19 +362,11 @@ pub fn handle_status(
     // and the walk of the marks say about the two paths is the same fact seen separately.
     let (trees_structural, lost, untagged) = without_tree_duplicates(&status, trees_structural);
 
-    // How the entries stand beside the Vault's copy, when a copy is here. A Workspace that tracks no
-    // Vault, or one nobody has fetched, has nothing to compare against and says nothing.
-    let vault = match tracked_layout(held) {
-        Some((_, copy)) => {
-            let runtime = match runtime() {
-                Ok(runtime) => runtime,
-                Err(error) => return error.into(),
-            };
-
-            vault_relation(&layout, &copy, index, &runtime)
-        }
-        None => None,
-    };
+    // How the entries stand beside the Vault's copy is the reading's own answer: it already opened
+    // the copy once and walked every chain, so the summary is grouped from the standings it holds
+    // rather than by opening the copy and walking the chains a second time. A Workspace that
+    // tracks no Vault, or one nobody has fetched, has no standings and says nothing.
+    let vault = vault_relation_of(status.standings());
 
     let result = ResultStatus {
         trees_structural,
@@ -512,8 +535,9 @@ fn lookback_of(
     me: Option<&str>,
     cwd: Option<&Path>,
     merging: &Merging,
+    source: bool,
 ) -> Next {
-    match chain_of_target(target, layout, held, index, me, cwd, merging, false) {
+    match chain_of_target(target, layout, held, index, me, cwd, merging, false, source) {
         Ok(result) => result.into(),
         Err(next) => next,
     }
@@ -522,7 +546,8 @@ fn lookback_of(
 /// The chain a target names, with how the file it names stands.
 ///
 /// `unjoined` asks for the variants no link reaches too, which only a drawing reads: the shape of the
-/// chain is the same either way.
+/// chain is the same either way. `source` is whether the drawing shows each row's source capsule:
+/// when it does not, the variant graph the capsules are read from is not built at all.
 fn chain_of_target(
     target: &str,
     layout: &Layout,
@@ -532,6 +557,7 @@ fn chain_of_target(
     cwd: Option<&Path>,
     merging: &Merging,
     unjoined: bool,
+    source: bool,
 ) -> Result<ResultVcsIndexLookback, Next> {
     let Some(index) = index.get_ref().as_ref() else {
         return Err(ErrorVcsIndexNoIndex.into());
@@ -586,7 +612,9 @@ fn chain_of_target(
         Ok(result) => result,
         Err(cause) => return Err(ErrorVcsIndexRead::new(cause).into()),
     };
-    result.sources = sources_of(held, layout, id);
+    if source {
+        result.sources = sources_of(held, layout, id);
+    }
     result.refs = local_refs(
         held,
         layout,
@@ -780,8 +808,9 @@ fn unjoined_of(
     me: Option<&str>,
     cwd: Option<&Path>,
     merging: &Merging,
+    source: bool,
 ) -> Next {
-    let chain = match chain_of_target(target, layout, held, index, me, cwd, merging, true) {
+    let chain = match chain_of_target(target, layout, held, index, me, cwd, merging, true, source) {
         Ok(chain) => chain,
         Err(next) => return next,
     };
@@ -897,23 +926,14 @@ fn apart(
     (relation, base.distance)
 }
 
-/// How the entries both sides name stand beside one another, when the Vault's copy is here.
+/// Groups what [`Status::standings`] read into the three lists a status draws, and nothing when
+/// they agree.
 ///
-/// `every` reads this Layout's own paths against the copy, so a path the Vault does not name is
-/// counted as ahead: the Vault has never been told of it. Entries in step, and versions the index
-/// cannot place, are left out, since the summary is about the work that has to move.
-fn vault_relation(
-    layout: &Layout,
-    copy: &Layout,
-    index: &VCSIndex,
-    runtime: &tokio::runtime::Runtime,
-) -> Option<VaultRelation> {
-    vault_relation_of(every(layout, copy, index, runtime))
-}
-
-/// Groups what [`every`] read into the three lists a status draws, and nothing when they agree.
+/// The reading walks this Layout's own paths against the copy, so a path the Vault does not name
+/// is counted as ahead: the Vault has never been told of it. Entries in step, and versions the
+/// index cannot place, are left out, since the summary is about the work that has to move.
 fn vault_relation_of(
-    standings: impl IntoIterator<Item = (LayoutPath, librorolala::status::Standing)>,
+    standings: &[(String, librorolala::status::Standing)],
 ) -> Option<VaultRelation> {
     let mut relation = VaultRelation {
         ahead: Vec::new(),
@@ -923,7 +943,7 @@ fn vault_relation_of(
 
     for (path, standing) in standings {
         let item = RelationItem {
-            path: path.as_str().to_owned(),
+            path: path.clone(),
             distance: standing.distance,
         };
 
@@ -1263,9 +1283,8 @@ fn editing(held: &Workspace, layout: &Layout, path: &LayoutPath) -> Result<bool,
         let store = held.storage_set().map_err(|error| error.to_string())?;
         let runtime = tokio::runtime::Runtime::new().map_err(|error| error.to_string())?;
         let positions = runtime.block_on(librorolala::tree::pinned_positions(&store, &recorded));
-        let rules = tree
-            .rules(crate::ignore::rules(held, false))
-            .map_err(|error| error.to_string())?;
+        let rules =
+            librorolala::tree::TreeRules::workspace(tree.root(), crate::ignore::rules(held, false));
         let scanned = tree
             .scan_positions(&positions, &rules, false)
             .map_err(|error| error.to_string())?;
@@ -1273,11 +1292,10 @@ fn editing(held: &Workspace, layout: &Layout, path: &LayoutPath) -> Result<bool,
         return Ok(!librorolala::tree::diff(&recorded, &scanned.structure).is_empty());
     }
 
-    // A path's being changed is answered from `modified`, which the ignore rules do not govern.
-    let diff = tree_diff(layout, held, DEFAULT_ALIKE, &IgnoreRuleSet::empty())
-        .map_err(|error| error.to_string())?;
-
-    Ok(diff.modified.contains(path))
+    // A path's being changed is read from that path alone: its cache entry answers while the
+    // stamp holds, and only the path itself is read when it changed, so a target query does not
+    // walk or hash the rest of the tree. The ignore rules do not govern a path the Layout names.
+    modified_at(layout, held, path).map_err(|error| error.to_string())
 }
 
 /// The recorded structure of `tree`, read from the Workspace's store through its baseline.
@@ -1446,6 +1464,36 @@ type TreeReading = (
     Vec<StatusEntryRecord>,
 );
 
+#[cfg(test)]
+thread_local! {
+    /// How many times a tree reading loaded the Workspace's rules on this test thread, so a test
+    /// can say a reading loads them once however many trees it reads.
+    static WORKSPACE_RULES_LOADS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// The Workspace's rules a tree reading hands every tree.
+///
+/// A tree's own `.rolaignore` files are read as the tree is walked, so the Workspace's rules are
+/// read once for the whole reading and shared with every tree by cloning.
+fn workspace_rules(held: &Workspace, include_ignored: bool) -> IgnoreRuleSet {
+    #[cfg(test)]
+    WORKSPACE_RULES_LOADS.with(|loads| loads.set(loads.get() + 1));
+
+    crate::ignore::rules(held, include_ignored)
+}
+
+/// Clears what a test thread counted before a tree reading.
+#[cfg(test)]
+fn reset_workspace_rules_loads() {
+    WORKSPACE_RULES_LOADS.with(|loads| loads.set(0));
+}
+
+/// How many Workspace rule loads the tree reading on this test thread made.
+#[cfg(test)]
+fn workspace_rules_loads() -> usize {
+    WORKSPACE_RULES_LOADS.with(std::cell::Cell::get)
+}
+
 /// How the trees of the Workspace stand, beside the Layout and in their own work.
 ///
 /// A tree the Layout records and the work does not hold is a lost tree; a directory holding a tree
@@ -1477,6 +1525,9 @@ fn tree_reading(
     let mut structural = Vec::new();
     let mut content = Vec::new();
     let mut entries = Vec::new();
+    // The Workspace's rules are the same for every tree of the reading: a tree's own rules are read
+    // as each tree is walked, so the Workspace's are loaded once here rather than per tree.
+    let rules = workspace_rules(held, include_ignored);
 
     for (id, data) in layout.entries() {
         if data.kind() != librorolala::layout::EntryKind::Tree {
@@ -1505,9 +1556,8 @@ fn tree_reading(
             continue;
         };
 
-        let rules = crate::ignore::rules(held, include_ignored);
         let status = runtime
-            .block_on(tree.status(layout, index, store, rules, include_ignored))
+            .block_on(tree.status(layout, index, store, rules.clone(), include_ignored))
             .map_err(|error| error.to_string())?;
 
         push_positions(&mut entries, &path, true, &status.staged);
@@ -1592,6 +1642,86 @@ fn under_tree(tree: &LayoutPath, relative: &str) -> String {
         relative.to_owned()
     } else {
         format!("{}/{}", tree.as_str(), relative)
+    }
+}
+
+#[cfg(test)]
+mod tree_reading_tests {
+    use std::fs;
+    use std::path::PathBuf;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use librorolala::ignore::IgnoreRuleSet;
+    use librorolala::layout::{EntryKind as TargetKind, LayoutPath, MutableData};
+    use librorolala::status::Status;
+    use librorolala::storage::{RorolalaStorage, StorageSet};
+    use librorolala::vcs::VCSIndex;
+    use librorolala::workspace::Workspace;
+    use rorolala_utils_location::Locate as _;
+    use uuid::Uuid;
+
+    use super::{reset_workspace_rules_loads, tree_reading, workspace_rules_loads};
+
+    /// A directory of its own, emptied first so a rerun starts clean.
+    fn scratch(label: &str) -> PathBuf {
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+
+        let dir = std::env::temp_dir().join(format!(
+            "rola-cmd-status-tree-reading-{}-{label}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+
+        dir
+    }
+
+    /// A reading of several trees loads the Workspace's rules once, and every tree still reads
+    /// its own work: the rules are shared while each tree's `.rolaignore` is read during its walk.
+    #[test]
+    fn a_multi_tree_reading_loads_the_workspace_rules_once() {
+        let dir = scratch("multi-tree");
+        for (at, file) in [("alpha", "one.psd"), ("beta", "two.psd")] {
+            fs::create_dir_all(dir.join(at).join(".rola-tree")).unwrap();
+            fs::write(dir.join(at).join(".rolaignore"), "*.tmp\n").unwrap();
+            fs::write(dir.join(at).join(file), file.as_bytes()).unwrap();
+            fs::write(dir.join(at).join("skip.tmp"), b"ignored by the tree").unwrap();
+        }
+        Workspace::create(&dir).unwrap();
+        let held = Workspace::locate(&dir).unwrap();
+        let layout = held.layout().unwrap();
+
+        for (at, id) in [("alpha", Uuid::from_u128(1)), ("beta", Uuid::from_u128(2))] {
+            layout
+                .create_entry(
+                    id,
+                    MutableData::new(None, [0_u8; 32], at.to_owned()).with_kind(TargetKind::Tree),
+                )
+                .unwrap();
+            layout
+                .create_path(&LayoutPath::new(at).unwrap(), id)
+                .unwrap();
+        }
+
+        let index = VCSIndex::create(dir.join(".rola/index"));
+        let store = StorageSet::sole(RorolalaStorage::create(dir.join(".rola/storage")));
+        let status = Status::read(&held, &layout, None, None, &IgnoreRuleSet::empty()).unwrap();
+
+        reset_workspace_rules_loads();
+        let (_, content, _) =
+            tree_reading(&held, &layout, &status, Some(&index), Some(&store), false).unwrap();
+
+        assert_eq!(workspace_rules_loads(), 1);
+        assert_eq!(content.len(), 2);
+        let mut paths: Vec<&str> = content.iter().map(|line| line.path.as_str()).collect();
+        paths.sort_unstable();
+        assert_eq!(paths, ["alpha", "beta"]);
+        // Each tree reports its own rules file and its one file as work the reading does not name.
+        assert!(content.iter().all(|line| line.untracked == 2));
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }
 
@@ -2892,7 +3022,6 @@ pub fn probe_status_tree(kind: usize) -> ResultStatusTree {
 mod tests {
     use std::path::Path;
 
-    use librorolala::layout::LayoutPath;
     use librorolala::status::{Relation, Standing};
 
     use super::{TreeChange, TreeContentLine, targets, tree_mark, vault_relation_of};
@@ -3012,9 +3141,9 @@ mod tests {
     #[test]
     fn the_vault_summary_groups_ahead_behind_and_apart() {
         let standing = |relation, distance| Standing { relation, distance };
-        let path = |text| LayoutPath::new(text).expect("a path a Layout could name");
+        let path = |text: &str| text.to_owned();
 
-        let vault = vault_relation_of([
+        let vault = vault_relation_of(&[
             (path("behind.psd"), standing(Relation::Behind, Some(2))),
             (path("same.psd"), standing(Relation::Same, Some(0))),
             (path("apart.psd"), standing(Relation::Apart, None)),
@@ -3033,12 +3162,83 @@ mod tests {
         assert_eq!(vault.apart[0].path, "apart.psd");
 
         assert!(
-            vault_relation_of([
+            vault_relation_of(&[
                 (path("same.psd"), standing(Relation::Same, Some(0))),
                 (path("unknown.psd"), standing(Relation::Unknown, None)),
             ])
             .is_none()
         );
+    }
+
+    /// The three lists are read from the standings a status already walked, not from a second walk.
+    #[test]
+    fn the_vault_summary_is_read_from_the_status_standings() {
+        use std::fs;
+        use std::path::PathBuf;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        use librorolala::ignore::IgnoreRuleSet;
+        use librorolala::layout::{Layout, LayoutPath, MutableData};
+        use librorolala::status::{Status, StatusReadOptions};
+        use librorolala::vcs::VCSIndex;
+        use librorolala::workspace::Workspace;
+        use rorolala_utils_constants::VAULT_LAYOUT_NAME;
+        use rorolala_utils_location::Locate as _;
+        use uuid::Uuid;
+
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        let dir: PathBuf = std::env::temp_dir().join(format!(
+            "rola-cmd-status-vault-summary-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("a scratch directory");
+
+        Workspace::create(&dir).expect("a Workspace");
+        let held = Workspace::locate(&dir).expect("the Workspace");
+        held.set_layout_track("vault").expect("a tracked Vault");
+        let layout = held.layout().expect("the Layout");
+
+        let copy_dir = held.readonly_layouts_dir("vault", VAULT_LAYOUT_NAME);
+        fs::create_dir_all(&copy_dir).expect("the copy's directory");
+        let copy = Layout::open(&copy_dir).expect("the copy");
+
+        let entry = Uuid::from_u128(1);
+        layout
+            .create_entry(
+                entry,
+                MutableData::new(Some("bob".to_owned()), [1; 32], String::new()),
+            )
+            .expect("the local entry");
+        layout
+            .create_path(&LayoutPath::new("hero.psd").expect("a path"), entry)
+            .expect("the local path");
+        copy.create_entry(
+            entry,
+            MutableData::new(Some("bob".to_owned()), [2; 32], String::new()),
+        )
+        .expect("the upstream entry");
+
+        let index = VCSIndex::create(dir.join(".rola/index"));
+        let status = Status::read_with(
+            &held,
+            &layout,
+            Some("bob"),
+            Some(&index),
+            &IgnoreRuleSet::empty(),
+            StatusReadOptions::default(),
+        )
+        .expect("the reading");
+
+        let vault = vault_relation_of(status.standings()).expect("the sides are out of step");
+        assert!(vault.ahead.is_empty());
+        assert!(vault.apart.is_empty());
+        assert_eq!(vault.behind.len(), 1);
+        assert_eq!(vault.behind[0].path, "hero.psd");
+        assert_eq!(vault.behind[0].distance, None);
+
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

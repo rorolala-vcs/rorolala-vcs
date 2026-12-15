@@ -13,6 +13,8 @@
 //! command hands in through [`Messages`], and the watching a fetch reports to comes in through
 //! [`Carry::progress`].
 
+use std::cell::RefCell;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -35,7 +37,7 @@ use rorolala_vault::Vault;
 use rorolala_vcs::VCSIndex;
 use rorolala_workspace::{Merging, Pending, Workspace};
 use rorolala_workspace_analyze::{
-    Cache, PathRename, Stamp, TreeDiff, cache_path, entry_of, fingerprint, tree_diff_remembering,
+    Cache, PathRename, Stamp, TreeDiff, cache_path, entry_of, fingerprint, tree_diff,
 };
 use serde::Deserialize;
 use uuid::Uuid;
@@ -44,6 +46,7 @@ use crate::fetch::Sources;
 use crate::status::{VariantMove, variant_moves};
 use crate::write::bring::write_worktree;
 use crate::write::entry::{self, PlaceKind, Position};
+use crate::write::journal::{content_of, files_under};
 use crate::write::request::{Common, WriteCommon};
 use crate::write::storage::extract_file;
 use crate::write::{
@@ -429,6 +432,68 @@ pub enum Outcome {
     Refused(Refusal),
 }
 
+/// One file an alignment wrote, removed or renamed, as it stood before and after.
+///
+/// A run records a path only where it actually wrote, removed or renamed a file, so an unchanged
+/// restore records nothing and pays nothing for reading the work.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FileEffect {
+    /// The path of the file, as the journal records it.
+    pub path: String,
+    /// The content key before, or nothing when there was no file.
+    pub before: Option<String>,
+    /// The content key after, or nothing when the file is gone.
+    pub after: Option<String>,
+}
+
+/// The files a run touched, gathered so a path touched twice is one effect.
+#[derive(Debug, Default)]
+struct FileEffects {
+    /// By path, so the effects come out in path order and a path touched twice keeps the reading
+    /// before the first touch and the reading after the last.
+    files: BTreeMap<String, FileEffect>,
+}
+
+impl FileEffects {
+    /// Records `path` with what it held before and after one operation.
+    fn record(&mut self, path: &Path, before: Option<String>, after: Option<String>) {
+        let path = path.display().to_string();
+        match self.files.entry(path.clone()) {
+            std::collections::btree_map::Entry::Occupied(mut entry) => {
+                entry.get_mut().after = after;
+            }
+            std::collections::btree_map::Entry::Vacant(slot) => {
+                slot.insert(FileEffect {
+                    path,
+                    before,
+                    after,
+                });
+            }
+        }
+    }
+
+    /// Records the two readings of the paths one operation touched.
+    fn record_around(
+        &mut self,
+        before: &BTreeMap<PathBuf, Option<String>>,
+        after: &BTreeMap<PathBuf, Option<String>>,
+    ) {
+        let mut paths: BTreeSet<PathBuf> = before.keys().cloned().collect();
+        paths.extend(after.keys().cloned());
+
+        for path in paths {
+            let before = before.get(&path).cloned().flatten();
+            let after = after.get(&path).cloned().flatten();
+            self.record(&path, before, after);
+        }
+    }
+
+    /// The recorded effects, in path order.
+    fn into_files(self) -> Vec<FileEffect> {
+        self.files.into_values().collect()
+    }
+}
+
 /// What one alignment came to, and what it had to bring to come to it.
 ///
 /// The two are one value because a run that stops still says what it brought: a restore that asked
@@ -440,14 +505,17 @@ pub struct Settled {
     pub outcome: Result<Outcome, WriteError>,
     /// What each Vault handed over while the run worked, in the order they were asked.
     pub took: Vec<(String, usize)>,
+    /// The files the run wrote, removed or renamed, in path order.
+    pub files: Vec<FileEffect>,
 }
 
 impl Settled {
-    /// A run that came to `outcome` without bringing anything.
+    /// A run that came to `outcome` without bringing anything or touching a file.
     const fn of(outcome: Result<Outcome, WriteError>) -> Self {
         Self {
             outcome,
             took: Vec::new(),
+            files: Vec::new(),
         }
     }
 }
@@ -499,6 +567,11 @@ pub struct Carry<'a> {
     pub progress: &'a Progress,
     /// The words a failure with no category of its own is said in.
     pub messages: &'a Messages,
+    /// The runtime the run's reads and writes are waited on.
+    ///
+    /// One runtime serves the whole run: making one per restored file would cost more than the
+    /// reads it waits on, and a restore of many files would pay that cost for every one of them.
+    pub runtime: &'a tokio::runtime::Runtime,
 }
 
 /// One `rola align` run, as a request document names it.
@@ -626,18 +699,11 @@ fn settle_outcome(
                 Ok(sources) => sources,
                 Err(error) => return Settled::of(Err(error)),
             };
-            let outcome = settle_entry(
-                carry,
-                &root,
-                entry,
-                mode,
-                options,
-                sources.as_ref(),
-                cancellation,
-            );
+            let content = Content::new(carry, sources.as_ref());
+            let outcome = settle_entry(carry, &root, entry, mode, options, &content, cancellation);
             let took = sources.as_ref().map_or_else(Vec::new, Sources::took);
 
-            return Settled { outcome, took };
+            return finish_settled(carry, content, outcome, took, &root);
         }
         Target::Layout { tree } => tree.clone(),
     };
@@ -651,13 +717,17 @@ fn settle_outcome(
     // again, mark and baseline included, rather than the structure's bytes in a file at its path.
     if let Some(tree_path) = &tree_path {
         if matches!(mode, Mode::Restore | Mode::RestoreDelete) {
-            return Settled::of(restore_tracked_tree(
+            let content = Content::new(carry, None);
+            let outcome = restore_tracked_tree(
                 carry,
                 &root,
                 tree_path,
                 options.completely,
                 cancellation,
-            ));
+                &content,
+            );
+
+            return finish_settled(carry, content, outcome, Vec::new(), &root);
         }
 
         // A per-file content mode has nothing to settle for a tree, and a move the reading found is
@@ -679,18 +749,38 @@ fn settle_outcome(
         Ok(sources) => sources,
         Err(error) => return Settled::of(Err(error)),
     };
-    let outcome = after_tree(
-        carry,
-        &root,
-        given,
-        mode,
-        options,
-        sources.as_ref(),
-        cancellation,
-    );
+    let content = Content::new(carry, sources.as_ref());
+    let outcome = after_tree(carry, &root, given, mode, options, &content, cancellation);
     let took = sources.as_ref().map_or_else(Vec::new, Sources::took);
 
-    Settled { outcome, took }
+    finish_settled(carry, content, outcome, took, &root)
+}
+
+/// What a run came to, with the cache of what it put back and the files it touched.
+///
+/// A run that wrote nothing puts no cache entry back: reading and writing the cache for an unchanged
+/// restore would cost more than the restore did and would leave a cache where none was asked for.
+fn finish_settled(
+    carry: &Carry<'_>,
+    content: Content<'_, '_>,
+    outcome: Result<Outcome, WriteError>,
+    took: Vec<(String, usize)>,
+    root: &Path,
+) -> Settled {
+    let outcome = match outcome {
+        Ok(outcome) => flush_restored(carry, &content, root).map(|()| outcome),
+        Err(error) => {
+            let _ = flush_restored(carry, &content, root);
+            Err(error)
+        }
+    };
+    let files = content.into_files();
+
+    Settled {
+        outcome,
+        took,
+        files,
+    }
 }
 
 impl AlignRequest {
@@ -723,6 +813,7 @@ impl AlignRequest {
         let candidates = candidates_of(common, &workspace);
         let rules = request_rules(&workspace, self.include_ignored);
         let messages = Messages::default();
+        let runtime = tokio::runtime::Runtime::new().map_err(internal)?;
 
         let carry = Carry {
             workspace: &workspace,
@@ -737,6 +828,7 @@ impl AlignRequest {
             concurrency: common.concurrency.max(1),
             progress,
             messages: &messages,
+            runtime: &runtime,
         };
 
         settle(
@@ -1151,7 +1243,7 @@ fn after_tree(
     given: &str,
     mode: &Mode,
     options: Options,
-    sources: Option<&Sources<'_>>,
+    content: &Content<'_, '_>,
     cancellation: &Cancellation,
 ) -> Result<Outcome, WriteError> {
     if cancellation.is_cancelled() {
@@ -1159,16 +1251,11 @@ fn after_tree(
     }
 
     let layout = carry.layout;
-    let content = Content {
-        storage: carry.storage,
-        index: carry.index,
-        sources,
-    };
 
     // The reading is taken unfiltered: a variant file the tree holds somewhere unexpected is found
     // among the untagged, and the ignore rules filtering them would hide exactly the files a merge
     // is waiting for. The rules' say over the run is made at the selection instead, below.
-    let diff = tree_diff_remembering(
+    let diff = tree_diff(
         layout,
         carry.workspace,
         DEFAULT_ALIKE,
@@ -1209,7 +1296,7 @@ fn after_tree(
     // apply to it. It may be where the record says or somewhere a move put it, and what settles it
     // is ending the merge, putting its file back, or writing down where it moved to.
     let mut merging = Merging::read(root);
-    let moves = moved_variants(carry, &merging, root, &content, &diff);
+    let moves = moved_variants(carry, &merging, root, content, &diff);
 
     if let Selector::One(path) = &selected {
         let at = merging.variant_of(layout, path);
@@ -1247,7 +1334,7 @@ fn after_tree(
                 )),
                 Mode::Restore | Mode::RestoreModify | Mode::RestoreDelete => variant
                     .map_or(Ok(Outcome::Refused(Refusal::Argument)), |variant| {
-                        single(restore_variant(path, root, &content, variant))
+                        single(restore_variant(path, root, content, variant))
                     }),
                 _ => Ok(Outcome::Refused(Refusal::Argument)),
             };
@@ -1268,25 +1355,25 @@ fn after_tree(
             &diff,
             path,
             root,
-            &content,
+            content,
             options.completely,
             cancellation,
         )),
         (Mode::RestoreModify, Selector::One(path)) => {
-            single(restore_modify(carry, &diff, path, root, &content))
+            single(restore_modify(carry, &diff, path, root, content))
         }
         (Mode::RestoreStaged, Selector::One(path)) => Ok(Outcome::Refused(Refusal::NotStaged {
             path: path.as_str().to_owned(),
         })),
         (Mode::RestoreDelete, Selector::One(path)) => {
-            single(restore_delete(carry, &diff, path, root, &content))
+            single(restore_delete(carry, &diff, path, root, content))
         }
         (Mode::Restore, Selector::One(path)) => single(restore_whichever(
             carry,
             &diff,
             path,
             root,
-            &content,
+            content,
             options.completely,
             cancellation,
         )),
@@ -1295,7 +1382,7 @@ fn after_tree(
             &diff,
             prefix,
             root,
-            &content,
+            content,
             options.completely,
             cancellation,
         )),
@@ -1324,6 +1411,32 @@ struct Content<'s, 'b> {
     index: Option<&'s VCSIndex>,
     /// Where an object the store does not hold may be brought from.
     sources: Option<&'s Sources<'b>>,
+    /// The runtime the run's reads and writes are waited on.
+    runtime: &'s tokio::runtime::Runtime,
+    /// The paths the run put back to the version the Layout names, whose cache entries are written
+    /// once for the whole run.
+    restored: RefCell<BTreeSet<LayoutPath>>,
+    /// The files the run wrote, removed or renamed.
+    effects: RefCell<FileEffects>,
+}
+
+impl<'s, 'b> Content<'s, 'b> {
+    /// The content a run writes with, reading the store, index, sources and runtime the run holds.
+    fn new(carry: &'s Carry<'s>, sources: Option<&'s Sources<'b>>) -> Self {
+        Self {
+            storage: carry.storage,
+            index: carry.index,
+            sources,
+            runtime: carry.runtime,
+            restored: RefCell::new(BTreeSet::new()),
+            effects: RefCell::new(FileEffects::default()),
+        }
+    }
+
+    /// The files the run touched, in path order.
+    fn into_files(self) -> Vec<FileEffect> {
+        self.effects.into_inner().into_files()
+    }
 }
 
 /// Why one step of an alignment stopped: a refusal the command words, or a write that failed.
@@ -1552,13 +1665,12 @@ fn with_scope<T>(
     let Some(index) = carry.index else {
         return Err(WriteError::NoIndex);
     };
-    let runtime = tokio::runtime::Runtime::new().map_err(internal)?;
     let scope = entry::Scope {
         workspace: carry.workspace,
         layout: carry.layout,
         index,
         store,
-        runtime: &runtime,
+        runtime: carry.runtime,
     };
 
     read(&scope)
@@ -1959,13 +2071,118 @@ fn place_staged(
     .map_err(Stop::Failed)
 }
 
+/// Reads every work file `paths` name, with a directory standing for the files under it.
+fn touched_contents(paths: &[&Path]) -> BTreeMap<PathBuf, Option<String>> {
+    let mut contents = BTreeMap::new();
+
+    for path in paths {
+        for file in files_under(path) {
+            let content = content_of(&file);
+            contents.insert(file, content);
+        }
+    }
+
+    contents
+}
+
+/// Runs `change`, recording every work file it wrote, removed or renamed under `paths`.
+///
+/// The reading before and the reading after are the two sides a journal records, and taking both
+/// only around the change is what keeps a run from reading the work for paths it never touches. A
+/// directory stands for every work file under it, so a directory moved records both ends of every
+/// file it held.
+fn record_files<T, E>(
+    content: &Content<'_, '_>,
+    paths: &[&Path],
+    change: impl FnOnce() -> Result<T, E>,
+) -> Result<T, E> {
+    let before = touched_contents(paths);
+    let result = change();
+    let after = touched_contents(paths);
+    content.effects.borrow_mut().record_around(&before, &after);
+
+    result
+}
+
+/// The files `structure` writes under `root`, including the ones inside the trees it pins.
+fn worktree_files(
+    root: &Path,
+    structure: &TreeStructure,
+    store: &StorageSet,
+    runtime: &tokio::runtime::Runtime,
+) -> Result<Vec<PathBuf>, String> {
+    let mut files = Vec::new();
+    collect_worktree_files(root, structure, store, runtime, &mut files)?;
+
+    Ok(files)
+}
+
+/// Collects the files `structure` writes under `root` into `files`.
+fn collect_worktree_files(
+    root: &Path,
+    structure: &TreeStructure,
+    store: &StorageSet,
+    runtime: &tokio::runtime::Runtime,
+    files: &mut Vec<PathBuf>,
+) -> Result<(), String> {
+    for entry in structure.entries() {
+        let at = root.join(entry.path());
+
+        match entry.kind() {
+            TreeEntryKind::Directory => {}
+            // A link replacing a regular file (or the other way round) changes what is at the path,
+            // and the effect is found by looking at what is there before and after. A link on both
+            // sides leaves nothing to record, since a link is not a work file the journal holds.
+            TreeEntryKind::Symlink => {
+                if entry.target().is_some() {
+                    files.push(at);
+                }
+            }
+            TreeEntryKind::Entry if entry.record().is_some_and(EntryRecord::is_tree) => {
+                let Some(record) = entry.record() else {
+                    continue;
+                };
+                let inside = runtime
+                    .block_on(TreeReader::new(store, *record.projection()).structure())
+                    .map_err(|error| error.to_string())?;
+                collect_worktree_files(&at, &inside, store, runtime, files)?;
+            }
+            TreeEntryKind::Entry | TreeEntryKind::File => {
+                if entry.content().is_some() {
+                    files.push(at);
+                }
+            }
+        }
+    }
+
+    Ok(())
+}
+
+/// Writes the work `structure` names under `root`, recording each file it put there.
+fn write_worktree_effects(
+    content: &Content<'_, '_>,
+    root: &Path,
+    structure: &TreeStructure,
+    store: &StorageSet,
+) -> Result<(), Stop> {
+    let files = worktree_files(root, structure, store, content.runtime)
+        .map_err(|reason| WriteError::Tree { reason })?;
+    let paths: Vec<&Path> = files.iter().map(PathBuf::as_path).collect();
+
+    record_files(content, &paths, || {
+        write_worktree(root, structure, store, content.runtime)
+            .map_err(|reason| WriteError::Tree { reason })
+    })?;
+
+    Ok(())
+}
+
 /// Writes the content `record` pins at `disk`, bringing it from the Vaults when the store lacks it.
 fn write_entry_work(
     carry: &Carry<'_>,
     content: &Content<'_, '_>,
     record: &EntryRecord,
     disk: &Path,
-    runtime: &tokio::runtime::Runtime,
 ) -> Result<(), Stop> {
     let Some(store) = content.storage else {
         return Err(WriteError::NoStore.into());
@@ -1997,7 +2214,8 @@ fn write_entry_work(
                 }
             }
         } else {
-            runtime
+            content
+                .runtime
                 .block_on(TreeReader::new(store, projection).structure())
                 .map_err(|error| WriteError::Tree {
                     reason: error.to_string(),
@@ -2007,8 +2225,7 @@ fn write_entry_work(
             sources.bring_structure(store, &structure);
         }
 
-        return write_worktree(disk, &structure, store, runtime)
-            .map_err(|reason| Stop::Failed(WriteError::Tree { reason }));
+        return write_worktree_effects(content, disk, &structure, store);
     }
 
     if disk.is_dir() {
@@ -2019,24 +2236,24 @@ fn write_entry_work(
     }
 
     let key = *record.projection().digest();
-    write_stored(content, runtime, key, disk)
+    write_stored(content, key, disk)
 }
 
 /// Writes the tree `record` pins over `disk`.
 fn write_pinned_tree(
+    content: &Content<'_, '_>,
     disk: &Path,
     record: &EntryRecord,
     store: &StorageSet,
-    runtime: &tokio::runtime::Runtime,
 ) -> Result<(), Stop> {
-    let structure = runtime
+    let structure = content
+        .runtime
         .block_on(TreeReader::new(store, *record.projection()).structure())
         .map_err(|error| WriteError::Tree {
             reason: error.to_string(),
         })?;
 
-    write_worktree(disk, &structure, store, runtime)
-        .map_err(|reason| Stop::Failed(WriteError::Tree { reason }))
+    write_worktree_effects(content, disk, &structure, store)
 }
 
 /// Confirms a loss the tree's reading found for an entry.
@@ -2145,14 +2362,7 @@ fn entry_restore_delete(
         .into());
     }
 
-    let runtime = tokio::runtime::Runtime::new().map_err(internal)?;
-    write_entry_work(
-        carry,
-        content,
-        &entry.record,
-        &entry_disk(root, entry),
-        &runtime,
-    )?;
+    write_entry_work(carry, content, &entry.record, &entry_disk(root, entry))?;
     if entry.staged_deleted {
         place_staged(
             carry,
@@ -2224,15 +2434,18 @@ fn entry_restore_move(
     if let Some(parent) = old_disk.parent() {
         fs::create_dir_all(parent).map_err(internal)?;
     }
-    fs::rename(&new_disk, &old_disk).map_err(internal)?;
+    record_files(content, &[old_disk.as_path(), new_disk.as_path()], || {
+        fs::rename(&new_disk, &old_disk).map_err(internal)
+    })?;
 
     let what = format!("{old_layout} <- {new_layout}");
     if completely {
         if entry.record.is_tree() && old_disk.is_dir() {
-            fs::remove_dir_all(&old_disk).map_err(internal)?;
+            record_files(content, &[old_disk.as_path()], || {
+                fs::remove_dir_all(&old_disk).map_err(internal)
+            })?;
         }
-        let runtime = tokio::runtime::Runtime::new().map_err(internal)?;
-        write_entry_work(carry, content, &entry.record, &old_disk, &runtime)?;
+        write_entry_work(carry, content, &entry.record, &old_disk)?;
 
         return Ok(Item {
             did: Did::RestoredCompletely,
@@ -2306,8 +2519,15 @@ fn entry_restore_file(
             Mode::RestoreModify
         };
 
-        return match restore_tracked_file(carry, root, &entry.tree_path, &disk, &mode, cancellation)
-        {
+        return match restore_tracked_file(
+            carry,
+            content,
+            root,
+            &entry.tree_path,
+            &disk,
+            &mode,
+            cancellation,
+        ) {
             Ok(Outcome::TreeFile { staged, .. }) => Ok(Outcome::TreeFile {
                 path: entry.path.as_str().to_owned(),
                 staged,
@@ -2317,8 +2537,7 @@ fn entry_restore_file(
         };
     }
 
-    let runtime = tokio::runtime::Runtime::new().map_err(internal)?;
-    match write_entry_work(carry, content, &record, &disk, &runtime) {
+    match write_entry_work(carry, content, &record, &disk) {
         Ok(()) => Ok(Outcome::TreeFile {
             path: entry.path.as_str().to_owned(),
             staged,
@@ -2344,14 +2563,7 @@ fn entry_restore_auto(
         return entry_restore_delete(carry, root, entry, content);
     }
     if entry_modified(carry, entry, root)? {
-        let runtime = tokio::runtime::Runtime::new().map_err(internal)?;
-        write_entry_work(
-            carry,
-            content,
-            &entry.record,
-            &entry_disk(root, entry),
-            &runtime,
-        )?;
+        write_entry_work(carry, content, &entry.record, &entry_disk(root, entry))?;
 
         return Ok(Item {
             did: Did::RestoredModify,
@@ -2584,15 +2796,9 @@ fn settle_entry(
     entry: &EntryTarget,
     mode: &Mode,
     options: Options,
-    sources: Option<&Sources<'_>>,
+    content: &Content<'_, '_>,
     cancellation: &Cancellation,
 ) -> Result<Outcome, WriteError> {
-    let content = Content {
-        storage: carry.storage,
-        index: carry.index,
-        sources,
-    };
-
     match mode {
         Mode::Delete => single(entry_delete(carry, root, entry)),
         Mode::Rename => single(entry_rename_confirm(carry, entry)),
@@ -2602,11 +2808,11 @@ fn settle_entry(
             carry,
             root,
             entry,
-            &content,
+            content,
             options.completely,
             cancellation,
         )),
-        Mode::RestoreDelete => single(entry_restore_delete(carry, root, entry, &content)),
+        Mode::RestoreDelete => single(entry_restore_delete(carry, root, entry, content)),
         Mode::RestoreModify => {
             match entry_modified(carry, entry, root) {
                 Ok(false) => {
@@ -2618,14 +2824,14 @@ fn settle_entry(
                 Err(Stop::Refused(refusal)) => return Ok(Outcome::Refused(refusal)),
                 Err(Stop::Failed(error)) => return Err(error),
             }
-            entry_restore_file(carry, root, entry, &content, false, cancellation)
+            entry_restore_file(carry, root, entry, content, false, cancellation)
         }
-        Mode::RestoreStaged => entry_restore_file(carry, root, entry, &content, true, cancellation),
+        Mode::RestoreStaged => entry_restore_file(carry, root, entry, content, true, cancellation),
         Mode::Restore => single(entry_restore_auto(
             carry,
             root,
             entry,
-            &content,
+            content,
             options.completely,
             cancellation,
         )),
@@ -2644,20 +2850,16 @@ fn restore_tracked_tree(
     tree_path: &LayoutPath,
     completely: bool,
     cancellation: &Cancellation,
+    content: &Content<'_, '_>,
 ) -> Result<Outcome, WriteError> {
     let at = root.join(tree_path.to_path_buf());
     let tree = match Tree::locate(root, &at) {
         Ok(tree) if at.is_dir() => tree,
-        _ => prepare_tree(root, tree_path)?,
-    };
-    let content = Content {
-        storage: carry.storage,
-        index: carry.index,
-        sources: None,
+        _ => prepare_tree(content, root, tree_path)?,
     };
 
     step(
-        restore_tree(carry, &tree, &content, completely, cancellation),
+        restore_tree(carry, &tree, content, completely, cancellation),
         Outcome::Tree {
             path: tree_path.to_string(),
         },
@@ -2672,6 +2874,7 @@ fn restore_tracked_tree(
 /// a per-file mode was asked of one, and the failures [`restore_tree_file`] names.
 fn restore_tracked_file(
     carry: &Carry<'_>,
+    content: &Content<'_, '_>,
     root: &Path,
     tree_path: &LayoutPath,
     target: &Path,
@@ -2688,11 +2891,6 @@ fn restore_tracked_file(
         Ok(tree) if tree_root.is_dir() => tree,
         _ => return Ok(Outcome::Refused(Refusal::TreeUnsupported)),
     };
-    let content = Content {
-        storage: carry.storage,
-        index: carry.index,
-        sources: None,
-    };
 
     match restore_tree_file(
         carry,
@@ -2700,7 +2898,7 @@ fn restore_tracked_file(
         &tree_root,
         target,
         mode,
-        &content,
+        content,
         cancellation,
     ) {
         Ok(()) => Ok(Outcome::TreeFile {
@@ -2716,11 +2914,17 @@ fn restore_tracked_file(
 ///
 /// A path where a file sits and a tree now belongs is taken out of the way: the restore is written
 /// over the work, and what the Layout records is a directory there.
-fn prepare_tree(root: &Path, path: &LayoutPath) -> Result<Tree, WriteError> {
+fn prepare_tree(
+    content: &Content<'_, '_>,
+    root: &Path,
+    path: &LayoutPath,
+) -> Result<Tree, WriteError> {
     let tree_root = root.join(path.to_path_buf());
 
     if tree_root.exists() && !tree_root.is_dir() {
-        fs::remove_file(&tree_root).map_err(internal)?;
+        record_files(content, &[tree_root.as_path()], || {
+            fs::remove_file(&tree_root).map_err(internal)
+        })?;
     }
     fs::create_dir_all(&tree_root).map_err(internal)?;
 
@@ -2754,11 +2958,11 @@ fn restore_tree_file(
     let Some(index) = content.index else {
         return Err(WriteError::NoIndex.into());
     };
-    let runtime = tokio::runtime::Runtime::new().map_err(internal)?;
 
     match mode {
         Mode::RestoreModify => {
-            let Some(recorded) = runtime
+            let Some(recorded) = content
+                .runtime
                 .block_on(tree.recorded(carry.layout, index, store))
                 .map_err(internal)?
             else {
@@ -2769,11 +2973,11 @@ fn restore_tree_file(
             };
 
             write_tree_entry(
+                content,
                 tree_root,
                 target,
                 &recorded.structure,
                 store,
-                &runtime,
                 carry.messages,
             )?;
         }
@@ -2801,11 +3005,11 @@ fn restore_tree_file(
             }
 
             write_tree_entry(
+                content,
                 tree_root,
                 target,
                 &structure,
                 &read,
-                &runtime,
                 carry.messages,
             )?;
         }
@@ -2817,11 +3021,11 @@ fn restore_tree_file(
 
 /// Writes the entry `structure` holds for `target`, or takes `target` away when it holds none.
 fn write_tree_entry(
+    content: &Content<'_, '_>,
     tree_root: &Path,
     target: &Path,
     structure: &TreeStructure,
     store: &StorageSet,
-    runtime: &tokio::runtime::Runtime,
     messages: &Messages,
 ) -> Result<(), Stop> {
     let unsupported = || Refusal::Failed {
@@ -2836,7 +3040,9 @@ fn write_tree_entry(
 
     let Some(entry) = structure.entry(&relative) else {
         if target.is_file() || target.is_symlink() {
-            fs::remove_file(target).map_err(internal)?;
+            record_files(content, &[target], || {
+                fs::remove_file(target).map_err(internal)
+            })?;
         }
 
         return Ok(());
@@ -2855,11 +3061,11 @@ fn write_tree_entry(
                 if target.is_file() {
                     return Err(unsupported().into());
                 }
-                let inside = runtime
+                let inside = content
+                    .runtime
                     .block_on(TreeReader::new(store, *record.projection()).structure())
                     .map_err(internal)?;
-                write_worktree(target, &inside, store, runtime)
-                    .map_err(|reason| WriteError::Tree { reason })?;
+                write_worktree_effects(content, target, &inside, store)?;
             } else {
                 let Some(key) = entry.content() else {
                     return Err(Refusal::TreeUnsupported.into());
@@ -2867,7 +3073,10 @@ fn write_tree_entry(
                 if target.is_dir() {
                     return Err(unsupported().into());
                 }
-                runtime.block_on(extract_file(store, key, target))?;
+                record_files(content, &[target], || -> Result<(), Stop> {
+                    content.runtime.block_on(extract_file(store, key, target))?;
+                    Ok(())
+                })?;
             }
         }
         TreeEntryKind::File => {
@@ -2877,17 +3086,22 @@ fn write_tree_entry(
             if target.is_dir() {
                 return Err(unsupported().into());
             }
-            runtime.block_on(extract_file(store, key, target))?;
+            record_files(content, &[target], || -> Result<(), Stop> {
+                content.runtime.block_on(extract_file(store, key, target))?;
+                Ok(())
+            })?;
         }
         TreeEntryKind::Symlink => {
             let Some(link) = entry.target() else {
                 return Err(unsupported().into());
             };
-            if target.exists() {
-                let _ = fs::remove_file(target);
-            }
+            record_files(content, &[target], || {
+                if target.exists() {
+                    let _ = fs::remove_file(target);
+                }
 
-            symlink(link, target).map_err(internal)?;
+                symlink(link, target).map_err(internal)
+            })?;
         }
         TreeEntryKind::Directory => {
             return Err(Refusal::TreeUnsupported.into());
@@ -2927,8 +3141,6 @@ fn restore_tree(
         cause: carry.messages.not_recorded.clone(),
     };
 
-    let runtime = tokio::runtime::Runtime::new().map_err(internal)?;
-
     let Ok(path) = tree.layout_path() else {
         return Err(not_recorded().into());
     };
@@ -2938,7 +3150,8 @@ fn restore_tree(
 
     // The baseline record answers when it holds the version the Layout names, so a restore after a
     // restore does not read the structure out of the store again.
-    let recorded = runtime
+    let recorded = content
+        .runtime
         .block_on(tree.recorded_of(layout, id, index, store))
         .map_err(internal)?
         .ok_or_else(not_recorded)?;
@@ -2968,7 +3181,7 @@ fn restore_tree(
                     continue;
                 };
                 if record.is_tree() {
-                    write_pinned_tree(&disk, record, store, &runtime)?;
+                    write_pinned_tree(content, &disk, record, store)?;
                     continue;
                 }
                 let Some(storage_key) = entry.content() else {
@@ -2980,7 +3193,12 @@ fn restore_tree(
                 if holds(&disk, storage_key, &previous, entry.path()) {
                     continue;
                 }
-                runtime.block_on(extract_file(store, storage_key, &disk))?;
+                record_files(content, &[disk.as_path()], || -> Result<(), Stop> {
+                    content
+                        .runtime
+                        .block_on(extract_file(store, storage_key, &disk))?;
+                    Ok(())
+                })?;
             }
             TreeEntryKind::File => {
                 let Some(storage_key) = entry.content() else {
@@ -2992,26 +3210,36 @@ fn restore_tree(
                 if holds(&disk, storage_key, &previous, entry.path()) {
                     continue;
                 }
-                runtime.block_on(extract_file(store, storage_key, &disk))?;
+                record_files(content, &[disk.as_path()], || -> Result<(), Stop> {
+                    content
+                        .runtime
+                        .block_on(extract_file(store, storage_key, &disk))?;
+                    Ok(())
+                })?;
             }
             TreeEntryKind::Symlink => {
                 let Some(link) = entry.target() else {
                     continue;
                 };
-                if disk.exists() {
-                    let _ = fs::remove_file(&disk);
-                }
-                if let Some(parent) = disk.parent() {
-                    fs::create_dir_all(parent).map_err(internal)?;
-                }
+                record_files(content, &[disk.as_path()], || -> Result<(), Stop> {
+                    if disk.exists() {
+                        let _ = fs::remove_file(&disk);
+                    }
+                    if let Some(parent) = disk.parent() {
+                        fs::create_dir_all(parent).map_err(internal)?;
+                    }
 
-                symlink(link, &disk).map_err(internal)?;
+                    symlink(link, &disk).map_err(internal)?;
+                    Ok(())
+                })?;
             }
         }
     }
 
     let rules = tree.rules(tree_rules(carry.workspace)).map_err(internal)?;
-    let positions = runtime.block_on(rorolala_tree::pinned_positions(store, &target));
+    let positions = content
+        .runtime
+        .block_on(rorolala_tree::pinned_positions(store, &target));
     let scanned = tree
         .scan_positions(&positions, &rules, false)
         .map_err(internal)?;
@@ -3037,7 +3265,10 @@ fn restore_tree(
                     let _ = fs::remove_dir(&disk);
                 }
                 TreeEntryKind::File | TreeEntryKind::Symlink | TreeEntryKind::Entry => {
-                    let _ = fs::remove_file(&disk);
+                    record_files(content, &[disk.as_path()], || -> Result<(), Stop> {
+                        let _ = fs::remove_file(&disk);
+                        Ok(())
+                    })?;
                 }
             }
         }
@@ -3166,16 +3397,12 @@ fn moved_variants(
     content: &Content<'_, '_>,
     diff: &TreeDiff,
 ) -> Vec<VariantMove> {
-    let Ok(runtime) = tokio::runtime::Runtime::new() else {
-        return Vec::new();
-    };
-
     variant_moves(
         merging,
         carry.layout,
         root,
         content.index,
-        &runtime,
+        carry.runtime,
         &diff.untagged,
     )
 }
@@ -3266,10 +3493,9 @@ fn restore_variant(
     let Some(vcs) = content.index else {
         return Err(WriteError::NoIndex.into());
     };
-    let runtime = tokio::runtime::Runtime::new().map_err(internal)?;
-    let stored = variant_storage(vcs, &runtime, variant).map_err(internal)?;
+    let stored = variant_storage(vcs, content.runtime, variant).map_err(internal)?;
 
-    write_stored(content, &runtime, stored, &disk)?;
+    write_stored(content, stored, &disk)?;
 
     Ok(Item {
         did: Did::RestoredMerge,
@@ -3333,10 +3559,10 @@ fn remember_renamed(
     let path = cache_path(root, carry.layout);
     let mut cache = Cache::read(&path);
 
-    let entry = match cache.get(to).cloned() {
-        Some(entry) => entry,
-        None => entry_of(&disk).map_err(internal)?,
-    };
+    // What the file holds now is read here rather than taken from the cache: the reading this run
+    // made writes nothing, so an entry at the destination can describe an earlier occupant of the
+    // path, and carrying its stamp or spans on would mislead the next reading.
+    let entry = entry_of(&disk).map_err(internal)?;
 
     cache.insert(to.clone(), if modified { entry.disagreed() } else { entry });
     cache.write(&path).map_err(internal)?;
@@ -3537,9 +3763,9 @@ fn restore_move(
         fs::create_dir_all(parent).map_err(internal)?;
     }
 
-    if let Err(error) = fs::rename(&to_disk, &from_disk) {
-        return Err(internal(error).into());
-    }
+    record_files(content, &[from_disk.as_path(), to_disk.as_path()], || {
+        fs::rename(&to_disk, &from_disk).map_err(internal)
+    })?;
 
     let what = format!("{} <- {}", pair.from.as_str(), pair.to.as_str());
 
@@ -3642,7 +3868,7 @@ fn restore_lost_tree(
     let at = root.join(path.to_path_buf());
     let tree = match Tree::locate(root, &at) {
         Ok(tree) if at.is_dir() => tree,
-        _ => prepare_tree(root, path)?,
+        _ => prepare_tree(content, root, path)?,
     };
 
     restore_tree(carry, &tree, content, completely, cancellation)?;
@@ -3664,10 +3890,9 @@ fn write_recorded(content: &Content<'_, '_>, version: [u8; 32], disk: &Path) -> 
         return Err(WriteError::NoIndex.into());
     };
 
-    let runtime = tokio::runtime::Runtime::new().map_err(internal)?;
-    let recorded = recorded_hash(vcs, &runtime, version).map_err(internal)?;
+    let recorded = recorded_hash(vcs, content.runtime, version).map_err(internal)?;
 
-    write_stored(content, &runtime, recorded, disk)
+    write_stored(content, recorded, disk)
 }
 
 /// Writes the content stored under `stored` out to `disk`, making the way to it.
@@ -3675,12 +3900,7 @@ fn write_recorded(content: &Content<'_, '_>, version: [u8; 32], disk: &Path) -> 
 /// A version names its content through the variant it points at, while a variant file is written
 /// from what the variant holds directly; both end here, where the content is brought when the store
 /// does not have it and then put at the path.
-fn write_stored(
-    content: &Content<'_, '_>,
-    runtime: &tokio::runtime::Runtime,
-    stored: [u8; 32],
-    disk: &Path,
-) -> Result<(), Stop> {
+fn write_stored(content: &Content<'_, '_>, stored: [u8; 32], disk: &Path) -> Result<(), Stop> {
     let Some(store) = content.storage else {
         return Err(WriteError::NoStore.into());
     };
@@ -3693,9 +3913,12 @@ fn write_stored(
         sources.bring(store, &[Key::new(stored)]);
     }
 
-    runtime.block_on(extract_file(store, &Key::new(stored), disk))?;
-
-    Ok(())
+    record_files(content, &[disk], || -> Result<(), Stop> {
+        content
+            .runtime
+            .block_on(extract_file(store, &Key::new(stored), disk))?;
+        Ok(())
+    })
 }
 
 /// The content the variant `hash` was brought in with.
@@ -3713,25 +3936,40 @@ fn variant_storage(
     Ok(*variant.storage_hash())
 }
 
-/// Writes down that a path put back holds what the Layout names again.
+/// Collects `path` as one the run put back to the version the Layout names.
 ///
 /// Putting a file back is what makes the two agree, so what the reading remembers of the path has to
 /// say so: a path left marked as disagreed, by a move that was edited and confirmed, would go on
-/// being reported as changed after its content was put back.
-fn remember_restored(carry: &Carry<'_>, root: &Path, path: &LayoutPath) -> Result<(), Stop> {
-    let disk = root.join(path.to_path_buf());
-    if !disk.is_file() {
+/// being reported as changed after its content was put back. The cache is written once for all of
+/// them when the run ends: reading and writing the whole cache once per file made restoring many
+/// files cost the square of their count.
+fn remember_restored(content: &Content<'_, '_>, path: &LayoutPath) {
+    content.restored.borrow_mut().insert(path.clone());
+}
+
+/// Writes down that every path put back holds what the Layout names again, once for the run.
+fn flush_restored(
+    carry: &Carry<'_>,
+    content: &Content<'_, '_>,
+    root: &Path,
+) -> Result<(), WriteError> {
+    let restored: Vec<LayoutPath> = content.restored.borrow().iter().cloned().collect();
+    if restored.is_empty() {
         return Ok(());
     }
 
     let cache_file = cache_path(root, carry.layout);
     let mut cache = Cache::read(&cache_file);
-    let entry = entry_of(&disk).map_err(internal)?;
+    for path in restored {
+        let disk = root.join(path.to_path_buf());
+        if !disk.is_file() {
+            continue;
+        }
+        let entry = entry_of(&disk).map_err(internal)?;
+        cache.insert(path, entry);
+    }
 
-    cache.insert(path.clone(), entry);
-    cache.write(&cache_file).map_err(internal)?;
-
-    Ok(())
+    cache.write(&cache_file).map_err(internal)
 }
 
 /// Writes the version the Layout names for `path` over what is there, and remembers that it does.
@@ -3759,7 +3997,9 @@ fn put_version(
 
     write_recorded(content, data.version(), &root.join(path.to_path_buf()))?;
 
-    remember_restored(carry, root, path)
+    remember_restored(content, path);
+
+    Ok(())
 }
 
 /// Puts the path back to what the Layout names, whichever of the three it needs.
@@ -3913,22 +4153,22 @@ mod tests {
 
     use rorolala_ignore::IgnoreRuleSet;
     use rorolala_layout::{EntryKind, LayoutPath, MutableData};
-    use rorolala_storage::Codec;
+    use rorolala_storage::{Codec, Key, key_of_file};
     use rorolala_tree::{
         EntryKind as TreeEntryKind, EntryRecord, FileMode, Tree, TreeEntry, TreeNodes,
         TreeStructure,
     };
-    use rorolala_utils_location::Locate as _;
+    use rorolala_utils_location::{Locate as _, normalize};
     use rorolala_utils_progress::Progress;
     use rorolala_vault::Vault;
     use rorolala_vcs::VCSIndex;
     use rorolala_workspace::Workspace;
-    use rorolala_workspace_analyze::tree_diff;
+    use rorolala_workspace_analyze::{Cache, cache_path, tree_diff};
     use uuid::Uuid;
 
     use super::{
-        AlignMode, AlignRequest, Carry, Did, Item, Messages, Mode, MoveKind, Options, Outcome,
-        Refusal, Settled, WriteAlign, align_entry, align_entry_at, align_vault_at,
+        AlignMode, AlignRequest, Carry, Did, FileEffect, Item, Messages, Mode, MoveKind, Options,
+        Outcome, Refusal, Settled, WriteAlign, align_entry, align_entry_at, align_vault_at,
         align_vault_entry, settle,
     };
     use crate::write::entry;
@@ -3937,7 +4177,7 @@ mod tests {
     use crate::write::track::{
         TrackOptions, track_apply_at, track_file, track_plan_at, track_vault_file,
     };
-    use crate::write::{Cancellation, WriteError, WriteProgress};
+    use crate::write::{Cancellation, Effect, Journal, WriteError, WriteProgress};
 
     #[test]
     fn a_path_is_aligned_to_a_version_and_a_description() {
@@ -4052,6 +4292,7 @@ mod tests {
         let index = VCSIndex::locate(dir);
         let storage = workspace.storage_set().ok();
         let account = crate::keys::account_named("alice", Some(&workspace), None);
+        let runtime = tokio::runtime::Runtime::new().unwrap();
         let carry = Carry {
             workspace: &workspace,
             layout: &layout,
@@ -4065,6 +4306,7 @@ mod tests {
             concurrency: 1,
             progress: &progress,
             messages: &messages,
+            runtime: &runtime,
         };
 
         settle(&carry, path, mode, options, &Cancellation::new())
@@ -4507,6 +4749,7 @@ mod tests {
         let progress = Progress::silent();
         let index = VCSIndex::locate(&dir);
         let storage = workspace.storage_set().ok();
+        let runtime = tokio::runtime::Runtime::new().unwrap();
         let carry = Carry {
             workspace: &workspace,
             layout: &layout,
@@ -4520,6 +4763,7 @@ mod tests {
             concurrency: 1,
             progress: &progress,
             messages: &messages,
+            runtime: &runtime,
         };
         let cancellation = Cancellation::new();
         cancellation.cancel();
@@ -5808,6 +6052,254 @@ mod tests {
             fs::read(dir.join("tree/inner/inside.txt")).unwrap(),
             b"inner one"
         );
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// The effects of a run with the Workspace root taken off, so two directories compare equal.
+    fn relative_files(
+        files: &[FileEffect],
+        root: &std::path::Path,
+    ) -> Vec<(String, Option<String>, Option<String>)> {
+        files
+            .iter()
+            .map(|file| {
+                let path = std::path::Path::new(&file.path)
+                    .strip_prefix(root)
+                    .map_or_else(
+                        |_| file.path.clone(),
+                        |relative| relative.to_string_lossy().replace('\\', "/"),
+                    );
+
+                (path, file.before.clone(), file.after.clone())
+            })
+            .collect()
+    }
+
+    /// A cache entry's reading of `path`, without its stamp, for comparing two workspaces.
+    fn cached(cache: &Cache, path: &str) -> Option<([u8; 32], Option<[u8; 32]>, u64)> {
+        let path = LayoutPath::new(path).ok()?;
+
+        cache
+            .get(&path)
+            .map(|entry| (entry.digest(), entry.agreed(), entry.size()))
+    }
+
+    /// A Workspace with two recorded files, both changed in the work.
+    fn two_changed_files(tag: &str) -> (std::path::PathBuf, Workspace) {
+        let dir = std::env::temp_dir().join(format!("rola-cov-align-{tag}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        Workspace::create(&dir).unwrap();
+        let workspace = Workspace::locate(&dir).unwrap();
+
+        for name in ["a.txt", "b.txt"] {
+            fs::write(dir.join(name), b"one\n").unwrap();
+            track_file(
+                &workspace,
+                &dir,
+                name,
+                "alice",
+                "first",
+                TrackOptions::default(),
+            )
+            .unwrap();
+        }
+        fs::write(dir.join("a.txt"), b"a changed\n").unwrap();
+        fs::write(dir.join("b.txt"), b"b changed\n").unwrap();
+
+        (dir, workspace)
+    }
+
+    /// A directory restore that finds nothing to put back writes neither a journal nor a cache.
+    #[test]
+    fn an_unchanged_directory_restore_writes_no_journal_and_no_cache() {
+        let dir =
+            std::env::temp_dir().join(format!("rola-cov-align-unchanged-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        Workspace::create(&dir).unwrap();
+        let workspace = Workspace::locate(&dir).unwrap();
+
+        for name in ["a.txt", "b.txt"] {
+            fs::write(dir.join(name), b"one\n").unwrap();
+            track_file(
+                &workspace,
+                &dir,
+                name,
+                "alice",
+                "first",
+                TrackOptions::default(),
+            )
+            .unwrap();
+        }
+
+        let layout = workspace.layout().unwrap();
+        let cache_file = cache_path(workspace.get_root(), &layout);
+        assert!(cache_file.exists(), "the recordings write the cache");
+        fs::remove_file(&cache_file).unwrap();
+
+        let settled = settled(&dir, ".", &Mode::Restore, Options::default());
+        match settled.outcome.expect("the run settles") {
+            Outcome::Paths(items) => assert!(items.is_empty(), "{items:?}"),
+            other => panic!("{other:?}"),
+        }
+        assert!(settled.files.is_empty(), "{:?}", settled.files);
+        assert!(!cache_file.exists(), "an unchanged restore wrote the cache");
+
+        let mut journal = Journal::open(&workspace, "align");
+        for file in &settled.files {
+            if file.before != file.after {
+                journal.record(Effect::File {
+                    path: file.path.clone(),
+                    before: file.before.clone(),
+                    after: file.after.clone(),
+                });
+            }
+        }
+        assert_eq!(
+            journal.finish().unwrap(),
+            None,
+            "an unchanged restore wrote a journal"
+        );
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// Putting two files back one at a time records the same effects and leaves the same cache as
+    /// putting the directory back at once.
+    #[test]
+    fn single_and_directory_restores_record_the_same_files_and_cache() {
+        let (single_dir, single_workspace) = two_changed_files("single-restore");
+        let mut single_files = Vec::new();
+        for name in ["a.txt", "b.txt"] {
+            let settled = settled(&single_dir, name, &Mode::RestoreModify, Options::default());
+            assert!(matches!(
+                settled.outcome.expect("the path is put back"),
+                Outcome::Paths(items) if items.len() == 1
+            ));
+            single_files.extend(settled.files);
+        }
+        let single_layout = single_workspace.layout().unwrap();
+        let single_cache = Cache::read(&cache_path(single_workspace.get_root(), &single_layout));
+
+        let (multi_dir, multi_workspace) = two_changed_files("multi-restore");
+        let settled = settled(&multi_dir, ".", &Mode::Restore, Options::default());
+        assert!(matches!(
+            settled.outcome.expect("the directory is put back"),
+            Outcome::Paths(items) if items.len() == 2
+        ));
+        let multi_files = settled.files;
+        let multi_layout = multi_workspace.layout().unwrap();
+        let multi_cache = Cache::read(&cache_path(multi_workspace.get_root(), &multi_layout));
+
+        let single = relative_files(&single_files, &normalize(&single_dir));
+        let multi = relative_files(&multi_files, &normalize(&multi_dir));
+        let names: Vec<&str> = single.iter().map(|(path, ..)| path.as_str()).collect();
+        assert_eq!(names, ["a.txt", "b.txt"]);
+        assert_eq!(single, multi);
+
+        for name in ["a.txt", "b.txt"] {
+            assert_eq!(
+                cached(&single_cache, name),
+                cached(&multi_cache, name),
+                "{name}"
+            );
+            let entry = single_cache
+                .get(&LayoutPath::new(name).unwrap())
+                .expect("the restored path is cached");
+            assert_eq!(entry.agreed(), Some(entry.digest()), "{name}");
+            assert_eq!(fs::read(single_dir.join(name)).unwrap(), b"one\n");
+            assert_eq!(fs::read(multi_dir.join(name)).unwrap(), b"one\n");
+        }
+
+        let _ = fs::remove_dir_all(&single_dir);
+        let _ = fs::remove_dir_all(&multi_dir);
+    }
+
+    /// Putting a moved file back records where it came from and where it went, both before and after.
+    #[test]
+    fn a_move_restore_records_both_ends() {
+        let dir =
+            std::env::temp_dir().join(format!("rola-cov-align-move-effect-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        Workspace::create(&dir).unwrap();
+        let workspace = Workspace::locate(&dir).unwrap();
+        fs::write(dir.join("a.txt"), b"one\n").unwrap();
+        track_file(
+            &workspace,
+            &dir,
+            "a.txt",
+            "alice",
+            "first",
+            TrackOptions::default(),
+        )
+        .unwrap();
+        fs::rename(dir.join("a.txt"), dir.join("b.txt")).unwrap();
+        let moved_key = key_of_file(dir.join("b.txt")).unwrap().hex();
+
+        let settled = settled(&dir, "a.txt", &Mode::RestoreMove, Options::default());
+        assert!(matches!(
+            settled.outcome.expect("the move is put back"),
+            Outcome::Paths(items) if items.len() == 1 && items[0].did == Did::RestoredMove
+        ));
+        let restored_key = key_of_file(dir.join("a.txt")).unwrap().hex();
+        assert_eq!(restored_key, moved_key);
+        assert!(!dir.join("b.txt").exists());
+        assert_eq!(
+            relative_files(&settled.files, &normalize(&dir)),
+            vec![
+                ("a.txt".to_owned(), None, Some(restored_key)),
+                ("b.txt".to_owned(), Some(moved_key), None),
+            ]
+        );
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// Putting a deleted file back records the file it wrote and the agreement it restored.
+    #[test]
+    fn a_delete_restore_records_the_file_it_put_back() {
+        let dir = std::env::temp_dir().join(format!(
+            "rola-cov-align-delete-effect-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        Workspace::create(&dir).unwrap();
+        let workspace = Workspace::locate(&dir).unwrap();
+        fs::write(dir.join("a.txt"), b"one\n").unwrap();
+        track_file(
+            &workspace,
+            &dir,
+            "a.txt",
+            "alice",
+            "first",
+            TrackOptions::default(),
+        )
+        .unwrap();
+        let key = key_of_file(dir.join("a.txt")).unwrap().hex();
+        fs::remove_file(dir.join("a.txt")).unwrap();
+
+        let settled = settled(&dir, "a.txt", &Mode::RestoreDelete, Options::default());
+        assert!(matches!(
+            settled.outcome.expect("the file is put back"),
+            Outcome::Paths(items) if items.len() == 1 && items[0].did == Did::RestoredDelete
+        ));
+        assert_eq!(fs::read(dir.join("a.txt")).unwrap(), b"one\n");
+        assert_eq!(
+            relative_files(&settled.files, &normalize(&dir)),
+            vec![("a.txt".to_owned(), None, Some(key.clone()))]
+        );
+
+        let layout = workspace.layout().unwrap();
+        let cache = Cache::read(&cache_path(workspace.get_root(), &layout));
+        let entry = cache
+            .get(&LayoutPath::new("a.txt").unwrap())
+            .expect("the restored file is cached");
+        assert_eq!(entry.agreed(), Some(entry.digest()));
+        assert_eq!(Key::new(entry.digest()).hex(), key);
 
         let _ = fs::remove_dir_all(&dir);
     }

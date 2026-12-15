@@ -10,6 +10,10 @@
 //! and `type Output` are taken as written, and every other shape, generics, an
 //! `impl` that is not of `Action`, is left alone rather than guessed at.
 //!
+//! An action that declares `EXPORT = false` is internal: the daemon's registry and negotiated API
+//! table still carry it, so another action or a Rust caller reaches it by id, while no blocking C
+//! entry point is generated for it and the published C ABI does not grow.
+//!
 //! An input that is a tuple is spread over one parameter per element, because that is what
 //! a caller would have written out by hand: `type Input = (String, i32)` gives
 //! `name: String, value: i32`. The names come from the input's own doc comments, one list
@@ -87,6 +91,13 @@ const ACTION_API: &str = "API";
 
 /// The associated constant an action declares which version of its API it is in.
 const ACTION_VERSION: &str = "VERSION";
+
+/// The associated constant an action declares whether the C ABI exports an entry point for it.
+///
+/// An action that leaves it out is exported, which is every action of the published C ABI. One
+/// that declares `false` is internal: other actions and Rust callers still reach it by id, and no
+/// blocking entry point is generated for it.
+const ACTION_EXPORT: &str = "EXPORT";
 
 /// The method an action carries its behavior out in.
 const ACTION_PROCESS: &str = "process";
@@ -180,6 +191,8 @@ struct Action {
     api: String,
     /// Which version of that API it is.
     version: u16,
+    /// Whether the C ABI exports a blocking entry point for this action.
+    export: bool,
     /// The implementing type, as written.
     type_name: String,
     /// The parameters the entry points take for the action's input, as a signature spells
@@ -287,6 +300,7 @@ fn action_of(item: &Item, file: &syn::File) -> Result<Option<Action>, String> {
     let mut id = None;
     let mut api = None;
     let mut version = None;
+    let mut export = true;
     let mut input = None;
     let mut output = None;
     for item in &item.items {
@@ -299,6 +313,9 @@ fn action_of(item: &Item, file: &syn::File) -> Result<Option<Action>, String> {
             }
             ImplItem::Const(associated) if associated.ident == ACTION_VERSION => {
                 version = Some(action_version(&associated.expr)?);
+            }
+            ImplItem::Const(associated) if associated.ident == ACTION_EXPORT => {
+                export = action_export(&associated.expr)?;
             }
             ImplItem::Type(associated) => match associated.ident.to_string().as_str() {
                 "Input" => input = Some((&associated.ty, &associated.attrs)),
@@ -331,6 +348,7 @@ fn action_of(item: &Item, file: &syn::File) -> Result<Option<Action>, String> {
         id,
         api,
         version,
+        export,
         type_name,
         params: parameter_line(&params),
         argument: argument_suffix(&argument),
@@ -631,6 +649,22 @@ fn action_version(expression: &Expr) -> Result<u16, String> {
         .map_err(|error| format!("`{ACTION_VERSION}` is not a `u16`: {error}"))
 }
 
+/// Whether an action declares that the C ABI exports an entry point for it.
+///
+/// Only a `bool` literal is read: whether an action is part of the published C ABI is a fact about
+/// the action that a reader sees in its `impl`, not a value computed elsewhere.
+fn action_export(expression: &Expr) -> Result<bool, String> {
+    let Expr::Lit(ExprLit {
+        lit: Lit::Bool(literal),
+        ..
+    }) = expression
+    else {
+        return Err(format!("`{ACTION_EXPORT}` must be a `bool`"));
+    };
+
+    Ok(literal.value)
+}
+
 /// The name of a plain path type: no qualification, no generics.
 fn plain_name(ty: &Type) -> Option<String> {
     let Type::Path(TypePath {
@@ -741,7 +775,7 @@ fn render(manifest: &Path, template: &str, actions: &[Action]) -> String {
 
     let arms = template.add_impl(ACTIONS_BLOCK.to_owned());
     for action in actions {
-        arms.push(HashMap::from([
+        let mut arm = HashMap::from([
             ("type_name".to_owned(), action.type_name.clone()),
             ("stem".to_owned(), action.stem()),
             ("params".to_owned(), action.params.clone()),
@@ -750,7 +784,15 @@ fn render(manifest: &Path, template: &str, actions: &[Action]) -> String {
             ("request_params".to_owned(), action.request_params.clone()),
             ("request_args".to_owned(), action.request_args.clone()),
             ("output".to_owned(), action.output.clone()),
-        ]));
+        ]);
+
+        // The template wraps the blocking entry point in a display block named `export`, so an
+        // internal action only keeps the async entry point a Rust caller uses.
+        if action.export {
+            let _ = arm.insert("export".to_owned(), String::new());
+        }
+
+        arms.push(arm);
     }
 
     template.expand().map_or_else(

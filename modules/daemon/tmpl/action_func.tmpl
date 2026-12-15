@@ -25,6 +25,7 @@ pub async fn action_<<<stem>>>_async(
 ) -> Result<<<<output>>>, ActionError> {
     proc_action::<<<<type_name>>>>(workspace, account, target<<<argument>>>, progress).await
 }
+??? >>> export
 
 /// Runs the [`<<<type_name>>>`](crate::<<<type_name>>>) action, blocking until it has.
 ///
@@ -48,5 +49,6 @@ pub fn action_<<<stem>>>(
     let runtime = tokio::runtime::Runtime::new()?;
     runtime.block_on(action_<<<stem>>>_async(workspace, account, target<<<request_args>>>, Progress::silent()))
 }
+??? <<<
 
 @@@ <<<

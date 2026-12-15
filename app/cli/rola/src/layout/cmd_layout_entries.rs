@@ -1,5 +1,6 @@
 //! The `rola layout entries` command: what a Layout's entries hold.
 
+use librorolala::layout::{Layout, LayoutPath, MutableData};
 use librorolala::storage::Key;
 use mingling::{
     Grouped, LazyRes, ShellContext, StructuralData, Suggest,
@@ -15,6 +16,7 @@ use rorolala_cli_setups::{ResCurrentRemoteVault, ResVault, ResWorkspace};
 use rorolala_utils_cli_theme::{Column, Role, Table, err_line, trd};
 use rust_i18n::t;
 use serde::Serialize;
+use uuid::Uuid;
 
 use crate::Next;
 use crate::complete::{
@@ -23,7 +25,7 @@ use crate::complete::{
 };
 use crate::exit_codes::{EC_ERR_FORMAT, EC_HELP};
 use crate::format::ResFormat;
-use crate::hash::{UuidMiss, hash_head, resolve_uuid_among, uuid_head};
+use crate::hash::{UuidMiss, hash_head, resolve_uuid, uuid_head};
 use crate::layout::{ARG_REMOTE, ErrorLayoutArgument, ErrorLayoutUuid, chosen, tracked_vault};
 use crate::table;
 
@@ -239,63 +241,15 @@ pub fn handle_layout_entries(
         Err(next) => return next,
     };
 
-    let id = match id {
-        Some(word) => match resolve_uuid_among(
-            &word,
-            &layout
-                .entries()
-                .into_iter()
-                .map(|(id, _)| id)
-                .collect::<Vec<_>>(),
-        ) {
-            Ok(id) => Some(id.to_string()),
-            Err(UuidMiss::Unknown) => None,
+    // A word naming one entry is resolved before anything is listed, so an entry asked for by its
+    // whole `Uuid` reads only that entry rather than every one of them.
+    let entries = match id {
+        Some(word) => match resolve_entry(&layout, &word) {
+            Ok(id) => listed_entries(&layout, id),
             Err(miss) => return ErrorLayoutUuid { uuid: word, miss }.into(),
         },
-        None => None,
+        None => listed_entries(&layout, None),
     };
-
-    let mut entries: Vec<EntryItem> = layout
-        .entries()
-        .into_iter()
-        .map(|(entry, data)| {
-            let path = layout.path_of(entry);
-            let deprecated = path
-                .as_ref()
-                .is_some_and(|path| path.as_str().starts_with(REMOVED_PREFIX));
-
-            EntryItem {
-                path: path.map_or_else(
-                    || ".".to_owned(),
-                    |path| {
-                        if path.is_root() {
-                            ".".to_owned()
-                        } else {
-                            path.as_str().to_owned()
-                        }
-                    },
-                ),
-                uuid: entry.to_string(),
-                version: Key::new(data.version()).hex(),
-                owner: data.owner().unwrap_or_default().to_owned(),
-                description: data.description().to_owned(),
-                deprecated,
-            }
-        })
-        .collect();
-
-    // Asking after one entry keeps only it, and one the Layout does not name leaves the listing
-    // empty rather than being an error: what a caller asked is what the Layout holds, and it holds
-    // no such entry.
-    if let Some(id) = id {
-        entries.retain(|entry| entry.uuid == id);
-    }
-
-    entries.sort_by(|left, right| {
-        left.path
-            .cmp(&right.path)
-            .then_with(|| left.uuid.cmp(&right.uuid))
-    });
 
     if format.is_structured() {
         render_each!(&entries);
@@ -312,6 +266,84 @@ pub fn handle_layout_entries(
     );
 
     ResultLayoutEntries { entries }.into()
+}
+
+/// Reads the `--uuid` word as the entry it names, or as no filter when a head names none.
+///
+/// A whole `Uuid` is read on its own, so asking after one does not walk the Layout to find it. A
+/// head is resolved among the `Uuid`s the Layout holds, which the visitor hands over without
+/// copying what the entries contain.
+fn resolve_entry(layout: &Layout, word: &str) -> Result<Option<Uuid>, UuidMiss> {
+    match resolve_uuid(word, || {
+        let mut ids = Vec::new();
+        layout.for_each_entry(|id, _| ids.push(id));
+        ids
+    }) {
+        Ok(id) => Ok(Some(id)),
+        Err(UuidMiss::Unknown) => Ok(None),
+        Err(miss) => Err(miss),
+    }
+}
+
+/// One entry as a listing shows it, from what it holds and the path it is at.
+fn entry_item(id: Uuid, data: &MutableData, path: Option<&LayoutPath>) -> EntryItem {
+    let deprecated = path.is_some_and(|path| path.as_str().starts_with(REMOVED_PREFIX));
+
+    EntryItem {
+        path: path.map_or_else(
+            || ".".to_owned(),
+            |path| {
+                if path.is_root() {
+                    ".".to_owned()
+                } else {
+                    path.as_str().to_owned()
+                }
+            },
+        ),
+        uuid: id.to_string(),
+        version: Key::new(data.version()).hex(),
+        owner: data.owner().unwrap_or_default().to_owned(),
+        description: data.description().to_owned(),
+        deprecated,
+    }
+}
+
+/// The one entry `id` names, as a listing shows it, or nothing when the Layout holds none.
+///
+/// It is the whole of what asking after one entry reads: what `id` holds and the path it is at, not
+/// every other entry in the Layout.
+fn entry_of(layout: &Layout, id: Uuid) -> Option<EntryItem> {
+    let data = layout.entry(id)?;
+    let path = layout.path_of(id);
+
+    Some(entry_item(id, &data, path.as_ref()))
+}
+
+/// Every entry of `layout` as a listing shows it, built one shard at a time.
+fn all_entries(layout: &Layout) -> Vec<EntryItem> {
+    let mut entries = Vec::new();
+    layout.entries_with_paths(|id, data, path| entries.push(entry_item(id, data, path)));
+
+    entries
+}
+
+/// The entries a listing shows: one when `id` names one, every entry otherwise, in path order.
+///
+/// One list is built for both the structured and the plain output, so what `--json` prints is the
+/// same entries, in the same order, as what a table or a format string draws.
+fn listed_entries(layout: &Layout, id: Option<Uuid>) -> Vec<EntryItem> {
+    let mut entries = id.map_or_else(
+        || all_entries(layout),
+        |id| entry_of(layout, id).into_iter().collect(),
+    );
+
+    entries.sort_by(|left, right| {
+        left.path
+            .cmp(&right.path)
+            .then_with(|| left.uuid.cmp(&right.uuid))
+    });
+
+    entries
 }
 
 /// One entry, as `layout entries` shows it.
@@ -405,5 +437,186 @@ pub fn render_result_layout_entries(
         }
 
         r_println!("{}", drawn.render());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use librorolala::layout::{Layout, LayoutPath, MutableData};
+    use librorolala::storage::Key;
+    use uuid::Uuid;
+
+    use super::{entry_item, listed_entries, resolve_entry};
+    use crate::hash::UuidMiss;
+
+    /// A directory of its own, emptied first so a rerun starts clean.
+    fn scratch(label: &str) -> PathBuf {
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+
+        let dir = std::env::temp_dir().join(format!(
+            "rola-layout-entries-{}-{label}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+
+        let _ = std::fs::remove_dir_all(&dir);
+        dir
+    }
+
+    /// A path, from text a test can read.
+    fn path(text: &str) -> LayoutPath {
+        LayoutPath::new(text).expect("a path a Layout could name")
+    }
+
+    /// Data an entry is made with.
+    fn data(seed: u8, description: &str) -> MutableData {
+        MutableData::new(Some("alice".to_owned()), [seed; 32], description.to_owned())
+    }
+
+    #[test]
+    fn an_entry_item_keeps_the_fields_and_path_a_listing_shows() {
+        let id = Uuid::from_u128(0x1234_5678_9abc_def0_1234_5678_9abc_def0);
+        let held = data(7, "a drawing");
+
+        let item = entry_item(id, &held, Some(&path("art/hero.psd")));
+        assert_eq!(item.path, "art/hero.psd");
+        assert_eq!(item.uuid, id.to_string());
+        assert_eq!(item.version, Key::new([7; 32]).hex());
+        assert_eq!(item.owner, "alice");
+        assert_eq!(item.description, "a drawing");
+        assert!(!item.deprecated);
+
+        let json = serde_json::to_value(&item).expect("an entry as JSON");
+        assert_eq!(json["path"], "art/hero.psd");
+        assert_eq!(json["uuid"], id.to_string());
+        assert_eq!(json["version"], Key::new([7; 32]).hex());
+        assert_eq!(json["owner"], "alice");
+        assert_eq!(json["description"], "a drawing");
+        assert_eq!(json["deprecated"], serde_json::Value::Bool(false));
+
+        // A path under the removed marker is the one thing that reads as deprecated, and an entry
+        // at no path or at the root is drawn as the directory itself.
+        let removed = entry_item(id, &held, Some(&path("@/removed/hero.psd")));
+        assert!(removed.deprecated);
+
+        let unplaced = entry_item(id, &held, None);
+        assert_eq!(unplaced.path, ".");
+        assert!(!unplaced.deprecated);
+
+        let root = entry_item(id, &held, Some(&LayoutPath::root()));
+        assert_eq!(root.path, ".");
+    }
+
+    #[test]
+    fn one_named_entry_is_read_alone_from_the_layout() {
+        let dir = scratch("one");
+        let layout = Layout::open(&dir).expect("a layout");
+        let first = Uuid::from_u128(0x1111_1111_1111_1111_1111_1111_1111_1111);
+        let second = Uuid::from_u128(0x2222_2222_2222_2222_2222_2222_2222_2222);
+
+        layout.create_entry(first, data(1, "one")).unwrap();
+        layout.create_path(&path("b.psd"), first).unwrap();
+        layout.create_entry(second, data(2, "two")).unwrap();
+        layout.create_path(&path("a.psd"), second).unwrap();
+
+        let entries = listed_entries(&layout, Some(first));
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].uuid, first.to_string());
+        assert_eq!(entries[0].path, "b.psd");
+        assert_eq!(entries[0].description, "one");
+
+        // A whole `Uuid` the Layout does not hold names nothing, and asking after it lists nothing.
+        let unknown = Uuid::from_u128(0x9999_9999_9999_9999_9999_9999_9999_9999);
+        assert!(listed_entries(&layout, Some(unknown)).is_empty());
+
+        // A whole `Uuid` is read on its own, and a head resolves among the entries.
+        let whole = first.to_string();
+        assert_eq!(resolve_entry(&layout, &whole).unwrap(), Some(first));
+        let head = &whole[..8];
+        assert_eq!(head, "11111111");
+        assert_eq!(resolve_entry(&layout, head).unwrap(), Some(first));
+
+        // A word that reads as no `Uuid` and no head is refused, and a head naming nothing filters
+        // nothing rather than failing.
+        assert!(matches!(
+            resolve_entry(&layout, "not-a-uuid"),
+            Err(UuidMiss::Malformed)
+        ));
+        assert_eq!(resolve_entry(&layout, "deadbeef").unwrap(), None);
+    }
+
+    #[test]
+    fn a_uuid_head_that_names_two_entries_is_refused_as_ambiguous() {
+        let dir = scratch("ambiguous");
+        let layout = Layout::open(&dir).expect("a layout");
+        let one = Uuid::from_u128(0xabcd_0000_0000_0000_0000_0000_0000_0001);
+        let two = Uuid::from_u128(0xabcd_0000_0000_0000_0000_0000_0000_0002);
+
+        layout.create_entry(one, data(1, "one")).unwrap();
+        layout.create_entry(two, data(2, "two")).unwrap();
+
+        assert!(matches!(
+            resolve_entry(&layout, "abcd0000"),
+            Err(UuidMiss::Ambiguous(candidates)) if candidates.len() == 2
+        ));
+    }
+
+    #[test]
+    fn entries_are_ordered_by_path_and_then_by_uuid() {
+        let dir = scratch("order");
+        let layout = Layout::open(&dir).expect("a layout");
+        let orphan_one = Uuid::from_u128(1);
+        let orphan_two = Uuid::from_u128(2);
+        let root_id = Uuid::from_u128(3);
+        let a_id = Uuid::from_u128(0x10);
+        let b_id = Uuid::from_u128(0x20);
+
+        layout
+            .create_entry(orphan_one, data(1, "orphan one"))
+            .unwrap();
+        layout
+            .create_entry(orphan_two, data(2, "orphan two"))
+            .unwrap();
+        layout.create_entry(root_id, data(3, "root")).unwrap();
+        layout.create_path(&LayoutPath::root(), root_id).unwrap();
+        layout.create_entry(a_id, data(4, "a")).unwrap();
+        layout.create_path(&path("a.psd"), a_id).unwrap();
+        layout.create_entry(b_id, data(5, "b")).unwrap();
+        layout.create_path(&path("b.psd"), b_id).unwrap();
+
+        let entries = listed_entries(&layout, None);
+        let order: Vec<(&str, String)> = entries
+            .iter()
+            .map(|item| (item.path.as_str(), item.uuid.clone()))
+            .collect();
+
+        assert_eq!(
+            order,
+            vec![
+                (".", orphan_one.to_string()),
+                (".", orphan_two.to_string()),
+                (".", root_id.to_string()),
+                ("a.psd", a_id.to_string()),
+                ("b.psd", b_id.to_string()),
+            ]
+        );
+
+        // What the structured output prints is the same ordered list.
+        let json = serde_json::to_value(&entries).expect("the entries as JSON");
+        let listed: Vec<(&str, String)> = json
+            .as_array()
+            .expect("a JSON array of entries")
+            .iter()
+            .map(|value| {
+                (
+                    value["path"].as_str().expect("a path"),
+                    value["uuid"].as_str().expect("a uuid").to_owned(),
+                )
+            })
+            .collect();
+        assert_eq!(listed, order);
     }
 }

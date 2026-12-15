@@ -15,14 +15,16 @@
 //! programs the way a caller meets them, over a real socket, with a real daemon serving a real Vault.
 
 use std::fs;
+use std::net::TcpStream;
 use std::path::Path;
-use std::process::Command;
+use std::path::PathBuf;
+use std::process::{Child, Command, Stdio};
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use librorolala::vault::{KEYS_DIR, Vault};
 use librorolala::workspace::Workspace;
-use rorolala_utils_sandbox::{Guard, Ran, Serving, command, run, serve};
+use rorolala_utils_sandbox::{Guard, Ran, command, run};
 
 /// The port the Vault serves on.
 const PORT: u16 = 7943;
@@ -53,6 +55,7 @@ fn main() {
     let second = sandbox.join("ws2");
     let third = sandbox.join("ws3");
     let stranger = sandbox.join("ws4");
+    let bare = sandbox.join("ws5");
 
     let mut checked = Checked::default();
 
@@ -148,11 +151,23 @@ fn main() {
         &format!("it ended with {:?}: {}", said.code, said.stderr.trim()),
     );
 
+    let before = serving.mark();
     let said = run(&mut client(&second, &data, &["bring", REMOTE_PATH, "."]));
+    let window = serving.since(before);
     checked.wants(
         "the file is brought in as the Vault holds it",
         said.success(),
         &format!("it ended with {:?}: {}", said.code, said.stderr.trim()),
+    );
+    checked.wants(
+        "a bring whose index already holds the target asks for no index sync",
+        started(&window, "sync-index-all") == 0,
+        &format!("the Vault logged:\n{window}"),
+    );
+    checked.wants(
+        "a bring asks presence for its target keys rather than listing the store",
+        started(&window, "remote-presence") >= 1 && started(&window, "ls-remote") == 0,
+        &format!("the Vault logged:\n{window}"),
     );
 
     let brought_in = second.join(LOCAL_PATH);
@@ -185,6 +200,10 @@ fn main() {
     // is a rewind: the default direction pulls it down instead, and only a run that says so moves
     // the Vault's entry back.
     rewind(&second, &third, &data, &older, &mut checked);
+
+    // A bring into a Workspace whose index lacks the target version syncs the index down once,
+    // and only down: what only the local index holds stays local.
+    index_on_demand(&first, &bare, &data, &older, &serving, &mut checked);
 
     // A tree is one entry whose version names a structure, and the structure names its files. The
     // same chain question applies to it: every version of the tree uploaded, every version's inside
@@ -425,6 +444,95 @@ fn tree_chain(first: &Path, second: &Path, data: &Path, checked: &mut Checked) {
     );
 }
 
+/// A bring into a Workspace whose index lacks the target version syncs the index down once, and
+/// only down: an object only the local index holds stays local.
+fn index_on_demand(
+    first: &Path,
+    workspace: &Path,
+    data: &Path,
+    older: &[u8],
+    serving: &LoggedServing,
+    checked: &mut Checked,
+) {
+    Workspace::create(workspace)
+        .unwrap_or_else(|error| panic!("making {}: {error:?}", workspace.display()));
+    copy_identity(
+        &first.join(".rola").join("auth"),
+        &workspace.join(".rola").join("auth"),
+    );
+    run(&mut client(workspace, data, &["account", NAME])).expect_success();
+    run(&mut client(workspace, data, &["bind", &link()])).expect_success();
+
+    // A file tracked here and a creator written here live only in this Workspace's index.
+    fs::write(workspace.join("local.psd"), b"a local file").expect("a local file");
+    run(&mut client(
+        workspace,
+        data,
+        &["track", "local.psd", "--message", "local"],
+    ))
+    .expect_success();
+    let said = run(&mut client(
+        workspace,
+        data,
+        &[
+            "--no-color",
+            "vcs-index",
+            "write-creator",
+            "only this workspace",
+        ],
+    ));
+    said.expect_success();
+    let local_only = said.stdout.trim().to_owned();
+    assert!(
+        !local_only.is_empty(),
+        "write-creator names the object it wrote"
+    );
+
+    // The Layout is fetched with the index left as it is here, so the target version is missing
+    // when the bring starts.
+    run(&mut client(workspace, data, &["fetch", "--no-index"])).expect_success();
+
+    let before = serving.mark();
+    let said = run(&mut client(workspace, data, &["bring", REMOTE_PATH, "."]));
+    let window = serving.since(before);
+    checked.wants(
+        "a bring into an index that lacks the target version succeeds",
+        said.success() && fs::read(workspace.join(LOCAL_PATH)).is_ok_and(|bytes| bytes == older),
+        &format!(
+            "it ended with {:?}: {} / {}",
+            said.code,
+            said.stdout.trim(),
+            said.stderr.trim()
+        ),
+    );
+    checked.wants(
+        "a bring whose index lacks the target version syncs the index down once",
+        started(&window, "sync-index-all") == 1,
+        &format!("the Vault logged:\n{window}"),
+    );
+    checked.wants(
+        "a bring that syncs the index asks presence for its target keys rather than listing",
+        started(&window, "remote-presence") >= 1 && started(&window, "ls-remote") == 0,
+        &format!("the Vault logged:\n{window}"),
+    );
+
+    let said = run(&mut client(
+        workspace,
+        data,
+        &["--no-color", "vcs-index", "ls-remote-str"],
+    ));
+    checked.wants(
+        "a bring moves the index down only, leaving a local-only object out of the Vault",
+        said.success() && !said.stdout.lines().any(|line| line.trim() == local_only),
+        &format!(
+            "it listed {:?} ({:?}): {}",
+            said.stdout.trim(),
+            said.code,
+            said.stderr.trim()
+        ),
+    );
+}
+
 /// A Photoshop document, cut into chunks by the store's own policy for the format.
 ///
 /// It is a real document as far as the policy reads one, a header, a colour mode section, an image
@@ -608,19 +716,96 @@ fn publish(keys: &Path, vault: &Path, name: &str) {
         .unwrap_or_else(|error| panic!("publishing {}: {error}", public.display()));
 }
 
-/// Serves the Vault rooted at `dir`, and waits until it is listening.
-fn serve_vault(data: &Path, dir: &Path) -> Serving {
+/// A running daemon and the log it writes, so a run's exchange can be read back by action.
+struct LoggedServing {
+    /// The daemon process, stopped when this goes away.
+    child: Child,
+    /// Where the daemon writes its log.
+    log: PathBuf,
+}
+
+impl LoggedServing {
+    /// How many bytes the log holds now, so a later read names only what followed.
+    fn mark(&self) -> u64 {
+        fs::metadata(&self.log).map_or(0, |metadata| metadata.len())
+    }
+
+    /// What the daemon logged after `from`.
+    fn since(&self, from: u64) -> String {
+        let bytes = fs::read(&self.log).unwrap_or_default();
+        let from = usize::try_from(from).unwrap_or(usize::MAX);
+
+        String::from_utf8_lossy(bytes.get(from..).unwrap_or_default()).into_owned()
+    }
+
+    /// Stops the daemon now rather than when this goes out of scope.
+    fn stop(mut self) {
+        self.shut();
+    }
+
+    /// Kills the daemon and waits for it to be gone.
+    fn shut(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+impl Drop for LoggedServing {
+    fn drop(&mut self) {
+        self.shut();
+    }
+}
+
+/// Serves the Vault rooted at `dir`, waits until it is listening, and keeps its log.
+fn serve_vault(data: &Path, dir: &Path) -> LoggedServing {
     register(data, dir);
 
-    serve(
-        command("rola-daemon")
-            .arg("--port")
-            .arg(PORT.to_string())
-            .env("XDG_DATA_HOME", data)
-            .env("ROLA_DATA_HOME", data),
-        ("127.0.0.1", PORT),
-        STARTUP,
-    )
+    let log = data.join("rola-daemon.log");
+    let file = fs::File::create(&log).expect("the daemon's log file");
+    let mut child = command("rola-daemon")
+        .arg("--port")
+        .arg(PORT.to_string())
+        .env("XDG_DATA_HOME", data)
+        .env("ROLA_DATA_HOME", data)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::from(file))
+        .spawn()
+        .expect("rola-daemon starts");
+
+    let deadline = Instant::now() + STARTUP;
+    loop {
+        if TcpStream::connect(("127.0.0.1", PORT)).is_ok() {
+            return LoggedServing { child, log };
+        }
+
+        if let Ok(Some(exit)) = child.try_wait() {
+            let logged = fs::read_to_string(&log).unwrap_or_default();
+            panic!("rola-daemon stopped before it listened: {exit}\n{logged}");
+        }
+
+        if Instant::now() >= deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            let logged = fs::read_to_string(&log).unwrap_or_default();
+            panic!("rola-daemon was not listening within {STARTUP:?}\n{logged}");
+        }
+
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// How many times `api` started in `window`, as the daemon logged it.
+fn started(window: &str, api: &str) -> usize {
+    let id = librorolala::APIS
+        .iter()
+        .find(|(name, _, _)| *name == api)
+        .map_or_else(
+            || panic!("the build serves the `{api}` API"),
+            |(_, _, id)| *id,
+        );
+
+    window.matches(&format!("action {id} started")).count()
 }
 
 /// Writes the table naming `dir` as [`NAMESPACE`], and gives the daemon an account of its own.

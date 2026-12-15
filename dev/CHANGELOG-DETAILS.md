@@ -91,7 +91,15 @@ through the row runs straight into it.
 is removed and the file is rewritten, and the plugin manager reports which name was dropped. Removing
 a plugin's assembly is enough; the file no longer has to be edited by hand.
 
-### 12. [`modules`] [`workspace-analyze`] [`cache`] Tell a changed file by its change time and identity in the digest cache
+### 12. [`modules`] [`rola-plus-plus`] [`layout`] Read a fetched Vault Layout copy again from the C++ layer
+
+`rola_layout_entries` stopped accepting a compound `truth@<vault>` name and gave the fetched copy
+of a Vault's Layout its own `rola_layout_entries_remote` call. The C++ `LayoutScope` now uses that
+call for a `truth@<vault>` name, so a copy that was never fetched reports `not_cached` again and
+`WorkspaceScope::truth_layout` reads the fetched copy. The `cxx-layout` program compiles and
+answers again.
+
+### 13. [`modules`] [`workspace-analyze`] [`cache`] Tell a changed file by its change time and identity in the digest cache
 
 The digest cache now records a file's change time and the identity the filesystem gives it, and a
 file whose stamp is not older than the cache itself is read again. A write that keeps the file's
@@ -100,19 +108,38 @@ the path clean and leave the change out of a commit. On Windows the change time 
 read through Win32. The first run after this version writes the cache again, because the format
 changed.
 
-### 13. [`utils`] [`cli-theme`] [`palette`] Draw named colors in the Pretty theme from the terminal palette
+### 14. [`utils`] [`cli-theme`] [`palette`] Draw named colors in the Pretty theme from the terminal palette
 
 In the `Pretty` theme, a color named by the palette, `cyan`, `RED` and the rest, is now written as
 the terminal's own sixteen-color entry, so it follows the terminal's theme. A color written as an
 exact code, `#RRGGBB`, is still drawn in 24-bit. The `Simple` and `Text` themes are unchanged.
 
-### 14. [`utils`] [`cli-theme`] [`theme`] Lower Pretty on an explicit color depth
+### 15. [`utils`] [`cli-theme`] [`theme`] Lower Pretty on an explicit color depth
 
 A `COLORTERM` that names a depth below 24-bit lowers a listed terminal to the `Simple` theme. An absent depth leaves the listed terminal at `Pretty`.
 
 ## Optimized
 
-### 1. [`app`] [`RorolalaDesktop`] [`plugins`] [`rorolala-vcs`] Write the Tree dock's description when the keyboard leaves it
+### 1. [`app`] [`rola`] Make the common commands stop repeating scans, hashes and cache writes
+
+`rola status <PATH>` reads only the file the path names instead of walking the whole tree, and a
+whole `rola status` reuses the fetched copy and standing one reading already made; `--no-source`
+leaves the variant graph unbuilt. Tree readings load the Workspace's ignore rules once and read
+each tree's `.rolaignore` files during the walk that reads its work.
+
+`rola track` reuses the readings its plan made and updates only the cache entries that changed,
+and recording a tree reuses the staged scan and writes its nodes and baseline together.
+`rola align` records only the files a restore actually wrote, shares one runtime and writes the
+cache once; a restore that changes nothing writes neither cache nor journal.
+
+`rola layout fetch --with` skips the full index pre-sync and opens its resources once, and
+`rola bring` syncs the index down only when a target version or variant is missing. `rola sync`
+exchanges index summaries before any key, skips that exchange when the plan is empty, and
+refreshes the Layout's trees from one set of opened resources. `rola layout entries` streams
+entries and reads a named entry alone; opening a Layout opens only the shards that hold data, and
+a write that leaves the logs past the compaction threshold compacts it once.
+
+### 2. [`app`] [`RorolalaDesktop`] [`plugins`] [`rorolala-vcs`] Write the Tree dock's description when the keyboard leaves it
 
 The Tree dock writes the description of a tree's next version when the keyboard leaves the editor,
 before the panel gives the tree up, and on Ctrl+S. Writing it on every keystroke made a file of the
@@ -121,7 +148,24 @@ tree refreshing; the draft now costs one write per visit to the field, with the 
 when the keyboard goes. A star beside the Track button says the editor holds words the draft does
 not, and Ctrl+S saves them without leaving the field.
 
-### 2. [`librorolala`] [`write`] [`align`] Skip the files a tree restore already holds
+### 3. [`librorolala`] [`write`] Reuse readings and opened resources in the write flows
+
+`track` builds a plan from one tree reading and passes the stamps, digests and spans it found to
+enumeration, storage and the final cache update, so a recorded file is not hashed again and an
+apply no longer ends with a whole-tree scan.
+
+Fetching content asks a Vault for the keys a target is missing, batches the nodes of a tree level
+into one exchange, and expands a target's tree projections level by level. `bring` resolves its
+target versions and variants first and syncs the index down only when one is missing. `sync` reads
+only the modified tracked files to plan, skips the index exchange when the plan has no entries,
+and refreshes the trees of a Layout from one set of opened resources.
+
+A tree commit writes its nodes as one pack and writes the baseline record with its entries, reusing
+the staging scan when that cache is there. A tree retrack reads the version it moves to through the
+same Vault-backed structure reading as the other tree paths, so moving back to an older version
+brings the directory nodes that version names.
+
+### 4. [`librorolala`] [`write`] [`align`] Skip the files a tree restore already holds
 
 A tree restore wrote every file the version names back over the work, even a file that already
 held that content, and the reading that followed hashed every one of them again because their stamps
@@ -129,6 +173,61 @@ had changed. A file whose digest the last reading holds, or whose content alread
 is now left alone, and the structure is read from the baseline when it holds the version the Layout
 names. A tree of several hundred files now restores in well under a second after one file changed,
 rather than tens of seconds.
+
+A restore that changes nothing writes neither the cache nor the journal. The files a restore
+actually writes are recorded with their content before and after, the digest cache is updated once
+for all of them, and the whole restore shares one runtime rather than making one per file.
+
+### 5. [`modules`] [`daemon`] Ask a Vault for presence by key and compare index summaries before exchanging keys
+
+Content fetching asks a Vault which of the target keys it holds through an internal
+`remote-presence` action and caches the answer for each candidate, instead of listing the whole
+store.
+
+Index sync first exchanges a summary of each index's key sets and transfers nothing when the keys
+already match. When they differ, only keys in sets the other summary does not name are offered and
+carried. Actions can declare themselves internal to daemon exchanges with `Action::EXPORT = false`,
+so the presence action has no C ABI entry point or request structure.
+
+### 6. [`modules`] [`layout`] Open only the shards a Layout holds and compact past the threshold on a write
+
+Opening a Layout opens only the shards that hold a snapshot or a non-empty log; an empty shard is
+opened when it is first written or refreshed. The compaction threshold and check the daemon kept
+now live on `Layout` as `compact_if_stale`, run once after the first successful write of a handle
+and never by a read.
+
+`Layout` exposes per-entry visitors so a listing walks shards without copying every entry, and the
+Workspace's copy detection recognizes a Layout opened this way by its model-version marker.
+
+### 7. [`modules`] [`status`] Read status against one fetched copy and one standing walk
+
+A status reading opens the fetched copy of the Vault's Layout once and uses it for the ownership
+split, the standing and the wrong-base list. The standing is walked once and the wrong base is
+filtered from it, and version, variant and comparison reads are cached for the length of the
+reading.
+
+The existence reading names each content key once through a set instead of scanning the keys it
+has already named.
+
+### 8. [`modules`] [`tree`] Read a tree's rules, work and nodes in one pass
+
+A tree scan reads each directory's `.rolaignore` as it enters that directory, so a tree's own
+rules no longer cost a separate walk before its work is read; `TreeRules::load` remains for
+readers that want the rules alone. Tree status builds the recorded, staged and work node trees
+once and reuses them for both comparisons, and skips a comparison whose two sides are equal.
+
+A staged tree scan is kept in the staging area for its commit, and a commit writes the baseline
+record and its entries together. `content_keys` keeps its order while deduplicating through a set.
+
+### 9. [`modules`] [`workspace-analyze`] Read only what a tree comparison needs
+
+A read-only tree reading with nothing lost no longer opens or hashes untracked files, since no
+move can pair them; those files are still reported as untracked. On Windows a file stamp reads the
+change time and identity through a metadata-only handle rather than opening the file for reading.
+
+The crate also exposes the readings a write flow reuses (`tree_diff_entries`), a single-path check
+(`modified_at`) that reads only the file named, and a tracked-only modified reading
+(`tree_diff_modified`).
 
 ## Feature
 
@@ -346,7 +445,17 @@ carry is removed with it. Uninstalling touches only the skill names this build c
 other skill under the user directory alone, and reports a skill that is already gone rather than
 treating it as a failure.
 
-### 17. [`app`] [`rola`] [`status`] Draw `rola status` findings with bright symbols and whole-line merge errors
+### 17. [`app`] [`rola`] [`status`] Add `--no-cache` to `rola status`
+
+`rola status` now writes the stamps and digests it verified to the Workspace's analysis cache, so
+the next reading can reuse them instead of reading and hashing unchanged files again.
+`rola status --no-cache` leaves the cache as it was. The flag is listed in the command's help and
+completion.
+
+Library callers choose the same behavior with `StatusReadOptions`, and the C ABI
+`rola_status_locate` keeps reading without writing.
+
+### 18. [`app`] [`rola`] [`status`] Draw `rola status` findings with bright symbols and whole-line merge errors
 
 Each finding in the status list is now two spaces, one symbol, one space and its text, with the
 symbol carrying the colour and the text plain. Structural changes use `+` bright green, `-` bright
@@ -363,7 +472,7 @@ moving merge adds a second `>` line naming the paths it moves between.
 The gray that marked a modified entry is gone, and every symbol is drawn in the bright form of its
 colour.
 
-### 18. [`app`] [`rola`] [`status`] Present positions as their own changes in tree status
+### 19. [`app`] [`rola`] [`status`] Present positions as their own changes in tree status
 
 A position inside a tree is one place its `Uuid` sits. `rola tree status`, and `rola status` inside a
 tree, draw each change at a position as a line of its own. Each line names the position's path, the
@@ -384,13 +493,13 @@ A named entry's chain now names who holds it, in `rola status <PATH>` and in
 `TreeDiff` gains `entries` for changes to positions, since the Layout walk does not read inside a
 tree.
 
-### 19. [`app`] [`rola`] [`support`] Add `rola support` to print what this build reads and what the place states
+### 20. [`app`] [`rola`] [`support`] Add `rola support` to print what this build reads and what the place states
 
 `rola support` prints every action this build answers to, by its four-digit id, then the newest model version of a store and of a Layout it reads. When the run is inside a Workspace or a Vault it adds that place's path and the two versions the place states, each marked `supported` or `unsupported` with the newest version this build reads.
 
 A version above this build ends the run with the status an incompatible version takes and a hint to update `rola`, and `--json` answers the same reading as data. It reads no daemon: what the build is comes from the build, and what the place states comes from the place.
 
-### 20. [`app`] [`rola`] [`sync`] Publish a version behind the Vault's with `rola sync --rewind-path` and `--rewind-all`
+### 21. [`app`] [`rola`] [`sync`] Publish a version behind the Vault's with `rola sync --rewind-path` and `--rewind-all`
 
 `rola sync` can now move the Vault's entry back to the version this Workspace holds, which is how a
 reset made with `rola retrack` is published. `--rewind-path <PATH>` names one entry, and
@@ -408,7 +517,7 @@ reaches them. The C ABI carries the same choice as `rewind_all` on `RolaWriteSyn
 C++ and C# bindings fill it; a caller that wants one path moved back asks for every held entry and
 reads the plan to see which may move.
 
-### 21. [`app`] [`rola`] [`sync`] Refresh the trees a Layout names when a sync moves down
+### 22. [`app`] [`rola`] [`sync`] Refresh the trees a Layout names when a sync moves down
 
 `rola sync` now refreshes the entries of every tree the Layout names after a run whose direction
 includes down, using the same refresh as `rola tree refresh-entries`. `--skip-tree-entries` leaves the trees at
@@ -417,11 +526,11 @@ here is reported and not overwritten. A tree that cannot be refreshed is named i
 without stopping the run, and the result carries how many positions were brought forward and which
 were blocked, as `refreshed` and `refresh_blocked`.
 
-### 22. [`app`] [`rola`] [`track`] Record a place inside a tree with rola track
+### 23. [`app`] [`rola`] [`track`] Record a place inside a tree with rola track
 
 `rola track <path>` now records a path inside a tree without naming the tree's root. A plain file becomes a new entry with its own `Uuid` and version, and a path that is already an entry moves to the version the run records. The record is written to the tree's staging area under `.rola-tree/staging`, with the entry changes beside it, so `rola tree status` shows the change and the tree's next `rola track` records it in the tree version. A path inside a position that pins another tree makes a version of that pinned tree and moves the position to it. The Layout holds no entry for any of these: the tree is still one entry of the Layout.
 
-### 23. [`app`] [`rola`] [`tree`] Draw `rola tree status` with the symbols, counts and hints of `rola status`
+### 24. [`app`] [`rola`] [`tree`] Draw `rola tree status` with the symbols, counts and hints of `rola status`
 
 `rola tree status` now draws its reading the way `rola status` draws a workspace: a bright symbol
 for each kind of change, a block header that counts what the block holds, a `Warning:` line when
@@ -431,7 +540,7 @@ inside a tree draws the same lines, because the two share the drawing.
 `rola tree diff-stat` colors its change letters in the same language and marks a tree that cannot
 be recorded with a `Warning:` line.
 
-### 24. [`app`] [`rola`] [`tree`] Fold what a directory holds into the tree's places
+### 25. [`app`] [`rola`] [`tree`] Fold what a directory holds into the tree's places
 
 `rola tree init` now folds the Layout entries under a directory into the tree's first staged
 structure as positions. An entry with a version becomes a position keeping its `Uuid`, its record
@@ -447,7 +556,7 @@ as the entries the first version records. The Layout entries the positions repla
 after the staged structure is written, and the staging area names each new position as a `U`
 change.
 
-### 25. [`app`] [`rola`] [`tree`] Refresh the entries a tree records with rola tree refresh-entries
+### 26. [`app`] [`rola`] [`tree`] Refresh the entries a tree records with rola tree refresh-entries
 
 `rola tree refresh-entries` brings the entries a tree records to the versions the Vault holds. Each
 position is read by its `Uuid` against the copy of the Vault's Layout the last fetch left in the
@@ -464,7 +573,7 @@ The command needs a tracked Vault and a copy fetched here, reports the positions
 blocked and could not name, and exits with 94 for arguments or a run outside a Workspace, 95 for a
 path outside a tree and 99 for a tree or copy it cannot read or write.
 
-### 26. [`app`] [`rola-daemon`] [`cfg`] Add `rola-daemon cfg` to read and change the machine's preferences
+### 27. [`app`] [`rola-daemon`] [`cfg`] Add `rola-daemon cfg` to read and change the machine's preferences
 
 `rola-daemon cfg` lists every preference as `key = value`, one a line. `cfg <KEY>` shows one key,
 `--value` shows only its value, `cfg <KEY> <VALUE>` writes it, and `--check` checks the file
@@ -475,7 +584,7 @@ also drawn through `--format` and `--json`.
 `--disable-auto-creation` is a run flag: a daemon started with it makes neither the default
 Vault's directory nor the Vault.
 
-### 27. [`app`] [`rola-daemon`] [`web`] Serve a read-only web view of the registered Vaults
+### 28. [`app`] [`rola-daemon`] [`web`] Serve a read-only web view of the registered Vaults
 
 `rola-daemon --web` starts an HTTP listener on `127.0.0.1` beside the daemon and serves a
 read-only view of every registered namespace. `--no-web` keeps it off for one run, and
@@ -492,14 +601,14 @@ The embedded styles are `default`, `drafting` and `retro`. The preference schema
 integers, decimals and strings, so both windows edit the port and the style names, and the
 override has a file picker.
 
-### 28. [`app`] [`rola-daemon-gui`] [`preferences`] Add a Preferences page to the window over the daemon
+### 29. [`app`] [`rola-daemon-gui`] [`preferences`] Add a Preferences page to the window over the daemon
 
 Both windows, the Win32 one and the GTK 4 one, gain a Preferences tab. It lists every key under
 its section, shows the sentence the daemon's schema holds for it, and checks or clears a switch by
 calling `rola-daemon cfg`. The keys, kinds and sentences are compiled in from a header generated
 by `cargo dev daemon-gui` from the schema, so the page cannot list a key the daemon does not have.
 
-### 29. [`app`] [`rola-migrate`] Add `rola-migrate`, the program a migration tool ships as
+### 30. [`app`] [`rola-migrate`] Add `rola-migrate`, the program a migration tool ships as
 
 `rola migrate <tool>` is handed to `rola-migrate` beside the program, the way `rola daemon` reaches `rola-daemon`, and every word after `migrate` is passed on as it was written. The program carries a table of tools, lists what it carries when asked for nothing or for `--help`, and ends a run with the tool's own code: 0 when it finished, 1 when it did not, and 2 when the word named no tool this build carries.
 
@@ -509,13 +618,13 @@ The first tool is `tree-bumper`. It rebuilds a tree recorded as one flat `RLTR` 
 
 The program is laid out by `cargo dev export-cli` beside the others, and its README states what a tool is and what a machine needs to check one.
 
-### 30. [`app`] [`RorolalaDesktop`] [`plugins`] [`rorolala-vcs`] Mark a tree's positions as entries in the Desktop tree
+### 31. [`app`] [`RorolalaDesktop`] [`plugins`] [`rorolala-vcs`] Mark a tree's positions as entries in the Desktop tree
 
 The Desktop's tree panel now keeps the kind of each path on its rows and writes an `entry` mark
 beside the name of a position, so a place a `Uuid` sits is told apart from the file or directory it
 projects to.
 
-### 31. [`app`] [`RorolalaDesktop`] [`plugins`] [`rorolala-vcs`] [`sync`] Rewind every held entry from the Overview's sync strip with Shift
+### 32. [`app`] [`RorolalaDesktop`] [`plugins`] [`rorolala-vcs`] [`sync`] Rewind every held entry from the Overview's sync strip with Shift
 
 Holding Shift on the Overview's Upload only button now asks to move back every entry this account
 holds whose local version is below the Vault's, instead of forcing the upload. A question states what
@@ -524,7 +633,7 @@ is confirmed, and the warning for a part left out follows when the scope leaves 
 and Sync both ways keep the forced run they had, and the up button's tip while Shift is held names the
 rewind rather than a forced change.
 
-### 32. [`librorolala`] [`tree`] Carry a tree's positions across the C ABI
+### 33. [`librorolala`] [`tree`] Carry a tree's positions across the C ABI
 
 The C ABI's `RolaTreeEntry` now carries what a position pins. `rola_tree_entry_kind` answers `entry`
 for a position, and `rola_tree_entry_entry_target_kind` answers `file` or `tree`;
@@ -539,7 +648,7 @@ The C tests build a tree holding one position pinning a file and one pinning a t
 accessor on both, and check the empty answers on the plain paths. The generated C# binding carries
 the new calls.
 
-### 33. [`librorolala`] [`write`] [`entry`] Read and write a place inside a tree
+### 34. [`librorolala`] [`write`] [`entry`] Read and write a place inside a tree
 
 A version command names a path of the work, and that path may be a position inside a tree rather
 than a Layout entry. The new `write::entry` layer answers which one it is: `locate` reads the
@@ -561,7 +670,7 @@ The layer reads the content key a version projects to, lists every position a st
 the positions inside pinned trees included, and keeps the `U` and `V` record of the staging area in
 step with each write.
 
-### 34. [`librorolala`] [`write`] [`journal`] Record a tree's staging in the journal so undo puts it back
+### 35. [`librorolala`] [`write`] [`journal`] Record a tree's staging in the journal so undo puts it back
 
 The journal now records a tree's staging state as a `tree_staged` effect: the staged structure, the
 entry changes and the conflict list before and after the run. `rola undo` restores that state, so a
@@ -571,7 +680,7 @@ named journals them as file effects too. The history reading names the effect
 `tree_staged`, with the tree as its path and `changed` as its state, and the C# record lists that
 kind.
 
-### 35. [`librorolala`] [`write`] [`sync`] Carry and put back what the positions in a tree pin
+### 36. [`librorolala`] [`write`] [`sync`] Carry and put back what the positions in a tree pin
 
 A tree position names a version of its own and the content that version projects to, and a transfer
 now carries both. The keys a chain collects walk each position's version chain, the content a file
@@ -589,7 +698,7 @@ each position pins, so its index objects and the content it names stay live with
 existence check follows the positions as well: a tree whose pinned content is missing from the store
 answers as not held.
 
-### 36. [`modules`] [`chunking`] [`policies`] Add the maya-binary-basic chunking policy
+### 37. [`modules`] [`chunking`] [`policies`] Add the maya-binary-basic chunking policy
 
 `maya-binary-basic` cuts a Maya binary document at its scene nodes, at content-defined runs inside
 the groups large enough to split, at runs of connection records inside the connection list, and at
@@ -601,7 +710,7 @@ The corpus of ten patterns is captured from Maya 2023, over a Steve character ch
 chain. Over it the policy scores 0.697 against 0.589 for `cdc-1k`, the best general cut, and the
 score is recorded in `modules/chunking/corpus/maya-binary-basic/SCORE.md`.
 
-### 37. [`modules`] [`daemon`] [`preference`] Give the daemon a preference schema, a default localhost Vault and automatic creation
+### 38. [`modules`] [`daemon`] [`preference`] Give the daemon a preference schema, a default localhost Vault and automatic creation
 
 The daemon's `preference.toml` now has `[auto-create]` (`directories`, `vaults`) and `[registry]`
 (`register-default-vault`) beside `[security]`. Every key is declared once as a field, and the
@@ -616,7 +725,15 @@ both off for one run. A directory holding anything is left alone.
 
 A daemon that cannot start now stops rather than waiting for a cancellation it will never be sent.
 
-### 38. [`modules`] [`tree`] Record positions in a tree as a fourth node kind
+### 39. [`modules`] [`status`] Let a status reading choose whether it writes the analysis cache
+
+`StatusReadOptions { cache }` and `Status::read_with` let a caller decide whether a status reading
+writes the stamps and digests it verified to the Workspace's analysis cache. `Status::read` keeps
+its old behavior and writes nothing, and the C ABI `rola_status_locate` still calls it.
+
+`rola status` asks for the cache unless `--no-cache` is given.
+
+### 40. [`modules`] [`tree`] Record positions in a tree as a fourth node kind
 
 A tree version can now name a `Uuid` version at a path without a Layout entry of its own. A
 position is a fourth node entry kind, numbered 4, holding the identity it follows, the target
@@ -655,7 +772,7 @@ difference. A staged structure equal to what the tree records stages nothing: th
 its entry changes are removed. The file is removed when nothing changed and leaves with the rest of
 the staging area. The tree version is still committed by the run that names the tree's root.
 
-### 39. [`modules`] [`tree`] [`status`] Read a moved position as a rename in tree status
+### 41. [`modules`] [`tree`] [`status`] Read a moved position as a rename in tree status
 
 `rola tree status` and the workspace status now read a position that moved in the staging area or in
 the work as a rename instead of a loss and a gain. A lost position is paired with the added path
@@ -664,7 +781,7 @@ a tree is paired with the added directory whose subtree rebuilds the pinned root
 unstaged change names the old path beside the new one and carries the position's `Uuid`, version and
 target kind, and a moved position pinning a tree does not leave its children reported as untracked.
 
-### 40. [`utils`] [`cli-theme`] Add semantic roles and a table drawing to the CLI theme
+### 42. [`utils`] [`cli-theme`] Add semantic roles and a table drawing to the CLI theme
 
 A value now carries a role, `Header`, `Identity`, `Revision`, `Content`, `Location`, `Person`, `Muted` or `Path`, and the theme paints it for the chosen terminal. A `Table` sizes its columns to their contents, draws the header in the header role, and takes a role for each cell, so a program no longer writes its own alignment or color decisions.
 

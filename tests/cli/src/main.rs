@@ -18,6 +18,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::time::Instant;
 
 use rorolala_book_search::{SourceArticle, encode};
 use rorolala_utils_sandbox::{Guard, Ran, command, run};
@@ -65,6 +66,7 @@ fn main() {
     let folding = sandbox.join("folding");
     let refreshing = sandbox.join("refreshing");
     let aligning = sandbox.join("aligning");
+    let reading = sandbox.join("reading");
 
     for dir in [
         &home,
@@ -100,6 +102,7 @@ fn main() {
         &folding,
         &refreshing,
         &aligning,
+        &reading,
     ] {
         fs::create_dir_all(dir).expect("a sandbox directory");
     }
@@ -161,6 +164,7 @@ fn main() {
     logging(&rola, &records, &mut checked);
     undoing(&rola, &undone, &mut checked);
     foreign_storage(&rola, &foreign, &mut checked);
+    status_reading(&rola, &reading, &mut checked);
 
     // Collecting is last, since the tracked work it makes acts as an account and installs a key,
     // which is machine state the scenarios about accounts read: what runs after it would meet a
@@ -2485,6 +2489,113 @@ fn lookback(rola: &Rola, ws: &Path, checked: &mut Checked) {
     // so it still reads when a run beside the file names it that way.
     let ran = rola.run(&models, &["status", "models/hero.psd"]);
     checked.exits("a path written from the root still reads", &ran, 0);
+}
+
+/// What a status reading records for the next one, and what a single-path reading walks.
+fn status_reading(rola: &Rola, dir: &Path, checked: &mut Checked) {
+    let ran = rola.run(dir, &["init"]);
+    checked.exits("a Workspace to read statuses in is made", &ran, 0);
+    let ran = rola.run(dir, &["key", "generate", "--install", "reader"]);
+    checked.exits("a key pair is made to read statuses as", &ran, 0);
+    let ran = rola.run(dir, &["account", "reader"]);
+    checked.exits("the work acts as that account", &ran, 0);
+
+    let ran = rola.run(dir, &["status", "-h"]);
+    checked.wants(
+        "the status help lists `--no-cache`",
+        ran.stderr.contains("--no-cache"),
+        &ran.stderr,
+    );
+
+    fs::write(dir.join("kept.txt"), "kept\n").expect("a file to record");
+    let ran = rola.run(
+        dir,
+        &["track", "kept.txt", "--message", "kept", "--no-editor"],
+    );
+    checked.exits("a file is recorded for the cache checks", &ran, 0);
+
+    // Recording wrote the cache, so it is taken away to see which status writes it back.
+    let cache = dir.join(".rola/cache/layout-analyze/entries");
+    fs::remove_file(&cache).expect("the cache the recording wrote");
+
+    let ran = rola.run(dir, &["status", "--no-cache"]);
+    checked.exits("a status told not to cache still answers", &ran, 0);
+    checked.wants(
+        "`status --no-cache` writes no cache",
+        !cache.exists(),
+        &said(&ran),
+    );
+
+    let ran = rola.run(dir, &["status"]);
+    checked.exits("a status answers", &ran, 0);
+    checked.wants(
+        "`status` records the stamps and digests it verified",
+        cache.exists(),
+        &said(&ran),
+    );
+
+    // A single-path status reads the path it was asked about rather than the whole tree. A loss
+    // makes a whole-tree reading read and hash every gain, so a large gain is what shows the
+    // difference; hard links make one content many gains, so the cost is in hashing them.
+    fs::write(dir.join("target.txt"), "before\n").expect("a file to look back from");
+    let ran = rola.run(
+        dir,
+        &["track", "target.txt", "--message", "target", "--no-editor"],
+    );
+    checked.exits("the target is recorded", &ran, 0);
+    fs::write(dir.join("lost.txt"), "lost\n").expect("a file to lose");
+    let ran = rola.run(
+        dir,
+        &["track", "lost.txt", "--message", "lost", "--no-editor"],
+    );
+    checked.exits("the file to lose is recorded", &ran, 0);
+    fs::remove_file(dir.join("lost.txt")).expect("the recorded file is lost");
+
+    const BULK_BYTES: usize = 16 * 1024 * 1024;
+    const BULK_NAMES: usize = 64;
+    let first = dir.join("bulk-00.bin");
+    fs::write(&first, vec![0xA5_u8; BULK_BYTES]).expect("a large file nothing tracks");
+    for at in 1..BULK_NAMES {
+        fs::hard_link(&first, dir.join(format!("bulk-{at:02}.bin")))
+            .expect("a hard link to the large file");
+    }
+
+    // The target changes, so the single-path reading has to read it, and the cache entry the
+    // recording wrote is what it starts from.
+    fs::write(dir.join("target.txt"), "after and longer\n").expect("the target is edited");
+
+    // Warm the program and the large file's pages, so what is compared is the work each reading
+    // does rather than the first load of either.
+    let _ = rola.run(dir, &["--version"]);
+    let _ = fs::read(&first).expect("the large file read once");
+
+    let start = Instant::now();
+    let single = rola.run(dir, &["status", "target.txt"]);
+    let mut single_elapsed = start.elapsed();
+    checked.exits("a single-path status answers", &single, 0);
+    checked.stdout_has("the single-path status draws the target", &single, "target");
+
+    // The quicker of two single-path runs is the one compared, so one run that was preempted does
+    // not make the reading look like it walked the tree.
+    let start = Instant::now();
+    let single_again = rola.run(dir, &["status", "target.txt"]);
+    single_elapsed = single_elapsed.min(start.elapsed());
+    checked.exits("a second single-path status answers", &single_again, 0);
+
+    let start = Instant::now();
+    let full = rola.run(dir, &["status", "--no-cache"]);
+    let full_elapsed = start.elapsed();
+    checked.exits("a whole-tree status answers", &full, 0);
+
+    // The whole-tree reading reads and hashes every gain because a path is lost; the single-path
+    // reading reads only its target, so it stays well under the whole-tree reading. The margin is
+    // wide for a loaded machine, while a single-path reading that did whole-tree work lands at
+    // about the whole-tree time and fails it.
+    checked.wants(
+        "a single-path status does not walk the rest of the tree",
+        single_elapsed.as_micros() * 3 < full_elapsed.as_micros() * 2,
+        &format!("single {single_elapsed:?}, whole tree {full_elapsed:?}"),
+    );
 }
 
 /// Recording a place inside a tree: a plain file becomes a position the tree's staging area holds,

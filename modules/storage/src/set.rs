@@ -822,6 +822,40 @@ impl StorageSet {
         store.write_tree(bytes).await
     }
 
+    /// Writes a run of tree nodes to the store a write goes to, as one batch of packs.
+    ///
+    /// A tree version is one node per directory, so writing the nodes one at a time costs a write
+    /// per node. A batch lays the nodes that are not already here into one tree pack, in the order
+    /// they are given: a caller passes the children before the root, so a reader that follows a
+    /// version finds every node below it already there.
+    ///
+    /// A node the target store already holds is left out. A key is the hash of the node, so the same
+    /// node written twice would be the same bytes under the same name, and a commit that changes one
+    /// file of a large tree would otherwise write every directory of it again.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::ReadOnly`] when the chosen store cannot be written, and the store's own
+    /// failure when it accepts the write and fails it.
+    pub async fn write_trees(&self, trees: &[(Key, Vec<u8>)]) -> Result<(), Error> {
+        let (store, writable) = self.target();
+        refuse_read_only(store, writable)?;
+
+        // Tree nodes are framed raw, the way `write_tree` writes one on its own: a node is a small
+        // index of names and keys, and a store's codec is the content's own choice.
+        let mut batch = store.begin_batch_with_codec(Codec::Raw).await;
+        for (key, bytes) in trees {
+            if store.holds_tree(key).await? {
+                continue;
+            }
+
+            batch.add_tree(key, bytes).await?;
+        }
+        batch.publish().await?;
+
+        Ok(())
+    }
+
     /// Whether any store holds a tree node under `key`.
     ///
     /// A store that cannot answer counts as not holding one.
@@ -1105,7 +1139,7 @@ mod tests {
 
     use rorolala_utils_location::Locate as _;
 
-    use crate::{Chunking, Codec, Error, RorolalaStorage, store_file};
+    use crate::{Chunking, Codec, Error, Key, RorolalaStorage, store_file};
 
     use super::{StorageNote, StorageSet};
 
@@ -1318,6 +1352,32 @@ mod tests {
                 .read_dir()
                 .is_ok_and(|mut entries| entries.next().is_none())
         );
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// Tree nodes written together are read back whole, and writing the same nodes again leaves the
+    /// store with what it already had.
+    #[tokio::test]
+    async fn tree_nodes_written_in_one_batch_are_read_back() {
+        let dir = scratch("write-trees");
+        let root = dir.join("store");
+        let set = set_of(Some(store_at(&root)), &root, &[]);
+        let nodes: Vec<(Key, Vec<u8>)> = [b"child node".as_slice(), b"root node".as_slice()]
+            .into_iter()
+            .map(|plain| (Key::new(*blake3::hash(plain).as_bytes()), plain.to_vec()))
+            .collect();
+
+        set.write_trees(&nodes).await.unwrap();
+
+        for (key, bytes) in &nodes {
+            assert_eq!(&set.read_tree(key).await.unwrap(), bytes);
+        }
+
+        set.write_trees(&nodes).await.unwrap();
+        for (key, bytes) in &nodes {
+            assert_eq!(&set.read_tree(key).await.unwrap(), bytes);
+        }
 
         let _ = fs::remove_dir_all(&dir);
     }

@@ -251,20 +251,25 @@ pub fn apply(
         return Err(WriteError::Cancelled);
     }
 
-    // A plan is what names the content to move, and `--no-layout` is the run that has none. Reading
-    // no Layout must not leave the content behind, though: `--no-storage` is the only thing that
-    // suppresses moving content. So with no plan what moves is everything the index holds, the
-    // stored object every variant points at, the new ones included, and it is read here, before the
-    // index is synced, so what crosses is this side's own work rather than everything the Vault
-    // holds as well.
-    //
-    // The list is read even when `--no-storage` leaves the store behind, because it is also the list
-    // a run with no plan reports having asked for.
-    let indexed = plan.is_none().then(|| indexed(carry));
-
     let entries = plan_entries(plan);
 
     let sources = sources_of(options, carry, progress).map_err(internal)?;
+
+    // A plan is what names the content to move, and `--no-layout` is the run that has none. Reading
+    // no Layout must not leave the content behind, though: `--no-storage` is the only thing that
+    // suppresses moving content. So with no plan and content moving, what moves is everything the
+    // index holds, the stored object every variant points at, and the new ones included, and it is
+    // read here, before the index is synced, so what crosses is this side's own work rather than
+    // everything the Vault holds as well. A run that leaves the store behind reads no content at
+    // all, and one whose report counts the index reads only the variant storage hashes below.
+    let indexed = (plan.is_none() && sources.is_some()).then(|| indexed(carry));
+
+    // What a run with no plan and content left behind reports as having asked the Vault for: the
+    // variant storage hashes the local index named. It is read before the index exchange, since
+    // that exchange can bring the Vault's variants here and a count taken after would include work
+    // this run did not ask for.
+    let reported_variants = (plan.is_none() && !options.skip.index && indexed.is_none())
+        .then(|| variant_keys(carry).len());
 
     // What moves the content, which is the plan's entries or, with no plan, everything the index
     // names. Both the orders below ask for it, so what it does is stated once.
@@ -298,23 +303,36 @@ pub fn apply(
     // pointing at nothing until a later run repairs it. With a plan it is the other way round: a
     // version to bring down is resolved through index objects only the Vault holds, so the index has
     // to cross before its content can be found.
+    //
+    // A plan with no entries names nothing to move, so the two indexes cannot hold a version this
+    // run is to carry: there is no index exchange to make.
+    let exchanges_index = !plan.is_some_and(|plan| plan.entries.is_empty());
     let storage_objects;
     if plan.is_none() {
         storage_objects = carry_content()?;
-        sync_index(carry, options, progress).map_err(internal)?;
+        if exchanges_index {
+            sync_index(carry, options, progress).map_err(internal)?;
+        }
     } else {
-        sync_index(carry, options, progress).map_err(internal)?;
+        if exchanges_index {
+            sync_index(carry, options, progress).map_err(internal)?;
+        }
         storage_objects = carry_content()?;
     }
 
     // What a run with no plan asked the Vault for is what the index named: the content every variant
     // points at. The index objects themselves cross in an exchange of their own, which answers with
     // no count, the action is already exported to C with a `()` output, so what is reported is the
-    // list this run made, not what the Vault answered with.
+    // list this run made, not what the Vault answered with. A run that left the store behind still
+    // reports what the local index named before the exchange, and reads only the variant storage
+    // hashes for it: the inside of a tree is named by the structure rather than by the index, and
+    // is expanded only when content actually moves.
     let index_objects = if options.skip.index {
         0
+    } else if let Some(keys) = &indexed {
+        keys.len()
     } else {
-        indexed.as_ref().map_or(0, Vec::len)
+        reported_variants.unwrap_or_default()
     };
 
     let up_total = count(&entries, false);
@@ -583,11 +601,7 @@ fn sync_index(carry: &Carry<'_>, options: Options, progress: &Progress) -> Resul
 /// are decoded, since only they name content, and the other kinds are skipped by the kind their
 /// bytes lead with.
 fn indexed(carry: &Carry<'_>) -> Vec<Key> {
-    let Ok(hashes) = carry.runtime.block_on(carry.index.variant_storage_hashes()) else {
-        return Vec::new();
-    };
-
-    let mut keys: Vec<Key> = hashes.into_iter().map(Key::new).collect();
+    let mut keys = variant_keys(carry);
 
     if let Some(store) = carry.store {
         let mut inside = Vec::new();
@@ -609,6 +623,23 @@ fn indexed(carry: &Carry<'_>) -> Vec<Key> {
         keys.extend(inside);
     }
 
+    keys.sort_unstable();
+    keys.dedup();
+
+    keys
+}
+
+/// The content every Variant in the index points at, each key once.
+///
+/// This is the list a run with no plan reports and the starting point of the list it carries: a
+/// tree variant's root is named by the variant, and what the tree names inside is read only when
+/// the content moves, see [`indexed`].
+fn variant_keys(carry: &Carry<'_>) -> Vec<Key> {
+    let Ok(hashes) = carry.runtime.block_on(carry.index.variant_storage_hashes()) else {
+        return Vec::new();
+    };
+
+    let mut keys: Vec<Key> = hashes.into_iter().map(Key::new).collect();
     keys.sort_unstable();
     keys.dedup();
 
@@ -2166,7 +2197,7 @@ mod carry_tests {
     use rorolala_tree::{EntryRecord, FileMode, TreeEntry, TreeNodes, TreeStructure};
     use rorolala_utils_location::Locate as _;
     use rorolala_utils_progress::Progress;
-    use rorolala_vcs::VCSIndex;
+    use rorolala_vcs::{VCSIndex, Variant};
     use rorolala_workspace::Workspace;
     use uuid::Uuid;
 
@@ -2177,9 +2208,9 @@ mod carry_tests {
     use crate::write::{Cancellation, WriteError};
 
     use super::{
-        Carry, GivenEntry, GivenPlan, Messages, Options, Skip, apply, content_of, count, name_of,
-        plan_entries, receive, record, remove_stale, same_plan, sync_at, write_fetched_copy,
-        write_reason,
+        Carry, GivenEntry, GivenPlan, Messages, Options, Skip, apply, content_of, count, indexed,
+        name_of, plan_entries, receive, record, remove_stale, same_plan, sync_at, variant_keys,
+        write_fetched_copy, write_reason,
     };
 
     /// A Workspace of its own, in a directory emptied first.
@@ -2302,6 +2333,93 @@ mod carry_tests {
             applied.missing_layout,
             "a run with no plan reads no Vault Layout"
         );
+    }
+
+    /// A plan that names nothing has nothing for the index to carry: the index is not exchanged, so
+    /// a run on a plan of nothing does not reach for a Vault at all.
+    #[test]
+    fn an_empty_plan_carries_nothing_and_does_not_exchange_the_index() {
+        let fixture = Fixture::new("empty-plan");
+        let carry = fixture.carry();
+        let plan = Plan {
+            layout: "main".to_owned(),
+            vault: "vault".to_owned(),
+            forced: false,
+            entries: Vec::new(),
+            up_to_date: 3,
+        };
+        let options = Options {
+            forced: false,
+            rewind: false,
+            concurrency: 1,
+            skip: Skip {
+                index: false,
+                storage: false,
+                layout: false,
+            },
+        };
+
+        let applied = apply(
+            &Progress::silent(),
+            Some(&plan),
+            options,
+            &carry,
+            "vault",
+            "alice",
+            &Cancellation::new(),
+        )
+        .unwrap();
+
+        assert_eq!(applied.applied, 0);
+        assert_eq!(applied.received, 0);
+        assert_eq!(applied.index_objects, 0);
+        assert_eq!(applied.storage_objects, 0);
+        assert_eq!(applied.failed, Vec::<String>::new());
+    }
+
+    /// A run with no plan sends the content every variant points at, and reads what a tree names
+    /// inside only when that content moves: the variant list alone already names each tree's root.
+    #[test]
+    fn the_inside_of_a_tree_is_read_only_for_the_content_list() {
+        let fixture = Fixture::new("indexed");
+        let store = StorageSet::sole(RorolalaStorage::create(fixture.dir.join("store")));
+        let structure = TreeStructure::build(
+            None,
+            [TreeEntry::file(
+                "a.psd",
+                FileMode::Regular,
+                Key::new([5_u8; 32]),
+            )],
+        )
+        .unwrap();
+        let nodes = TreeNodes::from_structure(&structure).unwrap();
+        for (_, bytes) in nodes.encoded() {
+            fixture.runtime.block_on(store.write_tree(&bytes)).unwrap();
+        }
+        let root = nodes.root();
+        let variant = Variant::new_bare_variant(*root.digest(), [0; 32], None, [0; 32], [0; 32], 0);
+        fixture.index.write_variant(&variant).unwrap();
+
+        let carry = Carry {
+            workspace: &fixture.workspace,
+            account: &fixture.account,
+            target: &fixture.target,
+            layout: &fixture.layout,
+            index: &fixture.index,
+            store: Some(&store),
+            candidates: &[],
+            messages: &fixture.messages,
+            runtime: &fixture.runtime,
+        };
+
+        assert_eq!(variant_keys(&carry), vec![root]);
+        let expanded = indexed(&carry);
+        assert!(expanded.contains(&root), "the tree's root node");
+        assert!(
+            expanded.contains(&Key::new([5_u8; 32])),
+            "the file the structure names"
+        );
+        assert!(expanded.len() > 1);
     }
 
     #[test]

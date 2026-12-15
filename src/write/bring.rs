@@ -16,7 +16,7 @@ use globset::GlobBuilder;
 use log::info;
 use rorolala_errors::Failure as _;
 use rorolala_layout::{EntryKind, Layout, LayoutPath, MutableData};
-use rorolala_storage::{Key, Resolved, ShortHash, StorageSet};
+use rorolala_storage::{Key, Resolved, ShortHash, StorageBackend as _, StorageSet};
 use rorolala_tree::{
     EntryKind as TreeKind, Staging, Tree, TreeReader, TreeStructure, conflict_copy, merge,
     read_structure,
@@ -25,7 +25,7 @@ use rorolala_utils_constants::WORKSPACE_TWEAKING_DIR;
 use rorolala_utils_lazyffi::{StrSpan, lazyffi};
 use rorolala_utils_location::{Locate as _, normalize};
 use rorolala_utils_progress::Progress;
-use rorolala_vcs::{VCSIndex, VCSIndexObject, Variant};
+use rorolala_vcs::{VCSIndex, VCSIndexObject, VCSIndexReadingError, Variant};
 use rorolala_workspace::{Merging, Pending, Workspace};
 use serde::Deserialize;
 use uuid::Uuid;
@@ -194,10 +194,10 @@ impl BringRequest {
     ///
     /// The order is the one every bring takes, whichever caller asked for it: the Workspace, the
     /// Layout, the account and the Vault are resolved, the Vault's Layout is fetched unless the run
-    /// is offline, its cached copy is opened, the index is brought up to date, and the content is
-    /// asked of whichever Vault holds it. The references are read only after the copy is current,
-    /// since what they name is what the Vault's Layout says now, and every landing is worked out
-    /// before anything is written.
+    /// is offline, its cached copy is opened, and the references are resolved against it. The index
+    /// is moved down only when a target version, the variant it names or a tree target's older chain
+    /// is missing here, since a bring never pushes the index up. The content is asked of whichever
+    /// Vault holds it, and every landing is worked out before anything is written.
     ///
     /// `progress` is what the fetch says itself to; `cancellation` is checked before the run
     /// reaches a Vault and between two entries.
@@ -262,38 +262,11 @@ impl BringRequest {
 
         let index = self.common.index(&workspace)?;
 
-        // Only the index: it is light, and it is what tells a version from its content. The content
-        // itself is asked for one object at a time, by what `bring_in` finds it needs.
+        // Only the index is moved here: it is what tells a version from its content, and the
+        // content itself is asked for by what `bring_in` finds it needs.
         let runtime = tokio::runtime::Runtime::new().map_err(|error| WriteError::Internal {
             reason: error.to_string(),
         })?;
-
-        if !self.common.offline {
-            runtime
-                .block_on(action_sync_index_all_async(
-                    &workspace,
-                    &account,
-                    reached.address.to_string(),
-                    SyncIndexAllRequest {
-                        direction: SyncDirection::Both,
-                    },
-                    progress.clone(),
-                ))
-                .map_err(|error| WriteError::Action {
-                    reason: error.to_string(),
-                })?;
-        }
-
-        let store = self.common.store(&workspace).ok();
-        let sources = Sources::new(
-            &workspace,
-            &account,
-            self.common.candidates(&workspace)?,
-            self.common.offline,
-        )
-        .map_err(|reason| WriteError::Internal { reason })?
-        .with_concurrency(self.common.concurrency)
-        .reporting(progress.clone());
 
         let to = self
             .to
@@ -335,6 +308,36 @@ impl BringRequest {
         } else {
             (wanted.map_err(refused)?, BringMode::Landing)
         };
+
+        // The index is moved down only when a target version, its variant or a tree target's older
+        // chain is not here: a bring of content an up-to-date index already names reaches no index
+        // sync at all.
+        if !self.common.offline && !missing_index_keys(&index, &runtime, &wanted)?.is_empty() {
+            runtime
+                .block_on(action_sync_index_all_async(
+                    &workspace,
+                    &account,
+                    reached.address.to_string(),
+                    SyncIndexAllRequest {
+                        direction: SyncDirection::Down,
+                    },
+                    progress.clone(),
+                ))
+                .map_err(|error| WriteError::Action {
+                    reason: error.to_string(),
+                })?;
+        }
+
+        let store = self.common.store(&workspace).ok();
+        let sources = Sources::new(
+            &workspace,
+            &account,
+            self.common.candidates(&workspace)?,
+            self.common.offline,
+        )
+        .map_err(|reason| WriteError::Internal { reason })?
+        .with_concurrency(self.common.concurrency)
+        .reporting(progress.clone());
 
         let root_wanted = (mode == BringMode::RootTree).then(|| wanted[0].clone());
         let outcome = bring_in(
@@ -1038,11 +1041,119 @@ fn read_variant(index: &VCSIndex, runtime: &tokio::runtime::Runtime, key: &Key) 
     }
 }
 
+/// The index keys a bring of `wanted` is named by: each target's version and the variant it names,
+/// and for a tree target every older version and variant its chain walks.
+///
+/// A version the index lacks has no variant to collect, and a chain that reaches one this side does
+/// not hold ends there: a down sync that brings the version also brings the variant, and the next
+/// bring walks on. A tree target needs its whole chain because bringing it walks back for the older
+/// content a pointer can move to, so an older version or variant missing here must reach the Vault
+/// before the content is asked for.
+fn target_index_keys(
+    index: &VCSIndex,
+    runtime: &tokio::runtime::Runtime,
+    wanted: &[Wanted],
+) -> Result<Vec<Key>, WriteError> {
+    let mut keys: Vec<Key> = Vec::new();
+
+    for target in wanted {
+        let tree = target.data.kind() == EntryKind::Tree;
+        let mut seen = BTreeSet::new();
+        let mut at = target.data.version();
+
+        loop {
+            if !seen.insert(at) {
+                break;
+            }
+
+            let version_key = Key::new(at);
+            add_key(&mut keys, version_key);
+
+            let version = match runtime.block_on(index.read(version_key)) {
+                Ok(VCSIndexObject::Version(version)) => version,
+                Ok(_) | Err(VCSIndexReadingError::NotFound { .. }) => break,
+                Err(error) => {
+                    return Err(WriteError::Index {
+                        reason: error.reason(),
+                    });
+                }
+            };
+            if version.is_root() {
+                break;
+            }
+
+            let variant_key = Key::new(*version.variant());
+            add_key(&mut keys, variant_key);
+            if !tree {
+                break;
+            }
+
+            let variant = match runtime.block_on(index.read(variant_key)) {
+                Ok(VCSIndexObject::Variant(variant)) => variant,
+                Ok(_) | Err(VCSIndexReadingError::NotFound { .. }) => break,
+                Err(error) => {
+                    return Err(WriteError::Index {
+                        reason: error.reason(),
+                    });
+                }
+            };
+            let base = *variant.base_version();
+            if base == [0; 32] {
+                break;
+            }
+
+            at = base;
+        }
+    }
+
+    Ok(keys)
+}
+
+/// Adds `key` to `keys` when it is not named yet.
+fn add_key(keys: &mut Vec<Key>, key: Key) {
+    if !keys.contains(&key) {
+        keys.push(key);
+    }
+}
+
+/// The keys a bring of `wanted` needs that the local index does not hold.
+///
+/// An empty answer is what lets a bring whose index is already current skip the exchange: only a
+/// version, variant or tree-chain key that is actually missing reaches the Vault.
+///
+/// # Errors
+///
+/// Returns [`WriteError::Index`] when the local index cannot be read.
+pub fn missing_index_keys(
+    index: &VCSIndex,
+    runtime: &tokio::runtime::Runtime,
+    wanted: &[Wanted],
+) -> Result<Vec<Key>, WriteError> {
+    let keys = target_index_keys(index, runtime, wanted)?;
+    if keys.is_empty() {
+        return Ok(Vec::new());
+    }
+
+    let presence = runtime
+        .block_on(index.contains_keys(&keys))
+        .map_err(|error| WriteError::Index {
+            reason: error.to_string(),
+        })?;
+
+    Ok(keys
+        .into_iter()
+        .enumerate()
+        .filter(|(at, _)| !presence.held(*at))
+        .map(|(_, key)| key)
+        .collect())
+}
+
 /// Brings the index over from the Vault the Layout tracks, so what the run names can be read here.
 ///
-/// Only the index: it is light, and it is what tells a variant from its content. The Vault is asked
-/// for it only when the variant itself was not here, so a merge of content already synced never
-/// reaches one.
+/// The index moves one way only: a merge reads the Vault's index and never pushes its own up, so
+/// the sync is down-only. Only the index: it is light, and it is what tells a variant from its
+/// content. The Vault is asked for it only when the variant itself was not here, so a merge of
+/// content already synced never reaches one.
 ///
 /// What cannot be done is a refusal rather than a cause: each names the one thing the run lacked,
 /// and a reader who is told the Layout tracks no Vault has a different thing to do about it than
@@ -1068,7 +1179,7 @@ pub(super) fn pull_index(
             &account,
             reached.address.to_string(),
             SyncIndexAllRequest {
-                direction: SyncDirection::Both,
+                direction: SyncDirection::Down,
             },
             progress.clone(),
         ))
@@ -2502,19 +2613,20 @@ pub(super) fn write_worktree(
 
 #[cfg(test)]
 mod tests {
-    use rorolala_layout::LayoutPath;
+    use rorolala_layout::{EntryKind, LayoutPath, MutableData};
+    use rorolala_storage::Key;
     use rorolala_tree::Tree;
     use rorolala_utils_location::{Locate as _, normalize};
     use rorolala_utils_progress::Progress;
-    use rorolala_vcs::VCSIndex;
+    use rorolala_vcs::{VCSIndex, VCSIndexObject, VCSWrite as _, Variant, Version};
     use rorolala_workspace::Workspace;
     use uuid::Uuid;
 
     use super::{
         BringInput, BringRequest, BringVariantRequest, Destination, Item, Messages, Outcome,
-        Refusal, VariantRefusal, VariantReport, WriteBring, bring_at, bring_in, is_pattern,
-        landing, matching, parent, pattern_base, placeable, resolve, resolve_variant, rooted,
-        under,
+        Refusal, VariantRefusal, VariantReport, Wanted, WriteBring, bring_at, bring_in, is_pattern,
+        landing, matching, missing_index_keys, parent, pattern_base, placeable, resolve,
+        resolve_variant, rooted, under,
     };
     use crate::fetch::Sources;
     use crate::write::request::Common;
@@ -3030,6 +3142,156 @@ mod tests {
         .unwrap();
 
         (held, here)
+    }
+
+    /// A bring names the versions and variants a target needs only where its own index lacks them:
+    /// an index already holding both asks for nothing, and a version present without its variant
+    /// asks for the variant rather than the version.
+    #[test]
+    fn a_bring_collects_the_target_versions_and_variants_its_index_lacks() {
+        let (held, here) = two_workspaces("index-keys");
+        let target = Workspace::locate(&held).unwrap();
+        let remote = target.layout().unwrap();
+        let local_layout = Workspace::locate(&here).unwrap().layout().unwrap();
+        let held_index = VCSIndex::locate(&held).unwrap();
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+
+        let wanted = resolve(
+            &remote,
+            &local_layout,
+            &here,
+            &["a.txt".to_owned(), "b.txt".to_owned()],
+            None,
+            false,
+        )
+        .expect("the paths resolve");
+        assert!(
+            missing_index_keys(&held_index, &runtime, &wanted)
+                .unwrap()
+                .is_empty(),
+            "an index holding both targets needs no sync"
+        );
+
+        // An index that holds nothing names both target versions, and no variant it cannot know.
+        let partial = VCSIndex::create(here.join("partial-index"));
+        let missing = missing_index_keys(&partial, &runtime, &wanted).unwrap();
+        let versions: Vec<Key> = wanted
+            .iter()
+            .map(|wanted| Key::new(wanted.data.version()))
+            .collect();
+        assert_eq!(missing.len(), versions.len());
+        for version in &versions {
+            assert!(missing.contains(version));
+        }
+
+        // With the versions present, the variants they name are what is still missing.
+        for version in &versions {
+            let object = runtime.block_on(held_index.read(*version)).unwrap();
+            runtime.block_on(partial.write(object)).unwrap();
+        }
+        let missing = missing_index_keys(&partial, &runtime, &wanted).unwrap();
+        assert_eq!(missing.len(), versions.len());
+        for version in &versions {
+            let VCSIndexObject::Version(object) =
+                runtime.block_on(held_index.read(*version)).unwrap()
+            else {
+                panic!("a target version is a version object");
+            };
+            assert!(missing.contains(&Key::new(*object.variant())));
+        }
+
+        // With the variants too, nothing is left to ask the Vault for.
+        for version in &versions {
+            let VCSIndexObject::Version(object) =
+                runtime.block_on(held_index.read(*version)).unwrap()
+            else {
+                panic!("a target version is a version object");
+            };
+            let variant = Key::new(*object.variant());
+            let object = runtime.block_on(held_index.read(variant)).unwrap();
+            runtime.block_on(partial.write(object)).unwrap();
+        }
+        assert!(
+            missing_index_keys(&partial, &runtime, &wanted)
+                .unwrap()
+                .is_empty(),
+            "an index holding versions and variants needs no sync"
+        );
+
+        let _ = std::fs::remove_dir_all(&held);
+        let _ = std::fs::remove_dir_all(&here);
+    }
+
+    /// A tree target's older chain is part of what the index must hold: a head version and variant
+    /// present locally while an older base is absent still asks for a down sync, and with the whole
+    /// chain and root present nothing is missing.
+    #[test]
+    fn a_tree_target_walks_its_older_chain_for_missing_index_keys() {
+        let dir =
+            std::env::temp_dir().join(format!("rola-cov-bring-tree-chain-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let index = VCSIndex::create(dir.join("index"));
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+
+        let root = Version::root();
+        let older_variant =
+            Variant::new_bare_variant([1; 32], *root.hash().digest(), None, [2; 32], [3; 32], 0);
+        let older_version = older_variant.new_version();
+        let newer_variant = Variant::new_bare_variant(
+            [4; 32],
+            *older_version.hash().digest(),
+            None,
+            [2; 32],
+            [3; 32],
+            1,
+        );
+        let newer_version = newer_variant.new_version();
+        let head = *newer_version.hash().digest();
+        let older_key = Key::new(*older_version.hash().digest());
+        let older_variant_key = Key::new(*older_variant.hash().digest());
+        let root_key = Key::new(*root.hash().digest());
+
+        let tree = Wanted {
+            id: Uuid::from_u128(9),
+            data: MutableData::new(None, head, String::new()).with_kind(EntryKind::Tree),
+            path: LayoutPath::new("art").unwrap(),
+            inside: None,
+        };
+
+        // Head version and variant alone are not enough: the older base the chain stands on is
+        // still missing, so a bring must reach the Vault.
+        runtime.block_on(index.write(newer_version)).unwrap();
+        runtime.block_on(index.write(newer_variant)).unwrap();
+        let missing = missing_index_keys(&index, &runtime, std::slice::from_ref(&tree)).unwrap();
+        assert!(
+            missing.contains(&older_key),
+            "the older version is missing: {missing:?}"
+        );
+
+        // With the older version here but its variant absent, the variant is what is missing.
+        runtime.block_on(index.write(older_version)).unwrap();
+        let missing = missing_index_keys(&index, &runtime, std::slice::from_ref(&tree)).unwrap();
+        assert!(
+            missing.contains(&older_variant_key),
+            "the older variant is missing: {missing:?}"
+        );
+
+        // With the older variant here, the root the chain ends at is the last key it needs.
+        runtime.block_on(index.write(older_variant)).unwrap();
+        let missing = missing_index_keys(&index, &runtime, std::slice::from_ref(&tree)).unwrap();
+        assert_eq!(missing, vec![root_key]);
+
+        // With the root too, nothing is left to ask the Vault for.
+        runtime.block_on(index.write(root)).unwrap();
+        assert!(
+            missing_index_keys(&index, &runtime, std::slice::from_ref(&tree))
+                .unwrap()
+                .is_empty(),
+            "a tree chain that holds every version and variant needs no sync"
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// A reference lands where the destination says: at the name the Vault gives, at a whole name,

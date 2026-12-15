@@ -838,3 +838,23 @@ pub fn action_capabilities(
     let runtime = tokio::runtime::Runtime::new()?;
     runtime.block_on(action_capabilities_async(workspace, account, target, Progress::silent()))
 }
+
+/// Runs the [`ActionRemotePresence`](crate::ActionRemotePresence) action on the input it is handed, taken
+/// from `workspace`, as `account`, against the daemon at `target`.
+///
+/// `progress` is where the action says what it is doing while it does it; a run that is not
+/// being watched hands [`Progress::silent`], and the action runs the same way either way.
+///
+/// # Errors
+///
+/// Returns [`ActionError`](rorolala_protocol::ActionError) once the action can be
+/// carried out but the exchange fails.
+pub async fn action_remote_presence_async(
+    workspace: &Workspace,
+    account: &Account,
+    target: String,
+    keys: Vec<String>,
+    progress: Progress,
+) -> Result<Vec<u8>, ActionError> {
+    proc_action::<ActionRemotePresence>(workspace, account, target, keys, progress).await
+}

@@ -266,6 +266,26 @@ impl Baseline {
         })
     }
 
+    /// Writes down the version `structure` and `version` name, and the digest cache the reading
+    /// that recorded it made, in one call.
+    ///
+    /// A commit writes both for the version it records: the record answers the next reading of the
+    /// structure, and the cache keeps the stamps of the work that version was read from.
+    ///
+    /// # Errors
+    ///
+    /// Returns what [`write_structure`](Self::write_structure) does, and [`TreeError::Io`] when
+    /// the cache cannot be written.
+    pub fn write_with_entries(
+        &self,
+        structure: &TreeStructure,
+        version: &[u8; 32],
+        cache: &Cache,
+    ) -> Result<(), TreeError> {
+        self.write_structure(structure, version)?;
+        self.write_entries(cache)
+    }
+
     /// The digest cache the last reading left.
     #[must_use]
     pub fn entries(&self) -> Cache {
@@ -446,6 +466,30 @@ mod tests {
         baseline.write_entries(&cache).unwrap();
 
         assert!(baseline.entries().get(&path).is_some());
+    }
+
+    /// The record and the digest cache a commit writes name the same version and the work it was
+    /// read from.
+    #[tokio::test]
+    async fn a_baseline_written_with_entries_answers_with_both() {
+        let root = scratch("write-with-entries");
+        let baseline = Baseline::new(&root);
+        let version = [7; 32];
+        let store = StorageSet::sole(RorolalaStorage::create(root.join("store")));
+        let path = LayoutPath::new("a.psd").unwrap();
+        let mut cache = Cache::empty();
+        cache.insert(path.clone(), Entry::new(1, 0, 2, [3; 32], None));
+        let nodes = TreeNodes::from_structure(&structure()).unwrap();
+
+        baseline
+            .write_with_entries(&structure(), &version, &cache)
+            .unwrap();
+
+        assert_eq!(baseline.root().unwrap(), Some(nodes.root()));
+        assert_eq!(baseline.structure(&store).await.unwrap(), Some(structure()));
+        assert_eq!(baseline.version(), Some(version));
+        assert!(baseline.fresh_for(&version));
+        assert_eq!(baseline.entries().get(&path), cache.get(&path));
     }
 
     #[tokio::test]

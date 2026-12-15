@@ -18,15 +18,15 @@
 // setting is one of those resources and is taken by reference, which is what the injection gives it.
 #![allow(clippy::too_many_arguments, clippy::trivially_copy_pass_by_ref)]
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use librorolala::layout::{EntryKind, Layout};
 use librorolala::status::tracked_vault;
 use librorolala::write::align::{
-    Carry, Did, Item, Messages, Mode, MoveKind, Options, Outcome, Refusal, settle,
+    Carry, Did, FileEffect, Item, Messages, Mode, MoveKind, Options, Outcome, Refusal, settle,
 };
 use librorolala::write::{
-    Effect, FileStates, Journal, LayoutSnapshot, StagingState, WriteError, staging_state,
+    Effect, Journal, LayoutSnapshot, StagingState, WriteError, staging_state,
 };
 use mingling::{
     Grouped, LazyRes, ShellContext, Suggest,
@@ -329,17 +329,15 @@ pub fn handle_align(
         Ok(cwd) => cwd,
         Err(error) => return align_failed(error),
     };
+    let runtime = match tokio::runtime::Runtime::new() {
+        Ok(runtime) => runtime,
+        Err(error) => return align_failed(error),
+    };
 
     // What the run settles is what `rola undo` reverses: the entry it moves and the file it puts back
     // or removes. A refused run writes no journal.
     let mut journal = Journal::open(held, "align");
     let before = LayoutSnapshot::of(&layout);
-    let target = if Path::new(&path).is_absolute() {
-        PathBuf::from(&path)
-    } else {
-        cwd.join(&path)
-    };
-    let files = FileStates::under(&target);
     let trees_before = tree_states(held.get_root(), &layout);
 
     // Content a restore writes comes out of the store, and the store may not hold it: what is
@@ -380,6 +378,7 @@ pub fn handle_align(
             concurrency: **concurrency,
             progress: &watching,
             messages: &messages,
+            runtime: &runtime,
         };
 
         settle(
@@ -405,8 +404,7 @@ pub fn handle_align(
         Ok(Outcome::Paths(_) | Outcome::Tree { .. } | Outcome::TreeFile { .. })
     ) {
         before.record(&LayoutSnapshot::of(&layout), &mut journal);
-        let files_after = FileStates::under(&target);
-        FileStates::record_between(&files, &files_after, &mut journal);
+        record_file_effects(&settled.files, &mut journal);
         for (tree, before_state) in &trees_before {
             if let Ok(after_state) = staging_state(held.get_root(), tree)
                 && after_state != *before_state
@@ -421,6 +419,26 @@ pub fn handle_align(
     }
 
     align_next(settled.outcome)
+}
+
+/// Records each file the run touched whose content changed, in path order.
+///
+/// What a run wrote and left with the content it already had is not a change `rola undo` has to
+/// reverse, so the effect is recorded only where the two readings differ.
+fn record_file_effects(files: &[FileEffect], journal: &mut Journal) {
+    let mut effects: Vec<&FileEffect> = files
+        .iter()
+        .filter(|file| file.before != file.after)
+        .collect();
+    effects.sort_by(|left, right| left.path.cmp(&right.path));
+
+    for file in effects {
+        journal.record(Effect::File {
+            path: file.path.clone(),
+            before: file.before.clone(),
+            after: file.after.clone(),
+        });
+    }
 }
 
 /// The words the library says a failure in, which have no category of its own.

@@ -21,11 +21,12 @@ use rorolala_utils_lazyffi::lazyffi;
 use rorolala_utils_location::{Locate as _, normalize};
 use rorolala_vcs::VCSIndex;
 use rorolala_workspace::{Merging, Pending, Workspace};
-use rorolala_workspace_analyze::{TreeDiffError, entry_of, tree_diff};
+use rorolala_workspace_analyze::{TreeDiffError, entry_of, tree_diff, tree_diff_remembering};
 
 use crate::base;
 use crate::base::Relation;
-use crate::{split, tracked_vault, variant_moves, vault_copy};
+use crate::ownership::{open_copy, split_with_copy};
+use crate::{tracked_vault, variant_moves};
 
 /// How alike two text files have to be to count as the same file moved, when nothing is said.
 const DEFAULT_ALIKE: f32 = 0.6;
@@ -274,8 +275,24 @@ pub struct Status {
     standing: Vec<(String, base::Standing)>,
 }
 
+/// What a reading of the work is asked to do besides saying how it stands.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct StatusReadOptions {
+    /// Whether the verified file stamps and digests the reading found are written to the
+    /// Workspace's analysis cache.
+    ///
+    /// It is off by default: a reading answers a question, and one that changed what the next
+    /// reading starts from would make the same tree answer differently depending on who asked. A
+    /// caller that wants the next reading to skip re-reading unchanged files turns it on, which is
+    /// what `rola status` does unless it is given `--no-cache`.
+    pub cache: bool,
+}
+
 impl Status {
-    /// Reads how the tree a Workspace holds stands beside `layout`.
+    /// Reads how the tree a Workspace holds stands beside `layout`, writing nothing.
+    ///
+    /// It is [`read_with`](Self::read_with) with the cache left untouched: what the reading
+    /// verified is not written down for the next one.
     ///
     /// `me` is the account the reading is made as, which is what tells a change of this account's
     /// from one that is not its to make; a reading with no account bound counts every content
@@ -292,7 +309,7 @@ impl Status {
     ///
     /// Returns [`StatusError::Tree`] when the tree cannot be read against the Layout, a Layout
     /// that cannot be read back, or a tree that cannot be walked, and [`StatusError::Layout`] when
-    /// a fetched copy of the Vault's Layout that is there cannot be read.
+    /// an account is bound and a fetched copy of the Vault's Layout that is there cannot be read.
     pub fn read(
         workspace: &Workspace,
         layout: &Layout,
@@ -300,14 +317,66 @@ impl Status {
         index: Option<&VCSIndex>,
         rules: &IgnoreRuleSet,
     ) -> Result<Self, StatusError> {
+        Self::read_with(
+            workspace,
+            layout,
+            me,
+            index,
+            rules,
+            StatusReadOptions::default(),
+        )
+    }
+
+    /// Reads how the tree a Workspace holds stands beside `layout`, as `options` says.
+    ///
+    /// `me`, `index` and `rules` are read the way [`read`](Self::read) reads them. The fetched copy
+    /// of the Vault's Layout is opened once for the whole reading: the ownership split and the
+    /// standing both ask that one copy, and the wrong base is filtered from the standing rather
+    /// than walked again.
+    ///
+    /// With [`StatusReadOptions::cache`] on, the reading writes down the stamps and digests it
+    /// verified, both for the tracked files and for the gains, so the next reading does not read
+    /// the same bytes again. With it off, nothing is written.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StatusError::Tree`] when the tree cannot be read against the Layout, a Layout
+    /// that cannot be read back, a tree that cannot be walked, or the cache cannot be written when
+    /// it was asked for, and [`StatusError::Layout`] when an account is bound and a fetched copy of
+    /// the Vault's Layout that is there cannot be read.
+    pub fn read_with(
+        workspace: &Workspace,
+        layout: &Layout,
+        me: Option<&str>,
+        index: Option<&VCSIndex>,
+        rules: &IgnoreRuleSet,
+        options: StatusReadOptions,
+    ) -> Result<Self, StatusError> {
         let root = workspace.get_root();
-        let diff = tree_diff(layout, workspace, DEFAULT_ALIKE, rules)?;
+        let diff = if options.cache {
+            tree_diff_remembering(layout, workspace, DEFAULT_ALIKE, rules)?
+        } else {
+            tree_diff(layout, workspace, DEFAULT_ALIKE, rules)?
+        };
 
         // What is not this account's to change is read before anything is said, and kept out of the
         // content changes: a reader that took them as its own work would be reading past the one
         // thing it is not to do.
         let tracked = tracked_vault(workspace);
-        let not_mine = split(workspace, layout, tracked.as_deref(), me, &diff)?;
+        // One copy answers the ownership split, the standing and the wrong base. Without an account
+        // there is no split to fail, and a copy that will not open is no copy, as it is for the
+        // standing; with one, a copy that is there and cannot be read is the failure it has always
+        // been for the split. Neither the split nor the standing asks for the copy when there is
+        // neither an account nor an index, so it is not opened then.
+        let copy = if me.is_some() || index.is_some() {
+            match me {
+                Some(_) => open_copy(workspace, tracked.as_deref())?,
+                None => open_copy(workspace, tracked.as_deref()).ok().flatten(),
+            }
+        } else {
+            None
+        };
+        let not_mine = split_with_copy(layout, me, &diff, copy.as_ref());
         let kept_out: BTreeSet<&str> = not_mine
             .held
             .iter()
@@ -359,14 +428,15 @@ impl Status {
         );
         untagged.sort_unstable();
 
-        // Where every recorded path stands beside the Vault's own, which is one walk of the chain per path.
-        // A reading without the copy, the index or a runtime has none of them: how two versions stand is not
-        // known without the chain, and a reading that guessed would be saying something it does not hold.
-        let standing = match (index, runtime.as_ref()) {
-            (Some(index), Some(runtime)) => vault_copy(workspace)
-                .map_or_else(Vec::new, |copy| base::every(layout, &copy, index, runtime)),
+        // Where every recorded path stands beside the Vault's own, walked through one shared memory of the
+        // versions and variants read. A reading without the copy, the index or a runtime has none of them:
+        // how two versions stand is not known without the chain, and a reading that guessed would be
+        // saying something it does not hold.
+        let standing = match (index, runtime.as_ref(), copy.as_ref()) {
+            (Some(index), Some(runtime), Some(copy)) => base::every(layout, copy, index, runtime),
             _ => Vec::new(),
         };
+        let wrong_base = wrong_base_of(&standing, &modified);
 
         Ok(Self {
             root: normalize(workspace.get_root()),
@@ -402,7 +472,7 @@ impl Status {
             unclaimed: not_mine.unclaimed,
             merging,
             broken,
-            wrong_base: wrong_base(workspace, layout, index, runtime.as_ref(), &modified),
+            wrong_base,
             standing: standing
                 .into_iter()
                 .map(|(path, standing)| (path.as_str().to_owned(), standing))
@@ -643,21 +713,29 @@ mod ffi_tests {
 
 /// The changed paths whose version is behind or apart from the one upstream is at.
 ///
-/// It is asked of a Workspace rather than of a Layout because the copy that answers it lives under the
-/// Workspace's cache. Nothing is answered without all three of the copy, the index and a runtime: a base
-/// is called wrong only when the two versions are there to be compared and the chain is there to walk.
-fn wrong_base(
-    workspace: &Workspace,
-    layout: &Layout,
-    index: Option<&VCSIndex>,
-    runtime: Option<&tokio::runtime::Runtime>,
+/// It is filtered from the standings the reading already walked rather than walking the chains a
+/// second time: the relation a path has to upstream is the same answer whichever question asks
+/// for it. Nothing is answered without all three of the copy, the index and a runtime: a base is
+/// called wrong only when the two versions are there to be compared and the chain is there to walk.
+fn wrong_base_of(
+    standing: &[(LayoutPath, base::Standing)],
     modified: &[LayoutPath],
 ) -> Vec<String> {
-    let (Some(index), Some(runtime), Some(copy)) = (index, runtime, vault_copy(workspace)) else {
+    if modified.is_empty() {
         return Vec::new();
-    };
+    }
 
-    base::wrong_base(layout, &copy, index, runtime, modified)
+    let wrong: BTreeSet<&str> = standing
+        .iter()
+        .filter(|(_, standing)| matches!(standing.relation, Relation::Behind | Relation::Apart))
+        .map(|(path, _)| path.as_str())
+        .collect();
+
+    modified
+        .iter()
+        .filter(|path| wrong.contains(path.as_str()))
+        .map(|path| path.as_str().to_owned())
+        .collect()
 }
 
 /// What a reading of the tree failed with.
@@ -834,10 +912,10 @@ mod tests {
     use rorolala_utils_constants::VAULT_LAYOUT_NAME;
     use rorolala_utils_location::Locate as _;
     use rorolala_workspace::Workspace;
-    use rorolala_workspace_analyze::{remember_moved, tree_diff_remembering};
+    use rorolala_workspace_analyze::{cache_path, remember_moved, tree_diff_remembering};
     use uuid::Uuid;
 
-    use super::{PathState, Status};
+    use super::{PathState, Status, StatusError, StatusReadOptions};
 
     /// A directory of its own, emptied first so a rerun starts clean.
     fn scratch(label: &str) -> PathBuf {
@@ -876,6 +954,19 @@ mod tests {
             .create_entry(
                 Uuid::from_u128(id),
                 MutableData::new(None, [1; 32], "first".to_owned()),
+            )
+            .unwrap();
+        layout
+            .create_path(&LayoutPath::new(text).unwrap(), Uuid::from_u128(id))
+            .unwrap();
+    }
+
+    /// Makes `layout` name `text` for `id`, at `version`, held by `owner`.
+    fn name(layout: &Layout, id: u128, text: &str, version: [u8; 32], owner: Option<&str>) {
+        layout
+            .create_entry(
+                Uuid::from_u128(id),
+                MutableData::new(owner.map(str::to_owned), version, String::new()),
             )
             .unwrap();
         layout
@@ -998,6 +1089,210 @@ mod tests {
         // A reading with no index has no chain to walk, so no base is called wrong: what cannot be
         // judged is left unjudged rather than guessed at.
         assert_eq!(read(&workspace).wrong_base, Vec::<String>::new());
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// A reading leaves the cache alone unless it is asked to write it, and one asked to writes it.
+    #[test]
+    fn a_reading_writes_the_cache_only_when_asked() {
+        let (dir, workspace) = workspace("cache-option");
+        track(&workspace, 1, "kept.txt");
+        fs::write(dir.join("kept.txt"), b"kept").unwrap();
+        let layout = working(&workspace);
+        let cache = cache_path(workspace.get_root(), &layout);
+
+        let status =
+            Status::read(&workspace, &layout, None, None, &IgnoreRuleSet::empty()).unwrap();
+        assert_eq!(status.modified, Vec::<String>::new());
+        assert!(!cache.exists(), "a read-only reading wrote the cache");
+
+        let status = Status::read_with(
+            &workspace,
+            &layout,
+            None,
+            None,
+            &IgnoreRuleSet::empty(),
+            StatusReadOptions::default(),
+        )
+        .unwrap();
+        assert_eq!(status.modified, Vec::<String>::new());
+        assert!(
+            !cache.exists(),
+            "a reading with caching off wrote the cache"
+        );
+
+        let status = Status::read_with(
+            &workspace,
+            &layout,
+            None,
+            None,
+            &IgnoreRuleSet::empty(),
+            StatusReadOptions { cache: true },
+        )
+        .unwrap();
+        assert_eq!(status.modified, Vec::<String>::new());
+        assert!(cache.exists(), "a reading with caching on wrote no cache");
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// A fetched copy that is there and cannot be read fails a reading bound to an account, while a
+    /// reading that asks no ownership question leaves the broken copy as no copy.
+    #[test]
+    fn an_unreadable_copy_fails_only_a_reading_with_an_account() {
+        let (dir, workspace) = workspace("unreadable-copy");
+        workspace.set_layout_track("vault").unwrap();
+        track(&workspace, 1, "hero.txt");
+        fs::write(dir.join("hero.txt"), b"before\n").unwrap();
+        remember(&workspace);
+
+        sleep(Duration::from_millis(20));
+        fs::write(dir.join("hero.txt"), b"after\n").unwrap();
+
+        // A copy that is there but states a model version this build cannot read. A legacy container
+        // is one holding the first log, which is what makes it a copy a reader opens.
+        let copy_dir = workspace.readonly_layouts_dir("vault", VAULT_LAYOUT_NAME);
+        fs::create_dir_all(&copy_dir).unwrap();
+        fs::write(copy_dir.join("log-0.wal"), b"").unwrap();
+        fs::write(copy_dir.join("model-version"), "999\n").unwrap();
+
+        let index = rorolala_vcs::VCSIndex::create(dir.join(".rola/index"));
+        let refused = Status::read_with(
+            &workspace,
+            &working(&workspace),
+            Some("bob"),
+            Some(&index),
+            &IgnoreRuleSet::empty(),
+            StatusReadOptions::default(),
+        )
+        .err();
+        assert!(
+            matches!(refused, Some(StatusError::Layout(_))),
+            "{refused:?}"
+        );
+
+        let reading = Status::read_with(
+            &workspace,
+            &working(&workspace),
+            None,
+            Some(&index),
+            &IgnoreRuleSet::empty(),
+            StatusReadOptions::default(),
+        )
+        .unwrap();
+        assert_eq!(reading.modified, vec!["hero.txt".to_owned()]);
+        assert!(reading.standings().is_empty(), "{reading:?}");
+        assert_eq!(reading.wrong_base, Vec::<String>::new());
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// A reading that writes its cache answers the standings and wrong base the walks do, opens the
+    /// fetched copy once and walks the standing once.
+    #[test]
+    fn a_cached_reading_records_the_cache_and_walks_once() {
+        let (dir, workspace) = workspace("cached-standing");
+        workspace.set_layout_track("vault").unwrap();
+        let copy_dir = workspace.readonly_layouts_dir("vault", VAULT_LAYOUT_NAME);
+        fs::create_dir_all(&copy_dir).unwrap();
+        let copy = Layout::open(&copy_dir).unwrap();
+        let layout = working(&workspace);
+
+        // Two paths whose local version is not the one upstream records, the ordinary shape of
+        // being behind that a reading cannot put a distance on; and one the two sides agree on.
+        name(&layout, 1, "one.txt", [2; 32], Some("bob"));
+        name(&copy, 1, "one.txt", [3; 32], Some("bob"));
+        name(&layout, 2, "two.txt", [2; 32], Some("bob"));
+        name(&copy, 2, "two.txt", [3; 32], Some("bob"));
+        name(&layout, 3, "same.txt", [9; 32], Some("bob"));
+        name(&copy, 3, "same.txt", [9; 32], Some("bob"));
+
+        fs::write(dir.join("one.txt"), b"before\n").unwrap();
+        fs::write(dir.join("two.txt"), b"before\n").unwrap();
+        fs::write(dir.join("same.txt"), b"before\n").unwrap();
+        remember(&workspace);
+
+        let index = rorolala_vcs::VCSIndex::create(dir.join(".rola/index"));
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+
+        // Nothing changed yet, so no path has a wrong base however far behind its version stands.
+        let clean = Status::read(
+            &workspace,
+            &layout,
+            Some("bob"),
+            Some(&index),
+            &IgnoreRuleSet::empty(),
+        )
+        .unwrap();
+        assert_eq!(clean.modified, Vec::<String>::new());
+        assert_eq!(clean.wrong_base, Vec::<String>::new());
+        assert_eq!(clean.standings().len(), 3, "{clean:?}");
+
+        sleep(Duration::from_millis(20));
+        fs::write(dir.join("one.txt"), b"after\n").unwrap();
+        fs::write(dir.join("two.txt"), b"after too\n").unwrap();
+
+        let expected_standing = crate::base::every(&layout, &copy, &index, &runtime);
+        let changed = vec![
+            LayoutPath::new("one.txt").unwrap(),
+            LayoutPath::new("two.txt").unwrap(),
+        ];
+        let expected_wrong = crate::base::wrong_base(&layout, &copy, &index, &runtime, &changed);
+
+        crate::ownership::counted::reset();
+        crate::base::counted::reset();
+        let status = Status::read_with(
+            &workspace,
+            &layout,
+            Some("bob"),
+            Some(&index),
+            &IgnoreRuleSet::empty(),
+            StatusReadOptions { cache: true },
+        )
+        .unwrap();
+
+        // What was answered is what every walk and the old wrong-base filter answer.
+        let standing: Vec<(String, crate::base::Standing)> = expected_standing
+            .iter()
+            .map(|(path, standing)| (path.as_str().to_owned(), *standing))
+            .collect();
+        assert_eq!(status.standings(), standing.as_slice());
+        assert_eq!(
+            status.wrong_base,
+            vec!["one.txt".to_owned(), "two.txt".to_owned()]
+        );
+        assert_eq!(status.wrong_base, expected_wrong);
+        assert_eq!(
+            status.modified,
+            vec!["one.txt".to_owned(), "two.txt".to_owned()]
+        );
+
+        // One copy was opened, one standing walk was made, and the three paths were compared once
+        // each; the two paths that share a pair of versions paid for one reading of them.
+        assert_eq!(crate::ownership::counted::opens(), 1);
+        assert_eq!(crate::base::counted::every(), 1);
+        assert_eq!(crate::base::counted::compare(), 3);
+        assert_eq!(crate::base::counted::reads(), 2);
+
+        // What was written down kept the disagreement: the same two paths still read as changed and
+        // still based on a version upstream has moved past.
+        let again = Status::read(
+            &workspace,
+            &layout,
+            Some("bob"),
+            Some(&index),
+            &IgnoreRuleSet::empty(),
+        )
+        .unwrap();
+        assert_eq!(
+            again.modified,
+            vec!["one.txt".to_owned(), "two.txt".to_owned()]
+        );
+        assert_eq!(
+            again.wrong_base,
+            vec!["one.txt".to_owned(), "two.txt".to_owned()]
+        );
 
         let _ = fs::remove_dir_all(&dir);
     }

@@ -10,6 +10,7 @@ use rorolala_storage::{
 };
 use rorolala_utils_location::mark_hidden;
 use rorolala_utils_mapped::Mapped;
+use rorolala_workspace_analyze::Cache;
 use uuid::Uuid;
 
 use crate::TreeError;
@@ -18,6 +19,12 @@ use crate::files;
 use crate::node::TreeNodes;
 use crate::scan::mode_of;
 use crate::structure::{TreeEntry, TreeStructure};
+
+/// The file the staging scan's digest cache is kept in, inside the staging directory.
+///
+/// It is not part of what is staged: it is what the scan that staged the work read, kept for the
+/// commit that records that work to reuse rather than walk the tree again.
+pub const STAGED_SCAN_CACHE: &str = "scan";
 
 /// One change to a position that the staged structure cannot say by itself.
 ///
@@ -190,6 +197,12 @@ impl Staging {
         // hold.
         files::remove(&self.entry_updates_path())?;
 
+        // The scan cache describes the work the staging scan read against the structure it made.
+        // A staging write that does not come from that scan, a position tracked or removed, a tree
+        // reset or an init, changes what is staged without reading the work, so the cache no longer
+        // matches what a commit would record and is taken back here; the commit scans once then.
+        files::remove(&self.scan_cache_path())?;
+
         Ok(())
     }
 
@@ -213,6 +226,7 @@ impl Staging {
         if staged == recorded {
             files::remove(&self.structure_path())?;
             files::remove(&self.entry_updates_path())?;
+            files::remove(&self.scan_cache_path())?;
 
             return Ok(());
         }
@@ -467,6 +481,42 @@ impl Staging {
         self.directory().join(STAGED_TREE)
     }
 
+    /// The file the scan cache is kept in.
+    #[must_use]
+    pub fn scan_cache_path(&self) -> PathBuf {
+        self.directory().join(STAGED_SCAN_CACHE)
+    }
+
+    /// The digest cache the last scan of the work left in the staging area, when one is there.
+    ///
+    /// A commit reuses it for the baseline entries rather than walking the tree again: the scan
+    /// that staged the work read every file it changed and wrote down the stamps it saw.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`TreeError::Io`] when the cache file is there and cannot be inspected. A file that
+    /// is there and does not read as a cache is answered as an empty one, the same way a baseline
+    /// cache is.
+    pub fn read_scan_cache(&self) -> Result<Option<Cache>, TreeError> {
+        let path = self.scan_cache_path();
+        match fs::metadata(&path) {
+            Ok(_) => Ok(Some(Cache::read(&path))),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(error) => Err(TreeError::Io(error.to_string())),
+        }
+    }
+
+    /// Writes the digest cache a scan of the work made, for the commit that records it to reuse.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`TreeError::Io`] when the cache cannot be written.
+    pub fn write_scan_cache(&self, cache: &Cache) -> Result<(), TreeError> {
+        cache
+            .write(&self.scan_cache_path())
+            .map_err(|error| TreeError::Io(error.to_string()))
+    }
+
     /// The file the entry changes are kept in.
     #[must_use]
     pub fn entry_updates_path(&self) -> PathBuf {
@@ -613,8 +663,9 @@ mod tests {
     use std::path::PathBuf;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
-    use rorolala_layout::{EntryKind as TargetKind, MutableData};
+    use rorolala_layout::{EntryKind as TargetKind, LayoutPath, MutableData};
     use rorolala_storage::{Key, LockError, Lockable as _};
+    use rorolala_workspace_analyze::{Cache, Entry};
     use uuid::Uuid;
 
     use super::{EntryUpdate, Staging, updates_between};
@@ -660,6 +711,71 @@ mod tests {
 
         assert_eq!(staging.structure().unwrap(), Some(structure()));
         assert!(staging.store().is_some());
+    }
+
+    /// The scan cache a staging run leaves is read back for the commit that records the staging,
+    /// and goes with the staging area when the run is done with it.
+    #[test]
+    fn a_scan_cache_is_written_and_read_back_with_the_staging_area() {
+        let root = scratch("scan-cache");
+        let staging = Staging::new(&root);
+        let path = LayoutPath::new("a.psd").unwrap();
+        let mut cache = Cache::empty();
+        cache.insert(path.clone(), Entry::new(1, 0, 2, [3; 32], None));
+
+        assert!(staging.read_scan_cache().unwrap().is_none());
+
+        staging.write_scan_cache(&cache).unwrap();
+
+        let read = staging.read_scan_cache().unwrap().expect("a scan cache");
+        assert_eq!(read.get(&path), cache.get(&path));
+
+        staging.clear().unwrap();
+        assert!(staging.read_scan_cache().unwrap().is_none());
+    }
+
+    /// A staging write that does not come from the scan takes the scan cache back, since the cache
+    /// describes the work the scan read against the structure it made.
+    #[test]
+    fn another_staging_write_takes_the_scan_cache_back() {
+        let root = scratch("scan-cache-invalidated");
+        let staging = Staging::new(&root);
+        let mut cache = Cache::empty();
+        cache.insert(
+            LayoutPath::new("a.psd").unwrap(),
+            Entry::new(1, 0, 2, [3; 32], None),
+        );
+
+        staging.write_scan_cache(&cache).unwrap();
+        staging.write_structure(&structure()).unwrap();
+        assert!(
+            staging.read_scan_cache().unwrap().is_none(),
+            "a structure written on its own left the scan cache beside it"
+        );
+
+        let recorded = structure();
+        let staged = TreeStructure::build(
+            None,
+            [TreeEntry::file(
+                "b.psd",
+                FileMode::Regular,
+                Key::new([4; 32]),
+            )],
+        )
+        .unwrap();
+        staging.write_scan_cache(&cache).unwrap();
+        staging.write_staged(&recorded, &staged).unwrap();
+        assert!(
+            staging.read_scan_cache().unwrap().is_none(),
+            "a changed staging write left the scan cache of an older scan beside it"
+        );
+
+        staging.write_scan_cache(&cache).unwrap();
+        staging.write_staged(&recorded, &recorded).unwrap();
+        assert!(
+            staging.read_scan_cache().unwrap().is_none(),
+            "clearing the staged structure left the scan cache beside it"
+        );
     }
 
     #[test]

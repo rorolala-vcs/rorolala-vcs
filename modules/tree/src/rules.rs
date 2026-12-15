@@ -18,6 +18,14 @@ use rorolala_ignore::IgnoreRuleSet;
 use crate::TreeError;
 use crate::consts::{CONFLICT_MARK, DATA, IGNORE, MARK};
 
+/// How a reading gets the rules the tree keeps.
+enum Own {
+    /// The rules a reading collected before walking, ordered from the tree root down.
+    Held(Vec<(String, IgnoreRuleSet)>),
+    /// The rules a walk reads as it enters each directory.
+    Walk,
+}
+
 /// The rules one tree is read by.
 pub struct TreeRules {
     /// The root of the tree the rules are for.
@@ -25,8 +33,8 @@ pub struct TreeRules {
     /// The rules the Workspace keeps, which are written from the Workspace root.
     workspace: IgnoreRuleSet,
     /// The rules the tree keeps, one set per `.rolaignore`, written from the directory holding it
-    /// and ordered from the tree root down.
-    own: Vec<(String, IgnoreRuleSet)>,
+    /// and ordered from the tree root down, or the walk that reads them.
+    own: Own,
 }
 
 impl TreeRules {
@@ -56,7 +64,7 @@ impl TreeRules {
         Ok(Self {
             root: root.to_path_buf(),
             workspace,
-            own,
+            own: Own::Held(own),
         })
     }
 
@@ -66,7 +74,23 @@ impl TreeRules {
         Self {
             root: std::path::PathBuf::new(),
             workspace,
-            own: Vec::new(),
+            own: Own::Held(Vec::new()),
+        }
+    }
+
+    /// The rules a walk of the tree at `root` reads as it goes, with `workspace` for the Workspace
+    /// it sits in.
+    ///
+    /// The tree's own `.rolaignore` files are not read here: a walk reads each directory's rules as
+    /// it enters the directory, so one traversal finds both the rules and the work they govern. A
+    /// reader that wants the rules on their own, rather than walking the tree, uses
+    /// [`load`](Self::load).
+    #[must_use]
+    pub fn workspace(root: &Path, workspace: IgnoreRuleSet) -> Self {
+        Self {
+            root: root.to_path_buf(),
+            workspace,
+            own: Own::Walk,
         }
     }
 
@@ -74,11 +98,31 @@ impl TreeRules {
     ///
     /// `is_dir` is what a rule that names a directory only is decided by. The tree's own file is
     /// the last word: a rule in it decides the path whether it ignores or takes back.
+    ///
+    /// A workspace-mode set has not read the tree's own rules yet, so asking it here answers only
+    /// the Workspace's rules. The walk a scan makes asks with the rules each directory added.
     #[must_use]
     pub fn ignored(&self, path: &str, is_dir: bool) -> bool {
+        match &self.own {
+            Own::Held(own) => self.ignored_with(own, path, is_dir),
+            Own::Walk => self.ignored_with(&[], path, is_dir),
+        }
+    }
+
+    /// Whether `path`, tree-root relative, is ignored when `own` are the tree's rules in effect.
+    ///
+    /// A walk keeps `own` as the stack of rules of the directories it has entered, root first, so
+    /// a rule written deeper decides after one written shallower. That order is the one
+    /// [`load`](Self::load) sorts its rules into.
+    pub(crate) fn ignored_with(
+        &self,
+        own: &[(String, IgnoreRuleSet)],
+        path: &str,
+        is_dir: bool,
+    ) -> bool {
         let mut decided = None;
 
-        for (base, rules) in &self.own {
+        for (base, rules) in own {
             let relative = if base.is_empty() {
                 Some(path)
             } else {
@@ -97,6 +141,42 @@ impl TreeRules {
             self.workspace
                 .is_ignore(self.root.join(path).as_path(), is_dir)
         })
+    }
+
+    /// Whether a walk reads the tree's own rules as it goes.
+    #[must_use]
+    pub(crate) const fn walks(&self) -> bool {
+        matches!(self.own, Own::Walk)
+    }
+
+    /// Reads the rules file of `directory`, whose path from the tree root is `base`, for a walk
+    /// that enters the directory.
+    ///
+    /// A directory with no rules file adds nothing. A rules file that is there and cannot be read
+    /// is an error of the same shape [`load`](Self::load) makes for it: a rule that is there and
+    /// unreadable is work the reading cannot account for.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`TreeError::Io`] when the rules file cannot be read, and whatever building the
+    /// patterns from it fails with.
+    pub(crate) fn enter(
+        directory: &Path,
+        base: &str,
+        own: &mut Vec<(String, IgnoreRuleSet)>,
+    ) -> Result<(), TreeError> {
+        let ignore = directory.join(IGNORE);
+        match fs::read_to_string(&ignore) {
+            Ok(text) => {
+                let rules = IgnoreRuleSet::from_text(directory, &text)
+                    .map_err(|error| TreeError::Io(error.to_string()))?;
+                own.push((base.to_owned(), rules));
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(TreeError::Io(error.to_string())),
+        }
+
+        Ok(())
     }
 
     /// Whether `path`, tree-root relative, is one no tree holds whatever the rules say.

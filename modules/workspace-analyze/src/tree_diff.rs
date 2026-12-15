@@ -194,6 +194,12 @@ pub struct TreeDiff {
 /// paired, which is what keeps a file moved into an ignored place a move rather than a loss beside
 /// a hidden gain.
 ///
+/// An untracked file is read only when there is something its content could answer: a loss to pair
+/// it against, or a caller that asked for the readings, see [`tree_diff_entries`]. A read-only
+/// reading with nothing lost leaves untracked files unopened, so an untracked file that cannot be
+/// read is not recorded in [`TreeDiff::failed`] by this entry; a caller that must report those
+/// failures asks [`tree_diff_entries`] and drops the readings, or remembers what it read.
+///
 /// # Errors
 ///
 /// Returns [`TreeDiffError::Layout`] if the Layout cannot be read back, and [`TreeDiffError::Io`]
@@ -205,7 +211,7 @@ pub fn tree_diff(
     alike: f32,
     rules: &IgnoreRuleSet,
 ) -> Result<TreeDiff, TreeDiffError> {
-    tree_diff_with(layout, workspace, alike, rules, false)
+    tree_diff_with(layout, workspace, alike, rules, false, false).map(|(diff, _)| diff)
 }
 
 /// The same reading as [`tree_diff`], and it writes down what it read.
@@ -223,10 +229,170 @@ pub fn tree_diff_remembering(
     alike: f32,
     rules: &IgnoreRuleSet,
 ) -> Result<TreeDiff, TreeDiffError> {
-    tree_diff_with(layout, workspace, alike, rules, true)
+    tree_diff_with(layout, workspace, alike, rules, true, true).map(|(diff, _)| diff)
 }
 
-/// The reading both entries above make, writing the cache only when `remember` says so.
+/// The same reading as [`tree_diff`], with the readings it kept, and it writes nothing.
+///
+/// A caller that is about to record work of its own, `track` above all, needs the stamps, digests
+/// and spans the reading already found: hashing the same files again would pay for every byte
+/// twice. Unlike [`tree_diff`], untracked files are read here even with no loss to pair them
+/// against, since a caller that is about to record them needs their readings. The map also keeps
+/// what the cache held for a path the Layout names and the tree no longer holds, which is all that
+/// is left of it to recognise a move by.
+///
+/// # Errors
+///
+/// Returns what [`tree_diff`] does.
+pub fn tree_diff_entries(
+    layout: &Layout,
+    workspace: &Workspace,
+    alike: f32,
+    rules: &IgnoreRuleSet,
+) -> Result<(TreeDiff, BTreeMap<LayoutPath, Entry>), TreeDiffError> {
+    tree_diff_with(layout, workspace, alike, rules, false, true)
+}
+
+/// Whether the file at `path`, which the Layout names, holds content the Layout does not agree with.
+///
+/// It answers the one question a single-path status asks about a tracked file without walking the
+/// whole tree: the cache entry's stamp and digest are enough while the file has not changed, and
+/// only this path is read and hashed when it has. A path the Layout does not name, names as a tree,
+/// or whose file is gone or is not a regular file is not a modified file, which is what the
+/// whole-tree reading answers as well.
+///
+/// # Errors
+///
+/// Returns [`TreeDiffError::Layout`] if the Layout cannot be read back, and [`TreeDiffError::Io`]
+/// when a file whose stamp changed or that has no cache entry cannot be read.
+pub fn modified_at(
+    layout: &Layout,
+    workspace: &Workspace,
+    path: &LayoutPath,
+) -> Result<bool, TreeDiffError> {
+    layout.refresh()?;
+
+    let root = workspace.get_root();
+
+    // A variant file is content waiting to be joined rather than work of its own, so the tree
+    // reading leaves it out and it is never a change.
+    if Merging::read(root).ignored(layout).contains(path) {
+        return Ok(false);
+    }
+
+    let tracked_file = layout.id_of(path).is_some_and(|id| {
+        layout
+            .entry(id)
+            .is_some_and(|data| data.kind() == EntryKind::File)
+    });
+    if !tracked_file {
+        return Ok(false);
+    }
+
+    let disk = root.join(path.to_path_buf());
+    let Ok(meta) = fs::symlink_metadata(&disk) else {
+        // A file that is gone is a loss rather than a change, and a directory in its place is not
+        // the file the Layout names.
+        return Ok(false);
+    };
+    if !meta.is_file() {
+        return Ok(false);
+    }
+
+    let stamp = crate::scan::stamp(&disk, &meta);
+    let previous = Cache::read(&cache_path(root, layout));
+    let entry = match previous.get(path) {
+        Some(was) if was.same_stamp(&stamp) => was.clone(),
+        _ => {
+            let read = entry_of(&disk)?;
+            let agree = previous
+                .get(path)
+                .map_or_else(|| Some(read.digest()), Entry::agreed);
+
+            read.with_agreed(agree)
+        }
+    };
+
+    Ok(entry.agreed() != Some(entry.digest()))
+}
+
+/// The tracked files whose content the Layout does not agree with.
+///
+/// It is the tracked-file part of [`TreeDiff::modified`] in [`tree_diff`] for a caller that only
+/// needs to know which tracked files changed: the tree is walked so what is there is known, but only
+/// tracked files whose stamp changed or whose cache entry is missing are read and hashed. No
+/// untracked file is read, no move or likeness is worked out, and a move's edited destination is not
+/// in the answer. Nothing is written.
+///
+/// # Errors
+///
+/// Returns [`TreeDiffError::Layout`] if the Layout cannot be read back, and [`TreeDiffError::Io`]
+/// if the tree cannot be walked.
+pub fn tree_diff_modified(
+    layout: &Layout,
+    workspace: &Workspace,
+) -> Result<Vec<LayoutPath>, TreeDiffError> {
+    layout.refresh()?;
+
+    let root = workspace.get_root();
+    let (found, _failed) = scan::walk(root);
+    let ignored = Merging::read(root).ignored(layout);
+    let disk: BTreeMap<LayoutPath, scan::Found> = found
+        .into_iter()
+        .filter(|file| file.kind == EntryKind::File && !ignored.contains(&file.path))
+        .map(|file| (file.path.clone(), file))
+        .collect();
+
+    let mut tracked_files: BTreeSet<LayoutPath> = BTreeSet::new();
+    for (path, id) in layout.paths() {
+        let tree = layout
+            .entry(id)
+            .is_some_and(|data| data.kind() == EntryKind::Tree);
+
+        if !tree {
+            tracked_files.insert(path);
+        }
+    }
+
+    let previous = Cache::read(&cache_path(root, layout));
+    let mut current: BTreeMap<LayoutPath, Entry> = BTreeMap::new();
+    let mut unread: Vec<(&LayoutPath, &scan::Found)> = Vec::new();
+    for (path, file) in &disk {
+        if !tracked_files.contains(path) {
+            continue;
+        }
+
+        match previous.get(path) {
+            Some(was) if was.same_stamp(&file.stamp) => {
+                current.insert(path.clone(), was.clone());
+            }
+            _ => unread.push((path, file)),
+        }
+    }
+
+    for (path, result) in read_together(&unread) {
+        let Ok(read) = result else {
+            continue;
+        };
+
+        let agree = previous
+            .get(path)
+            .map_or_else(|| Some(read.digest()), Entry::agreed);
+
+        current.insert(path.clone(), read.with_agreed(agree));
+    }
+
+    Ok(current
+        .iter()
+        .filter(|(_, entry)| entry.agreed() != Some(entry.digest()))
+        .map(|(path, _)| path.clone())
+        .collect())
+}
+
+/// The reading the public entries above make, writing the cache only when `remember` says so.
+///
+/// `want_untracked` is what [`tree_diff_entries`] sets when the caller needs the readings of
+/// untracked files; otherwise a read-only reading without a loss leaves them unread.
 // The whole scan is one pass: a split would have to re-establish the order its borrows are taken
 // in, and the early returns the scan answers with would become a step's own.
 #[allow(clippy::too_many_lines)]
@@ -236,7 +402,8 @@ fn tree_diff_with(
     alike: f32,
     rules: &IgnoreRuleSet,
     remember: bool,
-) -> Result<TreeDiff, TreeDiffError> {
+    want_untracked: bool,
+) -> Result<(TreeDiff, BTreeMap<LayoutPath, Entry>), TreeDiffError> {
     layout.refresh()?;
 
     let root = workspace.get_root();
@@ -286,12 +453,45 @@ fn tree_diff_with(
 
     let disk = disk_files;
 
+    // What the Layout names and what the tree holds are told apart before any file is read, since
+    // which readings are needed depends on whether anything is lost: a move can only be paired
+    // against a loss, so a read-only reading with no loss has no use for an untracked file's digest.
+    let mut lost: Vec<LayoutPath> = tracked_files
+        .iter()
+        .filter(|path| !disk.contains_key(*path))
+        .cloned()
+        .collect();
+    let mut lost_trees: Vec<LayoutPath> = tracked_trees
+        .iter()
+        .filter(|path| !disk_trees.contains(*path))
+        .cloned()
+        .collect();
+    let mut untagged: Vec<LayoutPath> = disk
+        .keys()
+        .filter(|path| !tracked_files.contains(*path))
+        .cloned()
+        .collect();
+    let mut untagged_trees: Vec<LayoutPath> = disk_trees
+        .iter()
+        .filter(|path| !tracked_trees.contains(*path))
+        .cloned()
+        .collect();
+
+    // An untracked file is read only when the reading has a use for what it holds: a cache to write,
+    // a loss to pair it with, or a caller that asked for its reading. A read-only reading with no
+    // loss leaves it unread and out of `current`, since nothing it could answer is asked.
+    let read_untracked = remember || want_untracked || !lost.is_empty() || !lost_trees.is_empty();
+
     // What each file on disk holds now. A file whose time and length are what the last reading
     // wrote down is not read again; the rest are read together, since reading and hashing is where
     // the whole reading spends its time.
     let mut current: BTreeMap<LayoutPath, Entry> = BTreeMap::new();
     let mut unread: Vec<(&LayoutPath, &scan::Found)> = Vec::new();
     for (path, file) in &disk {
+        if !tracked_files.contains(path) && !read_untracked {
+            continue;
+        }
+
         match previous.get(path) {
             Some(was) if was.same_stamp(&file.stamp) => {
                 current.insert(path.clone(), was.clone());
@@ -328,27 +528,6 @@ fn tree_diff_with(
             tracked_files.contains(*path) && entry.agreed() != Some(entry.digest())
         })
         .map(|(path, _)| path.clone())
-        .collect();
-
-    let mut lost: Vec<LayoutPath> = tracked_files
-        .iter()
-        .filter(|path| !disk.contains_key(*path))
-        .cloned()
-        .collect();
-    let mut lost_trees: Vec<LayoutPath> = tracked_trees
-        .iter()
-        .filter(|path| !disk_trees.contains(*path))
-        .cloned()
-        .collect();
-    let mut untagged: Vec<LayoutPath> = disk
-        .keys()
-        .filter(|path| !tracked_files.contains(*path))
-        .cloned()
-        .collect();
-    let mut untagged_trees: Vec<LayoutPath> = disk_trees
-        .iter()
-        .filter(|path| !tracked_trees.contains(*path))
-        .cloned()
         .collect();
 
     // No tree is read here, so no tree entry is a changed one: what a tree reports about its own
@@ -455,6 +634,12 @@ fn tree_diff_with(
     // still names but the tree no longer holds, what it held when it was last seen, which is all
     // that is left of it to recognise a move by. The digest the Layout agrees with is carried along,
     // since it is not the reading that changes it.
+    for path in &lost {
+        if let Some(was) = previous.get(path) {
+            current.insert(path.clone(), was.clone());
+        }
+    }
+
     // A reading that only wanted to know does not write: the cache is what a write flow leaves for
     // the next one, and a read that changed it would make the same question answer differently
     // depending on who asked it.
@@ -462,11 +647,6 @@ fn tree_diff_with(
         let mut next = Cache::empty();
         for (path, entry) in &current {
             next.insert(path.clone(), entry.clone());
-        }
-        for path in &lost {
-            if let Some(was) = previous.get(path) {
-                next.insert(path.clone(), was.clone());
-            }
         }
         next.write(&cache_path)?;
     }
@@ -509,17 +689,20 @@ fn tree_diff_with(
         true
     });
 
-    Ok(TreeDiff {
-        lost,
-        untagged,
-        ignored,
-        renamed,
-        modified,
-        trees_modified,
-        entries: Vec::new(),
-        untagged_trees,
-        failed,
-    })
+    Ok((
+        TreeDiff {
+            lost,
+            untagged,
+            ignored,
+            renamed,
+            modified,
+            trees_modified,
+            entries: Vec::new(),
+            untagged_trees,
+            failed,
+        },
+        current,
+    ))
 }
 
 /// Reads and fingerprints `files` at once, answering in the order they were given.
@@ -839,7 +1022,10 @@ mod tests {
 
     use crate::cache::{Cache, Entry};
 
-    use super::{PathRename, cache_path, remember_copied, tree_diff, tree_diff_remembering};
+    use super::{
+        PathRename, cache_path, modified_at, remember_copied, tree_diff, tree_diff_entries,
+        tree_diff_modified, tree_diff_remembering,
+    };
 
     /// A directory of its own, emptied first so a rerun starts clean.
     fn scratch(label: &str) -> PathBuf {
@@ -1295,5 +1481,152 @@ mod tests {
 
         assert_eq!(diff.untagged_trees, vec![LayoutPath::root()], "{diff:?}");
         assert!(diff.untagged.is_empty(), "{diff:?}");
+    }
+
+    #[test]
+    fn a_read_with_no_loss_does_not_read_untracked_files() {
+        let (dir, workspace) = workspace("read-untracked");
+        track(&workspace, 1, "kept.txt");
+        fs::write(dir.join("kept.txt"), b"kept").unwrap();
+        fs::write(dir.join("new.txt"), b"new").unwrap();
+
+        let layout = working(&workspace);
+        tree_diff_remembering(&layout, &workspace, 0.5, &IgnoreRuleSet::empty()).unwrap();
+        fs::write(dir.join("new.txt"), b"new and longer").unwrap();
+
+        // An untracked file that cannot be read is only a problem to a reading that reads it. With no
+        // loss and nothing to remember, the read-only reading has no reason to open it.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+
+            fs::set_permissions(dir.join("new.txt"), fs::Permissions::from_mode(0o000)).unwrap();
+        }
+
+        let diff = tree_diff(&layout, &workspace, 0.5, &IgnoreRuleSet::empty()).unwrap();
+
+        assert_eq!(diff.untagged, vec![path("new.txt")], "{diff:?}");
+        assert!(diff.failed.is_empty(), "{diff:?}");
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+
+            fs::set_permissions(dir.join("new.txt"), fs::Permissions::from_mode(0o644)).unwrap();
+        }
+    }
+
+    #[test]
+    fn a_loss_still_pairs_an_untracked_file_as_a_move() {
+        let (dir, workspace) = workspace("read-moved");
+        track(&workspace, 1, "a.txt");
+        fs::write(dir.join("a.txt"), b"the same content\n").unwrap();
+
+        let layout = working(&workspace);
+        tree_diff_remembering(&layout, &workspace, 0.5, &IgnoreRuleSet::empty()).unwrap();
+
+        fs::rename(dir.join("a.txt"), dir.join("b.txt")).unwrap();
+
+        // A loss gives the untracked destination something to pair against, so it is read even though
+        // this reading writes nothing.
+        let diff = tree_diff(&layout, &workspace, 0.5, &IgnoreRuleSet::empty()).unwrap();
+
+        assert_eq!(
+            diff.renamed,
+            vec![PathRename {
+                from: path("a.txt"),
+                to: path("b.txt"),
+                strong: true,
+            }],
+            "{diff:?}"
+        );
+        assert!(diff.lost.is_empty(), "{diff:?}");
+        assert!(diff.untagged.is_empty(), "{diff:?}");
+    }
+
+    #[test]
+    fn a_reading_kept_for_tracking_holds_what_was_read_and_what_was_lost() {
+        let (dir, workspace) = workspace("entries");
+        track(&workspace, 1, "a.txt");
+        track(&workspace, 2, "gone.txt");
+        fs::write(dir.join("a.txt"), b"a before\n").unwrap();
+        fs::write(dir.join("gone.txt"), b"gone\n").unwrap();
+
+        let layout = working(&workspace);
+        tree_diff_remembering(&layout, &workspace, 0.5, &IgnoreRuleSet::empty()).unwrap();
+        let before = Cache::read(&cache_path(&dir, &layout));
+
+        fs::remove_file(dir.join("gone.txt")).unwrap();
+        fs::write(dir.join("a.txt"), b"a after\n").unwrap();
+        fs::write(dir.join("new.txt"), b"new\n").unwrap();
+
+        let (diff, entries) =
+            tree_diff_entries(&layout, &workspace, 0.5, &IgnoreRuleSet::empty()).unwrap();
+
+        assert_eq!(diff.lost, vec![path("gone.txt")], "{diff:?}");
+        assert_eq!(diff.modified, vec![path("a.txt")], "{diff:?}");
+        assert_eq!(diff.untagged, vec![path("new.txt")], "{diff:?}");
+
+        let a = entries
+            .get(&path("a.txt"))
+            .expect("the changed file was read");
+        assert_ne!(
+            a.agreed(),
+            Some(a.digest()),
+            "the change is kept as a disagreement"
+        );
+
+        let new = entries
+            .get(&path("new.txt"))
+            .expect("the untracked file was read");
+        assert_eq!(new.agreed(), Some(new.digest()));
+
+        let gone = entries
+            .get(&path("gone.txt"))
+            .expect("the lost reading is kept");
+        assert_eq!(
+            gone.digest(),
+            before.get(&path("gone.txt")).unwrap().digest()
+        );
+    }
+
+    #[test]
+    fn one_path_is_modified_only_when_its_own_stamp_or_digest_says_so() {
+        let (dir, workspace) = workspace("modified-at");
+        track(&workspace, 1, "a.txt");
+        fs::write(dir.join("a.txt"), b"before\n").unwrap();
+        fs::write(dir.join("other.txt"), b"untracked\n").unwrap();
+
+        let layout = working(&workspace);
+        tree_diff_remembering(&layout, &workspace, 0.5, &IgnoreRuleSet::empty()).unwrap();
+
+        assert!(!modified_at(&layout, &workspace, &path("a.txt")).unwrap());
+        assert!(!modified_at(&layout, &workspace, &path("other.txt")).unwrap());
+        assert!(!modified_at(&layout, &workspace, &path("missing.txt")).unwrap());
+
+        sleep(Duration::from_millis(20));
+        fs::write(dir.join("a.txt"), b"after\n").unwrap();
+
+        assert!(modified_at(&layout, &workspace, &path("a.txt")).unwrap());
+    }
+
+    #[test]
+    fn only_tracked_changes_are_read_by_the_modified_reading() {
+        let (dir, workspace) = workspace("modified-only");
+        track(&workspace, 1, "a.txt");
+        track(&workspace, 2, "b.txt");
+        fs::write(dir.join("a.txt"), b"a before\n").unwrap();
+        fs::write(dir.join("b.txt"), b"b before\n").unwrap();
+
+        let layout = working(&workspace);
+        tree_diff_remembering(&layout, &workspace, 0.5, &IgnoreRuleSet::empty()).unwrap();
+
+        fs::write(dir.join("a.txt"), b"a after\n").unwrap();
+        fs::write(dir.join("new.txt"), b"new\n").unwrap();
+
+        assert_eq!(
+            tree_diff_modified(&layout, &workspace).unwrap(),
+            vec![path("a.txt")]
+        );
     }
 }

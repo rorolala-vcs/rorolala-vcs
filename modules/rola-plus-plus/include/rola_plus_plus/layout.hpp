@@ -44,7 +44,8 @@ public:
     [[nodiscard]] const std::filesystem::path &root() const noexcept { return root_; }
 
     // Nothing for the Layout being worked in; otherwise the name the native side
-    // reads it by, such as `truth` or `truth@<vault>`.
+    // reads it by: `truth` for a Vault's own Layout, or `truth@<vault>` for the
+    // fetched copy of that Vault's Layout.
     [[nodiscard]] const std::optional<std::string> &name() const noexcept { return name_; }
 
 private:
@@ -139,9 +140,21 @@ struct LayoutAccess {
 // or a Layout that does not read back is the failure.
 inline std::expected<LayoutReading, Error> read(const LayoutScope &scope) {
     const auto directory = detail::utf8(scope.root());
-    const char *name = scope.name() ? scope.name()->c_str() : nullptr;
+    const auto name = scope.name();
 
-    auto answer = take<raw::layout_entries>(raw::layout_entries(directory.c_str(), name));
+    // `truth@<vault>` names the fetched copy of a Vault's Layout, which has its
+    // own call: a compound name is no Layout name the native side takes.
+    auto answer = [&] {
+        constexpr std::string_view copy_prefix{"truth@"};
+        if (name && name->size() > copy_prefix.size() && name->starts_with(copy_prefix)) {
+            const auto vault = name->substr(copy_prefix.size());
+            return take<raw::layout_entries_remote>(
+                raw::layout_entries_remote(directory.c_str(), vault.c_str()));
+        }
+
+        return take<raw::layout_entries>(
+            raw::layout_entries(directory.c_str(), name ? name->c_str() : nullptr));
+    }();
     if (!answer) {
         return std::unexpected{detail::layout_error(answer.error().get())};
     }

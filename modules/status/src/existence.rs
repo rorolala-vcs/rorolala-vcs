@@ -208,7 +208,9 @@ async fn expand(store: &StorageSet, resolved: &Resolved, answer: &mut Existence)
     // The description and every file, and what a position inside names: a file pin's content is
     // listed with the files, and a tree pin names a structure of its own, read the same way again
     // from inside.
-    let (contents, reads) = contents_of(store, &structure, &mut HashSet::new()).await;
+    let mut seen = HashSet::new();
+    let mut named = HashSet::new();
+    let (contents, reads) = contents_of(store, &structure, &mut seen, &mut named).await;
     let presence = store.contains_keys(&contents).await.ok();
     let missing: Vec<Key> = presence.as_ref().map_or_else(
         || contents.clone(),
@@ -236,14 +238,23 @@ async fn expand(store: &StorageSet, resolved: &Resolved, answer: &mut Existence)
 /// A position pinning a tree names a structure of its own, which is read the same way again. Its
 /// projection is named here too, so a node that is gone answers as missing content. A projection
 /// that cannot be read answers `false` for the inside: what cannot be put back is not held. `seen`
-/// keeps a projection that points back at a tree already read from walking for ever.
+/// keeps a projection that points back at a tree already read from walking for ever. `named` holds
+/// every key the walk has returned so far, so a key already named is skipped after one set
+/// insertion rather than a scan of the keys named so far.
 async fn contents_of(
     store: &StorageSet,
     structure: &TreeStructure,
     seen: &mut HashSet<Key>,
+    named: &mut HashSet<Key>,
 ) -> (Vec<Key>, bool) {
-    let mut keys = structure.content_keys();
+    let mut keys: Vec<Key> = Vec::new();
     let mut reads = true;
+
+    for key in structure.content_keys() {
+        if named.insert(key) {
+            keys.push(key);
+        }
+    }
 
     for entry in structure.entries() {
         let Some(record) = entry.record() else {
@@ -259,7 +270,9 @@ async fn contents_of(
         }
 
         let Some(nested) = read_structure(store, projection).await else {
-            keys.push(projection);
+            if named.insert(projection) {
+                keys.push(projection);
+            }
             reads = false;
 
             continue;
@@ -267,12 +280,10 @@ async fn contents_of(
 
         // The two readings are each other's inside, so the call is pinned: the future a chain
         // stands on is not a size a build can take without indirection.
-        let (more, inner) = Box::pin(contents_of(store, &nested, seen)).await;
-        for key in more {
-            if !keys.contains(&key) {
-                keys.push(key);
-            }
-        }
+        let (more, inner) = Box::pin(contents_of(store, &nested, seen, named)).await;
+        // The child reports every key it added to `named`, so none of them can repeat one this
+        // level already returned.
+        keys.extend(more);
         reads = reads && inner;
     }
 
@@ -747,6 +758,7 @@ impl std::error::Error for ExistenceError {}
 
 #[cfg(test)]
 mod tests {
+    use std::collections::HashSet;
     use std::fs;
     use std::path::PathBuf;
     use std::sync::atomic::{AtomicUsize, Ordering};
@@ -761,7 +773,7 @@ mod tests {
     use rorolala_workspace::Workspace;
     use uuid::Uuid;
 
-    use super::{SearchTarget, Target, can_retrack_offline, local};
+    use super::{SearchTarget, Target, can_retrack_offline, contents_of, local};
 
     /// A directory of its own, emptied first so a rerun starts clean.
     fn scratch(label: &str) -> PathBuf {
@@ -878,12 +890,38 @@ mod tests {
 
             nodes.root()
         }
+
+        /// The keys `structure` names and whether every tree its positions project to could be read.
+        fn contents(&self, structure: &TreeStructure) -> (Vec<Key>, bool) {
+            let mut seen = HashSet::new();
+            let mut named = HashSet::new();
+
+            self.runtime
+                .block_on(contents_of(&self.store, structure, &mut seen, &mut named))
+        }
     }
 
     impl Drop for Held {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.dir);
         }
+    }
+
+    /// A key standing for content a test does not need to store.
+    fn key(seed: u8) -> Key {
+        Key::new([seed; 32])
+    }
+
+    /// A tree entry at `path` pinning the tree whose root node is `root`.
+    fn tree_entry(path: &str, root: Key) -> TreeEntry {
+        let record = EntryRecord::of(
+            Uuid::new_v4(),
+            &MutableData::new(None, [1_u8; 32], String::new()).with_kind(EntryKind::Tree),
+            root,
+        )
+        .unwrap();
+
+        TreeEntry::entry(path, record)
     }
 
     /// A variant and a version whose content is here are held, and one whose content is gone is not.
@@ -1017,6 +1055,149 @@ mod tests {
         let answers = held.local(&[Target::Entry(path)]);
         assert!(!answers[0].held);
         assert_eq!(answers[0].missing, vec![pinned]);
+    }
+
+    /// Nested tree content merges once, in entry order, and a missing projection is named where
+    /// its entry sits.
+    #[test]
+    fn contents_of_merges_nested_content_once_and_keeps_missing_projections_in_order() {
+        let held = Held::new("contents-order");
+        let description = key(9);
+        let shared = key(1);
+        let outer_only = key(2);
+        let inner_only = key(3);
+        let deeper_only = key(4);
+
+        let inner = TreeStructure::build(
+            None,
+            [
+                TreeEntry::file("a.psd", FileMode::Regular, shared),
+                TreeEntry::file("b.psd", FileMode::Regular, inner_only),
+            ],
+        )
+        .unwrap();
+        let inner_root = held.tree(&inner);
+
+        let deeper = TreeStructure::build(
+            None,
+            [
+                TreeEntry::file("a.psd", FileMode::Regular, shared),
+                TreeEntry::file("b.psd", FileMode::Regular, deeper_only),
+            ],
+        )
+        .unwrap();
+        let deeper_root = held.tree(&deeper);
+
+        let missing = key(0xee);
+        let structure = TreeStructure::build(
+            Some(description),
+            [
+                TreeEntry::file("a-file.psd", FileMode::Regular, shared),
+                tree_entry("b-pin", inner_root),
+                tree_entry("c-missing", missing),
+                tree_entry("d-deeper", deeper_root),
+                TreeEntry::file("e-file.psd", FileMode::Regular, outer_only),
+            ],
+        )
+        .unwrap();
+
+        let (keys, reads) = held.contents(&structure);
+
+        assert!(!reads);
+        assert_eq!(
+            keys,
+            [
+                description,
+                shared,
+                outer_only,
+                inner_only,
+                missing,
+                deeper_only
+            ]
+        );
+        assert_eq!(
+            keys.iter().copied().collect::<HashSet<_>>().len(),
+            keys.len(),
+            "no content key repeats"
+        );
+    }
+
+    /// A large tree with content repeated across its files and nested trees names every content key
+    /// once, in the order the files and projections first name them.
+    #[test]
+    fn contents_of_a_large_tree_are_unique_and_stable() {
+        let held = Held::new("contents-scale");
+        let description = key(250);
+        let inner_description = key(5);
+
+        let inner = TreeStructure::build(
+            Some(inner_description),
+            (0..512_u32).map(|at| {
+                let seed = 64 + u8::try_from(at % 32).unwrap();
+
+                TreeEntry::file(format!("file-{at:04}.psd"), FileMode::Regular, key(seed))
+            }),
+        )
+        .unwrap();
+        let inner_root = held.tree(&inner);
+
+        let sibling = TreeStructure::build(
+            None,
+            (0..256_u32).map(|at| {
+                let seed = u8::try_from(at % 32).unwrap();
+
+                TreeEntry::file(format!("file-{at:04}.psd"), FileMode::Regular, key(seed))
+            }),
+        )
+        .unwrap();
+        let sibling_root = held.tree(&sibling);
+
+        let deeper = TreeStructure::build(
+            None,
+            (0..256_u32).map(|at| {
+                let seed = 96 + u8::try_from(at % 32).unwrap();
+
+                TreeEntry::file(format!("file-{at:04}.psd"), FileMode::Regular, key(seed))
+            }),
+        )
+        .unwrap();
+        let deeper_root = held.tree(&deeper);
+
+        let mut entries: Vec<TreeEntry> = (0..4_096_u32)
+            .map(|at| {
+                let seed = u8::try_from(at % 64).unwrap();
+
+                TreeEntry::file(
+                    format!("files/file-{at:04}.psd"),
+                    FileMode::Regular,
+                    key(seed),
+                )
+            })
+            .collect();
+        entries.push(tree_entry("pin-a", inner_root));
+        entries.push(tree_entry("pin-b", sibling_root));
+        entries.push(tree_entry("pin-c", deeper_root));
+        entries.push(tree_entry("pin-d", inner_root));
+
+        let structure = TreeStructure::build(Some(description), entries).unwrap();
+
+        let mut expected = Vec::with_capacity(129);
+        expected.push(description);
+        expected.extend((0_u8..128).map(key));
+
+        let (keys, reads) = held.contents(&structure);
+
+        assert!(reads);
+        assert_eq!(keys, expected);
+        assert_eq!(
+            keys.iter().copied().collect::<HashSet<_>>().len(),
+            keys.len(),
+            "no content key repeats"
+        );
+
+        let (again, reads) = held.contents(&structure);
+        assert!(reads);
+        assert_eq!(again, keys, "the order is stable");
     }
 
     /// A tree named by a version rather than by an entry is found by the kind that holds it.
