@@ -42,11 +42,11 @@ pub struct FsckReport {
     pub broken_manifests: Vec<Key>,
     /// The contents whose manifests name chunks the store does not hold.
     pub missing_chunks: Vec<MissingChunks>,
-    /// The contents that are not there at all, found by a full check.
+    /// The keys that are not there at all, found by a full check.
     pub missing: Vec<Key>,
-    /// The contents whose bytes do not hash to their keys, found by a full check.
+    /// The keys whose bytes do not hash to their keys, found by a full check.
     pub corrupt: Vec<Key>,
-    /// The contents that are there and do not read as this build's frames, found by a full check.
+    /// The keys that are there and do not read as this build's frames, found by a full check.
     pub malformed: Vec<Key>,
 }
 

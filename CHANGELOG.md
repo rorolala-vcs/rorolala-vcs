@@ -18,9 +18,10 @@ This document records all Changelog entries for Rorolala VCS starting from 0.1.0
 10. [`app`] [`RorolalaDesktop`] [`plugins`] [`rorolala-vcs`] [`version-graph`] Keep a branch merged more than once on one lane in the Compat view. [See details](dev/CHANGELOG-DETAILS.md#10-app-rorolaladesktop-plugins-rorolala-vcs-version-graph-keep-a-branch-merged-more-than-once-on-one-lane-in-the-compat-view)
 11. [`modules`] [`plinth-host`] [`plugins`] Skip a plugin the file names that discovery does not find. [See details](dev/CHANGELOG-DETAILS.md#11-modules-plinth-host-plugins-skip-a-plugin-the-file-names-that-discovery-does-not-find)
 12. [`modules`] [`rola-plus-plus`] [`layout`] Read a fetched Vault Layout copy again from the C++ layer. [See details](dev/CHANGELOG-DETAILS.md#12-modules-rola-plus-plus-layout-read-a-fetched-vault-layout-copy-again-from-the-c-layer)
-13. [`modules`] [`workspace-analyze`] [`cache`] Tell a changed file by its change time and identity in the digest cache. [See details](dev/CHANGELOG-DETAILS.md#13-modules-workspace-analyze-cache-tell-a-changed-file-by-its-change-time-and-identity-in-the-digest-cache)
-14. [`utils`] [`cli-theme`] [`palette`] Draw named colors in the Pretty theme from the terminal palette. [See details](dev/CHANGELOG-DETAILS.md#14-utils-cli-theme-palette-draw-named-colors-in-the-pretty-theme-from-the-terminal-palette)
-15. [`utils`] [`cli-theme`] [`theme`] Lower Pretty on an explicit color depth. [See details](dev/CHANGELOG-DETAILS.md#15-utils-cli-theme-theme-lower-pretty-on-an-explicit-color-depth)
+13. [`modules`] [`storage`] [`fsck`] Read tree nodes in a full fsck check. [See details](dev/CHANGELOG-DETAILS.md#13-modules-storage-fsck-read-tree-nodes-in-a-full-fsck-check)
+14. [`modules`] [`workspace-analyze`] [`cache`] Tell a changed file by its change time and identity in the digest cache. [See details](dev/CHANGELOG-DETAILS.md#14-modules-workspace-analyze-cache-tell-a-changed-file-by-its-change-time-and-identity-in-the-digest-cache)
+15. [`utils`] [`cli-theme`] [`palette`] Draw named colors in the Pretty theme from the terminal palette. [See details](dev/CHANGELOG-DETAILS.md#15-utils-cli-theme-palette-draw-named-colors-in-the-pretty-theme-from-the-terminal-palette)
+16. [`utils`] [`cli-theme`] [`theme`] Lower Pretty on an explicit color depth. [See details](dev/CHANGELOG-DETAILS.md#16-utils-cli-theme-theme-lower-pretty-on-an-explicit-color-depth)
 
 ## Optimized
 

@@ -19,10 +19,11 @@ impl RorolalaStorage {
     /// names chunks the store does not hold. It reads no content, so an object whose bytes changed
     /// is found only by a full check.
     ///
-    /// A full check reads every key the store names and checks the content against the key, which is
-    /// what a read would do. A key already named as a broken manifest or as a content with missing
-    /// chunks is not read again: its content cannot be put back together, and reporting the same
-    /// content twice says nothing more.
+    /// A full check reads every key the store names and checks the stored bytes against the key,
+    /// which is what a read would do. A key stored as a tree node is read with `read_tree`, and
+    /// every other key with `read_content`. A key already named as a broken manifest or as a content
+    /// with missing chunks is not read again: its content cannot be put back together, and reporting
+    /// the same content twice says nothing more.
     ///
     /// Packs are asked about by `packs` and `broken_packs` rather than from what a read
     /// remembers, since a check that can be answered from a memory is not one.
@@ -112,8 +113,14 @@ impl RorolalaStorage {
 
                 report.checked_objects += 1;
 
-                match self.read_content(&key).await {
-                    Ok(_) => {}
+                let checked = if self.holds_tree(&key).await? {
+                    self.read_tree(&key).await.map(|_| ())
+                } else {
+                    self.read_content(&key).await.map(|_| ())
+                };
+
+                match checked {
+                    Ok(()) => {}
                     Err(Error::NotFound(_)) => report.missing.push(key),
                     Err(Error::Corrupt(_)) => report.corrupt.push(key),
                     Err(Error::Malformed) => report.malformed.push(key),
@@ -191,6 +198,22 @@ mod tests {
         assert!(structural.is_clean(), "{structural:?}");
         assert!(structural.checked_manifests > 0);
         assert_eq!(structural.checked_objects, 0);
+
+        let full = store.fsck(FsckOptions { full: true }).await.unwrap();
+        assert!(full.is_clean(), "{full:?}");
+        assert!(full.checked_objects > 0);
+
+        let _ = fs::remove_dir_all(&parent);
+    }
+
+    #[tokio::test]
+    async fn a_full_check_reads_tree_nodes_and_stays_clean() {
+        let (parent, store) = store("tree-node");
+        let key = store.write_tree(b"RLTN full check node").await.unwrap();
+        assert!(store.holds_tree(&key).await.unwrap());
+
+        let structural = store.fsck(FsckOptions::default()).await.unwrap();
+        assert!(structural.is_clean(), "{structural:?}");
 
         let full = store.fsck(FsckOptions { full: true }).await.unwrap();
         assert!(full.is_clean(), "{full:?}");

@@ -99,7 +99,11 @@ call for a `truth@<vault>` name, so a copy that was never fetched reports `not_c
 `WorkspaceScope::truth_layout` reads the fetched copy. The `cxx-layout` program compiles and
 answers again.
 
-### 13. [`modules`] [`workspace-analyze`] [`cache`] Tell a changed file by its change time and identity in the digest cache
+### 13. [`modules`] [`storage`] [`fsck`] Read tree nodes in a full fsck check
+
+`rola fsck --full` now reads a tree node key with `read_tree` instead of the content-only reader, so a healthy store reports clean rather than listing every tree node as missing. A missing, corrupt or malformed tree node is still reported in its matching list. Content keys keep their existing reader, and `storage extract-file` remains content-only.
+
+### 14. [`modules`] [`workspace-analyze`] [`cache`] Tell a changed file by its change time and identity in the digest cache
 
 The digest cache now records a file's change time and the identity the filesystem gives it, and a
 file whose stamp is not older than the cache itself is read again. A write that keeps the file's
@@ -108,13 +112,13 @@ the path clean and leave the change out of a commit. On Windows the change time 
 read through Win32. The first run after this version writes the cache again, because the format
 changed.
 
-### 14. [`utils`] [`cli-theme`] [`palette`] Draw named colors in the Pretty theme from the terminal palette
+### 15. [`utils`] [`cli-theme`] [`palette`] Draw named colors in the Pretty theme from the terminal palette
 
 In the `Pretty` theme, a color named by the palette, `cyan`, `RED` and the rest, is now written as
 the terminal's own sixteen-color entry, so it follows the terminal's theme. A color written as an
 exact code, `#RRGGBB`, is still drawn in 24-bit. The `Simple` and `Text` themes are unchanged.
 
-### 15. [`utils`] [`cli-theme`] [`theme`] Lower Pretty on an explicit color depth
+### 16. [`utils`] [`cli-theme`] [`theme`] Lower Pretty on an explicit color depth
 
 A `COLORTERM` that names a depth below 24-bit lowers a listed terminal to the `Simple` theme. An absent depth leaves the listed terminal at `Pretty`.
 
