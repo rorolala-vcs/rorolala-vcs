@@ -4,9 +4,10 @@
 //! with one version at a time open for writing. `CHANGELOG.md` at the repository root is the
 //! summary generated from it in the same run that changes the details. A draft says what is about to
 //! be written; `write` merges it into the version the workspace is at, `archive` dates that version
-//! and seals it, and `set-version` moves the workspace on to the next one. The shapes they read are
-//! `document` and `draft`; where the files live is `paths`; the version in the manifest is
-//! `manifest`; and every failure a command reports is [`Error`].
+//! and seals it, and `set-version` moves the workspace on to the next one. `solve-conflict` repairs
+//! the conflict markers a merge or rebase leaves in the details, merges both sides and re-typesets
+//! the document. The shapes they read are `document` and `draft`; where the files live is `paths`;
+//! the version in the manifest is `manifest`; and every failure a command reports is [`Error`].
 
 #![deny(missing_docs)]
 #![deny(warnings)]
@@ -26,6 +27,7 @@ use mingling::{
     res::ResExitCode,
 };
 
+mod conflict;
 mod date;
 mod document;
 mod draft;

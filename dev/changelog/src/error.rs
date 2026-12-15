@@ -110,6 +110,13 @@ pub enum Error {
     },
     /// The system clock cannot say what today's UTC date is.
     Clock,
+    /// A changelog file still has malformed or unterminated conflict markers.
+    Conflict {
+        /// The file that holds the markers.
+        path: PathBuf,
+        /// What is wrong with the markers.
+        detail: String,
+    },
 }
 
 impl Error {
@@ -138,7 +145,8 @@ impl Error {
             | Self::NoUnreleased
             | Self::VersionNotNamed
             | Self::UnknownArgument { .. }
-            | Self::Clock => 1,
+            | Self::Clock
+            | Self::Conflict { .. } => 1,
         }
     }
 }
@@ -218,6 +226,9 @@ impl fmt::Display for Error {
                 f,
                 "the system clock is before the Unix epoch, so today's UTC date cannot be read"
             ),
+            Self::Conflict { path, detail } => {
+                write!(f, "{}: unresolved merge conflict: {detail}", path.display())
+            }
         }
     }
 }

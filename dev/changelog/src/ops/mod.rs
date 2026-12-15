@@ -9,6 +9,7 @@ pub mod archive;
 pub mod get_version;
 pub mod render_summary;
 pub mod set_version;
+pub mod solve_conflict;
 pub mod write;
 pub mod write_reset;
 
@@ -24,7 +25,8 @@ use crate::{Error, FailedChangelog, Next, git};
 // what puts them on the way.
 #[allow(clippy::wildcard_imports, clippy::redundant_pub_crate)]
 pub(crate) use {
-    archive::*, get_version::*, render_summary::*, set_version::*, write::*, write_reset::*,
+    archive::*, get_version::*, render_summary::*, set_version::*, solve_conflict::*, write::*,
+    write_reset::*,
 };
 
 /// Refuses a run whose command was left with words it does not know.

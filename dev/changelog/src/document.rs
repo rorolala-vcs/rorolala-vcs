@@ -200,6 +200,57 @@ impl Entry {
             })
             .then_with(|| self.summary.cmp(&other.summary))
     }
+
+    /// Whether `other` names the same entry, regardless of its number or heading level.
+    fn same_identity(&self, other: &Self) -> bool {
+        self.breaking == other.breaking
+            && self.scopes == other.scopes
+            && self.summary == other.summary
+    }
+
+    /// Merges the body of another record of the same entry into this one.
+    ///
+    /// Conflict sides that changed the same entry keep every paragraph either side wrote, while a
+    /// paragraph both sides share is kept once. Paragraphs are separated by a blank line.
+    fn merge_body(&mut self, other: &Self) {
+        let mut ours = paragraphs(&self.body);
+        let theirs = paragraphs(&other.body);
+
+        if ours == theirs {
+            return;
+        }
+
+        for paragraph in theirs {
+            if !ours.contains(&paragraph) {
+                ours.push(paragraph);
+            }
+        }
+
+        self.body = ours.join("\n\n").lines().map(str::to_owned).collect();
+    }
+}
+
+/// The paragraphs of an entry body, split on blank lines.
+fn paragraphs(body: &[String]) -> Vec<String> {
+    let mut paragraphs = Vec::new();
+    let mut current: Vec<&str> = Vec::new();
+
+    for line in body {
+        if line.trim().is_empty() {
+            if !current.is_empty() {
+                paragraphs.push(current.join("\n"));
+                current.clear();
+            }
+        } else {
+            current.push(line);
+        }
+    }
+
+    if !current.is_empty() {
+        paragraphs.push(current.join("\n"));
+    }
+
+    paragraphs
 }
 
 /// The status a version is in, and the date it was sealed on.
@@ -382,6 +433,35 @@ impl Document {
         self.versions[index].body = body.render().lines().map(str::to_owned).collect();
 
         Ok(())
+    }
+
+    /// Merges duplicate version and category sections and puts every entry in its written order.
+    ///
+    /// A merge or rebase conflict can copy both sides of a change into the file, leaving the same
+    /// version heading or category heading twice and two entries numbered alike. Duplicate versions
+    /// and categories are joined, identical entries are dropped, and every category and entry is
+    /// sorted and numbered from one, so the result is the document `render` writes.
+    pub fn normalize(&mut self) {
+        let mut versions: Vec<Version> = Vec::with_capacity(self.versions.len());
+
+        for version in self.versions.drain(..) {
+            if let Some(existing) = versions.iter_mut().find(|current| {
+                current.version == version.version && current.status == version.status
+            }) {
+                existing.body.extend(version.body);
+            } else {
+                versions.push(version);
+            }
+        }
+
+        for version in &mut versions {
+            let mut body = VersionBody::parse(&version.body, version.level);
+            body.merge_categories();
+            body.sort();
+            version.body = body.render().lines().map(str::to_owned).collect();
+        }
+
+        self.versions = versions;
     }
 
     /// Seals the newest version still marked `(Unreleased)` on `date`, and answers its version.
@@ -568,6 +648,30 @@ impl VersionBody {
         self.categories.sort_by_key(|section| section.category);
     }
 
+    /// Joins categories of the same kind and drops duplicate entries.
+    fn merge_categories(&mut self) {
+        let mut categories: Vec<CategorySection> = Vec::new();
+
+        for mut section in self.categories.drain(..) {
+            if let Some(existing) = categories
+                .iter_mut()
+                .find(|current| current.category == section.category)
+            {
+                existing.intro.append(&mut section.intro);
+                existing.outro.append(&mut section.outro);
+                existing.entries.append(&mut section.entries);
+            } else {
+                categories.push(section);
+            }
+        }
+
+        for section in &mut categories {
+            section.merge_entries();
+        }
+
+        self.categories = categories;
+    }
+
     /// Puts the categories and their entries in the order a version writes.
     fn sort(&mut self) {
         self.categories.sort_by_key(|section| section.category);
@@ -668,6 +772,27 @@ impl CategorySection {
         entry.heading_level = entry_level;
         self.entries.push(entry);
         self.sort_entries();
+    }
+
+    /// Joins records of the same entry and drops the ones that repeat another exactly.
+    fn merge_entries(&mut self) {
+        let mut entries: Vec<Entry> = Vec::new();
+
+        for entry in self.entries.drain(..) {
+            if let Some(existing) = entries
+                .iter_mut()
+                .find(|current| current.same_identity(&entry))
+            {
+                existing.merge_body(&entry);
+                if entry.heading_level < existing.heading_level {
+                    existing.heading_level = entry.heading_level;
+                }
+            } else {
+                entries.push(entry);
+            }
+        }
+
+        self.entries = entries;
     }
 
     /// Puts the entries in the order a category writes.
@@ -1303,5 +1428,105 @@ All notable changes.
             super::slug("1. **\\[BREAKING!\\]** [`app`] It's [done]."),
             "1-breaking-app-its-done"
         );
+    }
+
+    #[test]
+    fn normalize_joins_duplicate_categories_and_numbering() {
+        let text = "\
+# 0.5.0 (Unreleased)
+
+## Bugfix
+
+### 12. [`modules`] [`storage`] [`fsck`] Read tree nodes
+
+Body.
+
+## Bugfix
+
+### 12. [`modules`] [`rola-plus-plus`] [`layout`] Read a copy
+
+Body.
+";
+        let mut document = Document::parse(text);
+        document.normalize();
+
+        assert_eq!(
+            document.render(),
+            "\
+# 0.5.0 (Unreleased)
+
+## Bugfix
+
+### 1. [`modules`] [`rola-plus-plus`] [`layout`] Read a copy
+
+Body.
+
+### 2. [`modules`] [`storage`] [`fsck`] Read tree nodes
+
+Body.
+"
+        );
+    }
+
+    #[test]
+    fn normalize_joins_duplicate_versions_and_drops_identical_entries() {
+        let text = "\
+# 0.5.0 (Unreleased)
+
+## Bugfix
+
+### 1. Summary
+
+Body.
+
+# 0.5.0 (Unreleased)
+
+## Feature
+
+### 1. Feature
+
+Body.
+
+## Bugfix
+
+### 2. Summary
+
+Body.
+";
+        let mut document = Document::parse(text);
+        document.normalize();
+        let rendered = document.render();
+
+        assert_eq!(rendered.matches("# 0.5.0 (Unreleased)").count(), 1);
+        assert_eq!(rendered.matches("## Bugfix").count(), 1);
+        assert_eq!(rendered.matches("### 1. Summary").count(), 1);
+        assert!(rendered.contains("## Feature\n\n### 1. Feature"));
+    }
+
+    #[test]
+    fn normalize_merges_both_paragraphs_of_one_entry() {
+        let text = "\
+# 0.5.0 (Unreleased)
+
+## Bugfix
+
+### 1. Same
+
+First.
+
+Second.
+
+### 1. Same
+
+First.
+
+Third.
+";
+        let mut document = Document::parse(text);
+        document.normalize();
+        let rendered = document.render();
+
+        assert_eq!(rendered.matches("### 1. Same").count(), 1);
+        assert!(rendered.contains("First.\n\nSecond.\n\nThird."));
     }
 }

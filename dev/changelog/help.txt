@@ -7,6 +7,7 @@ COMMANDS:
    write-reset            Reset the draft at __CHANGELOG_DRAFT.md
    write                  Merge the draft into dev/CHANGELOG-DETAILS.md and regenerate CHANGELOG.md
    render-summary         Regenerate CHANGELOG.md from dev/CHANGELOG-DETAILS.md
+   solve-conflict         Repair merge or rebase conflict markers in the changelog and re-typeset it
    archive                Date the newest Unreleased section, seal it and regenerate CHANGELOG.md
 
 GLOBAL FLAGS:

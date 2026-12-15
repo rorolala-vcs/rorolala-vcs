@@ -51,8 +51,7 @@ pub fn read(path: &Path) -> Result<(Category, Entry), Error> {
 
     let scopes: Vec<String> = front
         .scope
-        .map(ScopeValue::into_vec)
-        .unwrap_or_default()
+        .map_or_default(ScopeValue::into_vec)
         .into_iter()
         .map(|scope| scope.trim().to_owned())
         .collect();

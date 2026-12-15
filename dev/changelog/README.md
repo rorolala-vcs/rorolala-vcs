@@ -2,7 +2,7 @@
 
 ## Introduction
 
-Edits the changelog, recording what changed in `dev/CHANGELOG-DETAILS.md`, generating `CHANGELOG.md` from it, and moving the workspace version, and is reached as `cargo changelog`.
+Edits the changelog, recording what changed in `dev/CHANGELOG-DETAILS.md`, generating `CHANGELOG.md` from it, and moving the workspace version, and is reached as `cargo changelog`. `solve-conflict` repairs merge and rebase conflict markers in the details, keeps both sides, and re-typesets the entries and summary.
 
 ## Boundary
 
