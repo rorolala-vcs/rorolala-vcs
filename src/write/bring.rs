@@ -100,7 +100,8 @@ pub enum Refusal {
     Unnamed(Uuid),
     /// Something is already at the path the reference was to land at.
     Taken(String),
-    /// This Layout already holds the `Uuid` the reference names.
+    /// This Layout already holds the `Uuid` the reference names at a Layout-level landing, or the
+    /// landing names the tree it is inside.
     Known(String),
     /// The reference names an entry that is not a tree.
     RootNotTree,
@@ -1600,8 +1601,8 @@ impl WriteBringEntry {
 /// as a pattern but not as a usable one. Returns [`Refusal::Unknown`] when a reference names nothing
 /// in `remote`, [`Refusal::Unnamed`] when the landing path cannot be worked out, [`Refusal::Taken`]
 /// when the landing is already something here or another reference of the same run lands there, and
-/// [`Refusal::Known`] when this Layout already holds the `Uuid`, or when it names the tree the
-/// landing is inside.
+/// [`Refusal::Known`] when the landing is at a path of the Layout and this Layout already holds the
+/// `Uuid`, or when the landing names the tree it is inside.
 pub fn resolve(
     remote: &Layout,
     layout: &Layout,
@@ -1630,12 +1631,13 @@ pub fn resolve(
     let mut landings = BTreeSet::new();
 
     for Wanted { id, data, path, .. } in matched {
-        // What is to come in is something this Layout does not hold.
-        if layout.entry(id).is_some() {
+        let inside = inside_tree(root, &path);
+
+        // A landing inside a tree is that tree's business: a Uuid may sit at a Layout path and in a
+        // tree at once, so only a Layout-level landing asks whether the Layout already holds it.
+        if inside.is_none() && layout.entry(id).is_some() {
             return Err(Refusal::Known(id.to_string()));
         }
-
-        let inside = inside_tree(root, &path);
 
         // A place cannot pin the tree that holds it, or a tree above that one: the version it pins
         // would name the structure that names the place, and go on naming it without end.
@@ -3572,6 +3574,46 @@ mod tests {
                 new: id,
             }]
         );
+
+        let _ = std::fs::remove_dir_all(&held);
+        let _ = std::fs::remove_dir_all(&here);
+    }
+
+    /// A landing inside a tree is not refused when the Layout already holds the same `Uuid` at a path
+    /// of its own: the two records are allowed to coexist, and the tree's staging decides the place.
+    #[test]
+    fn a_tree_landing_is_not_refused_when_the_layout_holds_the_uuid() {
+        let (held, here) = two_workspaces("tree-layout-known");
+        let remote = Workspace::locate(&held).unwrap().layout().unwrap();
+
+        let art = here.join("art");
+        std::fs::create_dir_all(art.join(".rola-tree")).unwrap();
+
+        // Passing the same Layout as both sides is a local Layout that already names `a.txt`, the
+        // way tracking the file at the Workspace root does.
+        let wanted = resolve(
+            &remote,
+            &remote,
+            &here,
+            &["a.txt".to_owned()],
+            Some(&art.display().to_string()),
+            false,
+        )
+        .expect("the tree landing is not refused by the Layout's own entry");
+        assert_eq!(wanted.len(), 1);
+        assert_eq!(wanted[0].id, remote.id_of(&path("a.txt")).unwrap());
+        assert_eq!(wanted[0].path.as_str(), "art/a.txt");
+        let inside = wanted[0]
+            .inside
+            .as_ref()
+            .expect("the landing is inside the tree");
+        assert_eq!(inside.tree.root(), normalize(&art));
+        assert_eq!(inside.path, "a.txt");
+
+        assert!(matches!(
+            resolve(&remote, &remote, &here, &["a.txt".to_owned()], None, false,),
+            Err(Refusal::Known(_))
+        ));
 
         let _ = std::fs::remove_dir_all(&held);
         let _ = std::fs::remove_dir_all(&here);

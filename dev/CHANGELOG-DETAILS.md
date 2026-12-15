@@ -398,7 +398,10 @@ content in, so the position names what is in the work rather than a key read aga
 A landing is read against the tree's staged structure and the work, so a path the tree already
 holds, a path below a file or a position, or a place an earlier reference of the run lands at is
 refused before anything is written. A reference that would pin the tree holding the landing, or a
-tree above it, is refused, since the version would name the structure that names the position.
+tree above it, is refused, since the version would name the structure that names the position. A
+landing inside a tree is accepted even when the Layout already names the same `Uuid` at a path of
+its own, since the two records are allowed to coexist; only a Layout-level landing is refused as
+already held.
 
 ### 13. [`app`] [`rola`] [`fs-ops`] Move and copy places trees hold with rola fs-ops
 
