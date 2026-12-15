@@ -53,7 +53,8 @@ pub enum TopKind {
 /// merged into the chain at this level, left to right.
 #[derive(Debug, Clone, Serialize)]
 pub struct LevelView {
-    /// The number of the version this level stands for.
+    /// The number of the version this level is based on; the spine variant produced the version
+    /// numbered one above it.
     pub number: u64,
     /// The spine variant: the one the version points at, or the variant the chain was started at.
     pub variant: VariantView,

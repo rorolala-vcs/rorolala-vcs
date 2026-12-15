@@ -338,6 +338,8 @@ The Workspace root can now be a tree. `rola tree init . --set-name NAME` clears 
 `rola status <FILE>` and `rola vcs-index lookback` now name each row by its version hash.
 `--show-variant-hash` adds the variant hash in a column to the left, and `--json` reports
 `version_hashes` by version number so a script reads the same hash the terminal shows.
+A spine row names the version its variant produced, so the top row names the highest version,
+while a merged variant row names the version it is based on.
 
 `rola bring <HASH> --join <FILE>` accepts a variant hash or a version hash, whole or as a head. A
 version hash names the variant it points at, and the report names that resolved variant. The same

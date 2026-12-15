@@ -194,9 +194,11 @@ fn rows(result: &ResultVcsIndexLookback, options: &Options) -> Vec<Row> {
         }
         if let Some(level) = level {
             produced.insert(number.saturating_add(1), rows.len() + group.len());
+            // The level's number is the version its spine variant is based on; the variant produced
+            // the version numbered one above it.
             let version = result
                 .version_hashes
-                .get(&level.number)
+                .get(&level.number.saturating_add(1))
                 .map_or("", String::as_str);
             group.push(variant_row(&level.variant, version, options, true));
         }
@@ -1128,10 +1130,14 @@ mod tests {
 
     /// The chain a test draws, without a file behind it.
     fn chain(levels: Vec<LevelView>, first: Option<VariantView>) -> ResultVcsIndexLookback {
-        let version_hashes = levels
+        let top = levels
             .iter()
-            .map(|level| (level.number, format!("{:07x}", 0x0100_0000 + level.number)))
-            .chain(first.as_ref().map(|_| (0_u64, "1000000".to_owned())))
+            .map(|level| level.number.saturating_add(1))
+            .chain(first.as_ref().map(|_| 0))
+            .max()
+            .unwrap_or(0);
+        let version_hashes = (0..=top)
+            .map(|version| (version, format!("{:07x}", 0x0100_0000 + version)))
             .collect();
 
         ResultVcsIndexLookback {
@@ -1188,7 +1194,7 @@ mod tests {
             None,
         );
 
-        assert_eq!(shown(&result), ["1000001 o Weicao: Add"]);
+        assert_eq!(shown(&result), ["1000002 o Weicao: Add"]);
     }
 
     #[test]
@@ -1204,7 +1210,7 @@ mod tests {
 
         assert_eq!(
             shown_with(&result, &options),
-            ["a3f1c2d 1000001 o Weicao: Add"]
+            ["a3f1c2d 1000002 o Weicao: Add"]
         );
     }
 
@@ -1231,7 +1237,7 @@ mod tests {
             },
         ];
 
-        assert_eq!(shown(&result), ["1000001 o (dev) Weicao: Add"]);
+        assert_eq!(shown(&result), ["1000002 o (dev) Weicao: Add"]);
     }
 
     /// Two entries with different identities are both named, the local one first.
@@ -1258,7 +1264,7 @@ mod tests {
 
         assert_eq!(
             shown(&result),
-            ["1000001 o (LOCAL:art.psd) (ORIGIN:dev.psd) Weicao: Add"]
+            ["1000002 o (LOCAL:art.psd) (ORIGIN:dev.psd) Weicao: Add"]
         );
     }
 
@@ -1276,7 +1282,7 @@ mod tests {
             uuid: "one".to_owned(),
         }];
 
-        assert_eq!(shown(&result), ["1000001 o (LOCAL) Weicao: Add"]);
+        assert_eq!(shown(&result), ["1000002 o (LOCAL) Weicao: Add"]);
     }
 
     #[test]
@@ -1300,9 +1306,9 @@ mod tests {
         assert_eq!(
             shown(&result),
             [
-                "1000002 o-╮ Weicao: Add",
+                "1000003 o-╮ Weicao: Add",
                 "1000001 | o SmallFox: Fix",
-                "1000001 o-╯ Weicao: Base",
+                "1000002 o-╯ Weicao: Base",
             ]
         );
     }
@@ -1356,12 +1362,12 @@ mod tests {
             shown(&result),
             [
                 "db8118    o   Weicao: fine",
-                "1000004 o |   Weicao: NEXT",
+                "1000005 o |   Weicao: NEXT",
                 "51cfb4  | | o Weicao: ok",
-                "1000003 o-╯ | Weicao: A",
-                "1000002 o---╯ Weicao: track",
-                "1000001 o     Weicao: First Init",
-                "1000000 o     Weicao: OK",
+                "1000004 o-╯ | Weicao: A",
+                "1000003 o---╯ Weicao: track",
+                "1000002 o     Weicao: First Init",
+                "1000001 o     Weicao: OK",
                 "1000000 o     Weicao: First",
             ]
         );
@@ -1417,13 +1423,76 @@ mod tests {
         assert_eq!(
             shown(&result),
             [
-                "1000002 o-╮ Weicao: Merge the appended text",
+                "1000003 o-╮ Weicao: Merge the appended text",
                 "1000001 | o SmallFox: Check the new build",
-                "1000001 o-┤ Weicao: Merge",
+                "1000002 o-┤ Weicao: Merge",
                 "1000000 | o SmallFox: Branch from the first version",
-                "1000000 o | SmallFox: Derive from the read-only copy",
+                "1000001 o | SmallFox: Derive from the read-only copy",
                 "1000000 o-╯ Weicao: Add the first README",
             ]
         );
+    }
+
+    #[test]
+    fn a_real_chain_top_row_names_the_top_version() {
+        use librorolala::vcs::{
+            ComputeBlake3 as _, Creator, Message, VCSIndex, Version, read_chain, short_hash,
+        };
+
+        let dir = std::env::temp_dir().join(format!("rola-cov-graph-real-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let index = VCSIndex::create(dir.clone());
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let creator = Creator::try_from("me").unwrap();
+        let message = Message::try_from("did").unwrap();
+        runtime.block_on(index.write(creator.clone())).unwrap();
+        runtime.block_on(index.write(message.clone())).unwrap();
+        runtime.block_on(index.write(Version::root())).unwrap();
+        let first = Version::root().new_variant(
+            [1_u8; 32],
+            creator.compute_blake3(),
+            message.compute_blake3(),
+        );
+        runtime.block_on(index.write(first.clone())).unwrap();
+        let first_version = first.new_version();
+        runtime
+            .block_on(index.write(first_version.clone()))
+            .unwrap();
+        let second = first_version.new_variant(
+            [2_u8; 32],
+            creator.compute_blake3(),
+            message.compute_blake3(),
+        );
+        runtime.block_on(index.write(second.clone())).unwrap();
+        let second_version_key = runtime.block_on(index.write(second.new_version())).unwrap();
+
+        let lookback = read_chain(&index, &runtime, second_version_key, None).unwrap();
+        let result = ResultVcsIndexLookback {
+            levels: lookback.levels,
+            top: lookback.top,
+            origin: lookback.origin,
+            first: lookback.first,
+            version_hashes: lookback.version_hashes,
+            unjoined: Vec::new(),
+            standing: None,
+            local: None,
+            owner: None,
+            sources: Vec::new(),
+            refs: Vec::new(),
+        };
+
+        let top = *result.version_hashes.keys().max().unwrap();
+        let lines = shown(&result);
+        assert!(lines[0].starts_with(short_hash(&result.version_hashes[&top])));
+        assert!(
+            lines
+                .last()
+                .unwrap()
+                .starts_with(short_hash(&result.version_hashes[&0]))
+        );
+        assert_ne!(result.version_hashes[&top], result.version_hashes[&0]);
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
