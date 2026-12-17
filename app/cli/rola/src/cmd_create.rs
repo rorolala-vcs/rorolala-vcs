@@ -31,6 +31,7 @@ use crate::{
         EC_HELP, EC_NOT_EXIST,
     },
     failure::failure,
+    path_arg::{ARG_PATH, raw_path},
 };
 
 /// Create a store instead of a Workspace.
@@ -67,11 +68,11 @@ pub fn complete_create(ctx: ShellContext) -> Suggest {
 pub fn create(args: EntryCreate) -> Next {
     let (storage, path) = args
         .pick(ARG_STORAGE)
-        .pick_or_route(arg![PathBuf], || ErrorCreatePathNotProvided.to_chain())
+        .pick_or_route(ARG_PATH, || ErrorCreatePathNotProvided.to_chain())
         .to_result()?;
 
     StateCreatePath {
-        path,
+        path: raw_path(path),
         storage: matches!(storage, Flag::Active),
     }
     .into()

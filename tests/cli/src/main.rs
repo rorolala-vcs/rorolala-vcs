@@ -708,6 +708,17 @@ fn creation(
 
     let ran = rola.run(vault, &["--vault", "create", &text(vault)]);
     checked.exits("a path does not name a Vault inside a Vault", &ran, 22);
+
+    let outer = empty.join("relative-create");
+    let inner = outer.join("inner");
+    fs::create_dir_all(&inner).expect("a directory to create from below");
+    let ran = rola.run(&inner, &["create", "../made"]);
+    checked.exits("a creation may name a parent path", &ran, 0);
+    checked.wants(
+        "the created Workspace is beside the run",
+        outer.join("made/.rola/workspace.toml").is_file(),
+        &said(&ran),
+    );
 }
 
 /// What `rola support` says, and what a place stating a newer version makes it say.
@@ -1631,6 +1642,44 @@ fn movement(rola: &Rola, plain: &Path, files: &Path, checked: &mut Checked) {
         !data.join(".rola").exists(),
         &said(&ran),
     );
+
+    // A relative path that starts with `..` is read from the run's directory, not flattened into
+    // the current directory before the command sees it.
+    let above = files.join("above");
+    let inside = above.join("inside");
+    fs::create_dir_all(&inside).expect("a directory to walk out of");
+    let source = above.join("source.txt");
+    fs::write(&source, "above\n").expect("a file above the run");
+
+    let ran = rola.run(&inside, &["fs-ops", "mv", "../source.txt", "./moved.txt"]);
+    checked.exits("a move may name a parent path", &ran, 0);
+    checked.wants(
+        "the moved file comes from above the run",
+        inside.join("moved.txt").is_file() && !source.exists(),
+        &said(&ran),
+    );
+
+    let to_copy = above.join("copy.txt");
+    fs::write(&to_copy, "copy\n").expect("a file above the run to copy");
+    let ran = rola.run(&inside, &["fs-ops", "cp", "../copy.txt", "./copied.txt"]);
+    checked.exits("a copy may name a parent path", &ran, 0);
+    checked.wants(
+        "the copied file comes from above the run",
+        inside.join("copied.txt").is_file() && to_copy.is_file(),
+        &said(&ran),
+    );
+
+    let to_remove = above.join("same.txt");
+    let decoy = inside.join("same.txt");
+    fs::write(&to_remove, "above\n").expect("a file to remove above the run");
+    fs::write(&decoy, "inside\n").expect("a file of the same name in the run");
+    let ran = rola.run(&inside, &["fs-ops", "rm", "../same.txt"]);
+    checked.exits("a removal may name a parent path", &ran, 0);
+    checked.wants(
+        "the removal takes the parent file and leaves the file beside the run",
+        !to_remove.exists() && decoy.is_file(),
+        &said(&ran),
+    );
 }
 
 /// Separate stores: making one, binding it, and writing through it.
@@ -1741,6 +1790,27 @@ fn foreign_storage(rola: &Rola, root: &Path, checked: &mut Checked) {
 
     let ran = rola.run(root, &["create", &text(&ws), "--storage"]);
     checked.exits("a Workspace cannot be made a store", &ran, 93);
+
+    let child = root.join("child");
+    fs::create_dir_all(&child).expect("a directory to make a store from");
+    let ran = rola.run(&child, &["storage", "create", "../relative-store"]);
+    checked.exits("a store may be made beside the run", &ran, 0);
+    checked.wants(
+        "the store is made beside the run",
+        root.join("relative-store/rolast.toml").is_file(),
+        &said(&ran),
+    );
+
+    let write_child = ws.join("write-child");
+    fs::create_dir_all(&write_child).expect("a directory to write from");
+    let write_file = ws.join("nested-write.txt");
+    fs::write(&write_file, "written from a child directory\n").expect("a file to write");
+    let ran = rola.run(
+        &write_child,
+        &["storage", "write-file", "../nested-write.txt"],
+    );
+    checked.exits("a write may name a parent path", &ran, 0);
+    checked.stdout_has("the stored content is named by a hash", &ran, "blake3:");
 }
 
 /// How many files a store directory holds, or none when it is absent.

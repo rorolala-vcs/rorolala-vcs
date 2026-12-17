@@ -4,11 +4,9 @@
 //! result, so a person who is already thinking in stores does not have to leave the namespace to
 //! make one.
 
-use std::path::PathBuf;
-
 use mingling::{
     Routable, ShellContext, Suggest,
-    macros::{arg, buffer, command, completion, help, metadata, r_eprintln, routeify, suggest},
+    macros::{buffer, command, completion, help, metadata, r_eprintln, routeify, suggest},
     metadata::Description,
     picker::EntryPicker,
     res::ResExitCode,
@@ -20,6 +18,7 @@ use crate::Next;
 use crate::cmd_create::{ErrorCreatePathNotProvided, StateCreateStoragePath};
 use crate::complete::positional;
 use crate::exit_codes::EC_HELP;
+use crate::path_arg::{ARG_PATH, raw_path};
 
 #[help(buffer)]
 pub fn help_storage_create(_: EntryStorageCreate, ec: &mut ResExitCode) {
@@ -52,8 +51,8 @@ pub fn complete_storage_create(ctx: ShellContext) -> Suggest {
 #[command(node = "storage.create", entry = EntryStorageCreate, routeify)]
 pub fn storage_create(args: EntryStorageCreate) -> Next {
     let path = args
-        .pick_or_route(arg![PathBuf], || ErrorCreatePathNotProvided.to_chain())
+        .pick_or_route(ARG_PATH, || ErrorCreatePathNotProvided.to_chain())
         .to_result()?;
 
-    StateCreateStoragePath::from(path).into()
+    StateCreateStoragePath::from(raw_path(path)).into()
 }

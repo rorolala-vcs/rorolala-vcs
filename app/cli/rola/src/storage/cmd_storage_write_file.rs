@@ -12,7 +12,7 @@ use mingling::{
     Grouped, LazyRes, Routable, ShellContext, StructuralData, Suggest, Wrap,
     consts::UNMATCHED,
     macros::{
-        arg, buffer, chain, command, completion, help, metadata, r_eprintln, r_println, renderer,
+        buffer, chain, command, completion, help, metadata, r_eprintln, r_println, renderer,
         routeify, suggest,
     },
     metadata::Description,
@@ -32,6 +32,7 @@ use crate::exit_codes::{
     EC_ERR_STORAGE_WRITE_FILE_NO_STORAGE, EC_ERR_STORAGE_WRITE_FILE_NOT_A_FILE, EC_HELP,
 };
 use crate::failure::failure;
+use crate::path_arg::{ARG_PATH, raw_path};
 
 #[help(buffer)]
 pub fn help_storage_write_file(_: EntryStorageWriteFile, ec: &mut ResExitCode) {
@@ -93,7 +94,7 @@ pub fn complete_storage_write_file(ctx: ShellContext) -> Suggest {
 #[command(node = "storage.write-file")]
 pub fn storage_write_file(args: EntryStorageWriteFile) -> Next {
     let picked = args
-        .pick_or_route(arg![PathBuf], || ErrorFileMissing.to_chain())
+        .pick_or_route(ARG_PATH, || ErrorFileMissing.to_chain())
         .pick(&UNMATCHED)
         .to_result();
     let (file, unmatched) = match picked {
@@ -105,7 +106,7 @@ pub fn storage_write_file(args: EntryStorageWriteFile) -> Next {
         return next;
     }
 
-    StateStorageWriteFile::from(file).into()
+    StateStorageWriteFile::from(raw_path(file)).into()
 }
 
 /// The state of storing a file's content.

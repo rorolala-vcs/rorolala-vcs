@@ -72,6 +72,7 @@ mod keys;
 mod lastec;
 mod layout;
 mod pager;
+mod path_arg;
 mod progress;
 mod rebuild;
 mod scratch;

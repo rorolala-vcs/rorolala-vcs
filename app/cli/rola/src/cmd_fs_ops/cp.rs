@@ -16,9 +16,7 @@ use librorolala::write::{FileStates, Journal, LayoutSnapshot};
 use mingling::{
     Grouped, Routable, ShellContext, Suggest,
     consts::UNMATCHED,
-    macros::{
-        arg, buffer, chain, command, completion, help, metadata, r_eprintln, routeify, suggest,
-    },
+    macros::{buffer, chain, command, completion, help, metadata, r_eprintln, routeify, suggest},
     metadata::Description,
     picker::{EntryPicker, value::Flag},
     res::ResExitCode,
@@ -36,6 +34,7 @@ use crate::cmd_fs_ops::{
 };
 use crate::complete::{strip_written, typing_flag};
 use crate::exit_codes::EC_HELP;
+use crate::path_arg::{ARG_PATH, raw_path};
 
 #[help(buffer)]
 pub fn help_fs_ops_cp(_: EntryFsOpsCp, ec: &mut ResExitCode) {
@@ -96,14 +95,14 @@ pub fn complete_fs_ops_cp(ctx: ShellContext) -> Suggest {
 #[command(node = "fs-ops.cp")]
 pub fn fs_ops_cp(args: EntryFsOpsCp) -> Next {
     let picked = args
-        .pick_or_route(arg![PathBuf], || {
+        .pick_or_route(ARG_PATH, || {
             ErrorFsOpsArguments {
                 verb: "cp",
                 needs_to: true,
             }
             .to_chain()
         })
-        .pick_or_route(arg![PathBuf], || {
+        .pick_or_route(ARG_PATH, || {
             ErrorFsOpsArguments {
                 verb: "cp",
                 needs_to: true,
@@ -124,8 +123,8 @@ pub fn fs_ops_cp(args: EntryFsOpsCp) -> Next {
     }
 
     StateFsOpsCp {
-        from,
-        to,
+        from: raw_path(from),
+        to: raw_path(to),
         allow_destroy_workspace: matches!(allow_destroy_workspace, Flag::Active),
         keep_uuid: matches!(keep_uuid, Flag::Active),
     }
