@@ -31,6 +31,7 @@ use librorolala::status::tracked_vault;
 use librorolala::storage::{Blake3Hash, StorageSet};
 use librorolala::vcs::VCSIndex;
 use librorolala::workspace::Workspace;
+use librorolala::write::StagingSnapshot;
 use librorolala::write::entry::Located;
 use librorolala::write::path::local_path;
 use librorolala::write::tweak::{
@@ -598,6 +599,7 @@ fn applied(
     let reporting = Reporting::start(*progress);
     let cancellation = crate::cancel::on_ctrl_c();
     let mut journal = librorolala::write::Journal::open(workspace, "tweak");
+    let trees_before = StagingSnapshot::capture(workspace.get_root(), layout);
     let outcome = tweak::apply_with(
         &request,
         located,
@@ -612,6 +614,7 @@ fn applied(
 
     match outcome {
         Ok(outcome) => {
+            trees_before.record_changes(workspace.get_root(), layout, &mut journal);
             if let Err(error) = journal.finish() {
                 return failed(&state.file, error.to_string());
             }

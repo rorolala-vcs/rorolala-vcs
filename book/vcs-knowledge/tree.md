@@ -188,25 +188,32 @@ A run that settles a position writes each tree's staging state to the journal as
 effect, holding the staged structure, the entry changes and the conflicts before and after the run,
 and the files it rewrites under the path it named as file effects. `rola undo` restores that state
 beside the Layout entries the run wrote, so a confirmed removal, a move or a rename leaves the
-staging area as it was. A file whose work was never in the store is reported when undo cannot write
-it back, and the `.rola-tree` mark a tree position gains or loses with the Layout is not put back by
-undo on its own.
+staging area as it was. `track`, `retrack`, `tweak`, `cut`, `collapse` and `fs-ops mv` or `cp` write
+the same effect for the staging changes they make on tree entries, and a tree commit that clears the
+staging records it too, so undo restores both the tree's Layout version and its staging. A file
+whose work was never in the store is reported when undo cannot write it back, and the `.rola-tree`
+mark a tree position gains or loses with the Layout is not put back by undo on its own.
+
 ## Refreshing positions
 
 A Vault moves the version it holds for a `Uuid` without a tree hearing about it.
 `rola tree refresh-entries` reads the copy of the Vault's Layout the last fetch left in the Workspace
 and compares each position's `Uuid` with that copy. A position whose version moved has the new version's content
 written into the work and its record and projection written into the tree's staging area; the tree's
-version is still committed by `rola track` on the root. A position whose work was changed here is
-reported as blocked and left as it stands, and a `Uuid` the copy names no version for is reported as
-unknown. Work changed at a position inside a pinned tree makes the pinned tree target read modified,
-and every position under it is treated as blocked, so a refresh does not overwrite a change inside a
-pinned tree. A refresh needs a tracked Vault and a copy fetched here.
+version is still committed by `rola track` on the root. When the local store does not hold the
+content the position moves to, a refresh brings it from a bound Vault before writing the work, so an
+ordinary `rola fetch` followed by a refresh writes the new content. A position whose work was changed
+here is reported as blocked and left as it stands, and a `Uuid` the copy names no version for is
+reported as unknown. Work changed at a position inside a pinned tree makes the pinned tree target
+read modified, and every position under it is treated as blocked, so a refresh does not overwrite a
+change inside a pinned tree. A refresh needs a tracked Vault and a copy fetched here.
 
-A position pinning a tree is refreshed from the inside: the version the Vault holds for it is read as
-a structure and the positions in that structure are refreshed in turn. A change there makes a version
-of the inner structure and then a version of each structure that pins it, outward, so the operation
-needs an account to name as the creator, and those versions say `refresh entries`.
+A position pinning a tree is refreshed from the inside first: the version it pins is read as a
+structure and the positions in that structure are refreshed in turn, even when the Vault's Layout
+names no version for the outer position itself. A change there makes a version of the inner
+structure and then a version of each structure that pins it, outward, so the operation needs an
+account to name as the creator, and those versions say `refresh entries`. When nothing inside moved
+and the Vault's Layout names no version for the outer position, the position is reported as unknown.
 
 `rola sync` refreshes every tree the Layout names after a run whose direction includes down, so the
 trees follow the versions the Layout moves to. `--skip-tree-entries` leaves the trees at the versions
@@ -238,7 +245,10 @@ entry still has staged work. `rola fs-ops cp` copies the content and the record:
 Layout already names is refused where the copy lands at a path of the Layout. A tree copied or moved
 into a tree stops being a tree of its own, and a tree position copied out to the Layout leaves a mark.
 A position inside a tree that pins another tree is refused by `mv` at either end and by `cp` at the
-destination before any work moves; `rola align --move` moves it.
+destination before any work moves; `rola align --move` moves it. A destination a move or copy
+involving a tree would overwrite is refused with exit code 111 before any work, staging or Layout
+changes: a place of a tree already taken by its staged structure or by a file, directory or link on
+disk, and a path of the Layout an entry already names when a tree position is the source.
 
 `rola tree init` folds the Layout entries under a directory into the tree's first staged structure as
 positions. An entry with a version becomes a position keeping its `Uuid`, its record and the key it

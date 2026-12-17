@@ -25,6 +25,7 @@ use librorolala::vault::{INDEX_DIR, KEYS_DIR, LAYOUT_DIR, Vault};
 use librorolala::vcs::{Creator, VCSIndex, VCSIndexObject};
 use librorolala::workspace::{Workspace, locate_workspace};
 use librorolala::write::fetch_with::FetchWithRequest;
+use librorolala::write::refresh::RefreshRequest;
 use librorolala::write::request::{Common, Target};
 use librorolala::write::{Cancellation, Labels};
 use rorolala_utils_sandbox::{Guard, command, run};
@@ -72,6 +73,8 @@ async fn main() {
     let eighth = sandbox.join("ws8");
     let ninth = sandbox.join("ws9");
     let tenth = sandbox.join("ws10");
+    let eleventh = sandbox.join("ws11");
+    let twelfth = sandbox.join("ws12");
 
     let mut checked = Checked::default();
 
@@ -82,7 +85,7 @@ async fn main() {
     Workspace::create(&second)
         .unwrap_or_else(|error| panic!("making {}: {error:?}", second.display()));
     for workspace in [
-        &third, &fourth, &fifth, &sixth, &seventh, &eighth, &ninth, &tenth,
+        &third, &fourth, &fifth, &sixth, &seventh, &eighth, &ninth, &tenth, &eleventh, &twelfth,
     ] {
         Workspace::create(workspace)
             .unwrap_or_else(|error| panic!("making {}: {error:?}", workspace.display()));
@@ -1071,6 +1074,135 @@ async fn main() {
 
     primary.stop();
     mirror.stop();
+
+    // A Workspace that refreshes a tree after only an ordinary fetch still gets the content the
+    // Vault moved a position to, and records the version change in the tree's staging area.
+    copy_identity(&auth, &eleventh.join(".rola").join("auth"));
+    run(&mut client(&eleventh, &data, &["account", NAME])).expect_success();
+    run(&mut client(&eleventh, &data, &["bind", &link(ORIGIN, PORT)])).expect_success();
+    copy_identity(&auth, &twelfth.join(".rola").join("auth"));
+    run(&mut client(&twelfth, &data, &["account", NAME])).expect_success();
+    run(&mut client(&twelfth, &data, &["bind", &link(ORIGIN, PORT)])).expect_success();
+
+    fs::create_dir_all(first.join("fresh")).expect("a directory to make a tree of");
+    fs::write(first.join("fresh").join("s.txt"), b"s-one").expect("a position's first save");
+    run(&mut client(
+        &first,
+        &data,
+        &[
+            "track",
+            "fresh/s.txt",
+            "--message",
+            "s one",
+            "--no-editor",
+        ],
+    ))
+    .expect_success();
+    run(&mut client(&first, &data, &["sync"])).expect_success();
+    run(&mut client(
+        &first,
+        &data,
+        &["tree", "init", "fresh", "--force"],
+    ))
+    .expect_success();
+    run(&mut client(
+        &first,
+        &data,
+        &[
+            "track",
+            "fresh",
+            "--message",
+            "tree one",
+            "--no-editor",
+        ],
+    ))
+    .expect_success();
+    run(&mut client(&first, &data, &["sync"])).expect_success();
+
+    run(&mut client(&eleventh, &data, &["fetch"])).expect_success();
+    let said = run(&mut client(&eleventh, &data, &["bring", "fresh"]));
+    checked.wants(
+        "a tree is brought into the refreshing Workspace",
+        said.success(),
+        &format!("it ended with {:?}: {}", said.code, said.stderr.trim()),
+    );
+    checked.wants(
+        "the brought tree holds the position's old content",
+        fs::read(eleventh.join("fresh/s.txt")).is_ok_and(|bytes| bytes == b"s-one"),
+        "the brought tree does not hold the old content",
+    );
+
+    run(&mut client(&twelfth, &data, &["fetch"])).expect_success();
+    let said = run(&mut client(&twelfth, &data, &["bring", "fresh/s.txt"]));
+    checked.wants(
+        "the Layout entry is brought into the advancing Workspace",
+        said.success(),
+        &format!("it ended with {:?}: {}", said.code, said.stderr.trim()),
+    );
+    fs::write(twelfth.join("fresh/s.txt"), b"s-two").expect("a position's second save");
+    run(&mut client(
+        &twelfth,
+        &data,
+        &[
+            "track",
+            "fresh/s.txt",
+            "--message",
+            "s two",
+            "--no-editor",
+        ],
+    ))
+    .expect_success();
+    run(&mut client(&twelfth, &data, &["sync"])).expect_success();
+
+    run(&mut client(&eleventh, &data, &["fetch"])).expect_success();
+    checked.wants(
+        "an ordinary fetch leaves the old content in the work",
+        fs::read(eleventh.join("fresh/s.txt")).is_ok_and(|bytes| bytes == b"s-one"),
+        "an ordinary fetch rewrote the work",
+    );
+
+    let request = RefreshRequest::new(
+        Common {
+            workspace: eleventh.clone(),
+            account: NAME.to_owned(),
+            target: Target::Tracked,
+            offline: false,
+            force: false,
+            concurrency: 1,
+            labels: Labels::default(),
+        },
+        eleventh.join("fresh").display().to_string(),
+    );
+    let refreshed = std::thread::spawn(move || {
+        let progress = rorolala_utils_progress::Progress::silent();
+        let cancellation = Cancellation::default();
+
+        request.run(&progress, &cancellation)
+    })
+    .join()
+    .expect("the refresh thread finished");
+    checked.wants(
+        "a refresh after an ordinary fetch succeeds and moves the position",
+        refreshed.as_ref().is_ok_and(|done| {
+            done.updated == vec!["s.txt".to_owned()]
+                && done.blocked.is_empty()
+                && done.unknown.is_empty()
+        }),
+        &format!("it ended with {refreshed:?}"),
+    );
+    checked.wants(
+        "the refreshed position holds the Vault's new content",
+        fs::read(eleventh.join("fresh/s.txt")).is_ok_and(|bytes| bytes == b"s-two"),
+        "the new content was not written into the work",
+    );
+    let updates = fs::read_to_string(eleventh.join("fresh/.rola-tree/staging/entries"))
+        .unwrap_or_default();
+    checked.wants(
+        "the refresh stages the position's version change",
+        updates.lines().any(|line| line.starts_with("V\ts.txt\t")),
+        &updates,
+    );
+
     origin.stop();
     checked.report();
 }

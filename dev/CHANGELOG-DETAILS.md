@@ -438,6 +438,12 @@ by `mv` at either end and by `cp` at the destination, before any work moves; `ro
 moves such a position. A copy writes the new position or Layout entry at its destination and leaves
 the source as it was; a move takes the source out of the records that held it.
 
+A destination a move or copy involving a tree would overwrite is refused with exit code 111 before
+any work, staging or Layout changes: a place of a tree already taken by its staged structure or by
+a file, directory or link on disk, and a path of the Layout an entry already names when a tree
+position is the source. The staging changes the operation makes on tree entries are journaled, so
+`rola undo` puts them back with the files it moved or copied.
+
 ### 14. [`app`] [`rola`] [`logging`] Add runtime logs with level colours
 
 `rola` writes runtime diagnostics to standard error. A line at `info` is the message alone; a line at another level is headed `Trace:`, `Debug:`, `Warning:` or `Error:`, drawn in the colour of its level: `Trace` cyan, `Debug` gray, `Warning` yellow, `Error` red. `RUST_LOG` selects the level and defaults to `info`: `Debug` and `Trace` stay hidden until it names them, and it selects by target, which a line does not write. `--no-log` turns the diagnostics off, and `--no-color` or a plain theme writes the head without colour.
@@ -546,7 +552,7 @@ were blocked, as `refreshed` and `refresh_blocked`.
 
 ### 23. [`app`] [`rola`] [`track`] Record a place inside a tree with rola track
 
-`rola track <path>` now records a path inside a tree without naming the tree's root. A plain file becomes a new entry with its own `Uuid` and version, and a path that is already an entry moves to the version the run records. The record is written to the tree's staging area under `.rola-tree/staging`, with the entry changes beside it, so `rola tree status` shows the change and the tree's next `rola track` records it in the tree version. A path inside a position that pins another tree makes a version of that pinned tree and moves the position to it. The Layout holds no entry for any of these: the tree is still one entry of the Layout.
+`rola track <path>` now records a path inside a tree without naming the tree's root. A plain file becomes a new entry with its own `Uuid` and version, and a path that is already an entry moves to the version the run records. The record is written to the tree's staging area under `.rola-tree/staging`, with the entry changes beside it, so `rola tree status` shows the change and the tree's next `rola track` records it in the tree version. A path inside a position that pins another tree makes a version of that pinned tree and moves the position to it. The Layout holds no entry for any of these: the tree is still one entry of the Layout. The staging change is journaled, and a tree commit that clears the staging records it too, so `rola undo` takes the staged version back or restores both the old tree version and the staging the commit cleared.
 
 ### 24. [`app`] [`rola`] [`tree`] Draw `rola tree status` with the symbols, counts and hints of `rola status`
 
@@ -584,12 +590,16 @@ committed, and `rola track` on the root still records it.
 
 A position whose work was changed here is reported as blocked and left as it stands, and a `Uuid`
 the copy names no version for is reported as unknown. A position pinning a tree is refreshed from
-the inside: the version the Vault holds for it is read as a structure, its positions are refreshed,
-and a change makes a version of the inner structure and then of each structure that pins it,
-outward. That takes an account to name as the creator, and the versions made say `refresh entries`.
-The command needs a tracked Vault and a copy fetched here, reports the positions it updated,
-blocked and could not name, and exits with 94 for arguments or a run outside a Workspace, 95 for a
-path outside a tree and 99 for a tree or copy it cannot read or write.
+the inside first, even when the Vault's Layout names no version for the outer position: the version
+it pins is read as a structure, its positions are refreshed, and a change makes a version of the
+inner structure and then of each structure that pins it, outward. When nothing inside moved and the
+outer `Uuid` has no version in the copy, the position is reported as unknown. That takes an account
+to name as the creator, and the versions made say `refresh entries`. When the content a position
+moves to is not in the local store, a refresh brings it from a bound Vault before writing the work,
+so an ordinary fetch followed by a refresh succeeds without a fetch of the content. The command
+needs a tracked Vault and a copy fetched here, reports the positions it updated, blocked and could
+not name, and exits with 94 for arguments or a run outside a Workspace, 95 for a path outside a tree
+and 99 for a tree or copy it cannot read or write.
 
 ### 27. [`app`] [`rola-daemon`] [`cfg`] Add `rola-daemon cfg` to read and change the machine's preferences
 
@@ -693,7 +703,10 @@ step with each write.
 The journal now records a tree's staging state as a `tree_staged` effect: the staged structure, the
 entry changes and the conflict list before and after the run. `rola undo` restores that state, so a
 run that took a position out of a tree, moved one or confirmed a rename puts the staging area back as
-it was, beside the Layout entries the same run wrote. A run that rewrites files under the path it
+it was, beside the Layout entries the same run wrote. `track`, `retrack`, `tweak`, `cut`, `collapse`
+and `fs-ops mv` or `cp` record the same effect for the staging changes they make on tree entries, and
+a tree commit that clears the staging records it too, so undo restores both the tree's Layout version
+and its staging. A run that rewrites files under the path it
 named journals them as file effects too. The history reading names the effect
 `tree_staged`, with the tree as its path and `changed` as its state, and the C# record lists that
 kind.
@@ -3241,20 +3254,20 @@ must not be able to make another's materials visible to git.
 This change adds the Rorolala VCS 0.1.0 suite, as follows:
 
 - Added the complete VCS subcommands to the `rola` CLI, including:
-  - VCS subcommands track, retrack, checkin, fetch, sync, pack, status, entries, align, etc. (`app/cli/rola/src/`)
-  - Commands related to `vcs-index`, `storage`, `layout`, and `ownership` (`app/cli/rola/src/vcs_index/`, `app/cli/rola/src/storage/`, `app/cli/rola/src/layout/`, `app/cli/rola/src/cmd_ownership.rs`)
+    - VCS subcommands track, retrack, checkin, fetch, sync, pack, status, entries, align, etc. (`app/cli/rola/src/`)
+    - Commands related to `vcs-index`, `storage`, `layout`, and `ownership` (`app/cli/rola/src/vcs_index/`, `app/cli/rola/src/storage/`, `app/cli/rola/src/layout/`, `app/cli/rola/src/cmd_ownership.rs`)
 - Added new Rust modules, including:
-  - `modules/vcs` (versions, variants, creators, messages, index, and lookback) (`modules/vcs/`)
-  - `modules/status` (status, version graph, merging, and ownership) (`modules/status/`)
-  - `modules/tree-analyze` (scanning, fingerprints, tree diffs, and caching) (`modules/tree-analyze/`)
-  - `modules/chunking` (chunking strategy registry, including the `blend-basic` and `psd-basic` corpora) (`modules/chunking/`)
+    - `modules/vcs` (versions, variants, creators, messages, index, and lookback) (`modules/vcs/`)
+    - `modules/status` (status, version graph, merging, and ownership) (`modules/status/`)
+    - `modules/tree-analyze` (scanning, fingerprints, tree diffs, and caching) (`modules/tree-analyze/`)
+    - `modules/chunking` (chunking strategy registry, including the `blend-basic` and `psd-basic` corpora) (`modules/chunking/`)
 - Added VCS-related remote actions to the daemon, including:
-  - Creating/writing remote entries, fetching layouts, requesting/abandoning ownership, syncing storage and indexes, etc. (`modules/daemon/src/actions/`)
+    - Creating/writing remote entries, fetching layouts, requesting/abandoning ownership, syncing storage and indexes, etc. (`modules/daemon/src/actions/`)
 - Added the desktop-side `RorolalaVCSPlugin`, including:
-  - Commands such as checkin/fetch/sync/track (`app/desktop/Plugins/RorolalaVCSPlugin/CheckinCommand.cs`, `Fetch.cs`, `Sync.cs`, `TrackCommand.cs`, etc.)
-  - Account and ownership operations (`app/desktop/Plugins/RorolalaVCSPlugin/AccountActions.cs`, `OwnershipActions.cs`)
-  - Version graph view, progress panel, and report view (`app/desktop/Plugins/RorolalaVCSPlugin/VersionGraphView.cs`, `ProgressPanel.cs`, `ReportView.cs`)
-  - Sync watching and status badge (`app/desktop/Plugins/RorolalaVCSPlugin/SyncWatcher.cs`, `RorolalaStandingBadge.cs`)
+    - Commands such as checkin/fetch/sync/track (`app/desktop/Plugins/RorolalaVCSPlugin/CheckinCommand.cs`, `Fetch.cs`, `Sync.cs`, `TrackCommand.cs`, etc.)
+    - Account and ownership operations (`app/desktop/Plugins/RorolalaVCSPlugin/AccountActions.cs`, `OwnershipActions.cs`)
+    - Version graph view, progress panel, and report view (`app/desktop/Plugins/RorolalaVCSPlugin/VersionGraphView.cs`, `ProgressPanel.cs`, `ReportView.cs`)
+    - Sync watching and status badge (`app/desktop/Plugins/RorolalaVCSPlugin/SyncWatcher.cs`, `RorolalaStandingBadge.cs`)
 - Added accompanying test projects and i18n resources, including:
-  - Test cases for checkin/fetch/retrack/variants in the test projects `tests/vcs-index`, `tests/vcs-index-remote`, `tests/vcs-index-sync`, `tests/sync-chain`, and `tests/desktop-host` (`tests/`)
-  - i18n resources `cmd_vcs_index*.yml` and `rorolala_vcs/strings.yml` (`app/cli/rola/i18n/`, `app/desktop/Plugins/RorolalaVCSPlugin/i18n/rorolala_vcs/strings.yml`)
+    - Test cases for checkin/fetch/retrack/variants in the test projects `tests/vcs-index`, `tests/vcs-index-remote`, `tests/vcs-index-sync`, `tests/sync-chain`, and `tests/desktop-host` (`tests/`)
+    - i18n resources `cmd_vcs_index*.yml` and `rorolala_vcs/strings.yml` (`app/cli/rola/i18n/`, `app/desktop/Plugins/RorolalaVCSPlugin/i18n/rorolala_vcs/strings.yml`)

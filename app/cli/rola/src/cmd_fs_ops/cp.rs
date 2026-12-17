@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use librorolala::layout::{EntryKind, Layout, LayoutPath, MutableData};
 use librorolala::tree as rola_tree;
 use librorolala::write::entry::{self, Located, Places, Position, Records};
-use librorolala::write::{FileStates, Journal, LayoutSnapshot};
+use librorolala::write::{FileStates, Journal, LayoutSnapshot, StagingSnapshot};
 use mingling::{
     Grouped, Routable, ShellContext, Suggest,
     consts::UNMATCHED,
@@ -82,7 +82,7 @@ pub fn complete_fs_ops_cp(ctx: ShellContext) -> Suggest {
 /// forked at the destination path with a new `Uuid` and the source's own version, so the copy shares
 /// the version and the history and is a separate entry. A copied tree's `.rola-tree/id` is written
 /// with the fork's `Uuid`, or with a fresh one when the tree is marked but the Layout does not name
-/// it. A destination path the copy lands on that already names an entry is replaced. A copy in a
+/// it. A copy between two paths of the Layout replaces the entry the destination path names. A copy in a
 /// git-rola project, or one that leaves the Workspace, changes no Layout, and the filesystem alone
 /// is then what the operation is.
 ///
@@ -221,6 +221,30 @@ pub fn handle_fs_ops_cp(state: StateFsOpsCp) -> Next {
         .into();
     }
 
+    // A destination already holding a file or an entry is refused well before the disk changes, so
+    // neither the work nor the staged record of a tree is overwritten.
+    if let (Some(records), Some(places)) = (records, places)
+        && tree_copy
+    {
+        match cmd_fs_ops::taken(records, places, &to) {
+            Ok(Some(path)) => {
+                return ErrorFsOpsBlocked {
+                    path,
+                    kind: FsOpsBlock::Taken,
+                }
+                .into();
+            }
+            Ok(None) => {}
+            Err(error) => {
+                return ErrorFsOpsFailed {
+                    verb: "cp",
+                    cause: error.to_string(),
+                }
+                .into();
+            }
+        }
+    }
+
     let plan = if same && !tree_copy && cmd_fs_ops::git_rola::project_of(&from).is_none() {
         records.and_then(|records| plan_cp(records, &cwd, &from, &to))
     } else {
@@ -234,6 +258,9 @@ pub fn handle_fs_ops_cp(state: StateFsOpsCp) -> Next {
         .as_ref()
         .filter(|_| same)
         .map(|held| Journal::open(held, "fs-ops cp"));
+    let trees_before = records
+        .filter(|_| journal.is_some())
+        .map(|records| StagingSnapshot::capture(records.root(), records.layout()));
     let before = plan.as_ref().map(|plan| LayoutSnapshot::of(plan.layout));
     let files = plan.as_ref().map_or_else(
         || same.then(|| FileStates::read(&to)),
@@ -289,6 +316,10 @@ pub fn handle_fs_ops_cp(state: StateFsOpsCp) -> Next {
 
         if let (Some(before), Some(plan)) = (before.as_ref(), plan.as_ref()) {
             before.record(&LayoutSnapshot::of(plan.layout), journal);
+        }
+
+        if let (Some(before), Some(records)) = (trees_before.as_ref(), records) {
+            before.record_changes(records.root(), records.layout(), journal);
         }
     }
 

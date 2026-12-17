@@ -31,7 +31,7 @@ use librorolala::layout::{Layout, LayoutPath};
 use librorolala::tree::consts::DATA;
 use librorolala::workspace::{Workspace, locate_workspace};
 use librorolala::write::WriteError;
-use librorolala::write::entry::{self, Places, Records};
+use librorolala::write::entry::{self, Places, Position, Records};
 use mingling::{
     Grouped,
     macros::{arg, buffer, chain, dispatcher, help, metadata, r_eprintln, r_println, renderer},
@@ -433,6 +433,45 @@ pub fn workspace_of(cwd: &Path, disk: &Path) -> Option<Workspace> {
     locate_workspace(&normalize(&resolve(cwd, disk)))
 }
 
+/// The path a move or copy involving a tree would overwrite, when the destination is already taken.
+///
+/// A place of a tree is taken when the tree's staged structure holds anything there, and any
+/// destination is taken when a file, directory or link already sits on disk. A destination path of
+/// the Layout whose entry is already named is taken too, so a place of a tree cannot overwrite it.
+/// A copy between two paths of the Layout keeps its own replacement rule and answers nothing here.
+///
+/// # Errors
+///
+/// Returns [`WriteError::Tree`] when the tree's staged structure cannot be read.
+pub fn taken(
+    records: &Records,
+    places: &Places,
+    disk: &Path,
+) -> Result<Option<String>, WriteError> {
+    if let Position::Entry { tree, path } = &places.to {
+        if entry::place_free(&records.scope(), tree, path)?.is_none() {
+            return Ok(Some(places.to_path.as_str().to_owned()));
+        }
+    } else {
+        let from_tree = matches!(
+            places.from.as_ref().map(|located| &located.position),
+            Some(Position::Entry { .. })
+        );
+        if !from_tree {
+            return Ok(None);
+        }
+        if records.layout().id_of(&places.to_path).is_some() {
+            return Ok(Some(places.to_path.as_str().to_owned()));
+        }
+    }
+
+    if std::fs::symlink_metadata(disk).is_ok() {
+        return Ok(Some(places.to_path.as_str().to_owned()));
+    }
+
+    Ok(None)
+}
+
 /// The Layout paths `disk` is or holds, in the Layout's own order.
 ///
 /// `disk` is read where the run was made, the way `rola track` reads a name; what a Layout names is
@@ -651,6 +690,8 @@ pub enum FsOpsBlock {
     Holds,
     /// A copy would keep a `Uuid` this Layout already names.
     Uuid,
+    /// The destination already holds a file or an entry, which a move or copy does not replace.
+    Taken,
 }
 
 impl Failure for ErrorFsOpsBlocked {
@@ -669,6 +710,7 @@ impl Failure for ErrorFsOpsBlocked {
             FsOpsBlock::Staged => t!("fs_ops.err_blocked_staged", path = self.path),
             FsOpsBlock::Holds => t!("fs_ops.err_blocked_holds", path = self.path),
             FsOpsBlock::Uuid => t!("fs_ops.err_blocked_uuid", path = self.path),
+            FsOpsBlock::Taken => t!("fs_ops.err_blocked_taken", path = self.path),
         };
 
         said.trim().to_string()

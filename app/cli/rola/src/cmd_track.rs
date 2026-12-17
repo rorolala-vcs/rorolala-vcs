@@ -38,7 +38,7 @@ use std::path::Path;
 
 use librorolala::write::track::batch::{Carry, FileKind, Messages, Options, Refusal, Subject};
 use librorolala::write::track::batch::{apply, plan};
-use librorolala::write::{Journal, LayoutSnapshot, WriteError};
+use librorolala::write::{Journal, LayoutSnapshot, StagingSnapshot, WriteError};
 use mingling::{
     Grouped, LazyRes, Routable, ShellContext, Suggest,
     consts::UNMATCHED,
@@ -449,6 +449,7 @@ fn record(
     // writes it. A run that changes nothing writes no journal, the file follows the effects.
     let mut journal = Journal::open(held, "track");
     let before = LayoutSnapshot::of(&layout);
+    let trees_before = StagingSnapshot::capture(held.get_root(), &layout);
 
     let outcome = match apply(&carry, plan, &texts, options, progress, cancellation) {
         Ok(outcome) => outcome,
@@ -460,6 +461,7 @@ fn record(
     }
 
     before.record(&LayoutSnapshot::of(&layout), &mut journal);
+    trees_before.record_changes(held.get_root(), &layout, &mut journal);
 
     if let Err(error) = journal.finish() {
         return track_write_error(error);

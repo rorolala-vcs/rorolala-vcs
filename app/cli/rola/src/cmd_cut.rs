@@ -18,6 +18,7 @@
 
 use librorolala::layout::LayoutPath;
 use librorolala::status::tracked_vault;
+use librorolala::write::StagingSnapshot;
 use librorolala::write::cut::{self, CutOptions, CutRefusal};
 use librorolala::write::entry::Located;
 use librorolala::write::path::local_path;
@@ -306,6 +307,7 @@ pub fn handle_cut(
         strip_join,
     };
     let mut journal = librorolala::write::Journal::open(held, "cut");
+    let trees_before = StagingSnapshot::capture(held.get_root(), &layout);
     let cancellation = crate::cancel::on_ctrl_c();
 
     for (file, path, located, chain) in targets {
@@ -348,6 +350,7 @@ pub fn handle_cut(
         }
     }
 
+    trees_before.record_changes(held.get_root(), &layout, &mut journal);
     if let Err(error) = journal.finish() {
         return failed(&first, error.to_string());
     }

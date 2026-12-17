@@ -2996,6 +2996,222 @@ fn tree_history(rola: &Rola, dir: &Path, checked: &mut Checked) {
         &said(&ran),
     );
 
+    // A tree entry's staging changes are journaled by the command that made them, so undo puts
+    // the staging back and leaves the tree's Layout version alone when the run recorded none.
+    fs::create_dir_all(dir.join("histtree")).expect("a tree to undo in");
+    fs::write(dir.join("histtree/h.txt"), b"one").expect("a file in the tree");
+    let ran = rola.run(dir, &["tree", "init", "histtree"]);
+    checked.exits("the undo tree is made", &ran, 0);
+    let ran = rola.run(
+        dir,
+        &[
+            "track",
+            "histtree/h.txt",
+            "--message",
+            "h one",
+            "--no-editor",
+        ],
+    );
+    checked.exits("the undo tree's entry is staged", &ran, 0);
+    let ran = rola.run(
+        dir,
+        &[
+            "track",
+            "histtree",
+            "--message",
+            "tree one",
+            "--no-editor",
+        ],
+    );
+    checked.exits("the undo tree is recorded", &ran, 0);
+    let version_one = entry_field(rola, dir, "histtree", "version")
+        .expect("the tree's first version");
+
+    fs::write(dir.join("histtree/h.txt"), b"two").expect("the entry's second save");
+    let ran = rola.run(
+        dir,
+        &[
+            "track",
+            "histtree/h.txt",
+            "--message",
+            "h two",
+            "--no-editor",
+        ],
+    );
+    checked.exits("the entry's second version is staged", &ran, 0);
+    let journal = newest_log(dir);
+    checked.wants(
+        "a tree entry track writes a staging journal",
+        journal.contains("\"command\": \"track\"")
+            && journal.contains("\"tree_staged\""),
+        &journal,
+    );
+    let ran = rola.run(dir, &["undo"]);
+    checked.exits("the staged entry version is undone", &ran, 0);
+    let updates = fs::read_to_string(dir.join("histtree/.rola-tree/staging/entries"))
+        .unwrap_or_default();
+    checked.wants(
+        "undo takes the staged entry version back",
+        !updates.contains("h.txt"),
+        &updates,
+    );
+    checked.wants(
+        "undo of a staged entry leaves the tree's Layout version alone",
+        entry_field(rola, dir, "histtree", "version").as_deref()
+            == Some(version_one.as_str()),
+        "the tree's Layout version moved",
+    );
+
+    // A tree commit clears the staging it records, so undo restores both the old tree version and
+    // the staging the commit cleared.
+    let ran = rola.run(
+        dir,
+        &[
+            "track",
+            "histtree/h.txt",
+            "--message",
+            "h two",
+            "--no-editor",
+        ],
+    );
+    checked.exits("the entry's second version is staged again", &ran, 0);
+    let ran = rola.run(
+        dir,
+        &[
+            "track",
+            "histtree",
+            "--message",
+            "tree two",
+            "--no-editor",
+        ],
+    );
+    checked.exits("the second tree version is recorded", &ran, 0);
+    let version_two = entry_field(rola, dir, "histtree", "version")
+        .expect("the tree's second version");
+    checked.wants(
+        "the tree's Layout version moved to the commit",
+        version_two != version_one,
+        "the tree version did not move",
+    );
+    let ran = rola.run(dir, &["undo"]);
+    checked.exits("the tree commit is undone", &ran, 0);
+    checked.wants(
+        "undo restores the tree's Layout version",
+        entry_field(rola, dir, "histtree", "version").as_deref()
+            == Some(version_one.as_str()),
+        "the tree version stayed at the commit's",
+    );
+    let updates = fs::read_to_string(dir.join("histtree/.rola-tree/staging/entries"))
+        .unwrap_or_default();
+    checked.wants(
+        "undo restores the staging the commit cleared",
+        updates.contains("V\th.txt\t"),
+        &updates,
+    );
+
+    // A cleanly committed tree has the staging its commands move.
+    let ran = rola.run(
+        dir,
+        &[
+            "track",
+            "histtree",
+            "--message",
+            "tree two again",
+            "--no-editor",
+        ],
+    );
+    checked.exits("the tree is committed again", &ran, 0);
+    let clean_version = entry_field(rola, dir, "histtree", "version")
+        .expect("the clean tree version");
+
+    let ran = rola.run(
+        dir,
+        &["tweak", "histtree/h.txt", "-d", "adjusted", "--now"],
+    );
+    checked.exits("a tree entry's version is adjusted", &ran, 0);
+    let journal = newest_log(dir);
+    checked.wants(
+        "tweak journals the tree staging change",
+        journal.contains("\"command\": \"tweak\"") && journal.contains("\"tree_staged\""),
+        &journal,
+    );
+    let ran = rola.run(dir, &["undo"]);
+    checked.exits("the tweak is undone", &ran, 0);
+    let updates = fs::read_to_string(dir.join("histtree/.rola-tree/staging/entries"))
+        .unwrap_or_default();
+    checked.wants(
+        "undo of a tweak takes the staged version back",
+        !updates.contains("h.txt"),
+        &updates,
+    );
+    checked.wants(
+        "undo of a tweak leaves the tree version alone",
+        entry_field(rola, dir, "histtree", "version").as_deref()
+            == Some(clean_version.as_str()),
+        "the tree's Layout version moved",
+    );
+
+    let ran = rola.run(dir, &["retrack", "histtree/h.txt", "~1"]);
+    checked.exits("a tree entry's record moves back", &ran, 0);
+    let journal = newest_log(dir);
+    checked.wants(
+        "retrack journals the tree staging change",
+        journal.contains("\"command\": \"retrack\"")
+            && journal.contains("\"tree_staged\""),
+        &journal,
+    );
+    let ran = rola.run(dir, &["undo"]);
+    checked.exits("the retrack is undone", &ran, 0);
+    let updates = fs::read_to_string(dir.join("histtree/.rola-tree/staging/entries"))
+        .unwrap_or_default();
+    checked.wants(
+        "undo of a retrack takes the staged version back",
+        !updates.contains("h.txt"),
+        &updates,
+    );
+    checked.wants(
+        "undo of a retrack puts the work back",
+        fs::read(dir.join("histtree/h.txt")).is_ok_and(|bytes| bytes == b"two"),
+        "the work did not come back",
+    );
+
+    let ran = rola.run(dir, &["cut", "histtree/h.txt", "~1"]);
+    checked.exits("a tree entry's chain is cut", &ran, 0);
+    let journal = newest_log(dir);
+    checked.wants(
+        "cut journals the tree staging change",
+        journal.contains("\"command\": \"cut\"") && journal.contains("\"tree_staged\""),
+        &journal,
+    );
+    let ran = rola.run(dir, &["undo"]);
+    checked.exits("the cut is undone", &ran, 0);
+    let updates = fs::read_to_string(dir.join("histtree/.rola-tree/staging/entries"))
+        .unwrap_or_default();
+    checked.wants(
+        "undo of a cut takes the staged entry back",
+        !updates.contains("h.txt"),
+        &updates,
+    );
+
+    let ran = rola.run(dir, &["collapse", "histtree/h.txt"]);
+    checked.exits("a tree entry's history is folded", &ran, 0);
+    let journal = newest_log(dir);
+    checked.wants(
+        "collapse journals the tree staging change",
+        journal.contains("\"command\": \"collapse\"")
+            && journal.contains("\"tree_staged\""),
+        &journal,
+    );
+    let ran = rola.run(dir, &["undo"]);
+    checked.exits("the fold is undone", &ran, 0);
+    let updates = fs::read_to_string(dir.join("histtree/.rola-tree/staging/entries"))
+        .unwrap_or_default();
+    checked.wants(
+        "undo of a fold takes the staged version back",
+        !updates.contains("h.txt"),
+        &updates,
+    );
+
     let ran = rola.run(dir, &["account", "bob"]);
     checked.exits("the work acts as the account it did before", &ran, 0);
 }
@@ -3187,6 +3403,148 @@ fn tree_moves(rola: &Rola, dir: &Path, checked: &mut Checked) {
         "the refusal says a tree has to be on one side",
         ran.stderr.contains("--keep-uuid"),
         &ran.stderr,
+    );
+
+    // A destination a move or copy involving a tree would overwrite is refused before any work
+    // or record changes.
+    fs::create_dir_all(dir.join("taken")).expect("a tree to refuse overwrites in");
+    for (name, content) in [("e1.txt", "one"), ("e2.txt", "two"), ("p.txt", "plain")] {
+        fs::write(dir.join("taken").join(name), content).expect("a file in the tree");
+    }
+    for args in [
+        vec!["tree", "init", "taken"],
+        vec!["tree", "add", "taken"],
+        vec!["track", "taken", "--message", "base", "--no-editor"],
+    ] {
+        let ran = rola.run(dir, &args);
+        checked.exits("the overwrite tree is prepared", &ran, 0);
+    }
+    for name in ["e1.txt", "e2.txt"] {
+        let ran = rola.run(
+            dir,
+            &[
+                "track",
+                &format!("taken/{name}"),
+                "--message",
+                name,
+                "--no-editor",
+            ],
+        );
+        checked.exits("the tree file becomes an entry", &ran, 0);
+    }
+    let ran = rola.run(
+        dir,
+        &["track", "taken", "--message", "entries", "--no-editor"],
+    );
+    checked.exits("the tree's entries are recorded", &ran, 0);
+    fs::write(dir.join("taken/u.txt"), b"untracked").expect("an untracked file in the tree");
+    fs::create_dir_all(dir.join("taken/box")).expect("a directory in the tree");
+    fs::write(dir.join("taken/box/l.txt"), b"boxed").expect("a file in the container");
+    fs::write(dir.join("l.txt"), b"layout").expect("a Layout file");
+    let ran = rola.run(
+        dir,
+        &["track", "l.txt", "--message", "layout", "--no-editor"],
+    );
+    checked.exits("the file of the Layout is recorded", &ran, 0);
+
+    let layout_before = rola.run(dir, &["layout", "entries", "--json"]).stdout;
+    let staging_before = staging_of(dir, "taken");
+    let cases: Vec<(Vec<&str>, Vec<&str>)> = vec![
+        (
+            vec!["fs-ops", "mv", "taken/e1.txt", "taken/e2.txt"],
+            vec!["taken/e1.txt", "taken/e2.txt"],
+        ),
+        (
+            vec!["fs-ops", "cp", "taken/e1.txt", "taken/e2.txt"],
+            vec!["taken/e1.txt", "taken/e2.txt"],
+        ),
+        (
+            vec!["fs-ops", "mv", "taken/e1.txt", "taken/p.txt"],
+            vec!["taken/e1.txt", "taken/p.txt"],
+        ),
+        (
+            vec!["fs-ops", "cp", "taken/e1.txt", "taken/p.txt"],
+            vec!["taken/e1.txt", "taken/p.txt"],
+        ),
+        (
+            vec!["fs-ops", "mv", "taken/e1.txt", "taken/u.txt"],
+            vec!["taken/e1.txt", "taken/u.txt"],
+        ),
+        (
+            vec!["fs-ops", "cp", "taken/e1.txt", "taken/u.txt"],
+            vec!["taken/e1.txt", "taken/u.txt"],
+        ),
+        (
+            vec!["fs-ops", "mv", "l.txt", "taken/e2.txt"],
+            vec!["l.txt", "taken/e2.txt"],
+        ),
+        (
+            vec!["fs-ops", "cp", "l.txt", "taken/e2.txt"],
+            vec!["l.txt", "taken/e2.txt"],
+        ),
+        (
+            vec!["fs-ops", "mv", "taken/e1.txt", "l.txt"],
+            vec!["taken/e1.txt", "l.txt"],
+        ),
+        (
+            vec!["fs-ops", "cp", "taken/e1.txt", "l.txt"],
+            vec!["taken/e1.txt", "l.txt"],
+        ),
+        (
+            vec!["fs-ops", "mv", "l.txt", "taken/box"],
+            vec!["l.txt", "taken/box/l.txt"],
+        ),
+    ];
+    for (args, files) in cases {
+        let before: Vec<Vec<u8>> = files
+            .iter()
+            .map(|path| fs::read(dir.join(path)).expect("a file before the refusal"))
+            .collect();
+        let ran = rola.run(dir, &args);
+        refusal_keeps(
+            rola,
+            dir,
+            checked,
+            &format!("`{}` is refused", args.join(" ")),
+            &ran,
+            &files,
+            &before,
+            &layout_before,
+            &staging_before,
+        );
+    }
+
+    // The staging a tree move or copy changes is undone with the files it moved.
+    let ran = rola.run(dir, &["fs-ops", "mv", "taken/e1.txt", "taken/moved.txt"]);
+    checked.exits("a tree entry moves to a free path", &ran, 0);
+    let ran = rola.run(dir, &["undo"]);
+    checked.exits("the tree entry move is undone", &ran, 0);
+    checked.wants(
+        "undo puts the moved tree entry back",
+        dir.join("taken/e1.txt").is_file() && !dir.join("taken/moved.txt").exists(),
+        &said(&ran),
+    );
+    let updates = staging_of(dir, "taken").1;
+    checked.wants(
+        "undo restores the staging after a tree move",
+        !updates.contains("e1.txt") && !updates.contains("moved.txt"),
+        &updates,
+    );
+
+    let ran = rola.run(dir, &["fs-ops", "cp", "taken/e1.txt", "taken/copied.txt"]);
+    checked.exits("a tree entry copies to a free path", &ran, 0);
+    let ran = rola.run(dir, &["undo"]);
+    checked.exits("the tree entry copy is undone", &ran, 0);
+    checked.wants(
+        "undo removes the copied tree entry's file",
+        !dir.join("taken/copied.txt").exists() && dir.join("taken/e1.txt").is_file(),
+        &said(&ran),
+    );
+    let updates = staging_of(dir, "taken").1;
+    checked.wants(
+        "undo restores the staging after a tree copy",
+        !updates.contains("copied.txt"),
+        &updates,
     );
 }
 
@@ -5190,6 +5548,63 @@ fn logged_with(dir: &Path, command: &str, needle: &str) -> bool {
         fs::read_to_string(entry.path())
             .is_ok_and(|text| text.contains(&command) && text.contains(needle))
     })
+}
+
+/// The newest journal the Workspace wrote, or the empty string when there is none.
+fn newest_log(dir: &Path) -> String {
+    let mut files: Vec<PathBuf> = fs::read_dir(dir.join(".rola/cache/log"))
+        .map(|entries| entries.flatten().map(|entry| entry.path()).collect())
+        .unwrap_or_default();
+    files.sort();
+
+    files
+        .last()
+        .and_then(|path| fs::read_to_string(path).ok())
+        .unwrap_or_default()
+}
+
+/// The staged structure bytes and entry update text of the tree at `tree`.
+fn staging_of(dir: &Path, tree: &str) -> (Vec<u8>, String) {
+    let root = dir.join(tree).join(".rola-tree/staging");
+
+    (
+        fs::read(root.join("tree")).unwrap_or_default(),
+        fs::read_to_string(root.join("entries")).unwrap_or_default(),
+    )
+}
+
+/// Checks that a refused operation kept every file, the Layout and the tree staging as they were.
+fn refusal_keeps(
+    rola: &Rola,
+    dir: &Path,
+    checked: &mut Checked,
+    question: &str,
+    ran: &Ran,
+    files: &[&str],
+    before: &[Vec<u8>],
+    layout_before: &str,
+    staging_before: &(Vec<u8>, String),
+) {
+    checked.exits(question, ran, 111);
+    for (path, content) in files.iter().zip(before) {
+        checked.wants(
+            &format!("{question}: `{path}` is unchanged"),
+            fs::read(dir.join(path)).ok().as_ref() == Some(content),
+            &said(ran),
+        );
+    }
+    let layout_after = rola.run(dir, &["layout", "entries", "--json"]).stdout;
+    checked.wants(
+        &format!("{question}: the Layout is unchanged"),
+        layout_after == layout_before,
+        &layout_after,
+    );
+    let staging_after = staging_of(dir, "taken");
+    checked.wants(
+        &format!("{question}: the staging is unchanged"),
+        staging_after == *staging_before,
+        &format!("before {staging_before:?}, after {staging_after:?}"),
+    );
 }
 /// Whether an entry of the Layout is recorded under `uuid`, at any path.
 fn entry_named(rola: &Rola, dir: &Path, uuid: &str) -> bool {

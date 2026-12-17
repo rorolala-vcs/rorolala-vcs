@@ -11,7 +11,7 @@ use librorolala::layout::{EntryKind, Layout, LayoutPath};
 use librorolala::tree as rola_tree;
 use librorolala::workspace::{Merging, Workspace};
 use librorolala::write::entry::{self, Located, Places, Position, Records};
-use librorolala::write::{Effect, Journal, LayoutSnapshot};
+use librorolala::write::{Effect, Journal, LayoutSnapshot, StagingSnapshot};
 use mingling::{
     Grouped, Routable, ShellContext, Suggest,
     consts::UNMATCHED,
@@ -290,6 +290,30 @@ pub fn handle_fs_ops_mv(state: StateFsOpsMv) -> Next {
         .into();
     }
 
+    // A destination already holding a file or an entry is refused well before the disk changes, so
+    // neither the work nor the staged record of a tree is overwritten.
+    if let (Some(records), Some(places)) = (records, places)
+        && tree_move
+    {
+        match cmd_fs_ops::taken(records, places, &to) {
+            Ok(Some(path)) => {
+                return ErrorFsOpsBlocked {
+                    path,
+                    kind: FsOpsBlock::Taken,
+                }
+                .into();
+            }
+            Ok(None) => {}
+            Err(error) => {
+                return ErrorFsOpsFailed {
+                    verb: "mv",
+                    cause: error.to_string(),
+                }
+                .into();
+            }
+        }
+    }
+
     let plan = if tree_move {
         None
     } else {
@@ -298,6 +322,9 @@ pub fn handle_fs_ops_mv(state: StateFsOpsMv) -> Next {
             .and_then(|records| plan_mv(records, &cwd, &from, &to, same))
     };
     let mut journal = source.as_ref().map(|held| Journal::open(held, "fs-ops mv"));
+    let trees_before = records
+        .filter(|_| journal.is_some())
+        .map(|records| StagingSnapshot::capture(records.root(), records.layout()));
     let before = plan.as_ref().map(|plan| LayoutSnapshot::of(plan.layout));
 
     // A destination that already names an entry is refused before anything moves: a move that took it
@@ -410,6 +437,12 @@ pub fn handle_fs_ops_mv(state: StateFsOpsMv) -> Next {
             let after = LayoutSnapshot::of(plan.layout);
             before.record(&after, journal);
         }
+    }
+
+    if let (Some(journal), Some(trees_before), Some(records)) =
+        (journal.as_mut(), trees_before.as_ref(), records)
+    {
+        trees_before.record_changes(records.root(), records.layout(), journal);
     }
 
     if let Some(journal) = journal

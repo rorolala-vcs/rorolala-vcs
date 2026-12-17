@@ -18,16 +18,11 @@
 // setting is one of those resources and is taken by reference, which is what the injection gives it.
 #![allow(clippy::too_many_arguments, clippy::trivially_copy_pass_by_ref)]
 
-use std::path::Path;
-
-use librorolala::layout::{EntryKind, Layout};
 use librorolala::status::tracked_vault;
 use librorolala::write::align::{
     Carry, Did, FileEffect, Item, Messages, Mode, MoveKind, Options, Outcome, Refusal, settle,
 };
-use librorolala::write::{
-    Effect, Journal, LayoutSnapshot, StagingState, WriteError, staging_state,
-};
+use librorolala::write::{Effect, Journal, LayoutSnapshot, StagingSnapshot, WriteError};
 use mingling::{
     Grouped, LazyRes, ShellContext, Suggest,
     consts::UNMATCHED,
@@ -338,7 +333,7 @@ pub fn handle_align(
     // or removes. A refused run writes no journal.
     let mut journal = Journal::open(held, "align");
     let before = LayoutSnapshot::of(&layout);
-    let trees_before = tree_states(held.get_root(), &layout);
+    let trees_before = StagingSnapshot::capture(held.get_root(), &layout);
 
     // Content a restore writes comes out of the store, and the store may not hold it: what is
     // missing is asked of the Vaults the Workspace has bound. A run that cannot say which account it
@@ -405,13 +400,7 @@ pub fn handle_align(
     ) {
         before.record(&LayoutSnapshot::of(&layout), &mut journal);
         record_file_effects(&settled.files, &mut journal);
-        for (tree, before_state) in &trees_before {
-            if let Ok(after_state) = staging_state(held.get_root(), tree)
-                && after_state != *before_state
-            {
-                journal.record(Effect::tree_staged(tree, before_state, &after_state));
-            }
-        }
+        trees_before.record_changes(held.get_root(), &layout, &mut journal);
 
         if let Err(error) = journal.finish() {
             return align_write_error(error);
@@ -447,27 +436,6 @@ fn messages() -> Messages {
         not_recorded: t!("align.err_not_recorded").trim().to_owned(),
         unsupported: t!("align.err_tree_unsupported").trim().to_owned(),
     }
-}
-
-/// The raw staging state of every tree the Layout names, by the tree's path in the Layout.
-fn tree_states(root: &Path, layout: &Layout) -> Vec<(String, StagingState)> {
-    let mut states: Vec<(String, StagingState)> = Vec::new();
-
-    for (id, data) in layout.entries() {
-        if data.kind() != EntryKind::Tree {
-            continue;
-        }
-        let Some(path) = layout.path_of(id) else {
-            continue;
-        };
-        let name = path.to_string();
-        if let Ok(state) = staging_state(root, &name) {
-            states.push((name, state));
-        }
-    }
-    states.sort_by(|left, right| left.0.cmp(&right.0));
-
-    states
 }
 
 /// Says what the Vaults handed over while the run worked, in one line.

@@ -585,6 +585,87 @@ pub fn staging_state(root: &Path, tree: &str) -> Result<StagingState, WriteError
     })
 }
 
+/// The staging state of every tree a run could change, as a run found it or left it.
+///
+/// A Layout names the trees a run works with; the root tree stands at `.` when the Workspace holds
+/// one, whether or not the Layout names that path. What a run writes into a tree's staging area is
+/// recorded from the two snapshots of this kind, so `rola undo` can put it back.
+#[derive(Debug, Clone, Default)]
+pub struct StagingSnapshot {
+    trees: BTreeMap<String, StagingState>,
+}
+
+impl StagingSnapshot {
+    /// Reads the staging state of every tree `layout` names and of the root tree when one stands
+    /// there.
+    #[must_use]
+    pub fn capture(root: &Path, layout: &Layout) -> Self {
+        let mut trees = BTreeMap::new();
+
+        for (id, data) in layout.entries() {
+            if data.kind() != EntryKind::Tree {
+                continue;
+            }
+            let Some(path) = layout.path_of(id) else {
+                continue;
+            };
+            let name = path.to_string();
+            if let Ok(state) = staging_state(root, &name) {
+                trees.insert(name, state);
+            }
+        }
+
+        if root.join(MARK).is_dir()
+            && let Ok(state) = staging_state(root, ".")
+        {
+            trees.insert(".".to_owned(), state);
+        }
+
+        Self { trees }
+    }
+
+    /// Records every tree whose staging state changed between `self` and `layout_after`.
+    ///
+    /// The trees compared are the union of the trees the two snapshots name, so a tree whose path
+    /// the Layout stopped or started naming changes as well.
+    pub fn record_changes(&self, root: &Path, layout_after: &Layout, journal: &mut Journal) {
+        let after = Self::capture(root, layout_after);
+        let trees: BTreeSet<&str> = self
+            .trees
+            .keys()
+            .chain(after.trees.keys())
+            .map(String::as_str)
+            .collect();
+
+        for tree in trees {
+            let before = self
+                .trees
+                .get(tree)
+                .cloned()
+                .unwrap_or_else(empty_staging_state);
+            let now = after
+                .trees
+                .get(tree)
+                .cloned()
+                .unwrap_or_else(empty_staging_state);
+
+            if before != now {
+                journal.record(Effect::tree_staged(tree, &before, &now));
+            }
+        }
+    }
+}
+
+/// A staging state with nothing staged, which is what a tree that was not there before or is gone
+/// after holds.
+const fn empty_staging_state() -> StagingState {
+    StagingState {
+        structure: None,
+        conflicts: Vec::new(),
+        entries: None,
+    }
+}
+
 /// Puts a tree's staging area back to `state`.
 ///
 /// The structure and the entry record are written file by file, and the conflicts through the

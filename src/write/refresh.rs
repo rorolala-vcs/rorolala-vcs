@@ -400,15 +400,16 @@ fn refresh_structure(
         };
         let at = at_of(prefix, entry.path());
 
+        if record.is_tree() {
+            let wanted = walk.ctx.copy.entry(record.id());
+            wrote |= refresh_target(walk, record, &at, wanted.as_ref(), direct)?;
+            continue;
+        }
+
         let Some(wanted) = walk.ctx.copy.entry(record.id()) else {
             walk.report.unknown.push(at);
             continue;
         };
-
-        if record.is_tree() {
-            wrote |= refresh_target(walk, record, &at, &wanted, direct)?;
-            continue;
-        }
 
         if wanted.version() == record.version() {
             continue;
@@ -419,6 +420,12 @@ fn refresh_structure(
         }
 
         let key = ensure(walk.ctx, wanted.version())?;
+
+        // A Vault's Layout can move ahead of what a plain fetch brought into the local store, so the
+        // content a position moves to is brought in before it is written over the work.
+        if let Some(sources) = walk.ctx.sources {
+            let _ = sources.bring(walk.ctx.scope.store, &[key]);
+        }
 
         // The record is written after the content, so a run that cannot write one stops before it
         // changes the work: a file whose position was not re-pinned would read as modified.
@@ -452,7 +459,7 @@ fn refresh_target(
     walk: &mut Walk<'_, '_, '_>,
     record: &EntryRecord,
     at: &str,
-    wanted: &MutableData,
+    wanted: Option<&MutableData>,
     direct: bool,
 ) -> Result<bool, WriteError> {
     let projection = *record.projection();
@@ -473,6 +480,12 @@ fn refresh_target(
     if inside? {
         return Ok(true);
     }
+
+    let Some(wanted) = wanted else {
+        walk.report.unknown.push(at.to_owned());
+
+        return Ok(false);
+    };
 
     if wanted.version() == record.version() {
         return Ok(false);
@@ -1244,5 +1257,120 @@ mod tests {
         assert_eq!(done.unknown, vec!["a.psd".to_owned()]);
         assert_eq!(done.tree, "art");
         assert_eq!(Refreshed::default().tree, String::new());
+    }
+
+    /// A tree target the copy names nothing for still refreshes the positions it pins, and the
+    /// version made inside re-pins the parent position.
+    #[test]
+    fn a_tree_target_absent_from_the_copy_still_refreshes_inside() {
+        let held = held("nested-absent");
+        let (old, old_key) = file_version(&held, b"old");
+        let (new, _) = file_version(&held, b"new");
+        let inner =
+            TreeStructure::build(None, [TreeEntry::entry("x.psd", record(8, old, old_key))])
+                .unwrap();
+        let (sub, sub_key) = tree_version(&held, &inner, "the subtree");
+        let outer = TreeStructure::build(
+            None,
+            [TreeEntry::entry(
+                "sub",
+                tree_record_described(&held, 7, sub, sub_key, "the subtree"),
+            )],
+        )
+        .unwrap();
+        tree(&held, "art", outer.entries().to_vec());
+        let (version, _) = tree_version(&held, &outer, "the tree");
+        let layout = held.workspace.layout().unwrap();
+        layout
+            .create_entry(
+                Uuid::from_u128(99),
+                MutableData::new(Some("alice".to_owned()), version, String::new())
+                    .with_kind(EntryKind::Tree),
+            )
+            .unwrap();
+        layout
+            .create_path(&LayoutPath::new("art").unwrap(), Uuid::from_u128(99))
+            .unwrap();
+        fs::create_dir_all(held.dir.join("art/sub")).unwrap();
+        fs::write(held.dir.join("art/sub/x.psd"), b"old").unwrap();
+        copy(&held, &[(8, new)]);
+
+        let copy_dir = held
+            .workspace
+            .readonly_layouts_dir("studio", VAULT_LAYOUT_NAME);
+        let copy_layout = Layout::open(copy_dir).unwrap();
+        let common = Common {
+            workspace: held.dir.clone(),
+            account: String::new(),
+            target: Target::Tracked,
+            offline: true,
+            force: false,
+            concurrency: 1,
+            labels: Labels::default(),
+        };
+        let quiet = watching(&WriteProgress::new());
+        let account = rorolala_auth::Account::from_key_path("alice", "alice.pem");
+        let parts = RefreshParts {
+            workspace: &held.workspace,
+            layout: &layout,
+            index: &held.index,
+            store: &held.store,
+            copy: &copy_layout,
+            account: Some(&account),
+            sources: None,
+            runtime: &held.runtime,
+            common: &common,
+            progress: &quiet,
+        };
+        let results = refresh_many(&parts, &[held.dir.join("art")], &Cancellation::default());
+        let done = results.into_iter().next().unwrap().unwrap();
+
+        assert_eq!(done.updated, vec!["sub/x.psd".to_owned()]);
+        assert_eq!(done.unknown, Vec::<String>::new());
+        assert_eq!(fs::read(held.dir.join("art/sub/x.psd")).unwrap(), b"new");
+        let pinned = staged(&held, "art")
+            .entry("sub")
+            .unwrap()
+            .record()
+            .unwrap()
+            .clone();
+        assert_ne!(pinned.version(), sub);
+        let staged_changes = updates(&held, "art");
+        assert!(
+            staged_changes.contains("V\tsub\t"),
+            "the moved parent is not staged as a version change: {staged_changes}"
+        );
+    }
+
+    /// A tree target the copy names nothing for, with nothing inside it moved either, is reported
+    /// as unknown.
+    #[test]
+    fn a_tree_target_absent_from_the_copy_with_no_inside_change_is_unknown() {
+        let held = held("nested-absent-unchanged");
+        let (old, old_key) = file_version(&held, b"old");
+        let inner =
+            TreeStructure::build(None, [TreeEntry::entry("x.psd", record(8, old, old_key))])
+                .unwrap();
+        let (sub, sub_key) = tree_version(&held, &inner, "the subtree");
+        let outer = TreeStructure::build(
+            None,
+            [TreeEntry::entry(
+                "sub",
+                tree_record_described(&held, 7, sub, sub_key, "the subtree"),
+            )],
+        )
+        .unwrap();
+        tree(&held, "art", outer.entries().to_vec());
+        fs::create_dir_all(held.dir.join("art/sub")).unwrap();
+        fs::write(held.dir.join("art/sub/x.psd"), b"old").unwrap();
+        copy(&held, &[]);
+
+        let done = request(&held, "art")
+            .run(&watching(&WriteProgress::new()), &Cancellation::default())
+            .unwrap();
+
+        assert!(done.unknown.contains(&"sub".to_owned()));
+        assert_eq!(done.updated, Vec::<String>::new());
+        assert_eq!(fs::read(held.dir.join("art/sub/x.psd")).unwrap(), b"old");
     }
 }

@@ -35,7 +35,7 @@ use librorolala::write::retrack::{
     EntryRefusal, Recorded, Recording, Request, RetrackMessages, RetrackOptions, RetrackOutcome,
     RetrackRefusal, TargetRefusal, recording_of, retrack_path, tree_above,
 };
-use librorolala::write::{FileStates, Journal, LayoutSnapshot, WriteError};
+use librorolala::write::{FileStates, Journal, LayoutSnapshot, StagingSnapshot, WriteError};
 use mingling::{
     Grouped, LazyRes, Routable, ShellContext, StructuralData, Suggest,
     consts::UNMATCHED,
@@ -421,6 +421,7 @@ pub fn handle_retrack(
     // the old content over.
     let mut journal = Journal::open(held, "retrack");
     let before = LayoutSnapshot::of(&layout);
+    let trees_before = StagingSnapshot::capture(held.get_root(), &layout);
     let files = FileStates::read(root.join(path.as_str()));
 
     // How the Workspace reaches a Vault and which account it acts as are answered here, before the
@@ -481,6 +482,7 @@ pub fn handle_retrack(
         Ok(outcome) => {
             before.record(&LayoutSnapshot::of(&layout), &mut journal);
             files.record(&mut journal);
+            trees_before.record_changes(held.get_root(), &layout, &mut journal);
 
             if let Err(error) = journal.finish() {
                 return failed(error.to_string());

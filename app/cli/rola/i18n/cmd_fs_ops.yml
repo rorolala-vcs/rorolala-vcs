@@ -127,6 +127,10 @@ fs_ops:
     en: "`%{path}` cannot keep the UUID it copies: this Layout already names it, and one entry has one path"
     zh-CN: "`%{path}` 不能保留被复制的 UUID：本布局已命名它，而一个条目只能有一个路径"
 
+  err_blocked_taken:
+    en: "`%{path}` already holds a file or an entry here, and a move or copy does not replace it"
+    zh-CN: "`%{path}` 此处已有一个文件或条目，移动或复制不会覆盖它"
+
   err_keep_uuid_outside:
     en: --keep-uuid needs a tree on one side
     zh-CN: --keep-uuid 需要有一侧在树内
