@@ -1764,6 +1764,12 @@ fn switch_uuid(
         None => (Uuid::new_v4(), data.clone()),
         Some(entry) => {
             let found = recorded_entry(run, entry, old)?;
+            if found.data.kind() != data.kind() {
+                return Err(RetrackRefusal::Failed(WriteError::Precondition {
+                    what: path.as_str().to_owned(),
+                    reason: "the target records another kind of thing".to_owned(),
+                }));
+            }
 
             (found.id, found.data)
         }
@@ -1926,11 +1932,48 @@ fn retrack_entry(
         data: &located.data,
     };
 
-    match recording {
-        Recording::Fork => entry_fork(run, store, &place),
-        Recording::Version(level) => entry_version(run, store, &place, level, options),
-        Recording::Entry(entry) => entry_switch(run, store, &place, entry, options),
+    let mut merging = Merging::read(run.workspace.get_root());
+    let pending = merging.at(place.id).cloned();
+    if let Some(pending) = &pending {
+        let refuse = match recording {
+            Recording::Fork => !options.force,
+            Recording::Version(_) | Recording::Entry(_) => options.only_index || !options.force,
+        };
+        if refuse {
+            return Err(RetrackRefusal::Merging {
+                path: place.path.as_str().to_owned(),
+                variant: hex(*pending.variant()),
+            });
+        }
     }
+
+    // Only a forced run with a merge waiting reaches here; the variant file is found before the
+    // write, while the tree still names it, and the merge is ended once the write landed.
+    let pending_disk = match &pending {
+        Some(pending) => {
+            let diff = tree_diff_remembering(
+                run.layout,
+                run.workspace,
+                DEFAULT_ALIKE,
+                &IgnoreRuleSet::empty(),
+            )
+            .map_err(|error| internal(error.to_string()))?;
+            Some(variant_disk(run, &merging, &diff.untagged, pending))
+        }
+        None => None,
+    };
+
+    let outcome = match recording {
+        Recording::Fork => entry_fork(run, store, &place)?,
+        Recording::Version(level) => entry_version(run, store, &place, level, options)?,
+        Recording::Entry(entry) => entry_switch(run, store, &place, entry, options)?,
+    };
+
+    if let Some(disk) = pending_disk {
+        end_merge(&mut merging, run.workspace.get_root(), place.id, disk)?;
+    }
+
+    Ok(outcome)
 }
 
 /// Gives the place a fresh `Uuid`, holding the version it records now.
@@ -2179,6 +2222,11 @@ fn entry_dirty(
 
     match place.data.kind() {
         LayoutEntryKind::File => {
+            // A file that is not there is not work of one's own: the target version writes it back,
+            // the way a Layout path's missing file is restored rather than treated as modified.
+            if !disk.exists() {
+                return Ok(false);
+            }
             if !disk.is_file() {
                 return Ok(true);
             }
@@ -2331,6 +2379,10 @@ fn recorded_entry(
                 .as_ref()
                 .and_then(|copy| copy.entry(*id))
                 .or_else(|| run.layout.entry(*id));
+            let source = match source {
+                Some(data) => Some(data),
+                None => tree_position_data(run, *id)?,
+            };
 
             (*id, source)
         }
@@ -2430,6 +2482,10 @@ fn entry_source(
                 .as_ref()
                 .and_then(|copy| copy.entry(*id))
                 .or_else(|| run.layout.entry(*id));
+            let source = match source {
+                Some(data) => Some(data),
+                None => tree_position_data(run, *id)?,
+            };
 
             (*id, source)
         }
@@ -2455,6 +2511,50 @@ fn entry_source(
     }
 
     Ok(EntryFound { id, data })
+}
+
+/// The data a tree position with `id` records, when a tree this Layout names holds one.
+///
+/// A `Uuid` created inside a tree may never enter any Layout, so a lookup that misses both the copy
+/// and the local Layout falls back to the trees the Layout names, in path order. A run with no store
+/// has no positions to read; a tree that cannot be read is a failure rather than an absent target.
+fn tree_position_data(run: &Run<'_>, id: Uuid) -> Result<Option<MutableData>, RetrackRefusal> {
+    let Some(store) = run.store else {
+        return Ok(None);
+    };
+    let scope = Scope {
+        workspace: run.workspace,
+        layout: run.layout,
+        index: run.index,
+        store,
+        runtime: run.runtime,
+    };
+    let mut trees: Vec<LayoutPath> = run
+        .layout
+        .entries()
+        .into_iter()
+        .filter(|(_, data)| data.kind() == LayoutEntryKind::Tree)
+        .filter_map(|(tree_id, _)| run.layout.path_of(tree_id))
+        .collect();
+    trees.sort();
+    let root = normalize(run.workspace.get_root());
+
+    for path in trees {
+        let disk = root.join(path.to_path_buf());
+        let tree = Tree::open(&root, &disk).map_err(|error| {
+            RetrackRefusal::Failed(WriteError::Tree {
+                reason: error.to_string(),
+            })
+        })?;
+        let structure = entry::base_structure(&scope, &tree).map_err(RetrackRefusal::Failed)?;
+        for place in entry::occurrences(&scope, &structure).map_err(RetrackRefusal::Failed)? {
+            if place.record.id() == id {
+                return Ok(Some(place.record.data()));
+            }
+        }
+    }
+
+    Ok(None)
 }
 
 /// The `Uuid` a run that records an entry is to record, and what that entry holds.
@@ -3776,14 +3876,16 @@ fn resolve_hash(text: &str, versions: impl FnOnce() -> Vec<Key>) -> Result<Key, 
 mod tests {
     use std::fs;
 
-    use rorolala_layout::MutableData;
+    use rorolala_layout::{EntryKind, MutableData};
     use rorolala_storage::Key;
     use rorolala_utils_location::Locate as _;
     use rorolala_vault::Vault;
-    use rorolala_workspace::Workspace;
+    use rorolala_workspace::{Merging, Pending, Workspace};
     use uuid::Uuid;
 
-    use crate::tree::{EntryRecord, EntryUpdate, Tree};
+    use crate::tree::{
+        EntryRecord, EntryUpdate, Staging, Tree, TreeEntry, TreeNodes, TreeStructure,
+    };
     use crate::tree_refs::{RefName, TreeRef};
 
     use super::{
@@ -5515,6 +5617,232 @@ mod tests {
             [EntryUpdate::Uuid { old: Some(was), new, .. }]
                 if *was == id && *new == other.id
         ));
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// A tree position's `Uuid` that no Layout entry names is still a target a Layout path can switch
+    /// to, and the Layout path takes the position's version.
+    #[test]
+    fn a_layout_path_switches_to_a_tree_only_uuid() {
+        let dir = tree_workspace("uuid-tree-only");
+        let (position_version, position_id, _) = record_entry(&dir, "tree/a.txt", b"one", "first");
+        let _ = record_tree(&dir, "tree");
+        let workspace = Workspace::locate(&dir).unwrap();
+        fs::write(dir.join("other.txt"), b"other").unwrap();
+        let other = track_file(
+            &workspace,
+            &dir,
+            "other.txt",
+            "alice",
+            "other",
+            TrackOptions::default(),
+        )
+        .unwrap();
+        assert_ne!(other.id, position_id);
+
+        let answer = retrack_at(
+            &entry_request(
+                &dir,
+                "other.txt",
+                &position_id.to_string(),
+                false,
+                false,
+                false,
+                false,
+            ),
+            &WriteProgress::new(),
+            &Cancellation::new(),
+        )
+        .expect("the Layout path records the tree position's entry");
+
+        assert_eq!(answer.from(), other.id.to_string());
+        assert_eq!(answer.to(), position_id.to_string());
+        let layout = workspace.layout().unwrap();
+        let path = rorolala_layout::LayoutPath::new("other.txt").unwrap();
+        let id = layout.id_of(&path).unwrap();
+        assert_eq!(id, position_id);
+        assert_eq!(layout.entry(id).unwrap().version(), position_version);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// A Layout file path cannot record a tree position's `Uuid` when the target is a tree.
+    #[test]
+    fn a_layout_path_cannot_switch_to_a_tree_target() {
+        let dir = tree_workspace("uuid-tree-target");
+        let _ = record_tree(&dir, "tree");
+        let workspace = Workspace::locate(&dir).unwrap();
+        fs::write(dir.join("other.txt"), b"other").unwrap();
+        let other = track_file(
+            &workspace,
+            &dir,
+            "other.txt",
+            "alice",
+            "other",
+            TrackOptions::default(),
+        )
+        .unwrap();
+
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let store = workspace.storage_set().unwrap();
+        let nodes = TreeNodes::from_structure(&TreeStructure::empty()).unwrap();
+        for (_, bytes) in nodes.encoded() {
+            runtime.block_on(store.write_tree(&bytes)).unwrap();
+        }
+        let projection = nodes.root();
+        let target = Uuid::from_u128(900);
+        let record = EntryRecord::of(
+            target,
+            &MutableData::new(
+                Some("alice".to_owned()),
+                *other.version.digest(),
+                String::new(),
+            )
+            .with_kind(EntryKind::Tree),
+            projection,
+        )
+        .unwrap();
+        let staged = TreeStructure::build(None, [TreeEntry::entry("sub", record)]).unwrap();
+        Staging::new(&dir.join("tree"))
+            .write_structure(&staged)
+            .unwrap();
+
+        let error = retrack_at(
+            &entry_request(
+                &dir,
+                "other.txt",
+                &target.to_string(),
+                false,
+                false,
+                false,
+                false,
+            ),
+            &WriteProgress::new(),
+            &Cancellation::new(),
+        )
+        .expect_err("a file path cannot record a tree target");
+        assert!(
+            matches!(error, WriteError::Precondition { .. }),
+            "{error:?}"
+        );
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// A file position whose work is missing restores the target version without `--force`, the
+    /// way a missing Layout path does.
+    #[test]
+    fn a_missing_place_restores_its_target_version() {
+        let dir = tree_workspace("entry-missing");
+        let (first, _, projection) = record_entry(&dir, "tree/a.txt", b"one", "first");
+        let (second, _, _) = record_entry(&dir, "tree/a.txt", b"two", "second");
+        let _ = record_tree(&dir, "tree");
+        fs::remove_file(dir.join("tree/a.txt")).unwrap();
+
+        let answer = retrack_at(
+            &entry_request(&dir, "tree/a.txt", "~1", false, false, false, false),
+            &WriteProgress::new(),
+            &Cancellation::new(),
+        )
+        .expect("a missing place moves back and restores its work");
+
+        assert_eq!(answer.version(), Key::new(first).hex());
+        assert_eq!(fs::read(dir.join("tree/a.txt")).unwrap(), b"one");
+        let record = staged_entry(&dir, "a.txt");
+        assert_eq!(record.version(), first);
+        assert_eq!(record.projection(), &projection);
+        assert!(matches!(
+            staged_updates(&dir).as_slice(),
+            [EntryUpdate::Version { path, old, new, .. }]
+                if path == "a.txt" && *old == second && *new == first
+        ));
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// A missing place moved by `--only-index` still leaves the work alone.
+    #[test]
+    fn a_missing_place_moves_by_index_only_without_writing_work() {
+        let dir = tree_workspace("entry-missing-index");
+        let (first, _, _) = record_entry(&dir, "tree/a.txt", b"one", "first");
+        record_entry(&dir, "tree/a.txt", b"two", "second");
+        fs::remove_file(dir.join("tree/a.txt")).unwrap();
+
+        let answer = retrack_at(
+            &entry_request(&dir, "tree/a.txt", "~1", true, false, false, false),
+            &WriteProgress::new(),
+            &Cancellation::new(),
+        )
+        .expect("a missing place moves by index alone");
+
+        assert!(!answer.switched());
+        assert_eq!(staged_entry(&dir, "a.txt").version(), first);
+        assert!(!dir.join("tree/a.txt").exists());
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// A tree position's retrack respects a pending merge, and a forced run ends it.
+    #[test]
+    fn a_place_of_a_tree_respects_a_pending_merge() {
+        let dir = tree_workspace("entry-merging");
+        let (first, id, _) = record_entry(&dir, "tree/a.txt", b"one", "first");
+        let (second, _, _) = record_entry(&dir, "tree/a.txt", b"two", "second");
+        assert_ne!(first, second);
+
+        let variant = [0xab; 32];
+        let mut merging = Merging::read(&dir);
+        merging.push(Pending::new(id, variant, None));
+        merging.write(&dir).unwrap();
+
+        let expect_merging = |error: WriteError, what: &str| match error {
+            WriteError::Precondition { reason, .. } => {
+                assert!(reason.contains("waiting"), "{what}: {reason}");
+            }
+            other => panic!("{what}: {other:?}"),
+        };
+
+        let error = retrack_at(
+            &entry_request(&dir, "tree/a.txt", "~1", false, false, false, false),
+            &WriteProgress::new(),
+            &Cancellation::new(),
+        )
+        .expect_err("a pending merge refuses a version move");
+        expect_merging(error, "~1");
+
+        let error = retrack_at(
+            &entry_request(&dir, "tree/a.txt", "", true, false, false, false),
+            &WriteProgress::new(),
+            &Cancellation::new(),
+        )
+        .expect_err("a pending merge refuses an index-only move");
+        expect_merging(error, "only-index");
+
+        let error = retrack_at(
+            &entry_request(&dir, "tree/a.txt", "", false, false, false, true),
+            &WriteProgress::new(),
+            &Cancellation::new(),
+        )
+        .expect_err("a pending merge refuses a fork");
+        expect_merging(error, "fork");
+
+        let merging = Merging::read(&dir);
+        assert_eq!(merging.at(id), Some(&Pending::new(id, variant, None)));
+        assert_eq!(fs::read(dir.join("tree/a.txt")).unwrap(), b"two");
+        assert_eq!(staged_entry(&dir, "a.txt").version(), second);
+
+        let answer = retrack_at(
+            &entry_request(&dir, "tree/a.txt", "~1", false, true, false, false),
+            &WriteProgress::new(),
+            &Cancellation::new(),
+        )
+        .expect("a forced run ends the merge");
+
+        assert_eq!(answer.version(), Key::new(first).hex());
+        assert!(Merging::read(&dir).at(id).is_none());
+        assert_eq!(fs::read(dir.join("tree/a.txt")).unwrap(), b"one");
+        assert_eq!(staged_entry(&dir, "a.txt").version(), first);
 
         let _ = fs::remove_dir_all(&dir);
     }

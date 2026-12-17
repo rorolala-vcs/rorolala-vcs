@@ -22,12 +22,12 @@ The answer is therefore as old as the copy. A Workspace that has not fetched sin
 
 The reading has four outcomes:
 
-| Outcome | What it means |
-| --- | --- |
+| Outcome | What it means                                                                                           |
+| ------- | ------------------------------------------------------------------------------------------------------- |
 | Unnamed | The Layout names no entry at the path, the copy was never fetched, or the copy is older than the entry. |
-| Free | The entry is there and no account holds it. |
-| Mine | The account this run acts as holds it. |
-| Held | Another account holds it, and its name is the answer. |
+| Free    | The entry is there and no account holds it.                                                             |
+| Mine    | The account this run acts as holds it.                                                                  |
+| Held    | Another account holds it, and its name is the answer.                                                   |
 
 ## Holding and letting go
 
@@ -47,7 +47,9 @@ The gates are read before any ownership moves:
 - A batch that cannot be done whole is not half done, unless `--allow-partial` says the doable part is worth doing.
 - `--force` moves past the version check. It never moves past the holder.
 
-After a claim or a release, the fetched copy is written with what the Vault agreed to, so the next reading shows the new state.
+After a claim or a release, the fetched copy is written with what the Vault agreed to, so the next reading shows the new state. A `Uuid` that only tree positions hold and that neither the Vault's Layout nor the Workspace's Layout names uses the record its first position carries, ordered by tree path and then position path, as its owner cache: `hold` and `giveup` write the owner straight into every occurrence's staging without asking the Vault, and that first position supplies the version the gates compare against. When a Layout entry names the `Uuid`, that entry decides as before.
+
+A path inside a tree that is not on disk is refused rather than standing for the tree above it. `rola track` applies the same holder rule to a tree position and to a position staged on top of a tree version: another account's holder refuses the run and names the path unless `--force` is given.
 
 The Vault's own doors are `rola layout req-ownership` and `rola layout giveup-ownership`. They move the entry in the Vault's Layout and know nothing about the tree this side is standing on. The two commands above are the ones that read the work as well.
 

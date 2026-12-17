@@ -129,6 +129,20 @@ pub fn record_for(
     data: &MutableData,
     projection: Key,
 ) -> Result<EntryRecord, WriteError> {
+    record_of(scope, id, data, projection)
+}
+
+/// The record `id` at `data` makes, projecting to `projection`, with the pinned description a
+/// tree target keeps beside it.
+///
+/// Every path that builds a position record goes through here so a nested tree target written by
+/// [`write_position`] keeps the description key the same way [`record_for`] and [`write_back`] do.
+fn record_of(
+    scope: &Scope<'_>,
+    id: Uuid,
+    data: &MutableData,
+    projection: Key,
+) -> Result<EntryRecord, WriteError> {
     let pinned = if data.kind() == TargetKind::Tree {
         pinned_description(scope, &projection)?
     } else {
@@ -280,14 +294,7 @@ pub fn write_back_projecting(
                 Some(projection) => projection,
                 None => projection_of(scope, data.version())?,
             };
-            let pinned = if data.kind() == TargetKind::Tree {
-                pinned_description(scope, &projection)?
-            } else {
-                None
-            };
-            let record = EntryRecord::of(located.id, data, projection)
-                .map_err(tree_failure)?
-                .with_pinned_description(pinned);
+            let record = record_of(scope, located.id, data, projection)?;
 
             store(scope, tree, path, record)
         }
@@ -330,7 +337,7 @@ pub fn write_position(
     }
 
     let projection = projection_of(scope, data.version())?;
-    let record = EntryRecord::of(id, data, projection).map_err(tree_failure)?;
+    let record = record_of(scope, id, data, projection)?;
 
     write_inside(scope, tree, at, &record, creator, message)
 }
@@ -1935,5 +1942,79 @@ mod tests {
         let updates = held.tree.staging().entry_updates().unwrap();
         assert_eq!(updates.len(), 1);
         assert_eq!(updates[0].path(), "inner");
+    }
+
+    /// Writing a tree target inside a pinned tree keeps the pinned description the new inner
+    /// version names, so the new outer version scans clean.
+    #[test]
+    fn a_nested_tree_target_keeps_its_pinned_description() {
+        let held = held("nested-tree-target");
+        let inner = TreeStructure::empty();
+        let (old_inner_version, old_inner_root, old_inner_description) =
+            tree_version(&held, &inner, "old inner");
+        let middle = structure([(
+            "inner".to_owned(),
+            EntryRecord::of(
+                Uuid::from_u128(8),
+                &data(old_inner_version, TargetKind::Tree),
+                old_inner_root,
+            )
+            .unwrap()
+            .with_pinned_description(Some(old_inner_description)),
+        )]);
+        let (outer_version, outer_root, outer_description) =
+            tree_version(&held, &middle, "outer version");
+        held.stage(&structure([(
+            "outer".to_owned(),
+            EntryRecord::of(
+                Uuid::from_u128(7),
+                &data(outer_version, TargetKind::Tree),
+                outer_root,
+            )
+            .unwrap()
+            .with_pinned_description(Some(outer_description)),
+        )]));
+
+        fs::create_dir_all(held.dir.join("art/outer/inner")).unwrap();
+        let (new_version, _, new_description) = tree_version(&held, &inner, "new inner");
+        let next = MutableData::new(
+            Some("alice".to_owned()),
+            new_version,
+            "moved inner".to_owned(),
+        )
+        .with_kind(TargetKind::Tree);
+
+        write_position(
+            &held.scope(),
+            &held.tree,
+            "outer/inner",
+            Uuid::from_u128(8),
+            &next,
+            "me",
+            "did",
+        )
+        .unwrap();
+
+        let staged = held.tree.staging().structure().unwrap().unwrap();
+        let outer = staged.entry("outer").unwrap().record().unwrap();
+        assert!(outer.pinned_description().is_some());
+        let outer_inner = held
+            .runtime
+            .block_on(TreeReader::new(&held.store, *outer.projection()).structure())
+            .unwrap();
+        let inner_record = outer_inner.entry("inner").unwrap().record().unwrap();
+        assert_eq!(inner_record.id(), Uuid::from_u128(8));
+        assert_eq!(inner_record.version(), new_version);
+        assert_eq!(inner_record.pinned_description(), Some(&new_description));
+
+        let positions = held
+            .runtime
+            .block_on(rorolala_tree::pinned_positions(&held.store, &staged));
+        let rules = rorolala_tree::TreeRules::workspace(
+            held.tree.root(),
+            rorolala_ignore::IgnoreRuleSet::empty(),
+        );
+        let scanned = held.tree.scan_positions(&positions, &rules, false).unwrap();
+        assert_eq!(scanned.structure.entries(), staged.entries());
     }
 }

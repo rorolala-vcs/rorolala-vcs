@@ -107,20 +107,26 @@ is the same variant written down again and is left out. Lane turns are drawn as 
 a rounded corner rather than one stretched curve, and a merge that meets a lane already drawn
 through the row runs straight into it.
 
-### 14. [`modules`] [`layout`] Refuse a backslash in a path component read from disk
+### 14. [`librorolala`] [`write`] Treat tree positions like Layout entries in hold, giveup, track and retrack
+
+A `Uuid` that only tree positions hold and that neither Layout names now reads its owner from its first position record, ordered by tree path and then position path, and `rola hold` and `rola giveup` write the new owner into every occurrence's staging without a Vault exchange. A missing path inside a tree is refused like a missing Layout path instead of folding to the whole tree, a tree target position checks its work with the tree's own ignore rules, and writing a tree target inside a pinned tree keeps its pinned description.
+
+`rola track` now checks the ownership of tree positions and of positions staged on top of a tree version, `rola retrack` restores a missing tree file the way it restores a missing Layout path, resolves a tree-only position as a `Uuid` target, refuses a target of another kind for a Layout path, and observes a pending merge on a tree position.
+
+### 15. [`modules`] [`layout`] Refuse a backslash in a path component read from disk
 
 `LayoutPath::from_relative` now refuses a component holding a backslash rather than splitting it as
 a separator, so a file whose name holds one on Unix is refused by the commands that read a disk path
 instead of becoming a phantom subdirectory. `rola track` names the fault in `track.err_bad_name` and
 explains that a backslash is a path separator in a tree path.
 
-### 15. [`modules`] [`plinth-host`] [`plugins`] Skip a plugin the file names that discovery does not find
+### 16. [`modules`] [`plinth-host`] [`plugins`] Skip a plugin the file names that discovery does not find
 
 `plugins.json` no longer stops the program when it names a plugin that is not installed. The entry
 is removed and the file is rewritten, and the plugin manager reports which name was dropped. Removing
 a plugin's assembly is enough; the file no longer has to be edited by hand.
 
-### 16. [`modules`] [`rola-plus-plus`] [`layout`] Read a fetched Vault Layout copy again from the C++ layer
+### 17. [`modules`] [`rola-plus-plus`] [`layout`] Read a fetched Vault Layout copy again from the C++ layer
 
 `rola_layout_entries` stopped accepting a compound `truth@<vault>` name and gave the fetched copy
 of a Vault's Layout its own `rola_layout_entries_remote` call. The C++ `LayoutScope` now uses that
@@ -128,11 +134,11 @@ call for a `truth@<vault>` name, so a copy that was never fetched reports `not_c
 `WorkspaceScope::truth_layout` reads the fetched copy. The `cxx-layout` program compiles and
 answers again.
 
-### 17. [`modules`] [`storage`] [`fsck`] Read tree nodes in a full fsck check
+### 18. [`modules`] [`storage`] [`fsck`] Read tree nodes in a full fsck check
 
 `rola fsck --full` now reads a tree node key with `read_tree` instead of the content-only reader, so a healthy store reports clean rather than listing every tree node as missing. A missing, corrupt or malformed tree node is still reported in its matching list. Content keys keep their existing reader, and `storage extract-file` remains content-only.
 
-### 18. [`modules`] [`workspace-analyze`] [`cache`] Tell a changed file by its change time and identity in the digest cache
+### 19. [`modules`] [`workspace-analyze`] [`cache`] Tell a changed file by its change time and identity in the digest cache
 
 The digest cache now records a file's change time and the identity the filesystem gives it, and a
 file whose stamp is not older than the cache itself is read again. A write that keeps the file's
@@ -141,13 +147,13 @@ the path clean and leave the change out of a commit. On Windows the change time 
 read through Win32. The first run after this version writes the cache again, because the format
 changed.
 
-### 19. [`utils`] [`cli-theme`] [`palette`] Draw named colors in the Pretty theme from the terminal palette
+### 20. [`utils`] [`cli-theme`] [`palette`] Draw named colors in the Pretty theme from the terminal palette
 
 In the `Pretty` theme, a color named by the palette, `cyan`, `RED` and the rest, is now written as
 the terminal's own sixteen-color entry, so it follows the terminal's theme. A color written as an
 exact code, `#RRGGBB`, is still drawn in 24-bit. The `Simple` and `Text` themes are unchanged.
 
-### 20. [`utils`] [`cli-theme`] [`theme`] Lower Pretty on an explicit color depth
+### 21. [`utils`] [`cli-theme`] [`theme`] Lower Pretty on an explicit color depth
 
 A `COLORTERM` that names a depth below 24-bit lowers a listed terminal to the `Simple` theme. An absent depth leaves the listed terminal at `Pretty`.
 

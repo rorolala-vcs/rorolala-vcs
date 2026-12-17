@@ -226,6 +226,11 @@ trees follow the versions the Layout moves to. `--skip-tree-entries` leaves the 
 they pin, and a dry run reports without refreshing. A blocked position is reported and not overwritten, and a tree
 that cannot be refreshed is named with its error rather than as a blocked position, without stopping the run.
 
+`rola retrack` on a position follows the Layout path rules: a missing file is restored to the target
+version without `--force`, a `Uuid` target that no Layout names may name a position of a tree this
+Layout names, a Layout path cannot switch to a target of another kind, and a pending merge for the
+position refuses the run unless `--force` is given, with a forced run ending the merge.
+
 ## Creating and moving positions
 
 `rola track <PATH>` on a path inside a tree records that path as a position of the tree: a plain file
@@ -236,6 +241,13 @@ change beside it, and the Layout gains no entry. A path inside a tree is read by
 `.rolaignore`, so naming an ignored path is refused unless `--include-ignored` is given, as
 `tree status` and `align` read it. A plain directory inside a tree does not become a
 position of its own in this version.
+
+A path inside a tree that is not on disk is refused the way a missing Layout path is, and is not
+folded to the tree above it; an existing plain file or directory keeps standing for the tree. `rola
+track` checks the holder of every position it changes and of every position staged on top of a tree
+version it commits, the same way it checks a Layout file: another account's holder refuses the run
+and names the path, a position the Vault's copy names passes only when the copy says this account
+holds it, and `--force` skips the check.
 
 A tree path is split on `/` only: a file name component holding a backslash is refused by `tree add`,
 `tree status` and `track` rather than read as a subdirectory, and a Layout path read from a disk
@@ -290,6 +302,14 @@ records; a place whose work changed refuses the run and is named. A file positio
 the file's digest is its projection, and a tree position's work is clean when its directory scans to
 the structure its projection names. `--force` goes past the version and the work, and never past the
 holder.
+
+A `Uuid` that neither the Vault's Layout nor the local Layout names is held only by its tree
+positions. Its record's owner is the cache ownership is judged against: the first position ordered by
+tree path and then position path answers as the upstream entry, and `rola hold` and `rola giveup`
+write the new owner into every occurrence's staging without a Vault exchange. The version gate
+compares against that first position's version too. The Vault's Layout keeps Layout entries only, so
+no pathless entry is created there for such a `Uuid`. Once either Layout names the `Uuid`, the Layout
+entry answers as the upstream entry again.
 
 What the Vault agrees to is written to every place afterwards: the fetched copy of the Layout for a
 Layout path, and the staging area for each tree position. The tree's version is still the one a run

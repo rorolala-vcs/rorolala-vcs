@@ -194,61 +194,51 @@ pub fn apply(
         return Ok(Outcome::default());
     }
 
-    let ids: Vec<String> = wanted.iter().map(|item| item.id.to_string()).collect();
-    let change = OwnershipChange {
-        name: name.to_owned(),
-        uuids: ids,
-    };
-    let target = target.to_string();
-    let Ok(runtime) = tokio::runtime::Runtime::new() else {
-        return Ok(Outcome {
-            entries: Vec::new(),
-            failed: vec![Refusal::Failed("the runtime could not be made".to_owned())],
-        });
+    let local_owner = match kind {
+        Kind::Hold => Some(account.name()),
+        Kind::Giveup => None,
     };
 
-    let answer = runtime.block_on(async {
-        match kind {
-            Kind::Hold => {
-                action_request_ownership_async(
-                    workspace,
-                    account,
-                    target.clone(),
-                    change.clone(),
-                    progress.clone(),
-                )
-                .await
+    // The Vault's Layout names only Layout entries, so a `Uuid` that only tree positions hold
+    // cannot move through the Vault: its owner is written into the local structures alone.
+    let remote: Vec<Uuid> = wanted
+        .iter()
+        .filter(|item| copy.entry(item.id).is_some())
+        .map(|item| item.id)
+        .collect();
+    let remote_outcomes: Vec<Ownership> = if remote.is_empty() {
+        Vec::new()
+    } else {
+        match exchange(kind, &remote, workspace, account, target, name, progress) {
+            Ok(outcomes) => outcomes,
+            Err(refusal) => {
+                return Ok(Outcome {
+                    entries: Vec::new(),
+                    failed: vec![refusal],
+                });
             }
-            Kind::Giveup => {
-                action_giveup_ownership_async(
-                    workspace,
-                    account,
-                    target.clone(),
-                    change.clone(),
-                    progress.clone(),
-                )
-                .await
-            }
-        }
-    });
-
-    let outcomes: Vec<Ownership> = match answer.map_err(|error| Refusal::Failed(error.to_string()))
-    {
-        Ok(answer) => answer.outcomes(),
-        Err(refusal) => {
-            return Ok(Outcome {
-                entries: Vec::new(),
-                failed: vec![refusal],
-            });
         }
     };
+    let mut remote_outcomes = remote_outcomes.into_iter();
 
     let mut entries = Vec::with_capacity(wanted.len());
     let mut failed = Vec::new();
     let mut changes = Vec::with_capacity(wanted.len());
     let mut moved = Vec::with_capacity(wanted.len());
 
-    for (item, outcome) in wanted.into_iter().zip(outcomes) {
+    for item in wanted {
+        let outcome = if copy.entry(item.id).is_some() {
+            let Some(outcome) = remote_outcomes.next() else {
+                failed.push(Refusal::Failed(
+                    "the Vault answered fewer entries than were asked".to_owned(),
+                ));
+
+                continue;
+            };
+            outcome
+        } else {
+            Ownership::Owner(local_owner.clone())
+        };
         let shown = item
             .occurrences
             .iter()
@@ -284,6 +274,55 @@ pub fn apply(
     failed.extend(write_owners(workspace, kind, &moved, account));
 
     Ok(Outcome { entries, failed })
+}
+
+/// The Vault's answer for the entries its Layout copy names, in the order asked for.
+fn exchange(
+    kind: Kind,
+    remote: &[Uuid],
+    workspace: &Workspace,
+    account: &Account,
+    target: &VaultAddress,
+    name: &str,
+    progress: &Progress,
+) -> Result<Vec<Ownership>, Refusal> {
+    let ids: Vec<String> = remote.iter().map(Uuid::to_string).collect();
+    let change = OwnershipChange {
+        name: name.to_owned(),
+        uuids: ids,
+    };
+    let target = target.to_string();
+    let runtime = tokio::runtime::Runtime::new()
+        .map_err(|_| Refusal::Failed("the runtime could not be made".to_owned()))?;
+
+    let answer = runtime.block_on(async {
+        match kind {
+            Kind::Hold => {
+                action_request_ownership_async(
+                    workspace,
+                    account,
+                    target.clone(),
+                    change.clone(),
+                    progress.clone(),
+                )
+                .await
+            }
+            Kind::Giveup => {
+                action_giveup_ownership_async(
+                    workspace,
+                    account,
+                    target.clone(),
+                    change.clone(),
+                    progress.clone(),
+                )
+                .await
+            }
+        }
+    });
+
+    answer
+        .map_err(|error| Refusal::Failed(error.to_string()))
+        .map(|answer| answer.outcomes())
 }
 
 /// Writes the owner each move came to into every position it names, in each tree's staging.
@@ -434,13 +473,17 @@ pub fn plan(
             continue;
         };
         let first_path = first.path.clone();
-        let Some(upstream) = copy.entry(id) else {
+        let places = occurrences_of(scope.as_ref(), layout, workspace, id)?;
+        let upstream = match copy.entry(id) {
+            Some(upstream) => Some(upstream),
+            None if layout.entry(id).is_none() => position_upstream(&places),
+            None => None,
+        };
+        let Some(upstream) = upstream else {
             failed.push(Refusal::Upstream(first_path));
 
             continue;
         };
-
-        let places = occurrences_of(scope.as_ref(), layout, workspace, id)?;
 
         let settled = if options.force {
             Ok(())
@@ -533,8 +576,10 @@ fn target_of(
         )));
     }
 
-    // A plain path of a tree holds no `Uuid` of its own and stands for the tree.
-    if let Some(inside) = entry::tree_of(root, path)
+    // A plain path of a tree holds no `Uuid` of its own and stands for the tree, but only when
+    // the work is there: a missing path is refused rather than folded into the whole tree.
+    if root.join(path.to_path_buf()).exists()
+        && let Some(inside) = entry::tree_of(root, path)
         && let Some(at) = inside.tree.layout_path().ok()
         && let Some(id) = layout.id_of(&at)
         && let Some(data) = layout.entry(id)
@@ -610,6 +655,29 @@ fn beneath(
     }
 
     Ok(found)
+}
+
+/// The record a `Uuid` without a Layout entry uses as its upstream, when only positions hold it.
+///
+/// The Vault's Layout keeps Layout entries only, so a `Uuid` created inside a tree never gets one
+/// there, while the status reading already takes the record's owner when the local Layout does not
+/// name it. The first position by tree path and then position path supplies the version and the
+/// owner to judge against; no position carrying a record leaves the `Uuid` with no upstream.
+fn position_upstream(places: &[Occurrence]) -> Option<MutableData> {
+    let mut first: Option<((String, String), MutableData)> = None;
+    for place in places {
+        let Position::Entry { tree, path } = &place.position else {
+            return None;
+        };
+        let record = place.record.as_ref()?;
+        let tree_path = tree.layout_path().ok()?;
+        let key = (tree_path.as_str().to_owned(), path.clone());
+        if first.as_ref().is_none_or(|(seen, _)| key < *seen) {
+            first = Some((key, record.data()));
+        }
+    }
+
+    first.map(|(_, data)| data)
 }
 
 /// Every place `id` sits: the Layout path and every position of every tree, nested ones included.
@@ -743,8 +811,12 @@ pub fn expand(workspace: &Workspace, cwd: &Path, names: &[String]) -> Result<Vec
             continue;
         }
 
-        // A name inside a tree is one path of the work: what it stands for is the plan's to read.
+        // A name inside a tree is one path of the work: what it stands for is the plan's to read,
+        // and a name that is not on disk is refused the way a missing Layout path is.
         if entry::tree_of(&root, &path).is_some() {
+            if !disk.exists() {
+                return Err(given.clone());
+            }
             paths.insert(path, true);
             continue;
         }
@@ -1633,11 +1705,11 @@ fn content_matches(
         else {
             return false;
         };
-        let rules = TreeRules::empty(rules.clone());
+        let rules = TreeRules::workspace(disk, rules.clone());
         let positions = scope
             .runtime
             .block_on(pinned_positions(scope.store, &inner));
-        let Ok(scanned) = scan_positions(disk, &rules, &Cache::empty(), &positions, true) else {
+        let Ok(scanned) = scan_positions(disk, &rules, &Cache::empty(), &positions, false) else {
             return false;
         };
 
@@ -1778,9 +1850,10 @@ mod tests {
 
     use rorolala_layout::{EntryKind, Layout, LayoutPath, MutableData};
     use rorolala_storage::Key;
-    use rorolala_tree::{EntryRecord, Staging, TreeEntry, TreeStructure};
+    use rorolala_tree::{EntryRecord, FileMode, Staging, TreeEntry, TreeStructure};
     use rorolala_utils_location::Locate as _;
     use rorolala_utils_progress::Progress;
+    use rorolala_vcs::{ComputeBlake3, Creator, Message, VCSIndex, Version};
     use rorolala_workspace::Workspace;
     use rorolala_workspace_analyze::{TreeDiff, fingerprint};
     use uuid::Uuid;
@@ -2182,6 +2255,8 @@ mod tests {
         ));
     }
 
+    /// A name outside or under a tree that is not there is refused, while an existing plain path
+    /// under a tree is kept.
     #[test]
     fn a_name_outside_or_missing_is_refused() {
         let root = scratch("outside");
@@ -2193,6 +2268,46 @@ mod tests {
         assert!(expand(&workspace, &root, &[outside.to_str().unwrap().to_owned()]).is_err());
         let missing = root.join("missing.psd");
         assert!(expand(&workspace, &root, &[missing.to_str().unwrap().to_owned()]).is_err());
+
+        let tree = root.join("main");
+        fs::create_dir_all(tree.join("plain-dir")).unwrap();
+        Staging::new(&tree).ensure_store().unwrap();
+        assert!(expand(&workspace, &root, &["main/missing.psd".to_owned()]).is_err());
+        let named = expand(&workspace, &root, &["main/plain-dir".to_owned()]).unwrap();
+        assert_eq!(named.len(), 1);
+        assert_eq!(named[0].path.as_str(), "main/plain-dir");
+
+        let layout = Layout::open(root.join("layout")).unwrap();
+        let copy = Layout::open(root.join("copy")).unwrap();
+        for held in [&layout, &copy] {
+            lay(
+                held,
+                Uuid::from_u128(601),
+                "main",
+                [0; 32],
+                None,
+                EntryKind::Tree,
+            );
+        }
+        let (wanted, refused, _) = plan(
+            Kind::Hold,
+            Options::default(),
+            &workspace,
+            &layout,
+            &copy,
+            "me",
+            &naming(&[("main/missing.psd", true)]),
+            None,
+            &rorolala_ignore::IgnoreRuleSet::empty(),
+            &Cancellation::new(),
+        )
+        .unwrap();
+        assert!(wanted.is_empty());
+        assert!(
+            refused.iter().any(
+                |refusal| matches!(refusal, Refusal::Path(path) if path == "main/missing.psd")
+            )
+        );
 
         let _ = fs::remove_file(&outside);
         let _ = fs::remove_dir_all(&root);
@@ -2361,6 +2476,41 @@ mod tests {
             key,
         )
         .expect("a record")
+    }
+
+    /// The record of `id` at `version`, held by `owner` and projecting to what `key` names.
+    fn owned_pin(id: u128, version: [u8; 32], owner: Option<&str>, key: Key) -> EntryRecord {
+        EntryRecord::of(
+            Uuid::from_u128(id),
+            &MutableData::new(owner.map(str::to_owned), version, String::new()),
+            key,
+        )
+        .expect("a record")
+    }
+
+    /// A version whose variant names `storage` as what the version holds.
+    fn version_of(root: &Path, storage: [u8; 32]) -> [u8; 32] {
+        let index = VCSIndex::create(root.join(".rola/index"));
+        let runtime = tokio::runtime::Runtime::new().expect("a runtime");
+        let creator = Creator::try_from("me").expect("a creator");
+        let message = Message::try_from("did").expect("a message");
+        runtime
+            .block_on(index.write(Version::root()))
+            .expect("the root version");
+        let variant = Version::root().new_variant(
+            storage,
+            creator.compute_blake3(),
+            message.compute_blake3(),
+        );
+        runtime.block_on(index.write(creator)).expect("the creator");
+        runtime.block_on(index.write(message)).expect("the message");
+        runtime
+            .block_on(index.write(variant.clone()))
+            .expect("the variant");
+        let version = variant.new_version();
+        let key = runtime.block_on(index.write(version)).expect("the version");
+
+        *key.digest()
     }
 
     /// The same `Uuid` at the Layout and at two trees: a giveup judges every place it sits.
@@ -2552,6 +2702,376 @@ mod tests {
             refused
                 .iter()
                 .any(|refusal| matches!(refusal, Refusal::Version(path) if path == "ta/doc.psd"))
+        );
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    /// A `Uuid` only tree positions hold is held and given up without a Vault exchange, through the
+    /// record its first position carries.
+    #[test]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "one scenario: plan and apply a hold, then plan and apply a giveup"
+    )]
+    fn a_tree_only_position_is_held_and_given_up_without_the_vault() {
+        let root = scratch("tree-only");
+        Workspace::create(&root).unwrap();
+        let workspace = Workspace::locate(&root).unwrap();
+        let layout = Layout::open(root.join("layout")).unwrap();
+        let copy = Layout::open(root.join("copy")).unwrap();
+        fs::create_dir_all(root.join("t")).unwrap();
+        let work = root.join("t").join("x.psd");
+        fs::write(&work, b"x").unwrap();
+        let key = Key::new(fingerprint::read(&work).unwrap().digest());
+        let version = version_of(&root, *key.digest());
+        let id = Uuid::from_u128(401);
+        tree_holding(
+            &root,
+            "t",
+            vec![("x.psd".to_owned(), owned_pin(401, version, None, key))],
+        );
+        for held in [&layout, &copy] {
+            lay(
+                held,
+                Uuid::from_u128(402),
+                "t",
+                [1; 32],
+                None,
+                EntryKind::Tree,
+            );
+        }
+        let named = naming(&[("t/x.psd", true)]);
+
+        let (wanted, refused, _) = plan(
+            Kind::Hold,
+            Options::default(),
+            &workspace,
+            &layout,
+            &copy,
+            "me",
+            &named,
+            None,
+            &rorolala_ignore::IgnoreRuleSet::empty(),
+            &Cancellation::new(),
+        )
+        .unwrap();
+        assert_eq!(wanted.len(), 1);
+        assert_eq!(wanted[0].id, id);
+        assert!(refused.is_empty(), "{refused:?}");
+
+        let account = rorolala_auth::Account::from_key_path("me", root.join("key.pem"));
+        let target =
+            rorolala_protocol::VaultAddress::from(std::net::SocketAddr::from(([127, 0, 0, 1], 1)));
+        let outcome = apply(
+            Kind::Hold,
+            wanted,
+            &workspace,
+            &copy,
+            &account,
+            &target,
+            "hold",
+            &Progress::silent(),
+            &Cancellation::new(),
+        )
+        .unwrap();
+        assert!(outcome.failed.is_empty(), "{:?}", outcome.failed);
+        assert_eq!(outcome.entries.len(), 1);
+        assert_eq!(outcome.entries[0].owner.as_deref(), Some("me"));
+        let staged = Staging::new(&root.join("t")).structure().unwrap().unwrap();
+        assert_eq!(
+            staged
+                .entry("x.psd")
+                .unwrap()
+                .record()
+                .unwrap()
+                .data()
+                .owner(),
+            Some("me")
+        );
+
+        let (wanted, refused, _) = plan(
+            Kind::Giveup,
+            Options::default(),
+            &workspace,
+            &layout,
+            &copy,
+            "me",
+            &named,
+            Some(&TreeDiff::default()),
+            &rorolala_ignore::IgnoreRuleSet::empty(),
+            &Cancellation::new(),
+        )
+        .unwrap();
+        assert_eq!(wanted.len(), 1);
+        assert!(refused.is_empty(), "{refused:?}");
+        let outcome = apply(
+            Kind::Giveup,
+            wanted,
+            &workspace,
+            &copy,
+            &account,
+            &target,
+            "giveup",
+            &Progress::silent(),
+            &Cancellation::new(),
+        )
+        .unwrap();
+        assert!(outcome.failed.is_empty(), "{:?}", outcome.failed);
+        assert_eq!(outcome.entries.len(), 1);
+        assert_eq!(outcome.entries[0].owner, None);
+        let staged = Staging::new(&root.join("t")).structure().unwrap().unwrap();
+        assert_eq!(
+            staged
+                .entry("x.psd")
+                .unwrap()
+                .record()
+                .unwrap()
+                .data()
+                .owner(),
+            None
+        );
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    /// A `Uuid` only positions hold still reads its holder from the record: another account blocks a
+    /// claim and refuses a release.
+    #[test]
+    fn a_tree_only_position_reads_another_holder() {
+        let root = scratch("tree-holder");
+        Workspace::create(&root).unwrap();
+        let workspace = Workspace::locate(&root).unwrap();
+        let layout = Layout::open(root.join("layout")).unwrap();
+        let copy = Layout::open(root.join("copy")).unwrap();
+        fs::create_dir_all(root.join("t")).unwrap();
+        let work = root.join("t").join("x.psd");
+        fs::write(&work, b"x").unwrap();
+        let key = Key::new(fingerprint::read(&work).unwrap().digest());
+        let version = version_of(&root, *key.digest());
+        tree_holding(
+            &root,
+            "t",
+            vec![(
+                "x.psd".to_owned(),
+                owned_pin(401, version, Some("alice"), key),
+            )],
+        );
+        for held in [&layout, &copy] {
+            lay(
+                held,
+                Uuid::from_u128(402),
+                "t",
+                [1; 32],
+                None,
+                EntryKind::Tree,
+            );
+        }
+        let named = naming(&[("t/x.psd", true)]);
+
+        let (wanted, refused, _) = plan(
+            Kind::Hold,
+            Options::default(),
+            &workspace,
+            &layout,
+            &copy,
+            "me",
+            &named,
+            None,
+            &rorolala_ignore::IgnoreRuleSet::empty(),
+            &Cancellation::new(),
+        )
+        .unwrap();
+        assert!(wanted.is_empty());
+        assert!(matches!(
+            refused.as_slice(),
+            [Refusal::Taken { path, owner }] if path == "t/x.psd" && owner == "alice"
+        ));
+
+        let (wanted, refused, _) = plan(
+            Kind::Giveup,
+            Options::default(),
+            &workspace,
+            &layout,
+            &copy,
+            "me",
+            &named,
+            Some(&TreeDiff::default()),
+            &rorolala_ignore::IgnoreRuleSet::empty(),
+            &Cancellation::new(),
+        )
+        .unwrap();
+        assert!(wanted.is_empty());
+        assert!(matches!(
+            refused.as_slice(),
+            [Refusal::NotHeld { path, owner: Some(owner) }] if path == "t/x.psd" && owner == "alice"
+        ));
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    /// Two positions of the same `Uuid` at different versions refuse a release that is not forced.
+    #[test]
+    fn a_tree_only_position_pinned_at_two_versions_refuses_a_release() {
+        let root = scratch("tree-versions");
+        Workspace::create(&root).unwrap();
+        let workspace = Workspace::locate(&root).unwrap();
+        let layout = Layout::open(root.join("layout")).unwrap();
+        let copy = Layout::open(root.join("copy")).unwrap();
+        let key_a = projects(&root, "pinned-a", b"a");
+        let key_b = projects(&root, "pinned-b", b"b");
+        let version_a = version_of(&root, *key_a.digest());
+        let version_b = version_of(&root, *key_b.digest());
+        for (at, tree_id, name, content, version, key) in [
+            ("ta", 501_u128, "x.psd", b"a".as_slice(), version_a, key_a),
+            ("tb", 502_u128, "y.psd", b"b".as_slice(), version_b, key_b),
+        ] {
+            fs::create_dir_all(root.join(at)).unwrap();
+            fs::write(root.join(at).join(name), content).unwrap();
+            tree_holding(
+                &root,
+                at,
+                vec![(name.to_owned(), owned_pin(503, version, Some("me"), key))],
+            );
+            for held in [&layout, &copy] {
+                lay(
+                    held,
+                    Uuid::from_u128(tree_id),
+                    at,
+                    [2; 32],
+                    None,
+                    EntryKind::Tree,
+                );
+            }
+        }
+        let named = naming(&[("ta/x.psd", true)]);
+
+        let (wanted, refused, _) = plan(
+            Kind::Giveup,
+            Options::default(),
+            &workspace,
+            &layout,
+            &copy,
+            "me",
+            &named,
+            Some(&TreeDiff::default()),
+            &rorolala_ignore::IgnoreRuleSet::empty(),
+            &Cancellation::new(),
+        )
+        .unwrap();
+
+        assert!(wanted.is_empty());
+        assert!(
+            refused
+                .iter()
+                .any(|refusal| matches!(refusal, Refusal::Version(path) if path == "tb/y.psd")),
+            "{refused:?}"
+        );
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    /// Writes `structure` into the workspace's store and answers the key of its root node.
+    fn hold_tree_nodes(workspace: &Workspace, structure: &TreeStructure) -> Key {
+        let runtime = tokio::runtime::Runtime::new().expect("a runtime");
+        let store = workspace.storage_set().expect("a store");
+        let nodes = rorolala_tree::TreeNodes::from_structure(structure).expect("nodes");
+        for (_, bytes) in nodes.encoded() {
+            runtime.block_on(store.write_tree(&bytes)).unwrap();
+        }
+
+        nodes.root()
+    }
+
+    /// A tree target position is clean when the only work the tree's own rules leave out is a file
+    /// it ignores, and the same file unignored is a change.
+    #[test]
+    fn a_tree_target_position_uses_the_tree_rules() {
+        let root = scratch("tree-rules");
+        Workspace::create(&root).unwrap();
+        let workspace = Workspace::locate(&root).unwrap();
+        let layout = Layout::open(root.join("layout")).unwrap();
+        let copy = Layout::open(root.join("copy")).unwrap();
+        fs::create_dir_all(root.join("grove").join("sub")).unwrap();
+        let ignore = root.join("grove/sub/.rolaignore");
+        fs::write(&ignore, "*.tmp\n").unwrap();
+        let keep = root.join("grove/sub/keep.txt");
+        fs::write(&keep, b"keep").unwrap();
+        fs::write(root.join("grove/sub/extra.tmp"), b"extra").unwrap();
+        let inner = TreeStructure::build(
+            None,
+            [
+                TreeEntry::file(
+                    ".rolaignore",
+                    FileMode::Regular,
+                    Key::new(fingerprint::read(&ignore).unwrap().digest()),
+                ),
+                TreeEntry::file(
+                    "keep.txt",
+                    FileMode::Regular,
+                    Key::new(fingerprint::read(&keep).unwrap().digest()),
+                ),
+            ],
+        )
+        .unwrap();
+        let projection = hold_tree_nodes(&workspace, &inner);
+        let position = EntryRecord::of(
+            Uuid::from_u128(701),
+            &MutableData::new(Some("me".to_owned()), [7; 32], String::new())
+                .with_kind(EntryKind::Tree),
+            projection,
+        )
+        .unwrap();
+        tree_holding(&root, "grove", vec![("sub".to_owned(), position)]);
+        for held in [&layout, &copy] {
+            lay(
+                held,
+                Uuid::from_u128(702),
+                "grove",
+                [0; 32],
+                Some("me"),
+                EntryKind::Tree,
+            );
+        }
+        let named = naming(&[("grove/sub", true)]);
+
+        let (wanted, refused, _) = plan(
+            Kind::Giveup,
+            Options::default(),
+            &workspace,
+            &layout,
+            &copy,
+            "me",
+            &named,
+            Some(&TreeDiff::default()),
+            &rorolala_ignore::IgnoreRuleSet::empty(),
+            &Cancellation::new(),
+        )
+        .unwrap();
+        assert_eq!(wanted.len(), 1);
+        assert_eq!(wanted[0].id, Uuid::from_u128(701));
+        assert!(refused.is_empty(), "{refused:?}");
+
+        fs::write(root.join("grove/sub/extra.txt"), b"kept").unwrap();
+        let (wanted, refused, _) = plan(
+            Kind::Giveup,
+            Options::default(),
+            &workspace,
+            &layout,
+            &copy,
+            "me",
+            &named,
+            Some(&TreeDiff::default()),
+            &rorolala_ignore::IgnoreRuleSet::empty(),
+            &Cancellation::new(),
+        )
+        .unwrap();
+        assert!(wanted.is_empty());
+        assert!(
+            refused
+                .iter()
+                .any(|refusal| matches!(refusal, Refusal::Changed(path) if path == "grove/sub")),
+            "{refused:?}"
         );
 
         let _ = fs::remove_dir_all(&root);

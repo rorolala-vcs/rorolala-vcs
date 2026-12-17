@@ -1032,10 +1032,20 @@ pub mod batch {
                 reason: error.to_string(),
             })?;
             let selected: BTreeSet<&str> = prepared.iter().map(|file| file.path.as_str()).collect();
-            let blocked: Vec<String> = unowned
+            let mut blocked: Vec<String> = unowned
                 .into_iter()
                 .filter(|path| selected.contains(path.as_str()))
                 .collect();
+            let copy = crate::status::vault_copy(carry.workspace);
+            for file in &prepared {
+                if file.entry.is_none() {
+                    continue;
+                }
+                let record_owner = file.data.as_ref().and_then(|data| data.owner());
+                if super::position_blocked(copy.as_ref(), file.id, record_owner, carry.creator) {
+                    blocked.push(file.path.as_str().to_owned());
+                }
+            }
 
             if !blocked.is_empty() {
                 return Err(Refusal::Unowned { paths: blocked }.into());
@@ -1125,7 +1135,58 @@ pub mod batch {
                 })
                 .collect();
             let copy = crate::status::vault_copy(carry.workspace);
-            let blocked = super::trees_held_elsewhere(&held, copy.as_ref(), carry.creator);
+            let mut blocked = super::trees_held_elsewhere(&held, copy.as_ref(), carry.creator);
+            for change in &trees {
+                let Some(staged) =
+                    change
+                        .tree
+                        .staging()
+                        .structure()
+                        .map_err(|error| WriteError::Tree {
+                            reason: error.to_string(),
+                        })?
+                else {
+                    continue;
+                };
+                let recorded = runtime
+                    .block_on(change.tree.recorded_structure(
+                        carry.layout,
+                        carry.index,
+                        carry.store,
+                    ))
+                    .map_err(|error| WriteError::Tree {
+                        reason: error.to_string(),
+                    })?;
+                let Some(tree_path) = change.tree.layout_path().ok() else {
+                    continue;
+                };
+
+                for entry in staged.entries() {
+                    let Some(record) = entry.record() else {
+                        continue;
+                    };
+                    let unchanged = recorded
+                        .entry(entry.path())
+                        .and_then(|recorded| recorded.record())
+                        .is_some_and(|was| was == record);
+                    if unchanged {
+                        continue;
+                    }
+                    if super::position_blocked(
+                        copy.as_ref(),
+                        record.id(),
+                        record.owner(),
+                        carry.creator,
+                    ) {
+                        let shown = if tree_path.is_root() {
+                            entry.path().to_owned()
+                        } else {
+                            format!("{}/{}", tree_path.as_str(), entry.path())
+                        };
+                        blocked.push(shown);
+                    }
+                }
+            }
 
             if !blocked.is_empty() {
                 return Err(Refusal::Unowned { paths: blocked }.into());
@@ -3380,6 +3441,24 @@ pub mod batch {
     }
 }
 
+/// Whether one tree position is another account's to record.
+///
+/// A `Uuid` the Vault's copy names follows the copy's answer: only this account's own claim passes,
+/// and an absent owner blocks it as much as another account. A `Uuid` the copy does not name has no
+/// upstream answer yet, so its record's owner cache decides and only another account blocks it.
+fn position_blocked(
+    copy: Option<&Layout>,
+    id: Uuid,
+    record_owner: Option<&str>,
+    creator: &str,
+) -> bool {
+    if let Some(data) = copy.and_then(|copy| copy.entry(id)) {
+        return data.owner() != Some(creator);
+    }
+
+    matches!(record_owner, Some(owner) if owner != creator)
+}
+
 /// The trees among `entries` that the Vault's copy says another account holds.
 ///
 /// A tree is one Layout entry, so naming a file inside it is naming the tree: checking the tree's
@@ -3774,14 +3853,15 @@ mod tests {
         EntryRecord, EntryUpdate, FileMode, Staging, Tree, TreeEntry, TreeNodes, TreeReader,
         TreeStructure,
     };
+    use rorolala_utils_constants::VAULT_LAYOUT_NAME;
     use rorolala_utils_location::Locate as _;
     use rorolala_utils_progress::Progress;
     use rorolala_vault::Vault;
     use rorolala_vcs::VCSIndex;
-    use rorolala_workspace::Workspace;
+    use rorolala_workspace::{LayoutCopy, Workspace};
     use uuid::Uuid;
 
-    use super::batch::{Carry, Messages, Options, apply, commit_tree, plan};
+    use super::batch::{Carry, Messages, Options, Refusal, apply, commit_tree, plan};
     use super::{TrackOptions, track_file, track_vault_file, trees_held_elsewhere};
 
     /// Writes `structure` into the store as a tree version, answering the version, the key of its
@@ -3851,6 +3931,410 @@ mod tests {
             trees_held_elsewhere(&held, None, "bob"),
             Vec::<String>::new()
         );
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// A Layout holding one entry at `path`, with `version` and `owner`, when one is named.
+    fn lay_entry(
+        layout: &Layout,
+        id: u128,
+        path: &str,
+        version: [u8; 32],
+        owner: Option<&str>,
+        kind: EntryKind,
+    ) {
+        let mut batch = layout.batch();
+        let data =
+            MutableData::new(owner.map(str::to_owned), version, String::new()).with_kind(kind);
+        batch
+            .create_file(Uuid::from_u128(id), data, &LayoutPath::new(path).unwrap())
+            .unwrap();
+        batch.commit().unwrap();
+    }
+
+    /// Publishes `fill` as the fetched copy of `vault`'s Layout in `workspace`.
+    fn publish_copy(workspace: &Workspace, vault: &str, fill: impl FnOnce(&Layout)) {
+        let copy = LayoutCopy::of(workspace, vault, VAULT_LAYOUT_NAME);
+        let stage = copy.stage();
+        fs::create_dir_all(&stage).unwrap();
+        let layout = Layout::open(&stage).unwrap();
+        fill(&layout);
+        copy.publish(&stage).unwrap();
+    }
+
+    /// A file position record of `id` at `version`, held by `owner` and projecting to `key`.
+    fn position_record(id: u128, owner: Option<&str>, version: [u8; 32], key: Key) -> EntryRecord {
+        EntryRecord::of(
+            Uuid::from_u128(id),
+            &MutableData::new(owner.map(str::to_owned), version, String::new()),
+            key,
+        )
+        .unwrap()
+    }
+
+    /// A tree position the Vault's copy says another account holds is refused, and `--force` skips the
+    /// check.
+    #[test]
+    fn a_tree_position_held_elsewhere_is_refused() {
+        let dir = std::env::temp_dir().join(format!(
+            "rola-write-track-position-owner-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        Workspace::create(&dir).unwrap();
+        let workspace = Workspace::locate(&dir).unwrap();
+        workspace.set_layout_track("vault").unwrap();
+        let layout = workspace.layout().unwrap();
+        let store = workspace.storage_set().unwrap();
+        let index = VCSIndex::locate(&dir).unwrap();
+
+        let tree_root = dir.join("t");
+        fs::create_dir_all(&tree_root).unwrap();
+        fs::write(tree_root.join("x.psd"), b"one").unwrap();
+        let key = rorolala_storage::key_of_file(tree_root.join("x.psd")).unwrap();
+        let written = crate::write::index::write_file_version(
+            &index, &key, &[0; 32], 0, None, "alice", "first",
+        )
+        .unwrap();
+        let version = *written.version.digest();
+        let staged = TreeStructure::build(
+            None,
+            [TreeEntry::entry(
+                "x.psd",
+                position_record(100, Some("alice"), version, key),
+            )],
+        )
+        .unwrap();
+        Staging::new(&tree_root).write_structure(&staged).unwrap();
+
+        lay_entry(&layout, 1, "t", [0; 32], Some("alice"), EntryKind::Tree);
+        publish_copy(&workspace, "vault", |copy| {
+            lay_entry(copy, 1, "t", [0; 32], Some("alice"), EntryKind::Tree);
+            lay_entry(
+                copy,
+                100,
+                "elsewhere.psd",
+                version,
+                Some("other"),
+                EntryKind::File,
+            );
+        });
+
+        let rules = rorolala_ignore::IgnoreRuleSet::empty();
+        let messages = Messages::default();
+        let carry = Carry {
+            workspace: &workspace,
+            layout: &layout,
+            store: &store,
+            index: &index,
+            creator: "alice",
+            rules: &rules,
+            messages: &messages,
+        };
+        let cancellation = crate::write::Cancellation::new();
+
+        let planned = plan(
+            &carry,
+            &dir,
+            &["t/x.psd".to_owned()],
+            Options::default(),
+            &Progress::silent(),
+            &cancellation,
+        )
+        .unwrap();
+        let refused = planned
+            .refused()
+            // UNWRAP: the gate refuses the held position, so the plan carries a refusal.
+            .expect("a held tree position is refused");
+        match refused {
+            Refusal::Unowned { paths } => {
+                assert_eq!(paths.as_slice(), ["t/x.psd".to_owned()]);
+            }
+            other => panic!("unexpected refusal: {other:?}"),
+        }
+
+        let forced = plan(
+            &carry,
+            &dir,
+            &["t/x.psd".to_owned()],
+            Options {
+                force: true,
+                ..Options::default()
+            },
+            &Progress::silent(),
+            &cancellation,
+        );
+        if let Err(error) = forced {
+            panic!("a forced plan reads: {error:?}");
+        }
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// A copy that does not name the position's `Uuid` leaves the record's owner cache in charge of
+    /// the check.
+    #[test]
+    fn a_tree_position_without_a_copy_entry_reads_the_record_owner() {
+        let dir = std::env::temp_dir().join(format!(
+            "rola-write-track-position-record-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        Workspace::create(&dir).unwrap();
+        let workspace = Workspace::locate(&dir).unwrap();
+        workspace.set_layout_track("vault").unwrap();
+        let layout = workspace.layout().unwrap();
+        let store = workspace.storage_set().unwrap();
+        let index = VCSIndex::locate(&dir).unwrap();
+
+        let tree_root = dir.join("t");
+        fs::create_dir_all(&tree_root).unwrap();
+        fs::write(tree_root.join("x.psd"), b"one").unwrap();
+        let key = rorolala_storage::key_of_file(tree_root.join("x.psd")).unwrap();
+        let written = crate::write::index::write_file_version(
+            &index, &key, &[0; 32], 0, None, "alice", "first",
+        )
+        .unwrap();
+        let version = *written.version.digest();
+        lay_entry(&layout, 1, "t", [0; 32], Some("alice"), EntryKind::Tree);
+        publish_copy(&workspace, "vault", |copy| {
+            lay_entry(copy, 1, "t", [0; 32], Some("alice"), EntryKind::Tree);
+        });
+
+        let rules = rorolala_ignore::IgnoreRuleSet::empty();
+        let messages = Messages::default();
+        let carry = Carry {
+            workspace: &workspace,
+            layout: &layout,
+            store: &store,
+            index: &index,
+            creator: "alice",
+            rules: &rules,
+            messages: &messages,
+        };
+        let cancellation = crate::write::Cancellation::new();
+
+        for (owner, blocked) in [(Some("other"), true), (Some("alice"), false), (None, false)] {
+            let staged = TreeStructure::build(
+                None,
+                [TreeEntry::entry(
+                    "x.psd",
+                    position_record(100, owner, version, key),
+                )],
+            )
+            .unwrap();
+            Staging::new(&tree_root).write_structure(&staged).unwrap();
+            let planned = plan(
+                &carry,
+                &dir,
+                &["t/x.psd".to_owned()],
+                Options::default(),
+                &Progress::silent(),
+                &cancellation,
+            );
+            match (blocked, planned) {
+                (true, Ok(plan)) => {
+                    assert!(
+                        matches!(plan.refused(), Some(Refusal::Unowned { .. })),
+                        "{owner:?}: {:?}",
+                        plan.refused()
+                    );
+                }
+                (false, Ok(plan)) => {
+                    assert!(plan.refused().is_none(), "{owner:?}: {:?}", plan.refused());
+                }
+                (_, Err(error)) => panic!("{owner:?}: {error:?}"),
+            }
+        }
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// A tree root commit checks the positions staged on top of the recorded structure, and an
+    /// unchanged recorded position does not block an unrelated commit.
+    #[test]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "one scenario: a staged held position, an unrelated commit, and an owner-only change"
+    )]
+    fn a_tree_commit_refuses_a_staged_position_held_elsewhere() {
+        let dir = std::env::temp_dir().join(format!(
+            "rola-write-track-tree-position-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        Workspace::create(&dir).unwrap();
+        let workspace = Workspace::locate(&dir).unwrap();
+        workspace.set_layout_track("vault").unwrap();
+        let layout = workspace.layout().unwrap();
+        let store = workspace.storage_set().unwrap();
+        let index = VCSIndex::locate(&dir).unwrap();
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+
+        let tree_root = dir.join("t");
+        fs::create_dir_all(&tree_root).unwrap();
+        let recorded = TreeStructure::build(
+            None,
+            [TreeEntry::entry(
+                "old.psd",
+                position_record(100, Some("alice"), [2; 32], Key::new([4; 32])),
+            )],
+        )
+        .unwrap();
+        let (outer_version, _, _) = hold_tree(&index, &store, &runtime, &recorded, "outer");
+        lay_entry(
+            &layout,
+            1,
+            "t",
+            outer_version,
+            Some("alice"),
+            EntryKind::Tree,
+        );
+
+        let rules = rorolala_ignore::IgnoreRuleSet::empty();
+        let messages = Messages::default();
+        let carry = Carry {
+            workspace: &workspace,
+            layout: &layout,
+            store: &store,
+            index: &index,
+            creator: "alice",
+            rules: &rules,
+            messages: &messages,
+        };
+        let cancellation = crate::write::Cancellation::new();
+        let staged = TreeStructure::build(
+            None,
+            [
+                TreeEntry::entry(
+                    "old.psd",
+                    position_record(100, Some("alice"), [2; 32], Key::new([4; 32])),
+                ),
+                TreeEntry::entry(
+                    "new.psd",
+                    position_record(200, Some("alice"), [3; 32], Key::new([5; 32])),
+                ),
+            ],
+        )
+        .unwrap();
+        Staging::new(&tree_root).write_structure(&staged).unwrap();
+
+        publish_copy(&workspace, "vault", |copy| {
+            lay_entry(copy, 1, "t", [0; 32], Some("alice"), EntryKind::Tree);
+            lay_entry(
+                copy,
+                100,
+                "old-copy.psd",
+                [2; 32],
+                Some("other"),
+                EntryKind::File,
+            );
+            lay_entry(
+                copy,
+                200,
+                "new-copy.psd",
+                [3; 32],
+                Some("other"),
+                EntryKind::File,
+            );
+        });
+
+        let planned = plan(
+            &carry,
+            &dir,
+            &["t".to_owned()],
+            Options::default(),
+            &Progress::silent(),
+            &cancellation,
+        )
+        .unwrap();
+        let refused = planned
+            .refused()
+            // UNWRAP: the staged position is held elsewhere, so the plan carries a refusal.
+            .expect("a staged held position is refused");
+        match refused {
+            Refusal::Unowned { paths } => {
+                assert_eq!(paths.as_slice(), ["t/new.psd".to_owned()]);
+            }
+            other => panic!("unexpected refusal: {other:?}"),
+        }
+
+        // The unchanged recorded position is not checked again, so a commit that only changes
+        // another position is allowed even though the copy still says this account holds old.psd's
+        // successor.
+        publish_copy(&workspace, "vault", |copy| {
+            lay_entry(copy, 1, "t", [0; 32], Some("alice"), EntryKind::Tree);
+            lay_entry(
+                copy,
+                100,
+                "old-copy.psd",
+                [2; 32],
+                Some("other"),
+                EntryKind::File,
+            );
+            lay_entry(
+                copy,
+                200,
+                "new-copy.psd",
+                [3; 32],
+                Some("alice"),
+                EntryKind::File,
+            );
+        });
+        let planned = plan(
+            &carry,
+            &dir,
+            &["t".to_owned()],
+            Options::default(),
+            &Progress::silent(),
+            &cancellation,
+        );
+        match planned {
+            Ok(plan) => assert!(plan.refused().is_none(), "{:?}", plan.refused()),
+            Err(error) => panic!("an unrelated commit reads: {error:?}"),
+        }
+
+        // A position whose owner alone differs from the recorded one is checked as changed.
+        let owned_elsewhere = TreeStructure::build(
+            None,
+            [
+                TreeEntry::entry(
+                    "old.psd",
+                    position_record(100, Some("other"), [2; 32], Key::new([4; 32])),
+                ),
+                TreeEntry::entry(
+                    "new.psd",
+                    position_record(200, Some("alice"), [3; 32], Key::new([5; 32])),
+                ),
+            ],
+        )
+        .unwrap();
+        Staging::new(&tree_root)
+            .write_structure(&owned_elsewhere)
+            .unwrap();
+        let planned = plan(
+            &carry,
+            &dir,
+            &["t".to_owned()],
+            Options::default(),
+            &Progress::silent(),
+            &cancellation,
+        )
+        .unwrap();
+        let refused = planned
+            .refused()
+            // UNWRAP: the owner-only change is still a staged difference held elsewhere.
+            .expect("an owner-only staged difference is refused");
+        match refused {
+            Refusal::Unowned { paths } => {
+                assert_eq!(paths.as_slice(), ["t/old.psd".to_owned()]);
+            }
+            other => panic!("unexpected refusal: {other:?}"),
+        }
 
         let _ = fs::remove_dir_all(&dir);
     }
