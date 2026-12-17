@@ -3075,6 +3075,127 @@ fn tree_entries(rola: &Rola, dir: &Path, checked: &mut Checked) {
         );
     }
 
+    // A tree target path reads the pinned tree's structure and description, not the outer tree's.
+    fs::create_dir_all(dir.join("sayinner")).expect("a tree to pin inside another");
+    fs::write(dir.join("sayinner/leaf.txt"), b"leaf").expect("a file in the pinned tree");
+    let ran = rola.run(dir, &["tree", "init", "sayinner"]);
+    checked.exits("the described inner tree is made", &ran, 0);
+    let ran = rola.run(
+        dir,
+        &[
+            "track",
+            "sayinner/leaf.txt",
+            "--message",
+            "leaf",
+            "--no-editor",
+        ],
+    );
+    checked.exits("the inner tree's position is staged", &ran, 0);
+    let ran = rola.run(
+        &dir.join("sayinner"),
+        &["tree", "write-desc", "INNER DESC"],
+    );
+    checked.exits("the inner tree's description is written", &ran, 0);
+    let ran = rola.run(
+        dir,
+        &["track", "sayinner", "--message", "inner", "--no-editor"],
+    );
+    checked.exits("the inner tree is recorded", &ran, 0);
+
+    fs::create_dir_all(dir.join("sayouter")).expect("a tree to pin the inner tree in");
+    let ran = rola.run(dir, &["tree", "init", "sayouter"]);
+    checked.exits("the outer tree is made", &ran, 0);
+    fs::rename(dir.join("sayinner"), dir.join("sayouter/inner"))
+        .expect("the inner tree moves into the outer");
+    let ran = rola.run(dir, &["align", "sayinner", "--move", "sayouter/inner"]);
+    checked.exits("the inner tree lands as a tree target", &ran, 0);
+    let ran = rola.run(
+        &dir.join("sayouter"),
+        &["tree", "write-desc", "OUTER DESC"],
+    );
+    checked.exits("the outer tree's description is written", &ran, 0);
+    let ran = rola.run(
+        dir,
+        &["track", "sayouter", "--message", "outer", "--no-editor"],
+    );
+    checked.exits("the outer tree is recorded", &ran, 0);
+
+    let ran = rola.run(dir, &["tree", "cat-desc", "sayouter"]);
+    checked.exits("the outer tree's description is read", &ran, 0);
+    checked.stdout_has("the outer tree's description is its own", &ran, "OUTER DESC");
+    let ran = rola.run(dir, &["tree", "cat-desc", "sayouter/inner"]);
+    checked.exits("a tree target path's description is read", &ran, 0);
+    checked.wants(
+        "the tree target path reads the pinned description",
+        ran.stdout.trim() == "INNER DESC",
+        &ran.stdout,
+    );
+    let ran = rola.run(dir, &["tree", "ls-tree", "sayouter/inner"]);
+    checked.exits("a tree target path's structure is listed", &ran, 0);
+    checked.stdout_has(
+        "the tree target path reads the pinned structure",
+        &ran,
+        "leaf.txt",
+    );
+    let targeted = ran.stdout;
+
+    let ran = rola.run(dir, &["tree", "ls-tree", "sayouter"]);
+    checked.exits("the outer tree's version is listed", &ran, 0);
+    let version = ran
+        .stdout
+        .lines()
+        .find(|line| line.ends_with("\tinner"))
+        .and_then(|line| line.split_once('@'))
+        .and_then(|(_, rest)| rest.split_once('\t'))
+        .map(|(version, _)| version.to_owned())
+        .expect("the tree target's pinned version");
+    let ran = rola.run(dir, &["tree", "ls-tree", &version]);
+    checked.exits("the pinned version is listed by its hash", &ran, 0);
+    checked.wants(
+        "the tree target path and its pinned hash list the same structure",
+        ran.stdout == targeted,
+        &ran.stdout,
+    );
+    let ran = rola.run(dir, &["tree", "cat-desc", &version]);
+    checked.exits("the pinned description is read by its hash", &ran, 0);
+    checked.wants(
+        "the tree target path and its pinned hash read the same description",
+        ran.stdout.trim() == "INNER DESC",
+        &ran.stdout,
+    );
+
+    // An entry no path names is left out of `rola entries` and listed with an empty path in
+    // `rola layout entries`.
+    fs::write(dir.join("loose.txt"), b"loose").expect("a file to unbind a path from");
+    let ran = rola.run(
+        dir,
+        &["track", "loose.txt", "--message", "loose", "--no-editor"],
+    );
+    checked.exits("the file to unbind is recorded", &ran, 0);
+    let ran = rola.run(dir, &["layout", "entries", "--json"]);
+    let (loose, _) = entry_of(&ran, "loose.txt").expect("the recorded file is named");
+    let ran = rola.run(dir, &["layout", "path", "remove", "loose.txt"]);
+    checked.exits("the path is unbound", &ran, 0);
+    let ran = rola.run(dir, &["entries", "--json"]);
+    checked.exits("the path listing is read after the unbind", &ran, 0);
+    checked.wants(
+        "rola entries leaves the unbound entry out",
+        !jsonl(&ran)
+            .iter()
+            .any(|entry| entry.get("uuid").and_then(JsonValue::as_str) == Some(loose.as_str())),
+        &ran.stdout,
+    );
+    let ran = rola.run(dir, &["layout", "entries", "--json"]);
+    checked.exits("the Layout is listed after the unbind", &ran, 0);
+    checked.wants(
+        "layout entries keeps the unbound entry with an empty path",
+        jsonl(&ran).iter().any(|entry| {
+            entry.get("uuid").and_then(JsonValue::as_str) == Some(loose.as_str())
+                && entry.get("path").and_then(JsonValue::as_str) == Some("")
+        }),
+        &ran.stdout,
+    );
+
     // Later runs act as the account the machine had before this one.
     let ran = rola.run(dir, &["account", "bob"]);
     checked.exits("the work acts as the account it did before", &ran, 0);

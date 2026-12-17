@@ -4,11 +4,12 @@
 // what the command needs of the run rather than a signature this program shaped.
 #![allow(clippy::too_many_arguments, clippy::trivially_copy_pass_by_ref)]
 
-use librorolala::layout::Layout;
+use librorolala::layout::{EntryKind as LayoutEntryKind, Layout, LayoutPath};
 use librorolala::storage::{Key, StorageSet};
 use librorolala::tree::{EntryKind, TreeEntry, TreeReader, TreeStructure, read_structure};
 use librorolala::vcs::{VCSIndex, VCSIndexObject};
 use librorolala::workspace::Workspace;
+use librorolala::write::entry::{self, Position, Scope};
 use mingling::{
     Grouped, LazyRes, Routable, ShellContext, StructuralData, Suggest,
     consts::UNMATCHED,
@@ -23,6 +24,8 @@ use mingling::{
 use rorolala_cli_setups::{ResStorageSet, ResVCSIndex, ResVault, ResWorkspace};
 use rorolala_errors::Failure;
 use rorolala_utils_cli_theme::{Role, err_line, help_line, trd};
+use rorolala_utils_location::Locate as _;
+use rorolala_utils_location::normalize;
 use rust_i18n::t;
 
 use crate::Next;
@@ -63,8 +66,9 @@ pub fn complete_tree_ls_tree(ctx: ShellContext) -> Suggest {
 
 /// Lists the entries one tree version holds
 ///
-/// `TARGET` names the tree, or a version hash. With no target the tree the run is standing in is
-/// read at the version the Layout names. A directory is answered as `040000 tree -`, a file as
+/// `TARGET` names the tree, a tree target position inside a tree, or a version hash. With no
+/// target the tree the run is standing in is read at the version the Layout names. A directory is
+/// answered as `040000 tree -`, a file as
 /// `100644 blob <storage>` or `100755 blob <storage>`, a symbolic link as `120000 link <target>`,
 /// and a position as `160000 entry <uuid>@<version>`, each followed by its path. Every entry is
 /// listed, since a tree structure is already flat and the directory entries are part of what it
@@ -169,6 +173,38 @@ pub fn resolve_structure(
         };
 
         return structure_of(index, store, &key, runtime);
+    }
+
+    // A tree target path names the tree the position pins, so it is read before the nearest tree
+    // that holds it. Another path keeps the nearest tree's recorded structure.
+    if let Some(text) = target
+        && let Ok(cwd) = std::env::current_dir()
+    {
+        let disk = normalize(&crate::tree::cmd_tree::resolve(&cwd, text));
+        let root = normalize(held.get_root());
+        if let Ok(relative) = disk.strip_prefix(&root)
+            && let Ok(path) = LayoutPath::from_relative(relative)
+        {
+            let scope = Scope {
+                workspace: held,
+                layout,
+                index,
+                store,
+                runtime,
+            };
+            if let Ok(Some(located)) = entry::locate(&scope, &path)
+                && matches!(located.position, Position::Entry { .. })
+                && located.data.kind() == LayoutEntryKind::Tree
+            {
+                let key = entry::projection_of(&scope, located.data.version())
+                    .map_err(|error| ErrorTreeFailed::new(error.to_string()).to_chain())?;
+
+                return match runtime.block_on(TreeReader::new(store, key).structure()) {
+                    Ok(structure) => Ok(structure),
+                    Err(error) => Err(ErrorTreeFailed::new(error.to_string()).to_chain()),
+                };
+            }
+        }
     }
 
     let tree = locate(held, target)?;

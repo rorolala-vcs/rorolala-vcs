@@ -81,6 +81,8 @@ rola entries --json
 
 One record is the element the document would have held. A command with several lists adds a `kind` field naming the list, which `rola status` and `rola layout tree-diff` do. An empty listing writes no line at all. `--json-pretty` writes each record indented, one after another.
 
+An entry a Layout holds with no path carries an empty `path` in `rola layout entries` and is drawn as `-` in that command's table and streamed form. `rola entries` lists paths, so it leaves such an entry out; `rola layout entries --uuid` still reads the entry alone.
+
 `rola inv-idx list` is the one list whose rows already carry a `kind` of their own, `variant` or `version`; no second `kind` is added.
 
 The commands that stream are `rola entries`, `rola layout entries`, `rola storage ls-storaged`, `rola storage ls-manifests`, `rola inv-idx list`, `rola vcs-index ls-versions`, `rola vcs-index ls-variants`, `rola vcs-index ls-str`, `rola layout ls-ownership`, `rola layout tree-diff`, `rola status` and `rola fsck`. A command not named here writes one document, `rola layout ls`, `rola vault ls` and `rola account ls` among them. `rola status` streams its workspace-wide reading; naming a tree, or `--show-unjoined-variants`, answers with one document.

@@ -154,6 +154,7 @@ pub fn layout_entries(args: EntryLayoutEntries) -> Next {
         remote,
         vault: None,
         id: uuid,
+        named_only: false,
     }
     .into()
 }
@@ -169,14 +170,17 @@ pub struct StateLayoutEntries {
     vault: Option<String>,
     /// The entry to read alone, when one was named.
     id: Option<String>,
+    /// Whether only entries the Layout names at a path are listed.
+    named_only: bool,
 }
 
 impl StateLayoutEntries {
-    /// The state that lists every entry of the Layout `layout` names.
+    /// The state that lists every entry the Layout `layout` names has a path for.
     ///
     /// Naming none reads the one being worked in, which is what the state a run starts in means
     /// anyway; it is public so that a command which lists in another shape, `rola entries`, says
-    /// which Layout is read without keeping a second reading of its own.
+    /// which Layout is read without keeping a second reading of its own. An entry no path names is
+    /// left out, since `rola entries` lists paths.
     #[must_use]
     pub fn every(layout: Option<String>) -> Self {
         Self {
@@ -184,10 +188,11 @@ impl StateLayoutEntries {
             remote: false,
             vault: None,
             id: None,
+            named_only: true,
         }
     }
 
-    /// The state that lists every entry of the Vault `vault`'s own Layout.
+    /// The state that lists every entry the Vault `vault`'s own Layout names has a path for.
     ///
     /// It is what a caller that has already resolved the Vault says, so that the reading of which
     /// Vault a Layout tracks is not made twice.
@@ -198,6 +203,7 @@ impl StateLayoutEntries {
             remote: true,
             vault: Some(vault),
             id: None,
+            named_only: true,
         }
     }
 }
@@ -215,6 +221,7 @@ pub fn handle_layout_entries(
         remote: asked,
         vault: resolved,
         id,
+        named_only,
     } = state;
 
     let remote = if asked {
@@ -245,10 +252,10 @@ pub fn handle_layout_entries(
     // whole `Uuid` reads only that entry rather than every one of them.
     let entries = match id {
         Some(word) => match resolve_entry(&layout, &word) {
-            Ok(id) => listed_entries(&layout, id),
+            Ok(id) => listed_entries(&layout, id, named_only),
             Err(miss) => return ErrorLayoutUuid { uuid: word, miss }.into(),
         },
-        None => listed_entries(&layout, None),
+        None => listed_entries(&layout, None, named_only),
     };
 
     if format.is_structured() {
@@ -290,16 +297,11 @@ fn entry_item(id: Uuid, data: &MutableData, path: Option<&LayoutPath>) -> EntryI
     let deprecated = path.is_some_and(|path| path.as_str().starts_with(REMOVED_PREFIX));
 
     EntryItem {
-        path: path.map_or_else(
-            || ".".to_owned(),
-            |path| {
-                if path.is_root() {
-                    ".".to_owned()
-                } else {
-                    path.as_str().to_owned()
-                }
-            },
-        ),
+        path: match path {
+            None => String::new(),
+            Some(path) if path.is_root() => ".".to_owned(),
+            Some(path) => path.as_str().to_owned(),
+        },
         uuid: id.to_string(),
         version: Key::new(data.version()).hex(),
         owner: data.owner().unwrap_or_default().to_owned(),
@@ -331,11 +333,14 @@ fn all_entries(layout: &Layout) -> Vec<EntryItem> {
 ///
 /// One list is built for both the structured and the plain output, so what `--json` prints is the
 /// same entries, in the same order, as what a table or a format string draws.
-fn listed_entries(layout: &Layout, id: Option<Uuid>) -> Vec<EntryItem> {
+fn listed_entries(layout: &Layout, id: Option<Uuid>, named_only: bool) -> Vec<EntryItem> {
     let mut entries = id.map_or_else(
         || all_entries(layout),
         |id| entry_of(layout, id).into_iter().collect(),
     );
+    if id.is_none() && named_only {
+        entries.retain(|entry| !entry.path.is_empty());
+    }
 
     entries.sort_by(|left, right| {
         left.path
@@ -371,10 +376,15 @@ pub fn render_entry_item(item: EntryItem) {
     } else {
         Role::Person.paint(&item.owner)
     };
+    let path = if item.path.is_empty() {
+        Role::Muted.paint("-")
+    } else {
+        item.path.clone()
+    };
 
     r_println!(
         "{}  {}  {}  {}",
-        item.path,
+        path,
         Role::Identity.paint(uuid_head(&item.uuid)),
         Role::Revision.paint(hash_head(&item.version)),
         owner
@@ -427,9 +437,14 @@ pub fn render_result_layout_entries(
             } else {
                 table::person(&entry.owner)
             };
+            let path = if entry.path.is_empty() {
+                table::dash()
+            } else {
+                table::path(&entry.path)
+            };
 
             drawn.row([
-                table::path(&entry.path),
+                path,
                 table::identity(&entry.uuid),
                 table::revision(&entry.version),
                 owner,
@@ -498,12 +513,12 @@ mod tests {
         assert_eq!(json["deprecated"], serde_json::Value::Bool(false));
 
         // A path under the removed marker is the one thing that reads as deprecated, and an entry
-        // at no path or at the root is drawn as the directory itself.
+        // at no path has an empty path, while one at the root is drawn as the directory itself.
         let removed = entry_item(id, &held, Some(&path("@/removed/hero.psd")));
         assert!(removed.deprecated);
 
         let unplaced = entry_item(id, &held, None);
-        assert_eq!(unplaced.path, ".");
+        assert_eq!(unplaced.path, "");
         assert!(!unplaced.deprecated);
 
         let root = entry_item(id, &held, Some(&LayoutPath::root()));
@@ -522,7 +537,7 @@ mod tests {
         layout.create_entry(second, data(2, "two")).unwrap();
         layout.create_path(&path("a.psd"), second).unwrap();
 
-        let entries = listed_entries(&layout, Some(first));
+        let entries = listed_entries(&layout, Some(first), false);
         assert_eq!(entries.len(), 1);
         assert_eq!(entries[0].uuid, first.to_string());
         assert_eq!(entries[0].path, "b.psd");
@@ -530,7 +545,7 @@ mod tests {
 
         // A whole `Uuid` the Layout does not hold names nothing, and asking after it lists nothing.
         let unknown = Uuid::from_u128(0x9999_9999_9999_9999_9999_9999_9999_9999);
-        assert!(listed_entries(&layout, Some(unknown)).is_empty());
+        assert!(listed_entries(&layout, Some(unknown), false).is_empty());
 
         // A whole `Uuid` is read on its own, and a head resolves among the entries.
         let whole = first.to_string();
@@ -587,7 +602,7 @@ mod tests {
         layout.create_entry(b_id, data(5, "b")).unwrap();
         layout.create_path(&path("b.psd"), b_id).unwrap();
 
-        let entries = listed_entries(&layout, None);
+        let entries = listed_entries(&layout, None, false);
         let order: Vec<(&str, String)> = entries
             .iter()
             .map(|item| (item.path.as_str(), item.uuid.clone()))
@@ -596,8 +611,8 @@ mod tests {
         assert_eq!(
             order,
             vec![
-                (".", orphan_one.to_string()),
-                (".", orphan_two.to_string()),
+                ("", orphan_one.to_string()),
+                ("", orphan_two.to_string()),
                 (".", root_id.to_string()),
                 ("a.psd", a_id.to_string()),
                 ("b.psd", b_id.to_string()),
@@ -618,5 +633,33 @@ mod tests {
             })
             .collect();
         assert_eq!(listed, order);
+    }
+
+    /// A listing of paths leaves out an entry no path names, while a named entry is still found.
+    #[test]
+    fn a_named_only_listing_leaves_unbound_entries_out() {
+        let dir = scratch("named-only");
+        let layout = Layout::open(&dir).expect("a layout");
+        let orphan = Uuid::from_u128(1);
+        let placed = Uuid::from_u128(2);
+        let root = Uuid::from_u128(3);
+
+        layout.create_entry(orphan, data(1, "orphan")).unwrap();
+        layout.create_entry(placed, data(2, "placed")).unwrap();
+        layout.create_path(&path("a.psd"), placed).unwrap();
+        layout.create_entry(root, data(3, "root")).unwrap();
+        layout.create_path(&LayoutPath::root(), root).unwrap();
+
+        let named = listed_entries(&layout, None, true);
+        assert!(named.iter().all(|entry| !entry.path.is_empty()));
+        assert_eq!(named.len(), 2);
+
+        let all = listed_entries(&layout, None, false);
+        assert!(all.iter().any(|entry| entry.path.is_empty()));
+        assert_eq!(all.len(), 3);
+
+        let one = listed_entries(&layout, Some(orphan), true);
+        assert_eq!(one.len(), 1);
+        assert_eq!(one[0].path, "");
     }
 }

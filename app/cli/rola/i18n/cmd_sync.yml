@@ -153,6 +153,9 @@ sync:
   result_refresh_blocked:
     en: "Blocked %{path}: the work is modified"
     zh-CN: "%{path}: 工作区已修改，跳过"
+  result_refresh_failed:
+    en: "Could not refresh %{path}: %{error}"
+    zh-CN: "无法刷新 %{path}：%{error}"
   result_ref_created:
     en: "Ref `%{name}` now names tree `%{uuid}` at `%{version}`"
     zh-CN: "引用 `%{name}` 现在指向树 `%{uuid}`，版本 `%{version}`"

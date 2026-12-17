@@ -120,7 +120,9 @@ A workspace status's structured answer carries `kind: "entry"`, the `uuid` the p
 `kind` `U` or `V` and the value before and after. The human workspace drawing does not list those
 positions: each tree's content line counts the work and `rola tree status` shows what changed at
 them. `rola tree ls-tree` lists a position as `160000 entry <uuid>@<version>` and its path,
-separated by a tab.
+separated by a tab. A path naming a tree target position reads the structure the position pins in
+`rola tree ls-tree` and its pinned description in `rola tree cat-desc`, the same as naming that
+tree version's hash.
 
 Naming a position in `rola status <PATH>` draws the chain it pins together with who holds it, while
 a plain file inside a tree is still not a name of its own. The Desktop tree draws a position as a
@@ -222,7 +224,7 @@ and the Vault's Layout names no version for the outer position, the position is 
 `rola sync` refreshes every tree the Layout names after a run whose direction includes down, so the
 trees follow the versions the Layout moves to. `--skip-tree-entries` leaves the trees at the versions
 they pin, and a dry run reports without refreshing. A blocked position is reported and not overwritten, and a tree
-that cannot be refreshed is named in the result without stopping the run.
+that cannot be refreshed is named with its error rather than as a blocked position, without stopping the run.
 
 ## Creating and moving positions
 

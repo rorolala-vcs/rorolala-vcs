@@ -50,17 +50,24 @@ run.
 
 The default `rola cut` result names the new `Uuid` as well as the version it records.
 
-### 5. [`app`] [`rola`] [`retrack`] Say which way a retrack moved a version
+### 5. [`app`] [`rola`] [`layout`] Show an unbound Layout entry at no path as empty
+
+`rola layout entries` now reports an entry the Layout holds with no path as an empty `path` and
+draws it as `-` in the table and streamed listing, so it no longer reads like the root tree path
+`.`. `rola entries` leaves such an entry out of its path listing, while `rola layout entries --uuid`
+still reads it alone.
+
+### 6. [`app`] [`rola`] [`retrack`] Say which way a retrack moved a version
 
 `rola retrack` said "rolled back to" in its Chinese result whenever it moved a path's record, including a move forward to a version above the one the path recorded. The result now says "retracked to", names the version as `#N`, and says how many versions the pointer moved, forward or back. A target on another chain keeps just the version.
 
 The answer also carries the number of the version the path recorded before the move and whether the target shares its chain, as `previous_number` and `on_chain` in `--json`, `RolaWriteRetrack`, and the C# `RetrackResult`.
 
-### 6. [`app`] [`rola`] [`status`] Call a tree an entry in status
+### 7. [`app`] [`rola`] [`status`] Call a tree an entry in status
 
 The holder clause in `rola status` names an entry rather than a file, so a tree entry no longer reads as a file.
 
-### 7. [`app`] [`rola`] [`track`] Refuse to open the editor in a run that is not at a terminal
+### 8. [`app`] [`rola`] [`track`] Refuse to open the editor in a run that is not at a terminal
 
 `rola track` no longer opens an editor when its input or output is a pipe or a file, which is how
 an agent or a script drives it. The editor waits for keys nobody will press, so the run was a hang
@@ -68,19 +75,25 @@ rather than an answer. A run that has to ask for a message now fails with the ed
 names `--message` and `--file-message` as the way to say it. `--message`, `--file-message` and
 `--no-editor` are unchanged, and a person at a terminal still gets the editor.
 
-### 8. [`app`] [`rola`] [`track`] Remove the editing sheet after a record
+### 9. [`app`] [`rola`] [`track`] Remove the editing sheet after a record
 
 `rola track` and `rola tree desc` remove `.rola/EDITING.md` when the run is done with it, so a finished or aborted run leaves no message behind in the Workspace.
 
-### 9. [`app`] [`rola`] [`tweak`] Refuse a Workspace root that is not a tree in tweak
+### 10. [`app`] [`rola`] [`tree`] Read a tree target path in tree ls-tree and tree cat-desc
+
+`rola tree ls-tree <PATH>` and `rola tree cat-desc <PATH>` now resolve a path that lands on a tree
+target position to the structure and pinned description that position names, instead of reading the
+nearest tree above it. An ordinary path of a tree keeps reading that tree's recorded structure.
+
+### 11. [`app`] [`rola`] [`tweak`] Refuse a Workspace root that is not a tree in tweak
 
 `rola tweak .` on a Workspace whose root is not a tree fell through to the Layout's no-entry answer and ended with 249. The root is where a tree covering the whole Workspace is recorded, so with no such tree it now names no path this command takes, and the run ends with 14 as a path outside the Workspace does. A root that is a tree still names that tree's record.
 
-### 10. [`app`] [`rola`] [`vcs-index`] Name each version hash in ls-versions JSON
+### 12. [`app`] [`rola`] [`vcs-index`] Name each version hash in ls-versions JSON
 
 `rola vcs-index ls-versions --json` names each version's hash, the same value the human table and the template path show.
 
-### 11. [`app`] [`RorolalaDesktop`] [`plugins`] [`rorolala-vcs`] [`version-graph`] Keep a branch merged more than once on one lane in the Compat view
+### 13. [`app`] [`RorolalaDesktop`] [`plugins`] [`rorolala-vcs`] [`version-graph`] Keep a branch merged more than once on one lane in the Compat view
 
 The Compat view drew every merge target as the head of a new lane, so a branch that feeds more
 than one merge widened the graph by a column at each merge. A merge target now stays on the chain
@@ -94,20 +107,20 @@ is the same variant written down again and is left out. Lane turns are drawn as 
 a rounded corner rather than one stretched curve, and a merge that meets a lane already drawn
 through the row runs straight into it.
 
-### 12. [`modules`] [`layout`] Refuse a backslash in a path component read from disk
+### 14. [`modules`] [`layout`] Refuse a backslash in a path component read from disk
 
 `LayoutPath::from_relative` now refuses a component holding a backslash rather than splitting it as
 a separator, so a file whose name holds one on Unix is refused by the commands that read a disk path
 instead of becoming a phantom subdirectory. `rola track` names the fault in `track.err_bad_name` and
 explains that a backslash is a path separator in a tree path.
 
-### 13. [`modules`] [`plinth-host`] [`plugins`] Skip a plugin the file names that discovery does not find
+### 15. [`modules`] [`plinth-host`] [`plugins`] Skip a plugin the file names that discovery does not find
 
 `plugins.json` no longer stops the program when it names a plugin that is not installed. The entry
 is removed and the file is rewritten, and the plugin manager reports which name was dropped. Removing
 a plugin's assembly is enough; the file no longer has to be edited by hand.
 
-### 14. [`modules`] [`rola-plus-plus`] [`layout`] Read a fetched Vault Layout copy again from the C++ layer
+### 16. [`modules`] [`rola-plus-plus`] [`layout`] Read a fetched Vault Layout copy again from the C++ layer
 
 `rola_layout_entries` stopped accepting a compound `truth@<vault>` name and gave the fetched copy
 of a Vault's Layout its own `rola_layout_entries_remote` call. The C++ `LayoutScope` now uses that
@@ -115,11 +128,11 @@ call for a `truth@<vault>` name, so a copy that was never fetched reports `not_c
 `WorkspaceScope::truth_layout` reads the fetched copy. The `cxx-layout` program compiles and
 answers again.
 
-### 15. [`modules`] [`storage`] [`fsck`] Read tree nodes in a full fsck check
+### 17. [`modules`] [`storage`] [`fsck`] Read tree nodes in a full fsck check
 
 `rola fsck --full` now reads a tree node key with `read_tree` instead of the content-only reader, so a healthy store reports clean rather than listing every tree node as missing. A missing, corrupt or malformed tree node is still reported in its matching list. Content keys keep their existing reader, and `storage extract-file` remains content-only.
 
-### 16. [`modules`] [`workspace-analyze`] [`cache`] Tell a changed file by its change time and identity in the digest cache
+### 18. [`modules`] [`workspace-analyze`] [`cache`] Tell a changed file by its change time and identity in the digest cache
 
 The digest cache now records a file's change time and the identity the filesystem gives it, and a
 file whose stamp is not older than the cache itself is read again. A write that keeps the file's
@@ -128,13 +141,13 @@ the path clean and leave the change out of a commit. On Windows the change time 
 read through Win32. The first run after this version writes the cache again, because the format
 changed.
 
-### 17. [`utils`] [`cli-theme`] [`palette`] Draw named colors in the Pretty theme from the terminal palette
+### 19. [`utils`] [`cli-theme`] [`palette`] Draw named colors in the Pretty theme from the terminal palette
 
 In the `Pretty` theme, a color named by the palette, `cyan`, `RED` and the rest, is now written as
 the terminal's own sixteen-color entry, so it follows the terminal's theme. A color written as an
 exact code, `#RRGGBB`, is still drawn in 24-bit. The `Simple` and `Text` themes are unchanged.
 
-### 18. [`utils`] [`cli-theme`] [`theme`] Lower Pretty on an explicit color depth
+### 20. [`utils`] [`cli-theme`] [`theme`] Lower Pretty on an explicit color depth
 
 A `COLORTERM` that names a depth below 24-bit lowers a listed terminal to the `Simple` theme. An absent depth leaves the listed terminal at `Pretty`.
 
@@ -552,7 +565,9 @@ reads the plan to see which may move.
 
 `rola sync` now refreshes the entries of every tree the Layout names after a run whose direction
 includes down, using the same refresh as `rola tree refresh-entries`. `--skip-tree-entries` leaves the trees at
-the versions they pin, and a dry run reports without refreshing. A position whose work was changed
+the versions they pin, and a dry run reports without refreshing. A tree that cannot be refreshed is
+named with its error in `refresh_failed`, separate from the blocked positions, so a storage failure
+does not read as modified work. A position whose work was changed
 here is reported and not overwritten. A tree that cannot be refreshed is named in the result
 without stopping the run, and the result carries how many positions were brought forward and which
 were blocked, as `refreshed` and `refresh_blocked`.

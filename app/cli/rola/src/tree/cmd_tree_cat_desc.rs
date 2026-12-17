@@ -49,8 +49,9 @@ pub fn complete_tree_cat_desc() -> Suggest {
 
 /// Prints the description of one tree version
 ///
-/// `TARGET` names the tree, or a version hash. With no target the tree the run is standing in is
-/// read at the version the Layout names. A version with no description prints nothing and ends
+/// `TARGET` names the tree, a tree target position inside a tree, or a version hash. With no
+/// target the tree the run is standing in is read at the version the Layout names. A version with
+/// no description prints nothing and ends
 /// without an error: a description is optional, so its absence is an answer.
 ///
 /// # Errors

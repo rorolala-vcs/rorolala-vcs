@@ -571,8 +571,18 @@ fn done(
         refs: carried.refs,
         refreshed: refreshed.updated,
         refresh_blocked: refreshed.blocked,
+        refresh_failed: refreshed.failed,
     }
     .into()
+}
+
+/// One tree the sync could not refresh.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+struct RefreshFailure {
+    /// The tree as the report names it.
+    path: String,
+    /// What the failure said.
+    error: String,
 }
 
 /// What refreshing the trees a Layout names came to.
@@ -582,6 +592,8 @@ struct RefreshedTrees {
     updated: usize,
     /// The positions left as they stand, by their path in the Workspace.
     blocked: Vec<String>,
+    /// The trees that could not be refreshed, with their failures.
+    failed: Vec<RefreshFailure>,
 }
 
 /// Brings every tree the Layout names to the versions the Vault holds.
@@ -696,9 +708,10 @@ fn refresh_trees(carry: &Carry<'_>, vault: &str, concurrency: usize) -> Refreshe
                     }
                 }));
             }
-            Err(error) => refreshed
-                .blocked
-                .push(format!("{}: {error}", path.as_str())),
+            Err(error) => refreshed.failed.push(RefreshFailure {
+                path: path.as_str().to_owned(),
+                error: error.to_string(),
+            }),
         }
     }
 
@@ -712,9 +725,10 @@ fn name_error(
     refreshed: &mut RefreshedTrees,
 ) {
     for (path, _) in trees {
-        refreshed
-            .blocked
-            .push(format!("{}: {error}", path.as_str()));
+        refreshed.failed.push(RefreshFailure {
+            path: path.as_str().to_owned(),
+            error: error.to_string(),
+        });
     }
 }
 
@@ -1288,6 +1302,41 @@ pub struct ResultSyncDone {
     /// The positions inside trees left as they stand, one line each.
     #[serde(default)]
     refresh_blocked: Vec<String>,
+    /// The trees that could not be refreshed, with their failures.
+    #[serde(default)]
+    refresh_failed: Vec<RefreshFailure>,
+}
+
+/// The lines a finished sync prints about refreshing the trees.
+fn refresh_lines(result: &ResultSyncDone) -> Vec<String> {
+    let mut lines = Vec::new();
+    if result.refreshed > 0 {
+        lines.push(
+            t!("sync.result_refreshed", count = result.refreshed)
+                .trim()
+                .to_owned(),
+        );
+    }
+    for path in &result.refresh_blocked {
+        lines.push(
+            t!("sync.result_refresh_blocked", path = path)
+                .trim()
+                .to_owned(),
+        );
+    }
+    for failure in &result.refresh_failed {
+        lines.push(
+            t!(
+                "sync.result_refresh_failed",
+                path = failure.path,
+                error = failure.error
+            )
+            .trim()
+            .to_owned(),
+        );
+    }
+
+    lines
 }
 
 #[renderer(buffer)]
@@ -1321,14 +1370,8 @@ pub fn render_result_sync_done(result: ResultSyncDone, ec: &mut ResExitCode) {
         );
     }
 
-    if result.refreshed > 0 {
-        r_println!(
-            "{}",
-            t!("sync.result_refreshed", count = result.refreshed).trim()
-        );
-    }
-    for path in &result.refresh_blocked {
-        r_println!("{}", t!("sync.result_refresh_blocked", path = path).trim());
+    for line in refresh_lines(&result) {
+        r_println!("{line}");
     }
 
     for created in &result.refs {
@@ -1364,5 +1407,63 @@ fn kind_token(kind: Kind) -> &'static str {
         Kind::RemoteOnly => "remote-only",
         Kind::UpToDate => "up-to-date",
         Kind::Mismatched => "kind-mismatch",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{RefreshFailure, ResultSyncDone, refresh_lines};
+
+    fn done(blocked: Vec<String>, failed: Vec<RefreshFailure>) -> ResultSyncDone {
+        ResultSyncDone {
+            layout: "layout".to_owned(),
+            vault: "vault".to_owned(),
+            applied: 0,
+            received: 0,
+            up_to_date: 0,
+            failed: Vec::new(),
+            layout_read: true,
+            index_objects: 0,
+            storage_objects: 0,
+            refs: Vec::new(),
+            refreshed: 0,
+            refresh_blocked: blocked,
+            refresh_failed: failed,
+        }
+    }
+
+    /// A refresh failure names the tree and the error, rather than reading as a modified work tree.
+    #[test]
+    fn a_refresh_failure_is_named_as_a_failure_not_a_block() {
+        let result = done(
+            Vec::new(),
+            vec![RefreshFailure {
+                path: "t".to_owned(),
+                error: "no object is stored under blake3:00".to_owned(),
+            }],
+        );
+        let lines = refresh_lines(&result);
+
+        assert!(lines.iter().any(|line| {
+            line.contains(" t:")
+                && line.contains("no object is stored under blake3:00")
+                && line.contains("Could not refresh")
+        }));
+        assert!(
+            !lines
+                .iter()
+                .any(|line| line.contains("work is modified") || line.contains("工作区已修改")),
+            "{lines:?}"
+        );
+    }
+
+    /// A blocked position keeps the blocked line it had.
+    #[test]
+    fn a_refresh_blocked_position_is_still_named_as_blocked() {
+        let result = done(vec!["t/a.psd".to_owned()], Vec::new());
+        let lines = refresh_lines(&result);
+
+        assert!(lines.iter().any(|line| line.contains("t/a.psd")));
+        assert!(!lines.iter().any(|line| line.contains("Could not refresh")));
     }
 }
