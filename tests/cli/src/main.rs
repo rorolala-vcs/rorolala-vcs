@@ -2904,6 +2904,177 @@ fn tree_entries(rola: &Rola, dir: &Path, checked: &mut Checked) {
         &updates,
     );
 
+    // A tree's own `.rolaignore` refuses a directly named position unless the run includes ignored
+    // files, and a run that refuses leaves the staging area as it was.
+    fs::create_dir_all(dir.join("ig")).expect("a tree with its own rules");
+    fs::write(dir.join("ig/.rolaignore"), "*.tmp\n").expect("a rule of the tree");
+    fs::write(dir.join("ig/b.tmp"), b"temp").expect("a file the rule hides");
+    fs::write(dir.join("ig/a.txt"), b"keep").expect("a file the tree keeps");
+    let ran = rola.run(dir, &["tree", "init", "ig"]);
+    checked.exits("the tree with its own rules is made", &ran, 0);
+    let ran = rola.run(dir, &["tree", "add", "ig"]);
+    checked.exits("the tree with its own rules is staged", &ran, 0);
+    let ran = rola.run(
+        dir,
+        &["track", "ig", "--message", "the rules", "--no-editor"],
+    );
+    checked.exits("the tree with its own rules is recorded", &ran, 0);
+
+    let staging_before = staging_of(dir, "ig");
+    let ran = rola.run(
+        dir,
+        &["track", "ig/b.tmp", "--message", "tmp", "--no-editor"],
+    );
+    checked.exits(
+        "a tree position the tree's rules ignore is refused",
+        &ran,
+        201,
+    );
+    checked.stderr_has(
+        "the refusal says the ignore rules govern the path",
+        &ran,
+        "governed by the ignore rules",
+    );
+    checked.wants(
+        "the refused track leaves the tree staging alone",
+        staging_of(dir, "ig") == staging_before,
+        "the refused track changed the tree staging",
+    );
+    let ran = rola.run(
+        dir,
+        &[
+            "track",
+            "ig/b.tmp",
+            "--message",
+            "tmp",
+            "--no-editor",
+            "--include-ignored",
+        ],
+    );
+    checked.exits(
+        "a tree position the rules ignore is recorded when asked for",
+        &ran,
+        0,
+    );
+    let updates = staging_of(dir, "ig").1;
+    checked.wants(
+        "the included track stages the position",
+        updates.lines().any(|line| line.starts_with("U\tb.tmp\t")),
+        &updates,
+    );
+
+    // A partial reset leaves the other staged positions' entry updates written down.
+    fs::create_dir_all(dir.join("partial")).expect("a tree to reset in part");
+    fs::write(dir.join("partial/keep.txt"), b"keep").expect("a recorded file");
+    let ran = rola.run(dir, &["tree", "init", "partial"]);
+    checked.exits("the partial-reset tree is made", &ran, 0);
+    let ran = rola.run(dir, &["tree", "add", "partial"]);
+    checked.exits("the partial-reset tree is staged", &ran, 0);
+    let ran = rola.run(
+        dir,
+        &["track", "partial", "--message", "base", "--no-editor"],
+    );
+    checked.exits("the partial-reset tree is recorded", &ran, 0);
+    for name in ["f.txt", "g.txt"] {
+        fs::write(dir.join("partial").join(name), name).expect("a file to stage");
+        let ran = rola.run(
+            dir,
+            &[
+                "track",
+                &format!("partial/{name}"),
+                "--message",
+                name,
+                "--no-editor",
+            ],
+        );
+        checked.exits("the partial-reset position is staged", &ran, 0);
+    }
+    let ran = rola.run(dir, &["tree", "reset", "partial/f.txt"]);
+    checked.exits("one staged position is reset", &ran, 0);
+    let updates = fs::read_to_string(dir.join("partial/.rola-tree/staging/entries"))
+        .expect("the other position's record stays written");
+    checked.wants(
+        "a partial reset keeps the other position's record",
+        updates.contains("g.txt") && !updates.contains("f.txt"),
+        &updates,
+    );
+
+    // A file name holding a backslash is refused instead of being split into a phantom path.
+    if cfg!(unix) {
+        fs::create_dir_all(dir.join("bs")).expect("a tree for a backslash name");
+        fs::write(dir.join("bs").join("back\\slash.txt"), b"back")
+            .expect("a file whose name holds a backslash");
+        let ran = rola.run(dir, &["tree", "init", "bs"]);
+        checked.exits("the backslash tree is made", &ran, 0);
+        let ran = rola.run(dir, &["tree", "add", "bs"]);
+        checked.wants(
+            "a tree holding a backslash name is refused",
+            !ran.success(),
+            &said(&ran),
+        );
+        let staging = staging_of(dir, "bs");
+        checked.wants(
+            "the refused tree add stages no phantom path",
+            !staging.1.contains("back/slash.txt")
+                && !staging.0.windows(b"back/slash.txt".len())
+                    .any(|window| window == b"back/slash.txt"),
+            &format!("entries {:?}", staging.1),
+        );
+
+        let ran = rola.run(
+            dir,
+            &[
+                "track",
+                "bs/back\\slash.txt",
+                "--message",
+                "back",
+                "--no-editor",
+            ],
+        );
+        checked.wants(
+            "tracking a backslash name inside a tree is refused",
+            !ran.success(),
+            &said(&ran),
+        );
+        checked.stderr_has(
+            "the tree refusal names the backslash",
+            &ran,
+            "a file name may not contain a backslash",
+        );
+        checked.stderr_has(
+            "the tree refusal explains the separator",
+            &ran,
+            "a backslash is a path separator in a tree path",
+        );
+
+        fs::write(dir.join("x\\y.txt"), b"flat").expect("a Layout file holding a backslash");
+        let ran = rola.run(
+            dir,
+            &[
+                "track",
+                "x\\y.txt",
+                "--message",
+                "flat",
+                "--no-editor",
+            ],
+        );
+        checked.wants(
+            "tracking a backslash name of the Layout is refused",
+            !ran.success(),
+            &said(&ran),
+        );
+        checked.stderr_has(
+            "the Layout refusal names the backslash",
+            &ran,
+            "a file name may not contain a backslash",
+        );
+        checked.wants(
+            "the refused Layout track records nothing",
+            !ran.stdout.contains("entries recorded"),
+            &ran.stdout,
+        );
+    }
+
     // Later runs act as the account the machine had before this one.
     let ran = rola.run(dir, &["account", "bob"]);
     checked.exits("the work acts as the account it did before", &ran, 0);

@@ -504,13 +504,27 @@ impl Records {
     }
 
     /// The path `disk` is at, from the Workspace root, when it is inside it.
-    #[must_use]
-    pub fn path_of(&self, disk: &Path) -> Option<LayoutPath> {
+    ///
+    /// # Errors
+    ///
+    /// Returns [`WriteError::InvalidPath`] when a component of the path names no Layout path, such
+    /// as a file name holding a backslash.
+    pub fn path_of(&self, disk: &Path) -> Result<Option<LayoutPath>, WriteError> {
         let root = normalize(self.held.get_root());
         let absolute = normalize(disk);
-        let relative = absolute.strip_prefix(&root).ok()?;
+        let Ok(relative) = absolute.strip_prefix(&root) else {
+            return Ok(None);
+        };
+        if relative.as_os_str().is_empty() {
+            return Ok(None);
+        }
 
-        LayoutPath::from_relative(relative).ok()
+        LayoutPath::from_relative(relative)
+            .map(Some)
+            .map_err(|error| WriteError::InvalidPath {
+                path: disk.display().to_string(),
+                reason: error.to_string(),
+            })
     }
 }
 
@@ -518,9 +532,10 @@ impl Records {
 ///
 /// # Errors
 ///
-/// Returns what [`locate`] does when the source cannot be read.
+/// Returns what [`locate`] does when the source cannot be read, and [`WriteError::InvalidPath`]
+/// when either path names no Layout path.
 pub fn places(records: &Records, from: &Path, to: &Path) -> Result<Option<Places>, WriteError> {
-    let (Some(from_path), Some(to_path)) = (records.path_of(from), records.path_of(to)) else {
+    let (Some(from_path), Some(to_path)) = (records.path_of(from)?, records.path_of(to)?) else {
         return Ok(None);
     };
 

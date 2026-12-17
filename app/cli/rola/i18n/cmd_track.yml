@@ -159,6 +159,14 @@ track:
     en: "`%{path}` is part of the Workspace's own data, not its work"
     zh-CN: "`%{path}` 属于工作区自身的数据，而非其工作内容"
 
+  err_bad_name:
+    en: "`%{path}` cannot be recorded: a file name may not contain a backslash"
+    zh-CN: "`%{path}` 无法记录：文件名不能包含反斜杠"
+
+  err_bad_name_help:
+    en: "Rename the file without a backslash; a backslash is a path separator in a tree path"
+    zh-CN: "请把文件改名为不含反斜杠的名称；反斜杠在树路径中是分隔符"
+
   err_file_help:
     en: |
       Name files that sit inside the Workspace and are not under `.rola`

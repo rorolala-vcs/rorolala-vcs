@@ -200,6 +200,16 @@ fn refresh_tree(
     Ok(report)
 }
 
+/// The head version a position is refreshed to: the entry the local Layout names at a path, or the
+/// fetched copy of the Vault's Layout when the local Layout names no path for the `Uuid`.
+fn wanted_of(ctx: &Ctx<'_, '_>, id: Uuid) -> Option<MutableData> {
+    if ctx.scope.layout.path_of(id).is_some() {
+        ctx.scope.layout.entry(id)
+    } else {
+        ctx.copy.entry(id)
+    }
+}
+
 /// Whether every position `structure` holds stands at the version the copy holds, and everything a
 /// position pinning a tree projects to does too.
 ///
@@ -213,7 +223,7 @@ fn current(ctx: &Ctx<'_, '_>, structure: &TreeStructure, seen: &mut Vec<Key>) ->
         let Some(record) = entry.record() else {
             continue;
         };
-        let Some(wanted) = ctx.copy.entry(record.id()) else {
+        let Some(wanted) = wanted_of(ctx, record.id()) else {
             return false;
         };
 
@@ -401,12 +411,12 @@ fn refresh_structure(
         let at = at_of(prefix, entry.path());
 
         if record.is_tree() {
-            let wanted = walk.ctx.copy.entry(record.id());
+            let wanted = wanted_of(walk.ctx, record.id());
             wrote |= refresh_target(walk, record, &at, wanted.as_ref(), direct)?;
             continue;
         }
 
-        let Some(wanted) = walk.ctx.copy.entry(record.id()) else {
+        let Some(wanted) = wanted_of(walk.ctx, record.id()) else {
             walk.report.unknown.push(at);
             continue;
         };
@@ -860,6 +870,22 @@ mod tests {
         }
 
         held.workspace.set_layout_track("studio").unwrap();
+    }
+
+    /// Records the tree at `at` in the Layout at its version, so a refresh stages against it.
+    fn layout_tree(held: &Held, structure: &TreeStructure, at: &str) {
+        let (version, _) = tree_version(held, structure, "the tree");
+        let layout = held.workspace.layout().unwrap();
+        layout
+            .create_entry(
+                Uuid::from_u128(99),
+                MutableData::new(Some("alice".to_owned()), version, String::new())
+                    .with_kind(EntryKind::Tree),
+            )
+            .unwrap();
+        layout
+            .create_path(&LayoutPath::new(at).unwrap(), Uuid::from_u128(99))
+            .unwrap();
     }
 
     /// The request a run makes for the tree at `at`, acting as no account.
@@ -1372,5 +1398,87 @@ mod tests {
         assert!(done.unknown.contains(&"sub".to_owned()));
         assert_eq!(done.updated, Vec::<String>::new());
         assert_eq!(fs::read(held.dir.join("art/sub/x.psd")).unwrap(), b"old");
+    }
+
+    /// A `Uuid` the local Layout names at a path is refreshed to that local head, not to the copy.
+    #[test]
+    fn a_local_layout_head_is_preferred_over_the_copy() {
+        let held = held("local-head");
+        let (old, old_key) = file_version(&held, b"old");
+        let (local, local_key) = file_version(&held, b"local");
+        let (copied, _) = file_version(&held, b"copy");
+        let structure =
+            TreeStructure::build(None, [TreeEntry::entry("a.psd", record(1, old, old_key))])
+                .unwrap();
+        tree(&held, "art", structure.entries().to_vec());
+        layout_tree(&held, &structure, "art");
+        let layout = held.workspace.layout().unwrap();
+        layout
+            .create_entry(
+                Uuid::from_u128(1),
+                MutableData::new(None, local, String::new()),
+            )
+            .unwrap();
+        layout
+            .create_path(&LayoutPath::new("a.psd").unwrap(), Uuid::from_u128(1))
+            .unwrap();
+        fs::create_dir_all(held.dir.join("art")).unwrap();
+        fs::write(held.dir.join("art/a.psd"), b"old").unwrap();
+        copy(&held, &[(1, copied)]);
+
+        let done = request(&held, "art")
+            .run(&watching(&WriteProgress::new()), &Cancellation::default())
+            .unwrap();
+
+        assert_eq!(done.updated, vec!["a.psd".to_owned()]);
+        assert_eq!(fs::read(held.dir.join("art/a.psd")).unwrap(), b"local");
+        let pinned = staged(&held, "art")
+            .entry("a.psd")
+            .unwrap()
+            .record()
+            .unwrap()
+            .clone();
+        assert_eq!(pinned.version(), local);
+        assert_eq!(pinned.projection(), &local_key);
+    }
+
+    /// A local entry the Layout still holds without a path does not stand for a head: the copy is
+    /// read instead.
+    #[test]
+    fn an_unbound_local_entry_falls_back_to_the_copy_version() {
+        let held = held("unbound-local");
+        let (old, old_key) = file_version(&held, b"old");
+        let (local, _) = file_version(&held, b"local");
+        let (copied, copied_key) = file_version(&held, b"copy");
+        let structure =
+            TreeStructure::build(None, [TreeEntry::entry("a.psd", record(1, old, old_key))])
+                .unwrap();
+        tree(&held, "art", structure.entries().to_vec());
+        layout_tree(&held, &structure, "art");
+        let layout = held.workspace.layout().unwrap();
+        layout
+            .create_entry(
+                Uuid::from_u128(1),
+                MutableData::new(None, local, String::new()),
+            )
+            .unwrap();
+        fs::create_dir_all(held.dir.join("art")).unwrap();
+        fs::write(held.dir.join("art/a.psd"), b"old").unwrap();
+        copy(&held, &[(1, copied)]);
+
+        let done = request(&held, "art")
+            .run(&watching(&WriteProgress::new()), &Cancellation::default())
+            .unwrap();
+
+        assert_eq!(done.updated, vec!["a.psd".to_owned()]);
+        assert_eq!(fs::read(held.dir.join("art/a.psd")).unwrap(), b"copy");
+        let pinned = staged(&held, "art")
+            .entry("a.psd")
+            .unwrap()
+            .record()
+            .unwrap()
+            .clone();
+        assert_eq!(pinned.version(), copied);
+        assert_eq!(pinned.projection(), &copied_key);
     }
 }

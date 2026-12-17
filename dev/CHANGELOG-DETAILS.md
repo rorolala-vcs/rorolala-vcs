@@ -94,13 +94,20 @@ is the same variant written down again and is left out. Lane turns are drawn as 
 a rounded corner rather than one stretched curve, and a merge that meets a lane already drawn
 through the row runs straight into it.
 
-### 12. [`modules`] [`plinth-host`] [`plugins`] Skip a plugin the file names that discovery does not find
+### 12. [`modules`] [`layout`] Refuse a backslash in a path component read from disk
+
+`LayoutPath::from_relative` now refuses a component holding a backslash rather than splitting it as
+a separator, so a file whose name holds one on Unix is refused by the commands that read a disk path
+instead of becoming a phantom subdirectory. `rola track` names the fault in `track.err_bad_name` and
+explains that a backslash is a path separator in a tree path.
+
+### 13. [`modules`] [`plinth-host`] [`plugins`] Skip a plugin the file names that discovery does not find
 
 `plugins.json` no longer stops the program when it names a plugin that is not installed. The entry
 is removed and the file is rewritten, and the plugin manager reports which name was dropped. Removing
 a plugin's assembly is enough; the file no longer has to be edited by hand.
 
-### 13. [`modules`] [`rola-plus-plus`] [`layout`] Read a fetched Vault Layout copy again from the C++ layer
+### 14. [`modules`] [`rola-plus-plus`] [`layout`] Read a fetched Vault Layout copy again from the C++ layer
 
 `rola_layout_entries` stopped accepting a compound `truth@<vault>` name and gave the fetched copy
 of a Vault's Layout its own `rola_layout_entries_remote` call. The C++ `LayoutScope` now uses that
@@ -108,11 +115,11 @@ call for a `truth@<vault>` name, so a copy that was never fetched reports `not_c
 `WorkspaceScope::truth_layout` reads the fetched copy. The `cxx-layout` program compiles and
 answers again.
 
-### 14. [`modules`] [`storage`] [`fsck`] Read tree nodes in a full fsck check
+### 15. [`modules`] [`storage`] [`fsck`] Read tree nodes in a full fsck check
 
 `rola fsck --full` now reads a tree node key with `read_tree` instead of the content-only reader, so a healthy store reports clean rather than listing every tree node as missing. A missing, corrupt or malformed tree node is still reported in its matching list. Content keys keep their existing reader, and `storage extract-file` remains content-only.
 
-### 15. [`modules`] [`workspace-analyze`] [`cache`] Tell a changed file by its change time and identity in the digest cache
+### 16. [`modules`] [`workspace-analyze`] [`cache`] Tell a changed file by its change time and identity in the digest cache
 
 The digest cache now records a file's change time and the identity the filesystem gives it, and a
 file whose stamp is not older than the cache itself is read again. A write that keeps the file's
@@ -121,13 +128,13 @@ the path clean and leave the change out of a commit. On Windows the change time 
 read through Win32. The first run after this version writes the cache again, because the format
 changed.
 
-### 16. [`utils`] [`cli-theme`] [`palette`] Draw named colors in the Pretty theme from the terminal palette
+### 17. [`utils`] [`cli-theme`] [`palette`] Draw named colors in the Pretty theme from the terminal palette
 
 In the `Pretty` theme, a color named by the palette, `cyan`, `RED` and the rest, is now written as
 the terminal's own sixteen-color entry, so it follows the terminal's theme. A color written as an
 exact code, `#RRGGBB`, is still drawn in 24-bit. The `Simple` and `Text` themes are unchanged.
 
-### 17. [`utils`] [`cli-theme`] [`theme`] Lower Pretty on an explicit color depth
+### 18. [`utils`] [`cli-theme`] [`theme`] Lower Pretty on an explicit color depth
 
 A `COLORTERM` that names a depth below 24-bit lowers a listed terminal to the `Simple` theme. An absent depth leaves the listed terminal at `Pretty`.
 
@@ -552,7 +559,7 @@ were blocked, as `refreshed` and `refresh_blocked`.
 
 ### 23. [`app`] [`rola`] [`track`] Record a place inside a tree with rola track
 
-`rola track <path>` now records a path inside a tree without naming the tree's root. A plain file becomes a new entry with its own `Uuid` and version, and a path that is already an entry moves to the version the run records. The record is written to the tree's staging area under `.rola-tree/staging`, with the entry changes beside it, so `rola tree status` shows the change and the tree's next `rola track` records it in the tree version. A path inside a position that pins another tree makes a version of that pinned tree and moves the position to it. The Layout holds no entry for any of these: the tree is still one entry of the Layout. The staging change is journaled, and a tree commit that clears the staging records it too, so `rola undo` takes the staged version back or restores both the old tree version and the staging the commit cleared.
+`rola track <path>` now records a path inside a tree without naming the tree's root. A plain file becomes a new entry with its own `Uuid` and version, and a path that is already an entry moves to the version the run records. The record is written to the tree's staging area under `.rola-tree/staging`, with the entry changes beside it, so `rola tree status` shows the change and the tree's next `rola track` records it in the tree version. A path inside a position that pins another tree makes a version of that pinned tree and moves the position to it. The Layout holds no entry for any of these: the tree is still one entry of the Layout. A path inside a tree is read by that tree's own `.rolaignore`, so naming an ignored path is refused unless `--include-ignored` is given. A file name component holding a backslash is refused rather than split into a phantom subdirectory. The staging change is journaled, and a tree commit that clears the staging records it too, so `rola undo` takes the staged version back or restores both the old tree version and the staging the commit cleared.
 
 ### 24. [`app`] [`rola`] [`tree`] Draw `rola tree status` with the symbols, counts and hints of `rola status`
 
@@ -589,7 +596,9 @@ its record and projection written into the tree's staging area. The tree's own v
 committed, and `rola track` on the root still records it.
 
 A position whose work was changed here is reported as blocked and left as it stands, and a `Uuid`
-the copy names no version for is reported as unknown. A position pinning a tree is refreshed from
+the copy names no version for is reported as unknown. The head version of a position is read from
+the local Layout when the Layout names a path for its `Uuid`, and from the fetched copy of the
+Vault's Layout otherwise; a local entry with no path does not count as a head. A position pinning a tree is refreshed from
 the inside first, even when the Vault's Layout names no version for the outer position: the version
 it pins is read as a structure, its positions are refreshed, and a change makes a version of the
 inner structure and then of each structure that pins it, outward. When nothing inside moved and the
@@ -793,7 +802,10 @@ refuses a position.
 The staging area records the changes a commit would carry beside the staged structure, in
 `.rola-tree/staging/entries`. A line names one tree-root relative path: `U` for a path that
 gained a position or changed its `Uuid`, with `-` for a path that held none, and `V` for a
-position of the same `Uuid` whose version moved, with the old and new keys in hex. A backslash, a
+position of the same `Uuid` whose version moved, with the old and new keys in hex. A partial
+`rola tree reset` recomputes this file from the recorded and the remaining staged structure, so the
+changes of the paths it did not reset stay written down. A tree path is split on `/` only, and a
+component holding a backslash is refused rather than read as a subdirectory. A backslash, a
 tab and a newline in a path are written `\\`, `\t` and `\n`. The lines are sorted by path, one
 per path, and describe the difference between the recorded and staged structures; a removed
 position writes no line, since the structure difference already says it, and a change to an owner

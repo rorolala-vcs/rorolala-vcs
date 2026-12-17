@@ -55,10 +55,13 @@ impl LayoutPath {
 
     /// The path `path` names, relative to the layout's root, normalized.
     ///
+    /// A component holding `\` is refused rather than split, since a backslash is an ordinary name
+    /// character on Unix and a Layout path names what can be laid down as one name.
+    ///
     /// # Errors
     ///
     /// Returns [`LayoutError::Path`] if it is absolute, names nothing, holds a component that is
-    /// not UTF-8, or climbs past the root.
+    /// not UTF-8 or holds a backslash, or climbs past the root.
     pub fn from_relative(path: &Path) -> Result<Self, LayoutError> {
         let mut components: Vec<&str> = Vec::new();
 
@@ -68,6 +71,9 @@ impl LayoutPath {
                     let Some(name) = name.to_str() else {
                         return Err(LayoutError::Path(path.display().to_string()));
                     };
+                    if name.contains('\\') {
+                        return Err(LayoutError::Path(path.display().to_string()));
+                    }
                     components.push(name);
                 }
                 Component::CurDir => {}
@@ -202,6 +208,17 @@ mod tests {
     fn an_absolute_path_or_a_drive_is_refused() {
         assert!(LayoutPath::from_relative(Path::new("/etc/passwd")).is_err());
         assert!(LayoutPath::from_relative(Path::new("a/b")).is_ok());
+    }
+
+    /// A component holding a backslash is refused as a name rather than split as a separator.
+    #[cfg(unix)]
+    #[test]
+    fn a_backslash_in_a_component_is_refused_when_read_from_a_path() {
+        assert!(LayoutPath::from_relative(Path::new("back\\slash.txt")).is_err());
+        assert_eq!(
+            LayoutPath::new("back\\slash.txt").unwrap().as_str(),
+            "back/slash.txt"
+        );
     }
 
     #[test]

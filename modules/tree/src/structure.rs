@@ -570,17 +570,24 @@ impl TreeStructure {
 fn normalize_path(text: &str) -> Result<String, TreeError> {
     // A tree path is relative to the tree's root. A leading separator is a path rooted somewhere
     // else on every platform, so it is not one a tree says.
-    if text.starts_with(['/', '\\']) {
+    if text.starts_with('/') {
         return Err(TreeError::Path(text.to_owned()));
     }
 
     let mut parts: Vec<&str> = Vec::new();
 
-    for part in text.split(['/', '\\']) {
+    for part in text.split('/') {
         match part {
             "" | "." => {}
             ".." => return Err(TreeError::Path(text.to_owned())),
-            other => parts.push(other),
+            other => {
+                // A backslash is a separator in a command word, never a name a tree may lay down
+                // as one component: a file name holding one would become a phantom subdirectory.
+                if other.contains('\\') {
+                    return Err(TreeError::Path(text.to_owned()));
+                }
+                parts.push(other);
+            }
         }
     }
 

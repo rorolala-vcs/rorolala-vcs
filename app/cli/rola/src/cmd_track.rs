@@ -496,6 +496,7 @@ fn refusal_state(refusal: Refusal) -> Next {
                 FileKind::NotAFile => TrackFileError::NotAFile,
                 FileKind::OutsideWorkspace => TrackFileError::OutsideWorkspace,
                 FileKind::InsideData => TrackFileError::InsideData,
+                FileKind::BadName => TrackFileError::BadName,
             },
         )
         .into(),
@@ -976,6 +977,8 @@ pub enum TrackFileError {
     OutsideWorkspace,
     /// It is part of the Workspace's own data rather than its work.
     InsideData,
+    /// A name component holds a backslash.
+    BadName,
 }
 
 impl Failure for ErrorTrackFile {
@@ -990,6 +993,7 @@ impl Failure for ErrorTrackFile {
                 t!("track.err_outside_workspace", path = self.path)
             }
             TrackFileError::InsideData => t!("track.err_inside_data", path = self.path),
+            TrackFileError::BadName => t!("track.err_bad_name", path = self.path),
         };
 
         said.trim().to_string()
@@ -1001,7 +1005,12 @@ failure!(ErrorTrackFile);
 #[renderer(buffer)]
 pub fn render_error_track_file(error: ErrorTrackFile, ec: &mut ResExitCode) {
     r_eprintln!("{}", err_line!(error.reason()));
-    r_eprintln!("{}", help_line!(t!("track.err_file_help").trim()));
+    let help = if matches!(error.kind, TrackFileError::BadName) {
+        t!("track.err_bad_name_help")
+    } else {
+        t!("track.err_file_help")
+    };
+    r_eprintln!("{}", help_line!(help.trim()));
     ec.exit_code = EC_ERR_TRACK_ARGUMENT;
 }
 

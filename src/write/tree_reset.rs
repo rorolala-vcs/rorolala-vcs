@@ -5,7 +5,9 @@ use std::path::Path;
 
 use rorolala_layout::Layout;
 use rorolala_storage::{Lockable as _, StorageSet};
-use rorolala_tree::{EntryKind, Staging, Tree, TreeEntry, TreeStructure, conflict_copy};
+use rorolala_tree::{
+    EntryKind, Staging, Tree, TreeEntry, TreeStructure, conflict_copy, updates_between,
+};
 use rorolala_utils_lazyffi::{StrSpan, lazyffi};
 use rorolala_utils_location::Locate as _;
 use rorolala_vcs::VCSIndex;
@@ -140,6 +142,7 @@ fn reset_tree(
         staging
             .write_structure(&structure)
             .and_then(|()| staging.write_conflicts(&conflicts))
+            .and_then(|()| staging.write_entry_updates(&updates_between(&recorded, &structure)))
     };
     written.map_err(|error| WriteError::Tree {
         reason: error.to_string(),
@@ -378,7 +381,9 @@ mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     use rorolala_storage::Key;
-    use rorolala_tree::{FileMode, Tree, TreeEntry, TreeStructure, conflict_copy};
+    use rorolala_tree::{
+        EntryRecord, FileMode, Tree, TreeEntry, TreeStructure, conflict_copy, updates_between,
+    };
     use rorolala_utils_lazyffi::StrSpan;
     use rorolala_utils_location::Locate as _;
     use rorolala_workspace::Workspace;
@@ -403,6 +408,19 @@ mod tests {
 
     fn directory(path: &str) -> TreeEntry {
         TreeEntry::directory(path)
+    }
+
+    fn position(path: &str, id: u128, version: u8) -> TreeEntry {
+        let data = rorolala_layout::MutableData::new(None, [version; 32], String::new())
+            .with_kind(rorolala_layout::EntryKind::File);
+        let record = EntryRecord::of(
+            uuid::Uuid::from_u128(id),
+            &data,
+            Key::new([version.max(1); 32]),
+        )
+        .unwrap();
+
+        TreeEntry::entry(path, record)
     }
 
     /// A directory of its own, emptied first so a rerun starts clean.
@@ -670,6 +688,49 @@ mod tests {
             ),
             Err(WriteError::InvalidPath { .. })
         ));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Resetting one path leaves the entry updates of the other staged paths written down.
+    #[test]
+    fn a_partial_reset_keeps_the_other_entry_updates() {
+        let dir = scratch("updates");
+        std::fs::create_dir_all(dir.join("tree/.rola-tree")).unwrap();
+        std::fs::write(dir.join("tree/a.txt"), b"one").unwrap();
+        Workspace::create(&dir).unwrap();
+        let workspace = Workspace::locate(&dir).unwrap();
+        let tree_root = dir.join("tree");
+        let tree = Tree::locate(workspace.get_root(), &tree_root).unwrap();
+        let recorded = TreeStructure::build(None, [file("plain.txt")]).unwrap();
+        tree.staging().write_structure(&recorded).unwrap();
+        tree.baseline()
+            .write_structure(&recorded, &[0; 32])
+            .unwrap();
+        let staged = TreeStructure::build(
+            None,
+            [
+                file("plain.txt"),
+                position("first.txt", 1, 1),
+                position("second.txt", 2, 1),
+            ],
+        )
+        .unwrap();
+        let updates = updates_between(&recorded, &staged);
+        tree.staging().write_structure(&staged).unwrap();
+        tree.staging().write_entry_updates(&updates).unwrap();
+
+        reset_at(&tree_root, "", StrSpan::from(vec!["first.txt".to_owned()])).unwrap();
+
+        let staged = tree.staging().structure().unwrap().unwrap();
+        assert!(staged.entry("first.txt").is_none());
+        assert!(staged.entry("second.txt").is_some());
+        let kept = tree.staging().entry_updates().unwrap();
+        assert!(
+            kept.iter().any(|update| update.path() == "second.txt"),
+            "the other path's update was dropped: {kept:?}"
+        );
+        assert!(!kept.iter().any(|update| update.path() == "first.txt"));
 
         let _ = std::fs::remove_dir_all(&dir);
     }

@@ -151,7 +151,9 @@ The file lists one line per path, sorted by path, and a run that stages a struct
 tree records writes the staged structure and the file through one helper, which recomputes the file
 from the two structures, so the two cannot come to say different things. A staged structure equal to
 what the tree records stages nothing: the structure and its entry changes are removed. A staged
-structure written without that recorded base leaves no record beside it. A path that stopped being a
+structure written without that recorded base leaves no record beside it. `rola tree reset` on named
+paths rewrites the staged structure and recomputes the file from the recorded and the remaining
+staged structure, so a partial reset keeps the `U` and `V` records of the paths it did not reset. A path that stopped being a
 position writes no line, since the structure difference already says it, and a move to a new path
 that held no position writes a `U` line for the new path. A change to only an owner or a description
 moves neither the `Uuid` nor the version and writes no line. A missing or unreadable file is read as
@@ -197,8 +199,10 @@ mark a tree position gains or loses with the Layout is not put back by undo on i
 ## Refreshing positions
 
 A Vault moves the version it holds for a `Uuid` without a tree hearing about it.
-`rola tree refresh-entries` reads the copy of the Vault's Layout the last fetch left in the Workspace
-and compares each position's `Uuid` with that copy. A position whose version moved has the new version's content
+`rola tree refresh-entries` reads the head version of each position from the local Layout when the
+Layout names a path for its `Uuid`, and from the copy of the Vault's Layout the last fetch left in
+the Workspace otherwise. A local entry whose path was removed does not count as a head, so the copy
+is read for it; a `Uuid` neither names is reported as unknown. A position whose version moved has the new version's content
 written into the work and its record and projection written into the tree's staging area; the tree's
 version is still committed by `rola track` on the root. When the local store does not hold the
 content the position moves to, a refresh brings it from a bound Vault before writing the work, so an
@@ -226,8 +230,15 @@ that cannot be refreshed is named in the result without stopping the run.
 becomes a new position with a `Uuid` and version of its own, and a path that is already a position
 moves to the version the run records. A path inside a position pinning a tree makes a version of the
 pinned tree first and moves the position to it. The record goes into the tree's staging area with the
-change beside it, and the Layout gains no entry. A plain directory inside a tree does not become a
+change beside it, and the Layout gains no entry. A path inside a tree is read by that tree's own
+`.rolaignore`, so naming an ignored path is refused unless `--include-ignored` is given, as
+`tree status` and `align` read it. A plain directory inside a tree does not become a
 position of its own in this version.
+
+A tree path is split on `/` only: a file name component holding a backslash is refused by `tree add`,
+`tree status` and `track` rather than read as a subdirectory, and a Layout path read from a disk
+component holding one is refused as an invalid path. `LayoutPath::new` still reads `/` and `\` in a
+command word as separators.
 
 `rola bring <REF> <TREE-PATH>` lands a reference inside a tree the same way: the version's content is
 written into the work, the record and projection are written into the tree's staging area, and the

@@ -326,6 +326,7 @@ const fn file_kind_word(kind: FileKind) -> &'static str {
         FileKind::NotAFile => "not_a_file",
         FileKind::OutsideWorkspace => "outside_workspace",
         FileKind::InsideData => "inside_data",
+        FileKind::BadName => "bad_name",
     }
 }
 
@@ -502,7 +503,7 @@ pub struct TrackOptions {
 /// The batch workflow: read a plan, then carry it out, and record what the plan named.
 pub mod batch {
     use std::collections::{BTreeMap, BTreeSet};
-    use std::path::{Path, PathBuf};
+    use std::path::{Component, Path, PathBuf};
 
     use log::info;
     use rorolala_errors::Failure as _;
@@ -695,6 +696,8 @@ pub mod batch {
         OutsideWorkspace,
         /// It is part of the Workspace's own data rather than its work.
         InsideData,
+        /// A name component holds a backslash, which a tree path cannot carry as one name.
+        BadName,
     }
 
     /// One thing a batch recording asks a message for: a file, or a tree taken as one file.
@@ -1233,7 +1236,7 @@ pub mod batch {
             if disk.is_dir() {
                 // A directory the rules ignore is not this run's to record either: what it holds is
                 // reached by the same walk the tree reading uses, and the rules govern what that gains.
-                if !include_ignored && carry.rules.is_ignore(relative, true) {
+                if !include_ignored && ignored_by_rules(carry, &root, &disk, relative, true)? {
                     refused.push(given.clone());
                     continue;
                 }
@@ -1252,7 +1255,12 @@ pub mod batch {
 
                 // An ignored file cannot be selected, but a move's destination is the work's own file
                 // wearing a new place, and a rule is not written against that.
-                if !include_ignored && !selectable(carry.rules, &path, renames) {
+                let ignored_here = if include_ignored {
+                    false
+                } else {
+                    ignored_by_rules(carry, &root, &disk, relative, false)?
+                };
+                if !selectable(ignored_here, &path, renames) {
                     refused.push(given.clone());
                     continue;
                 }
@@ -1286,29 +1294,39 @@ pub mod batch {
                         continue;
                     }
 
-                    let mut under: Vec<(usize, LayoutPath, PathBuf)> = walk(&disk)
+                    let mut under: Vec<(usize, LayoutPath, PathBuf)> = Vec::new();
+                    for found in walk(&disk)
                         .0
                         .into_iter()
-                        // A directory that is a tree is one unit of work, not a directory of files, so
-                        // expanding a directory over it turns it into one entry elsewhere.
                         .filter(|found| found.kind == EntryKind::File)
-                        .filter_map(|found| {
-                            let relative = found.disk.strip_prefix(&root).ok()?;
-                            let path = LayoutPath::from_relative(relative).ok()?;
+                    {
+                        let Some(relative) = found.disk.strip_prefix(&root).ok() else {
+                            continue;
+                        };
+                        let path = LayoutPath::from_relative(relative).map_err(|error| {
+                            Stop::Failed(WriteError::InvalidPath {
+                                path: found.disk.display().to_string(),
+                                reason: error.to_string(),
+                            })
+                        })?;
 
-                            if ignored.contains(&path) {
-                                return None;
-                            }
+                        if ignored.contains(&path) {
+                            continue;
+                        }
 
-                            // What the rules ignore is not selected by a directory's expansion either:
-                            // it was never named, so there is nothing to refuse, it is simply left out.
-                            if !include_ignored && !selectable(carry.rules, &path, renames) {
-                                return None;
-                            }
+                        // What the rules ignore is not selected by a directory's expansion either:
+                        // it was never named, so there is nothing to refuse, it is simply left out.
+                        let ignored_here = if include_ignored {
+                            false
+                        } else {
+                            ignored_by_rules(carry, &root, &found.disk, relative, false)?
+                        };
+                        if !selectable(ignored_here, &path, renames) {
+                            continue;
+                        }
 
-                            Some((at, path, found.disk))
-                        })
-                        .collect();
+                        under.push((at, path, found.disk));
+                    }
                     under.sort_by(|left, right| left.1.cmp(&right.1));
                     files.extend(under);
                 }
@@ -1501,6 +1519,17 @@ pub mod batch {
 
     /// The path `relative` names, or the refusal for why it cannot be named in the Layout.
     fn file_path(relative: &Path, given: &str) -> Result<LayoutPath, Stop> {
+        if relative.components().any(|component| match component {
+            Component::Normal(name) => name.to_str().is_some_and(|name| name.contains('\\')),
+            _ => false,
+        }) {
+            return Err(Refusal::File {
+                path: given.to_owned(),
+                kind: FileKind::BadName,
+            }
+            .into());
+        }
+
         let Ok(path) = LayoutPath::from_relative(relative) else {
             return Err(Refusal::File {
                 path: given.to_owned(),
@@ -1543,14 +1572,54 @@ pub mod batch {
         false
     }
 
-    /// Whether `path` may be selected by a run reading with `rules`: not ignored, or a move's
-    /// destination, which a rule is not written against.
-    fn selectable(rules: &IgnoreRuleSet, path: &LayoutPath, renames: &[PathRename]) -> bool {
+    /// Whether `disk` under `root`, at `relative` from the Workspace root, is ignored by the rules
+    /// governing it.
+    ///
+    /// A path strictly inside a tree is read by that tree's rules against the path from the tree
+    /// root; a Layout path and a tree's own root are read by the Workspace's rules against the path
+    /// from the Workspace root.
+    fn ignored_by_rules(
+        carry: &Carry<'_>,
+        root: &Path,
+        disk: &Path,
+        relative: &Path,
+        is_dir: bool,
+    ) -> Result<bool, Stop> {
+        let disk = normalize(disk);
+        let Ok(tree) = Tree::locate(root, &disk) else {
+            return Ok(carry.rules.is_ignore(relative, is_dir));
+        };
+        let tree_root = normalize(tree.root());
+        if disk == tree_root {
+            return Ok(carry.rules.is_ignore(relative, is_dir));
+        }
+
+        let Ok(inside) = disk.strip_prefix(&tree_root) else {
+            return Ok(carry.rules.is_ignore(relative, is_dir));
+        };
+        let at = LayoutPath::from_relative(inside).map_err(|error| {
+            Stop::Failed(WriteError::InvalidPath {
+                path: disk.display().to_string(),
+                reason: error.to_string(),
+            })
+        })?;
+        let rules = tree.rules(carry.rules.clone()).map_err(|error| {
+            Stop::Failed(WriteError::Tree {
+                reason: error.to_string(),
+            })
+        })?;
+
+        Ok(rules.ignored(at.as_str(), is_dir))
+    }
+
+    /// Whether `path` may be selected by a run reading with `ignored` already decided: not ignored,
+    /// or a move's destination, which a rule is not written against.
+    fn selectable(ignored: bool, path: &LayoutPath, renames: &[PathRename]) -> bool {
         if renames.iter().any(|rename| rename.to == *path) {
             return true;
         }
 
-        !rules.is_ignore(Path::new(path.as_str()), false)
+        !ignored
     }
 
     /// Whether the path `given` names is a tree, or is inside one.
@@ -4621,6 +4690,18 @@ mod coverage_tests {
                 paths: 0,
             },
             RefusalCase {
+                refusal: Refusal::File {
+                    path: "back\\slash.txt".to_owned(),
+                    kind: FileKind::BadName,
+                },
+                kind: "file",
+                path: "back\\slash.txt",
+                name: "",
+                file_kind: "bad_name",
+                cause: "",
+                paths: 0,
+            },
+            RefusalCase {
                 refusal: Refusal::Ignored {
                     paths: vec!["d".to_owned()],
                 },
@@ -4974,6 +5055,31 @@ mod coverage_tests {
             plan.refused(),
             Some(Refusal::Lost { paths }) if paths.len() == 1 && paths[0] == "a.txt"
         ));
+    }
+
+    /// A path inside a tree is read by that tree's own `.rolaignore`, so naming an ignored path is
+    /// refused unless the run includes ignored files.
+    #[test]
+    fn a_plan_refuses_a_position_its_trees_own_rules_ignore() {
+        let parts = Parts::new("tree-rules");
+        fs::create_dir_all(parts.dir.join("t/.rola-tree")).unwrap();
+        fs::write(parts.dir.join("t/.rolaignore"), "*.tmp\n").unwrap();
+        fs::write(parts.dir.join("t/b.tmp"), b"temp").unwrap();
+
+        let plan = parts.read(&["t/b.tmp".to_owned()], Options::default());
+        assert!(matches!(
+            plan.refused(),
+            Some(Refusal::Ignored { paths }) if paths == &["t/b.tmp".to_owned()]
+        ));
+
+        let included = parts.read(
+            &["t/b.tmp".to_owned()],
+            Options {
+                include_ignored: true,
+                ..Options::default()
+            },
+        );
+        assert!(included.refused().is_none(), "{:?}", included.refused());
     }
 
     /// A replacing run names a file the Layout records no version for, and is refused.

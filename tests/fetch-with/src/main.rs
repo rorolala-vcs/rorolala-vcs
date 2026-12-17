@@ -1085,13 +1085,13 @@ async fn main() {
     run(&mut client(&twelfth, &data, &["bind", &link(ORIGIN, PORT)])).expect_success();
 
     fs::create_dir_all(first.join("fresh")).expect("a directory to make a tree of");
-    fs::write(first.join("fresh").join("s.txt"), b"s-one").expect("a position's first save");
+    fs::write(first.join("s.txt"), b"s-one").expect("a position's first save");
     run(&mut client(
         &first,
         &data,
         &[
             "track",
-            "fresh/s.txt",
+            "s.txt",
             "--message",
             "s one",
             "--no-editor",
@@ -1099,6 +1099,14 @@ async fn main() {
     ))
     .expect_success();
     run(&mut client(&first, &data, &["sync"])).expect_success();
+    fs::rename(first.join("s.txt"), first.join("fresh/s.txt"))
+        .expect("the Layout file moves into the tree directory");
+    run(&mut client(
+        &first,
+        &data,
+        &["layout", "path", "move", "s.txt", "fresh/s.txt"],
+    ))
+    .expect_success();
     run(&mut client(
         &first,
         &data,
@@ -1133,19 +1141,19 @@ async fn main() {
     );
 
     run(&mut client(&twelfth, &data, &["fetch"])).expect_success();
-    let said = run(&mut client(&twelfth, &data, &["bring", "fresh/s.txt"]));
+    let said = run(&mut client(&twelfth, &data, &["bring", "s.txt"]));
     checked.wants(
         "the Layout entry is brought into the advancing Workspace",
         said.success(),
         &format!("it ended with {:?}: {}", said.code, said.stderr.trim()),
     );
-    fs::write(twelfth.join("fresh/s.txt"), b"s-two").expect("a position's second save");
+    fs::write(twelfth.join("s.txt"), b"s-two").expect("a position's second save");
     run(&mut client(
         &twelfth,
         &data,
         &[
             "track",
-            "fresh/s.txt",
+            "s.txt",
             "--message",
             "s two",
             "--no-editor",
