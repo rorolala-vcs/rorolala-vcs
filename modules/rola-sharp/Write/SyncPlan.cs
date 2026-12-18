@@ -13,6 +13,20 @@ public enum SyncDirection
     Both,
 }
 
+/// <summary>One position inside a tree a sync plan speaks about.</summary>
+/// <param name="Path">The path the position is at, tree-root relative.</param>
+/// <param name="Uuid">The Uuid the position follows.</param>
+/// <param name="LocalVersion">The version this Layout pins, as hex, when the position stands here.</param>
+/// <param name="RemoteVersion">The version the Vault's copy of the tree pins, as hex, when it stood there.</param>
+/// <param name="Kind">What the plan means to do with the position.</param>
+public sealed record SyncPosition(
+    string Path,
+    string Uuid,
+    string? LocalVersion,
+    string? RemoteVersion,
+    string Kind
+);
+
 /// <summary>One entry a sync plan speaks about.</summary>
 /// <param name="Uuid">The Uuid it is known by.</param>
 /// <param name="LocalPath">The path this Layout names it by, when it names one.</param>
@@ -25,6 +39,7 @@ public enum SyncDirection
 /// <param name="ItemKind">What the entry is, a file or a tree.</param>
 /// <param name="Modified">Whether the file changed in the tree.</param>
 /// <param name="Kind">What the plan means to do with it.</param>
+/// <param name="Positions">The changes inside the tree's positions.</param>
 public sealed record SyncEntry(
     string Uuid,
     string? LocalPath,
@@ -36,7 +51,8 @@ public sealed record SyncEntry(
     bool Deprecated,
     string? ItemKind,
     bool Modified,
-    string Kind
+    string Kind,
+    IReadOnlyList<SyncPosition> Positions
 );
 
 /// <summary>What a sync run is to do.</summary>
@@ -117,6 +133,48 @@ internal static class SyncPlans
 
             try
             {
+                var positions = new List<SyncPosition>();
+                var positionCount = RorolalaBinding.rola_write_sync_entry_position_count(item);
+                for (nuint at = 0; at < positionCount; at++)
+                {
+                    var position = RorolalaBinding.rola_write_sync_entry_position_at(item, at);
+                    if (position == 0)
+                    {
+                        continue;
+                    }
+
+                    try
+                    {
+                        positions.Add(
+                            new SyncPosition(
+                                NativeText.Taken(
+                                    RorolalaBinding.rola_write_sync_position_path(position)
+                                ),
+                                NativeText.Taken(
+                                    RorolalaBinding.rola_write_sync_position_uuid(position)
+                                ),
+                                Optional(
+                                    NativeText.Taken(
+                                        RorolalaBinding.rola_write_sync_position_local_version(position)
+                                    )
+                                ),
+                                Optional(
+                                    NativeText.Taken(
+                                        RorolalaBinding.rola_write_sync_position_remote_version(position)
+                                    )
+                                ),
+                                NativeText.Taken(
+                                    RorolalaBinding.rola_write_sync_position_kind(position)
+                                )
+                            )
+                        );
+                    }
+                    finally
+                    {
+                        RorolalaBinding.free_rola_write_sync_position(position);
+                    }
+                }
+
                 entries.Add(
                     new SyncEntry(
                         NativeText.Taken(RorolalaBinding.rola_write_sync_entry_uuid(item)),
@@ -129,7 +187,8 @@ internal static class SyncPlans
                         RorolalaBinding.rola_write_sync_entry_deprecated(item),
                         Optional(NativeText.Taken(RorolalaBinding.rola_write_sync_entry_item_kind(item))),
                         RorolalaBinding.rola_write_sync_entry_modified(item),
-                        NativeText.Taken(RorolalaBinding.rola_write_sync_entry_kind(item))
+                        NativeText.Taken(RorolalaBinding.rola_write_sync_entry_kind(item)),
+                        positions
                     )
                 );
             }

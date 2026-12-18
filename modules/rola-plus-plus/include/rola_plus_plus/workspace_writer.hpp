@@ -53,8 +53,18 @@ inline TrackAction read_track_action(const std::string &text) noexcept {
     return TrackAction::unknown;
 }
 
+inline SyncPosition read_sync_position(const RolaWriteSyncPosition *handle) {
+    return SyncPosition{
+        .path = take(raw::write_sync_position_path(handle)),
+        .uuid = take(raw::write_sync_position_uuid(handle)),
+        .local_version = presence(take(raw::write_sync_position_local_version(handle))),
+        .remote_version = presence(take(raw::write_sync_position_remote_version(handle))),
+        .kind = take(raw::write_sync_position_kind(handle)),
+    };
+}
+
 inline SyncEntry read_sync_entry(const RolaWriteSyncEntry *handle) {
-    return SyncEntry{
+    SyncEntry out{
         .uuid = take(raw::write_sync_entry_uuid(handle)),
         .local_path = presence(take(raw::write_sync_entry_local_path(handle))),
         .remote_path = presence(take(raw::write_sync_entry_remote_path(handle))),
@@ -66,7 +76,20 @@ inline SyncEntry read_sync_entry(const RolaWriteSyncEntry *handle) {
         .item_kind = presence(take(raw::write_sync_entry_item_kind(handle))),
         .modified = raw::write_sync_entry_modified(handle),
         .kind = take(raw::write_sync_entry_kind(handle)),
+        .positions = {},
     };
+
+    const auto many = raw::write_sync_entry_position_count(handle);
+    out.positions.reserve(many);
+    for (std::uintptr_t index = 0; index < many; ++index) {
+        Owned<RolaWriteSyncPosition> one{raw::write_sync_entry_position_at(handle, index)};
+        if (!one) {
+            continue;
+        }
+        out.positions.push_back(read_sync_position(one.get()));
+    }
+
+    return out;
 }
 
 inline OwnershipRefusal read_ownership_refusal(const RolaWriteOwnershipRefusal *handle) {

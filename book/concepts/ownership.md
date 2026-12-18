@@ -51,6 +51,8 @@ After a claim or a release, the fetched copy is written with what the Vault agre
 
 A path inside a tree that is not on disk is refused rather than standing for the tree above it. `rola track` applies the same holder rule to a tree position and to a position staged on top of a tree version: another account's holder refuses the run and names the path unless `--force` is given.
 
+`rola sync` applies the holder rule to every changed position inside a tree: a `Uuid` the Vault's Layout names must be held by this account, and otherwise the old position at the same path or the new record's owner must be this account or nobody. The Vault checks the same rule when a tree version is written, and an administrator of the Vault may write a changed position another account holds.
+
 The Vault's own doors are `rola layout req-ownership` and `rola layout giveup-ownership`. They move the entry in the Vault's Layout and know nothing about the tree this side is standing on. The two commands above are the ones that read the work as well.
 
 ## Why ownership exists

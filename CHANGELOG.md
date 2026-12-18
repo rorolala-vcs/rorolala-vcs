@@ -78,12 +78,13 @@ This document records all Changelog entries for Rorolala VCS starting from 0.1.0
 34. [`librorolala`] [`write`] [`entry`] Read and write a place inside a tree. [See details](dev/CHANGELOG-DETAILS.md#34-librorolala-write-entry-read-and-write-a-place-inside-a-tree)
 35. [`librorolala`] [`write`] [`journal`] Record a tree's staging in the journal so undo puts it back. [See details](dev/CHANGELOG-DETAILS.md#35-librorolala-write-journal-record-a-trees-staging-in-the-journal-so-undo-puts-it-back)
 36. [`librorolala`] [`write`] [`sync`] Carry and put back what the positions in a tree pin. [See details](dev/CHANGELOG-DETAILS.md#36-librorolala-write-sync-carry-and-put-back-what-the-positions-in-a-tree-pin)
-37. [`modules`] [`chunking`] [`policies`] Add the maya-binary-basic chunking policy. [See details](dev/CHANGELOG-DETAILS.md#37-modules-chunking-policies-add-the-maya-binary-basic-chunking-policy)
-38. [`modules`] [`daemon`] [`preference`] Give the daemon a preference schema, a default localhost Vault and automatic creation. [See details](dev/CHANGELOG-DETAILS.md#38-modules-daemon-preference-give-the-daemon-a-preference-schema-a-default-localhost-vault-and-automatic-creation)
-39. [`modules`] [`status`] Let a status reading choose whether it writes the analysis cache. [See details](dev/CHANGELOG-DETAILS.md#39-modules-status-let-a-status-reading-choose-whether-it-writes-the-analysis-cache)
-40. [`modules`] [`tree`] Record positions in a tree as a fourth node kind. [See details](dev/CHANGELOG-DETAILS.md#40-modules-tree-record-positions-in-a-tree-as-a-fourth-node-kind)
-41. [`modules`] [`tree`] [`status`] Read a moved position as a rename in tree status. [See details](dev/CHANGELOG-DETAILS.md#41-modules-tree-status-read-a-moved-position-as-a-rename-in-tree-status)
-42. [`utils`] [`cli-theme`] Add semantic roles and a table drawing to the CLI theme. [See details](dev/CHANGELOG-DETAILS.md#42-utils-cli-theme-add-semantic-roles-and-a-table-drawing-to-the-cli-theme)
+37. [`librororala`] [`write`] Guard tree positions in tree add, status and sync. [See details](dev/CHANGELOG-DETAILS.md#37-librororala-write-guard-tree-positions-in-tree-add-status-and-sync)
+38. [`modules`] [`chunking`] [`policies`] Add the maya-binary-basic chunking policy. [See details](dev/CHANGELOG-DETAILS.md#38-modules-chunking-policies-add-the-maya-binary-basic-chunking-policy)
+39. [`modules`] [`daemon`] [`preference`] Give the daemon a preference schema, a default localhost Vault and automatic creation. [See details](dev/CHANGELOG-DETAILS.md#39-modules-daemon-preference-give-the-daemon-a-preference-schema-a-default-localhost-vault-and-automatic-creation)
+40. [`modules`] [`status`] Let a status reading choose whether it writes the analysis cache. [See details](dev/CHANGELOG-DETAILS.md#40-modules-status-let-a-status-reading-choose-whether-it-writes-the-analysis-cache)
+41. [`modules`] [`tree`] Record positions in a tree as a fourth node kind. [See details](dev/CHANGELOG-DETAILS.md#41-modules-tree-record-positions-in-a-tree-as-a-fourth-node-kind)
+42. [`modules`] [`tree`] [`status`] Read a moved position as a rename in tree status. [See details](dev/CHANGELOG-DETAILS.md#42-modules-tree-status-read-a-moved-position-as-a-rename-in-tree-status)
+43. [`utils`] [`cli-theme`] Add semantic roles and a table drawing to the CLI theme. [See details](dev/CHANGELOG-DETAILS.md#43-utils-cli-theme-add-semantic-roles-and-a-table-drawing-to-the-cli-theme)
 
 ## Refactor
 

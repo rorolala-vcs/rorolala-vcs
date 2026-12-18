@@ -48,7 +48,7 @@ use mingling::{
 };
 use rorolala_cli_setups::{ResStorageSet, ResVCSIndex, ResVault, ResWorkspace};
 use rorolala_errors::Failure;
-use rorolala_utils_cli_theme::{err_line, help_line, trd};
+use rorolala_utils_cli_theme::{Role, err_line, help_line, trd};
 use rorolala_utils_constants::VAULT_LAYOUT_NAME;
 use rorolala_utils_location::Locate as _;
 use rust_i18n::t;
@@ -64,7 +64,9 @@ use crate::exit_codes::{EC_ERR_LAYOUT, EC_ERR_LAYOUT_ARGUMENT, EC_HELP};
 use crate::failure::failure;
 use crate::format::ResFormat;
 use crate::graph::{self, Options};
-use crate::hash::{hash_head, looks_like_uuid_head, resolve as resolve_hash, resolve_uuid};
+use crate::hash::{
+    hash_head, looks_like_uuid_head, resolve as resolve_hash, resolve_uuid, uuid_head,
+};
 use crate::layout::{
     ErrorLayoutFailed, ErrorLayoutShouldInWorkspace, chosen, readonly_layout_copy,
 };
@@ -1621,6 +1623,7 @@ fn push_positions(
         entries.push(StatusEntryRecord {
             kind: "entry",
             path: under_tree(tree, &change.path),
+            tree: tree.as_str().to_owned(),
             old_path: change.old_path.as_deref().map(|old| under_tree(tree, old)),
             staged,
             change: change.status().to_owned(),
@@ -1979,6 +1982,12 @@ pub struct StatusEntryRecord {
     kind: &'static str,
     /// Where the position sits in the Workspace: the tree's path, and its path under the tree.
     path: String,
+    /// The tree the position belongs to, as the Layout names it.
+    ///
+    /// The structured answer carries the full path and leaves the tree out; the human drawing
+    /// groups the positions under the tree's own line by it.
+    #[serde(skip)]
+    tree: String,
     /// Where the position was, when a move is what the reading found.
     #[serde(skip_serializing_if = "Option::is_none")]
     old_path: Option<String>,
@@ -2633,6 +2642,33 @@ pub fn render_result_status(result: ResultStatus) {
                         parts.join(", ")
                     ))
                 );
+
+                for entry in result
+                    .entries
+                    .iter()
+                    .filter(|entry| entry.tree == tree.path)
+                {
+                    let (color, symbol) = status_entry_mark(&entry.change, entry.staged);
+                    let path = Role::Path.paint(&entry.path);
+                    let uuid = Role::Identity.paint(uuid_head(&entry.uuid));
+                    let version = entry
+                        .version
+                        .strip_prefix("blake3:")
+                        .unwrap_or(&entry.version);
+                    let version = Role::Revision.paint(hash_head(version));
+                    let change = status_entry_change(&entry.change);
+                    let line = t!(
+                        "status.entry_line",
+                        path = path,
+                        uuid = uuid,
+                        version = version,
+                        change = change
+                    );
+                    r_println!(
+                        "    {}",
+                        trd!(format!("[[{color}]]{symbol}[[/]] {line}")).trim()
+                    );
+                }
             }
 
             for path in &changed {
@@ -2733,10 +2769,53 @@ pub fn render_result_status(result: ResultStatus) {
         if content > 0 {
             r_println!("{}", help_line!(t!("status.help_track").trim()));
         }
+        if result.entries.iter().any(|entry| !entry.staged) {
+            r_println!("{}", help_line!(t!("status.help_track_entry").trim()));
+        }
         if apart {
             r_println!("{}", help_line!(t!("status.help_apart").trim()));
         }
     }
+}
+
+/// The mark and colour a position change of the Workspace reading is drawn with.
+///
+/// The symbols keep the meanings `rola tree status` gives them, and the colour says which side of
+/// the reading the change is on: a deleted position is red and a renamed one blue, while the rest
+/// are green when staged and yellow when not.
+fn status_entry_mark(change: &str, staged: bool) -> (&'static str, char) {
+    let symbol = match change {
+        "added" => '+',
+        "deleted" => '-',
+        "renamed" => '>',
+        "metadata" => 'X',
+        "type_changed" => 'T',
+        // A modified position and any change this build does not know draw as '*'.
+        _ => '*',
+    };
+    let color = match change {
+        "deleted" => "RED",
+        "renamed" => "BLUE",
+        _ if staged => "GREEN",
+        _ => "YELLOW",
+    };
+
+    (color, symbol)
+}
+
+/// What one position change is called in the Workspace drawing, in the run's language.
+fn status_entry_change(change: &str) -> String {
+    let word = match change {
+        "added" => t!("status.entry_added"),
+        "modified" => t!("status.entry_modified"),
+        "deleted" => t!("status.entry_deleted"),
+        "metadata" => t!("status.entry_metadata"),
+        "type_changed" => t!("status.entry_type_changed"),
+        "renamed" => t!("status.entry_renamed"),
+        other => other.into(),
+    };
+
+    word.trim().to_owned()
 }
 
 /// A fabricated workspace reading for `rola renderer-probe status-workspace`.
@@ -2807,6 +2886,7 @@ pub fn probe_status_workspace(kind: usize) -> ResultStatus {
                 StatusEntryRecord {
                     kind: "entry",
                     path: "Renders/doc.psd".to_owned(),
+                    tree: "Renders".to_owned(),
                     old_path: None,
                     staged: true,
                     change: "modified".to_owned(),
@@ -2822,6 +2902,7 @@ pub fn probe_status_workspace(kind: usize) -> ResultStatus {
                 StatusEntryRecord {
                     kind: "entry",
                     path: "Renders/plain.txt".to_owned(),
+                    tree: "Renders".to_owned(),
                     old_path: None,
                     staged: false,
                     change: "modified".to_owned(),
@@ -3055,6 +3136,23 @@ mod tests {
         assert!(text.contains("entry 6f708192@7777777 file"), "{text}");
         assert!(!text.contains("0000-0000"), "{text}");
         assert!(!text.contains("blake3:"), "{text}");
+    }
+
+    /// The workspace probe draws each position change under its tree's line and hints at `rola
+    /// track` for the unstaged one.
+    #[test]
+    fn the_workspace_probe_draws_position_lines_and_the_track_hint() {
+        let drawn: String = super::render_result_status(super::probe_status_workspace(1)).into();
+
+        assert!(
+            drawn.contains("Renders/doc.psd (entry 00000000@aaaaaaa, modified)"),
+            "{drawn}"
+        );
+        assert!(
+            drawn.contains("Renders/plain.txt (entry 00000000@ccccccc, modified)"),
+            "{drawn}"
+        );
+        assert!(drawn.contains("rola track <PATH>"), "{drawn}");
     }
 
     #[test]

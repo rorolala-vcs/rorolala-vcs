@@ -744,6 +744,8 @@ public sealed class DaemonRequester
                 DaemonEntryWriteKind.Missing,
             RolaDaemonEntryWriteKind.RolaDaemonEntryWriteKind_Refused =>
                 DaemonEntryWriteKind.Refused,
+            RolaDaemonEntryWriteKind.RolaDaemonEntryWriteKind_Ungrounded =>
+                DaemonEntryWriteKind.Ungrounded,
             RolaDaemonEntryWriteKind.RolaDaemonEntryWriteKind_Malformed =>
                 DaemonEntryWriteKind.Malformed,
             _ => throw new ArgumentOutOfRangeException(nameof(kind)),
@@ -885,6 +887,9 @@ public enum DaemonEntryWriteKind
 
     /// <summary>The account may not write it.</summary>
     Refused,
+
+    /// <summary>A position the tree version pins is missing from the Vault's index or store.</summary>
+    Ungrounded,
 
     /// <summary>A path, a Uuid or a version could not be read.</summary>
     Malformed,

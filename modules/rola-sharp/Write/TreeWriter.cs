@@ -9,6 +9,20 @@ namespace RolaSharp.Write;
 /// <param name="Kind">What happened: <c>added</c>, <c>updated</c> or <c>deleted</c>.</param>
 public sealed record TreeAddChange(string Path, string Kind);
 
+/// <summary>One position a staging skipped.</summary>
+/// <param name="Path">The path the position stands at, as the tree writes it.</param>
+/// <param name="Uuid">The Uuid the position follows.</param>
+/// <param name="Version">The version the position pins, as hex.</param>
+public sealed record TreeAddSkipped(string Path, string Uuid, string Version);
+
+/// <summary>What staging work into a tree came to.</summary>
+/// <param name="Changes">One change per path the staging touched.</param>
+/// <param name="Skipped">One position per path the staging left as it stood.</param>
+public sealed record TreeAddResult(
+    IReadOnlyList<TreeAddChange> Changes,
+    IReadOnlyList<TreeAddSkipped> Skipped
+);
+
 /// <summary>What making a tree did.</summary>
 /// <param name="Path">The tree's path, or <c>.</c> for the Workspace root.</param>
 /// <param name="Collapsed">How many entries stopped being files.</param>
@@ -151,11 +165,13 @@ public sealed class TreeWriter : Writer
     /// <param name="paths">The paths to stage.</param>
     /// <param name="target">The tree's path, or nothing for the Workspace root.</param>
     /// <param name="includeIgnored">Stage work the rules would ignore.</param>
-    /// <returns>What the staged structure changed.</returns>
-    public IReadOnlyList<TreeAddChange> Add(
+    /// <param name="force">Stage a changed position as a plain file or directory and detach it.</param>
+    /// <returns>What the staged structure changed and which positions it skipped.</returns>
+    public TreeAddResult Add(
         IEnumerable<string> paths,
         string? target = null,
-        bool includeIgnored = false
+        bool includeIgnored = false,
+        bool force = false
     )
     {
         ArgumentNullException.ThrowIfNull(paths);
@@ -164,7 +180,13 @@ public sealed class TreeWriter : Writer
         var directory = request.Text(_workspace.Root.FullName);
         var at = request.Text(target);
         var list = request.Span(paths.ToArray());
-        var answer = RorolalaBinding.rola_write_tree_add(directory, at, list, includeIgnored);
+        var answer = RorolalaBinding.rola_write_tree_add(
+            directory,
+            at,
+            list,
+            includeIgnored,
+            force
+        );
         if (answer.tag is RorolalaResultTag.RorolalaResult_Err)
         {
             throw WriteResults.From(answer.payload);
@@ -202,7 +224,39 @@ public sealed class TreeWriter : Writer
                 }
             }
 
-            return changes;
+            var skippedCount = RorolalaBinding.rola_write_tree_add_skipped_count(handle);
+            var skipped = new List<TreeAddSkipped>((int)skippedCount);
+            for (nuint index = 0; index < skippedCount; index++)
+            {
+                var position = RorolalaBinding.rola_write_tree_add_skipped_at(handle, index);
+                if (position == 0)
+                {
+                    continue;
+                }
+
+                try
+                {
+                    skipped.Add(
+                        new TreeAddSkipped(
+                            NativeText.Taken(
+                                RorolalaBinding.rola_write_tree_add_skipped_path(position)
+                            ),
+                            NativeText.Taken(
+                                RorolalaBinding.rola_write_tree_add_skipped_uuid(position)
+                            ),
+                            NativeText.Taken(
+                                RorolalaBinding.rola_write_tree_add_skipped_version(position)
+                            )
+                        )
+                    );
+                }
+                finally
+                {
+                    RorolalaBinding.free_rola_write_tree_add_skipped(position);
+                }
+            }
+
+            return new TreeAddResult(changes, skipped);
         }
         finally
         {

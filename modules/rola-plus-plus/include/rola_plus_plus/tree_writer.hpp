@@ -97,12 +97,12 @@ public:
     // Stages work into a tree.
     [[nodiscard]] std::expected<TreeAddResult, Error> add(
         std::span<const std::string_view> paths, std::string_view target = {},
-        bool include_ignored = false) const {
+        bool include_ignored = false, bool force = false) const {
         const std::string at{target};
         detail::ViewSpan list{paths};
 
-        auto answer = take<raw::write_tree_add>(
-            raw::write_tree_add(root_.c_str(), at.c_str(), list.span(), include_ignored));
+        auto answer = take<raw::write_tree_add>(raw::write_tree_add(
+            root_.c_str(), at.c_str(), list.span(), include_ignored, force));
         if (!answer) {
             return std::unexpected{detail::write_error(answer.error().get())};
         }
@@ -124,6 +124,20 @@ public:
             out.changes.push_back(TreeAddChange{
                 .path = detail::take(raw::write_tree_add_change_path(one.get())),
                 .kind = detail::take(raw::write_tree_add_change_kind(one.get())),
+            });
+        }
+        const auto skipped = raw::write_tree_add_skipped_count(handle.get());
+        out.skipped.reserve(skipped);
+        for (std::uintptr_t index = 0; index < skipped; ++index) {
+            Owned<RolaWriteTreeAddSkipped> one{
+                raw::write_tree_add_skipped_at(handle.get(), index)};
+            if (!one) {
+                continue;
+            }
+            out.skipped.push_back(TreeAddSkipped{
+                .path = detail::take(raw::write_tree_add_skipped_path(one.get())),
+                .uuid = detail::take(raw::write_tree_add_skipped_uuid(one.get())),
+                .version = detail::take(raw::write_tree_add_skipped_version(one.get())),
             });
         }
         return out;

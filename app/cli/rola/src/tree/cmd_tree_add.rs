@@ -15,15 +15,16 @@ use mingling::{
     picker::EntryPicker,
     res::ResExitCode,
 };
-use rorolala_cli_setups::ResWorkspace;
+use rorolala_cli_setups::{ResForce, ResWorkspace};
 use rorolala_errors::Failure;
-use rorolala_utils_cli_theme::{err_line, help_line, trd};
+use rorolala_utils_cli_theme::{err_line, help_line, trd, warn_line};
 use rust_i18n::t;
 
 use crate::Next;
 use crate::complete::strip_written;
 use crate::exit_codes::{EC_ERR_TREE_ARGUMENT, EC_ERR_TREE_FAILED, EC_HELP};
 use crate::failure::failure;
+use crate::hash::{hash_head, uuid_head};
 use crate::tree::cmd_tree::{ErrorTreeNotATree, ErrorTreeShouldInWorkspace};
 
 #[help(buffer)]
@@ -66,6 +67,10 @@ pub fn complete_tree_add(ctx: ShellContext) -> Suggest {
 /// path no longer holds. A path a merge left in conflict is resolved by staging it, and the conflict
 /// copy beside it is removed.
 ///
+/// A path whose work changed at an entry position is skipped with a warning: staging it as a plain
+/// file or directory would detach it from the `Uuid` it follows. `--force` stages it anyway and
+/// detaches the position.
+///
 /// Staging is what a commit records: `rola track` records the staged structure, and work that is not
 /// staged stays out of the version.
 ///
@@ -75,7 +80,7 @@ pub fn complete_tree_add(ctx: ShellContext) -> Suggest {
 /// [`ErrorTreeShouldInWorkspace`] when the run is not inside a Workspace, and
 /// [`ErrorTreeAddFailed`] when the work or the staging area cannot be read or written.
 #[command(node = "tree.add", entry = EntryTreeAdd)]
-pub fn tree_add(args: EntryTreeAdd) -> Next {
+pub fn tree_add(args: EntryTreeAdd, force: &ResForce) -> Next {
     let picked = args
         .pick(crate::ignore::ARG_INCLUDE_IGNORED)
         .pick_or_route(arg![Vec<String>], || ErrorTreeAddArgument.to_chain())
@@ -92,6 +97,7 @@ pub fn tree_add(args: EntryTreeAdd) -> Next {
 
     StateTreeAdd {
         include_ignored: matches!(include_ignored, mingling::picker::value::Flag::Active),
+        force: **force,
         paths,
     }
     .into()
@@ -102,6 +108,8 @@ pub fn tree_add(args: EntryTreeAdd) -> Next {
 pub struct StateTreeAdd {
     /// Whether the ignore rules are switched off.
     include_ignored: bool,
+    /// Whether a changed entry position is staged as a plain file or directory and detached.
+    force: bool,
     /// The paths named, as they were written.
     paths: Vec<String>,
 }
@@ -110,6 +118,7 @@ pub struct StateTreeAdd {
 pub fn handle_tree_add(state: StateTreeAdd, workspace: &mut LazyRes<ResWorkspace>) -> Next {
     let StateTreeAdd {
         include_ignored,
+        force,
         paths,
     } = state;
 
@@ -123,9 +132,17 @@ pub fn handle_tree_add(state: StateTreeAdd, workspace: &mut LazyRes<ResWorkspace
         return ErrorTreeAddArgument.into();
     };
 
-    match librorolala::write::tree::stage_paths(held, &cwd, first, &paths, include_ignored) {
-        Ok(changes) => ResultTreeAdd {
-            actions: changes
+    match librorolala::write::tree::stage_paths_with(
+        held,
+        &cwd,
+        first,
+        &paths,
+        include_ignored,
+        force,
+    ) {
+        Ok(outcome) => ResultTreeAdd {
+            actions: outcome
+                .changes
                 .iter()
                 .map(|change| {
                     let word = match change.kind {
@@ -140,6 +157,22 @@ pub fn handle_tree_add(state: StateTreeAdd, workspace: &mut LazyRes<ResWorkspace
                         }
                     };
                     format!("{} {}", word.trim(), change.path)
+                })
+                .collect(),
+            skipped: outcome
+                .skipped
+                .iter()
+                .map(|skipped| {
+                    let uuid = skipped.id.to_string();
+                    let version = librorolala::storage::Key::new(skipped.version).hex();
+                    t!(
+                        "tree.add.skipped_position",
+                        path = skipped.path.as_str(),
+                        uuid = uuid_head(&uuid),
+                        version = hash_head(&version)
+                    )
+                    .trim()
+                    .to_owned()
                 })
                 .collect(),
         }
@@ -163,12 +196,21 @@ pub fn handle_tree_add(state: StateTreeAdd, workspace: &mut LazyRes<ResWorkspace
 pub struct ResultTreeAdd {
     /// What changed, a line each.
     actions: Vec<String>,
+    /// Positions skipped because the work there changed, one warning line each.
+    skipped: Vec<String>,
 }
 
 #[renderer(buffer)]
 pub fn render_result_tree_add(result: ResultTreeAdd, ec: &mut ResExitCode) {
     for action in &result.actions {
         r_println!("{action}");
+    }
+
+    for skipped in &result.skipped {
+        r_eprintln!("{}", warn_line!(skipped));
+    }
+    if !result.skipped.is_empty() {
+        r_eprintln!("{}", help_line!(t!("tree.add.skipped_help").trim()));
     }
 
     let _ = ec;

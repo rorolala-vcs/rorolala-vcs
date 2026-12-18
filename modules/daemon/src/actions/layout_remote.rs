@@ -567,6 +567,8 @@ pub enum EntryWrite {
     Missing,
     /// The account does not hold the entry and does not administrate the Vault.
     Refused,
+    /// A position the tree version pins is missing from the Vault's index or store.
+    Ungrounded,
     /// A path, a `Uuid`, or a version is not one this can read.
     Malformed,
 }
@@ -656,7 +658,13 @@ pub(crate) fn remove_remote(
 pub(crate) async fn remote_write<Input>(
     ctx: &mut ActionContext<'_>,
     input: OnlyWorkspace<Input>,
-    decide: impl FnOnce(&Layout, Input, &str, bool) -> Result<EntryWrite, ActionError>,
+    decide: impl AsyncFnOnce(
+        &mut ActionContext<'_>,
+        &Layout,
+        Input,
+        &str,
+        bool,
+    ) -> Result<EntryWrite, ActionError>,
 ) -> Result<EntryWrite, ActionError>
 where
     Input: rorolala_protocol::Encodable + Send + Sync + 'static,
@@ -678,7 +686,13 @@ where
 pub(crate) async fn remote_transact<Input, Output>(
     ctx: &mut ActionContext<'_>,
     input: OnlyWorkspace<Input>,
-    decide: impl FnOnce(&Layout, Input, &str, bool) -> Result<Output, ActionError>,
+    decide: impl AsyncFnOnce(
+        &mut ActionContext<'_>,
+        &Layout,
+        Input,
+        &str,
+        bool,
+    ) -> Result<Output, ActionError>,
 ) -> Result<Output, ActionError>
 where
     Input: rorolala_protocol::Encodable + Send + Sync + 'static,
@@ -704,8 +718,9 @@ where
             .current_vault_config()
             .into_inner()
             .is_some_and(|config| config.auth_config().is_admin(&me));
+        let layout = local_layout(ctx)?;
 
-        Some(decide(&local_layout(ctx)?, crossed, &me, admin)?)
+        Some(decide(&mut *ctx, &layout, crossed, &me, admin).await?)
     } else {
         None
     };

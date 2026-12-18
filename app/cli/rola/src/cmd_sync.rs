@@ -72,6 +72,7 @@ use crate::error::ErrorOffline;
 use crate::exit_codes::{EC_CANCELLED, EC_ERR_SYNC, EC_ERR_SYNC_ARGUMENT, EC_HELP};
 use crate::failure::failure;
 use crate::fetch;
+use crate::hash::{hash_head, uuid_head};
 use crate::keys::account_named;
 use crate::layout::{
     ErrorLayoutFailed, ErrorLayoutNoCurrent, ErrorLayoutNotCached, failed, readonly_layout_copy,
@@ -800,6 +801,7 @@ fn plan_with(
             carry.layout,
             &remote_layout,
             carry.index,
+            carry.store,
             account_name,
             state.direction,
             state.forced,
@@ -881,6 +883,8 @@ fn carry_with(
         force: t!("sync.write_force").trim().to_owned(),
         rewind: t!("sync.write_rewind").trim().to_owned(),
         refused: t!("sync.write_refused").trim().to_owned(),
+        ungrounded: t!("sync.write_ungrounded").trim().to_owned(),
+        failed_position: t!("sync.failed_position").trim().to_owned(),
         kind_mismatch: t!("sync.kind_mismatch").trim().to_owned(),
         written: t!("sync.write_written").trim().to_owned(),
         exists: t!("sync.write_exists").trim().to_owned(),
@@ -1246,7 +1250,38 @@ fn drawn_entries(entries: &[Entry]) -> Option<String> {
         ]);
     }
 
-    Some(drawn.render())
+    let mut lines = vec![drawn.render()];
+    for entry in entries {
+        let base = entry
+            .local_path
+            .as_deref()
+            .or(entry.remote_path.as_deref())
+            .unwrap_or("");
+        for position in &entry.positions {
+            let path = if base.is_empty() {
+                position.path.clone()
+            } else {
+                format!("{base}/{}", position.path)
+            };
+            let from = position.remote_version.as_deref().map_or("-", hash_head);
+            let to = position.local_version.as_deref().map_or("-", hash_head);
+
+            lines.push(
+                t!(
+                    "sync.plan_position_line",
+                    path = path,
+                    uuid = uuid_head(&position.uuid),
+                    from = from,
+                    to = to,
+                    kind = position.kind.word()
+                )
+                .trim_end()
+                .to_owned(),
+            );
+        }
+    }
+
+    Some(lines.join("\n"))
 }
 
 /// What a run that read no Layout would move, in words.
@@ -1407,12 +1442,15 @@ fn kind_token(kind: Kind) -> &'static str {
         Kind::RemoteOnly => "remote-only",
         Kind::UpToDate => "up-to-date",
         Kind::Mismatched => "kind-mismatch",
+        Kind::Ungrounded => "ungrounded",
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{RefreshFailure, ResultSyncDone, refresh_lines};
+    use crate::sync::{Entry, Kind, PositionKind, PositionMove};
+
+    use super::{RefreshFailure, ResultSyncDone, drawn_entries, refresh_lines};
 
     fn done(blocked: Vec<String>, failed: Vec<RefreshFailure>) -> ResultSyncDone {
         ResultSyncDone {
@@ -1465,5 +1503,39 @@ mod tests {
 
         assert!(lines.iter().any(|line| line.contains("t/a.psd")));
         assert!(!lines.iter().any(|line| line.contains("Could not refresh")));
+    }
+
+    /// A position move is drawn as an indented line below its tree, with short names and the
+    /// tree's path in front of the position.
+    #[test]
+    fn a_plan_draws_a_position_move_below_its_entry() {
+        let entry = Entry {
+            uuid: "1a2b3c4d-0000-0000-0000-000000000000".to_owned(),
+            local_path: Some("pos-tree".to_owned()),
+            remote_path: Some("pos-tree".to_owned()),
+            planned_path: None,
+            local_version: Some("aaaaaaaaaaaaaaaa".to_owned()),
+            remote_version: Some("bbbbbbbbbbbbbbbb".to_owned()),
+            owner: Some("alice".to_owned()),
+            deprecated: false,
+            item_kind: Some("tree"),
+            modified: false,
+            kind: Kind::Send,
+            positions: vec![PositionMove {
+                path: "held.psd".to_owned(),
+                uuid: "2b3c4d5e-0000-0000-0000-000000000000".to_owned(),
+                local_version: Some("cccccccccccccccc".to_owned()),
+                remote_version: Some("dddddddddddddddd".to_owned()),
+                kind: PositionKind::Advance,
+            }],
+        };
+
+        let drawn = drawn_entries(&[entry]).expect("a drawn plan");
+
+        assert!(drawn.contains("pos-tree/held.psd"), "{drawn}");
+        assert!(drawn.contains("2b3c4d5e"), "{drawn}");
+        assert!(drawn.contains("ccccccc"), "{drawn}");
+        assert!(drawn.contains("ddddddd"), "{drawn}");
+        assert!(drawn.contains("advance"), "{drawn}");
     }
 }

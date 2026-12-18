@@ -56,6 +56,7 @@ fn main() {
     tree_removal(&rola, &ws, &mut checked);
     missing_tree_delete(&rola, &ws, &mut checked);
     tweaking(&rola, &ws, &mut checked);
+    position_safety(&rola, &ws, &mut checked);
 
     checked.report();
 }
@@ -1540,6 +1541,83 @@ fn tweaking(rola: &Rola, ws: &Path, checked: &mut Checked) {
     let ran = rola.run(ws, &["tree", "status", "adjust"]);
     checked.exits("the changed tree is read after the tweak", &ran, 0);
     checked.stdout_has("the change is still the owner's", &ran, "* a.psd");
+}
+
+/// An entry position guards the work at it from staging, and the readings say so.
+fn position_safety(rola: &Rola, ws: &Path, checked: &mut Checked) {
+    let dir = ws.join("guard");
+    fs::create_dir_all(&dir).expect("a directory to make a tree of");
+    fs::write(dir.join("a.psd"), b"one").expect("a file in the tree");
+
+    let ran = rola.run(ws, &["tree", "init", "guard"]);
+    checked.exits("a tree is made for the position guard", &ran, 0);
+    let ran = rola.run(ws, &["tree", "add", "guard"]);
+    checked.exits("its work is staged", &ran, 0);
+    let ran = rola.run(ws, &["track", "guard", "--message", "first"]);
+    checked.exits("the tree is recorded before the position", &ran, 0);
+    let ran = rola.run(ws, &["track", "guard/a.psd", "--message", "position"]);
+    checked.exits(
+        "a file inside the tree is recorded as a position",
+        &ran,
+        0,
+    );
+    let ran = rola.run(ws, &["track", "guard", "--message", "with position"]);
+    checked.exits("the tree is recorded with its position", &ran, 0);
+
+    fs::write(dir.join("a.psd"), b"two").expect("the position's work changed");
+    let ran = rola.run(ws, &["tree", "add", "guard/a.psd"]);
+    checked.exits("a changed position is skipped without failing", &ran, 0);
+    checked.stderr_has("the skip is a warning", &ran, "Skipped");
+    checked.stderr_has("the warning names `rola track`", &ran, "rola track");
+
+    let ran = rola.run(ws, &["tree", "ls-staging-tree", "guard"]);
+    checked.exits("the staging tree is listed after the skip", &ran, 0);
+    checked.stdout_has("the position is still an entry", &ran, "160000 entry");
+    checked.stdout_has("the position is still at its path", &ran, "a.psd");
+
+    let ran = rola.run(ws, &["status"]);
+    checked.exits(
+        "the Workspace status is read beside a changed position",
+        &ran,
+        0,
+    );
+    checked.stdout_has("the status names the position", &ran, "guard/a.psd");
+    checked.stdout_has("the status says it is an entry", &ran, "entry");
+    checked.stdout_has("the status says it changed", &ran, "modified");
+    checked.stdout_has("the status hints at `rola track`", &ran, "rola track");
+
+    let ran = rola.run(ws, &["tree", "status", "guard"]);
+    checked.exits(
+        "the tree status is read beside a changed position",
+        &ran,
+        0,
+    );
+    checked.stdout_has("the tree status names the position", &ran, "a.psd");
+    checked.stdout_has("the tree status says it is an entry", &ran, "entry");
+    checked.stdout_has("the tree status hints at `rola track`", &ran, "rola track");
+    checked.wants(
+        "the tree status does not hint at `tree add` for a position",
+        !ran.stdout.contains("rola tree add"),
+        &said(&ran),
+    );
+
+    let ran = rola.run(ws, &["tree", "add", "guard/a.psd", "--force"]);
+    checked.exits("a changed position is staged when forced", &ran, 0);
+    checked.stdout_has("the forced staging is reported as updated", &ran, "updated");
+
+    let ran = rola.run(ws, &["tree", "ls-staging-tree", "guard"]);
+    checked.exits(
+        "the staging tree is listed after the forced staging",
+        &ran,
+        0,
+    );
+    checked.stdout_has("the position became a plain blob", &ran, "100644 blob");
+
+    let ran = rola.run(ws, &["tree", "reset", "guard"]);
+    checked.exits("the forced staging is reset", &ran, 0);
+    let ran = rola.run(ws, &["tree", "ls-staging-tree", "guard"]);
+    checked.exits("the staging tree is listed after the reset", &ran, 0);
+    checked.stdout_has("the position is the entry again", &ran, "160000 entry");
 }
 
 /// A command that runs `rola`, working in `dir` and keeping the user's files in the sandbox.

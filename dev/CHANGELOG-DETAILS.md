@@ -759,7 +759,17 @@ each position pins, so its index objects and the content it names stay live with
 existence check follows the positions as well: a tree whose pinned content is missing from the store
 answers as not held.
 
-### 37. [`modules`] [`chunking`] [`policies`] Add the maya-binary-basic chunking policy
+### 37. [`librororala`] [`write`] Guard tree positions in tree add, status and sync
+
+`rola tree add` now skips a path whose work changed at an entry position and warns with the path, the `Uuid` and the version it pins, hinting at `rola track <PATH>`; a changed position under a directory scope or a lost position under one is skipped the same way, while an unchanged position is no change and no warning. `--force` stages the changed position as the plain file or directory the work now reads as and detaches it.
+
+`rola status` draws each position change under its tree's content line as `<path> (entry <uuid>@<version>, <change>)` with short identity and revision heads, a mark per change kind and a hint at `rola track <PATH>` when one is unstaged. `rola tree status` hints at `rola track <PATH>` when the unstaged changes include a position, and hints at `rola tree add` only for plain unstaged work or untracked files. The structured status output is unchanged.
+
+`rola sync` plans position-level moves inside a tree (`positions` on the plan, the C ABI `RolaWriteSyncPosition` and the C# and C++ bindings) and reports the tree as `ungrounded` when a position's local version chain or content is missing from the local index or store, `refused` when another account holds a changed position, and `diverged` when a changed pin does not descend from the old pin or the Vault's Layout version, which `--force` sends. The Vault validates each tree version before writing it: every position it reaches must have its version chain in the Vault's index and its content in the store, and a changed position another account holds is refused unless the caller administrates the Vault. A version that fails validation is answered as the new `EntryWrite::Ungrounded` (`RolaDaemonEntryWriteKind_Ungrounded`) and leaves the Vault's Layout unchanged.
+
+The C ABI gains `force`, the skipped-position accessors and `RolaWriteTreeAddSkipped` on `rola_write_tree_add`, and the new skipped and positions fields are carried through the C# and C++ wrappers.
+
+### 38. [`modules`] [`chunking`] [`policies`] Add the maya-binary-basic chunking policy
 
 `maya-binary-basic` cuts a Maya binary document at its scene nodes, at content-defined runs inside
 the groups large enough to split, at runs of connection records inside the connection list, and at
@@ -771,7 +781,7 @@ The corpus of ten patterns is captured from Maya 2023, over a Steve character ch
 chain. Over it the policy scores 0.697 against 0.589 for `cdc-1k`, the best general cut, and the
 score is recorded in `modules/chunking/corpus/maya-binary-basic/SCORE.md`.
 
-### 38. [`modules`] [`daemon`] [`preference`] Give the daemon a preference schema, a default localhost Vault and automatic creation
+### 39. [`modules`] [`daemon`] [`preference`] Give the daemon a preference schema, a default localhost Vault and automatic creation
 
 The daemon's `preference.toml` now has `[auto-create]` (`directories`, `vaults`) and `[registry]`
 (`register-default-vault`) beside `[security]`. Every key is declared once as a field, and the
@@ -786,7 +796,7 @@ both off for one run. A directory holding anything is left alone.
 
 A daemon that cannot start now stops rather than waiting for a cancellation it will never be sent.
 
-### 39. [`modules`] [`status`] Let a status reading choose whether it writes the analysis cache
+### 40. [`modules`] [`status`] Let a status reading choose whether it writes the analysis cache
 
 `StatusReadOptions { cache }` and `Status::read_with` let a caller decide whether a status reading
 writes the stamps and digests it verified to the Workspace's analysis cache. `Status::read` keeps
@@ -794,7 +804,7 @@ its old behavior and writes nothing, and the C ABI `rola_status_locate` still ca
 
 `rola status` asks for the cache unless `--no-cache` is given.
 
-### 40. [`modules`] [`tree`] Record positions in a tree as a fourth node kind
+### 41. [`modules`] [`tree`] Record positions in a tree as a fourth node kind
 
 A tree version can now name a `Uuid` version at a path without a Layout entry of its own. A
 position is a fourth node entry kind, numbered 4, holding the identity it follows, the target
@@ -836,7 +846,7 @@ difference. A staged structure equal to what the tree records stages nothing: th
 its entry changes are removed. The file is removed when nothing changed and leaves with the rest of
 the staging area. The tree version is still committed by the run that names the tree's root.
 
-### 41. [`modules`] [`tree`] [`status`] Read a moved position as a rename in tree status
+### 42. [`modules`] [`tree`] [`status`] Read a moved position as a rename in tree status
 
 `rola tree status` and the workspace status now read a position that moved in the staging area or in
 the work as a rename instead of a loss and a gain. A lost position is paired with the added path
@@ -845,7 +855,7 @@ a tree is paired with the added directory whose subtree rebuilds the pinned root
 unstaged change names the old path beside the new one and carries the position's `Uuid`, version and
 target kind, and a moved position pinning a tree does not leave its children reported as untracked.
 
-### 42. [`utils`] [`cli-theme`] Add semantic roles and a table drawing to the CLI theme
+### 43. [`utils`] [`cli-theme`] Add semantic roles and a table drawing to the CLI theme
 
 A value now carries a role, `Header`, `Identity`, `Revision`, `Content`, `Location`, `Person`, `Muted` or `Path`, and the theme paints it for the chosen terminal. A `Table` sizes its columns to their contents, draws the header in the header role, and takes a role for each cell, so a program no longer writes its own alignment or color decisions.
 

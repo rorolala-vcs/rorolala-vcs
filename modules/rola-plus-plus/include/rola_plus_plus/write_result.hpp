@@ -140,6 +140,15 @@ struct RetrackResult {
     std::vector<RetrackTook> took;
 };
 
+// One position inside a tree a sync plan speaks about.
+struct SyncPosition {
+    std::string path;
+    std::string uuid;
+    std::optional<std::string> local_version;
+    std::optional<std::string> remote_version;
+    std::string kind;
+};
+
 // One entry a sync plan speaks about.
 struct SyncEntry {
     std::string uuid;
@@ -153,6 +162,7 @@ struct SyncEntry {
     std::optional<std::string> item_kind;
     bool modified = false;
     std::string kind;
+    std::vector<SyncPosition> positions;
 };
 
 struct SyncPlan {
@@ -301,8 +311,16 @@ struct TreeAddChange {
     std::string kind;
 };
 
+// One position a staging skipped.
+struct TreeAddSkipped {
+    std::string path;
+    std::string uuid;
+    std::string version;
+};
+
 struct TreeAddResult {
     std::vector<TreeAddChange> changes;
+    std::vector<TreeAddSkipped> skipped;
 };
 
 // What making a tree did.

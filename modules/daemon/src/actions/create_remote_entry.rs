@@ -57,7 +57,7 @@ impl Action for ActionCreateRemoteEntry {
         let outcome = remote_write(
             &mut ctx,
             input,
-            |layout, (path, uuid, version), me, _admin| {
+            async |_ctx, layout, (path, uuid, version), me, _admin| {
                 let written = batched(layout, |batch| {
                     create_remote(batch, &path, &uuid, &version, "file", me)
                 })?;

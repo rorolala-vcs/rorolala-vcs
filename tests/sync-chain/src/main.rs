@@ -209,6 +209,7 @@ fn main() {
     // same chain question applies to it: every version of the tree uploaded, every version's inside
     // has to cross, or a new Workspace can see an older version and not put its content back.
     tree_chain(&first, &second, &data, &mut checked);
+    position_grounding(&first, &second, &data, &mut checked);
 
     // A run that cannot be carried out must say so, which is what the confirmation at the end of a
     // direction is for. It cannot be made to fail from outside: the Vault makes its own directories
@@ -441,6 +442,145 @@ fn tree_chain(first: &Path, second: &Path, data: &Path, checked: &mut Checked) {
         "the tree version moved back to is the content that version stored",
         fs::read(&file).is_ok_and(|bytes| bytes == b"tree one"),
         "the tree file the pointer was moved to is not what the version below the top stored",
+    );
+}
+
+/// A tree position's pin and content cross with the tree, and a Vault that cannot ground a position
+/// refuses the tree version without moving the Layout.
+fn position_grounding(first: &Path, second: &Path, data: &Path, checked: &mut Checked) {
+    let tree = first.join("pos-tree");
+    fs::create_dir_all(&tree).expect("a directory to make a tree of");
+    fs::write(tree.join("a.psd"), b"pos one").expect("a tree file");
+
+    run(&mut client(first, data, &["tree", "init", "pos-tree"])).expect_success();
+    run(&mut client(first, data, &["tree", "add", "pos-tree"])).expect_success();
+    let said = run(&mut client(
+        first,
+        data,
+        &["track", "pos-tree", "--message", "tree"],
+    ));
+    checked.wants(
+        "the tree for a position is recorded",
+        said.success(),
+        &format!("it ended with {:?}: {}", said.code, said.stderr.trim()),
+    );
+    let said = run(&mut client(
+        first,
+        data,
+        &["track", "pos-tree/a.psd", "--message", "position"],
+    ));
+    checked.wants(
+        "a file inside the tree is recorded as a position",
+        said.success(),
+        &format!("it ended with {:?}: {}", said.code, said.stderr.trim()),
+    );
+    let said = run(&mut client(
+        first,
+        data,
+        &["track", "pos-tree", "--message", "positioned"],
+    ));
+    checked.wants(
+        "the tree is recorded with its position",
+        said.success(),
+        &format!("it ended with {:?}: {}", said.code, said.stderr.trim()),
+    );
+
+    let said = run(&mut client(first, data, &["sync"]));
+    checked.wants(
+        "the tree with its position syncs",
+        said.success(),
+        &format!("it ended with {:?}: {}", said.code, said.stderr.trim()),
+    );
+
+    fs::write(tree.join("a.psd"), b"pos two").expect("the position's second save");
+    let said = run(&mut client(
+        first,
+        data,
+        &["track", "pos-tree/a.psd", "--message", "v2"],
+    ));
+    checked.wants(
+        "the position's second version is recorded",
+        said.success(),
+        &format!("it ended with {:?}: {}", said.code, said.stderr.trim()),
+    );
+    let said = run(&mut client(
+        first,
+        data,
+        &["track", "pos-tree", "--message", "v2"],
+    ));
+    checked.wants(
+        "the tree is recorded at its second position version",
+        said.success(),
+        &format!("it ended with {:?}: {}", said.code, said.stderr.trim()),
+    );
+
+    let said = run(&mut client(first, data, &["sync", "--dry-run"]));
+    checked.wants(
+        "the dry run names the position move as an advance",
+        said.success()
+            && said.stdout.contains("pos-tree/a.psd")
+            && said.stdout.contains("advance"),
+        &format!(
+            "it ended with {:?}: {} / {}",
+            said.code,
+            said.stdout.trim(),
+            said.stderr.trim()
+        ),
+    );
+
+    let said = run(&mut client(first, data, &["sync"]));
+    checked.wants(
+        "the advanced position syncs",
+        said.success(),
+        &format!("it ended with {:?}: {}", said.code, said.stderr.trim()),
+    );
+
+    fs::write(tree.join("a.psd"), b"pos three").expect("the position's third save");
+    let said = run(&mut client(
+        first,
+        data,
+        &["track", "pos-tree/a.psd", "--message", "v3"],
+    ));
+    checked.wants(
+        "the position's third version is recorded",
+        said.success(),
+        &format!("it ended with {:?}: {}", said.code, said.stderr.trim()),
+    );
+    let said = run(&mut client(
+        first,
+        data,
+        &["track", "pos-tree", "--message", "v3"],
+    ));
+    checked.wants(
+        "the tree is recorded at its third position version",
+        said.success(),
+        &format!("it ended with {:?}: {}", said.code, said.stderr.trim()),
+    );
+
+    let mut refused = client(first, data, &["sync", "--no-storage", "--up-only"]);
+    refused.env("ROLA_LANG", "en");
+    let said = run(&mut refused);
+    checked.wants(
+        "a Vault that cannot ground the position refuses the tree version",
+        said.code == Some(230)
+            && said.stderr.contains("pos-tree/a.psd")
+            && said.stderr.contains("missing from the Vault's index or store"),
+        &format!(
+            "it ended with {:?}: {} / {}",
+            said.code,
+            said.stdout.trim(),
+            said.stderr.trim()
+        ),
+    );
+
+    run(&mut client(second, data, &["fetch"])).expect_success();
+    let said = run(&mut client(second, data, &["bring", "pos-tree"]));
+    checked.wants(
+        "the Vault still holds the tree version before the refused one",
+        said.success()
+            && fs::read(second.join("pos-tree").join("a.psd"))
+                .is_ok_and(|bytes| bytes == b"pos two"),
+        &format!("it ended with {:?}: {}", said.code, said.stderr.trim()),
     );
 }
 

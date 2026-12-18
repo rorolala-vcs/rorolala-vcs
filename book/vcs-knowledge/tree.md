@@ -117,9 +117,13 @@ position's line.
 
 A workspace status's structured answer carries `kind: "entry"`, the `uuid` the position follows, the
 `version` it pins, the `target_kind` and, when the staging area records a move, an `update` with
-`kind` `U` or `V` and the value before and after. The human workspace drawing does not list those
-positions: each tree's content line counts the work and `rola tree status` shows what changed at
-them. `rola tree ls-tree` lists a position as `160000 entry <uuid>@<version>` and its path,
+`kind` `U` or `V` and the value before and after. The human workspace drawing lists each position
+change under its tree's content line as `<path> (entry <uuid>@<version>, <change>)`, with the same
+short heads and roles and a mark per change kind: green for a staged change, yellow for an unstaged
+one, red for a deleted position and blue for a renamed one. When a position change is unstaged it
+hints at `rola track <PATH>`, and `rola tree status` hints at it when the unstaged changes include
+a position while still hinting at `rola tree add` only for plain work or untracked files.
+`rola tree ls-tree` lists a position as `160000 entry <uuid>@<version>` and its path,
 separated by a tab. A path naming a tree target position reads the structure the position pins in
 `rola tree ls-tree` and its pinned description in `rola tree cat-desc`, the same as naming that
 tree version's hash.
@@ -128,9 +132,12 @@ Naming a position in `rola status <PATH>` draws the chain it pins together with 
 a plain file inside a tree is still not a name of its own. The Desktop tree draws a position as a
 leaf with its entry mark.
 
-`rola tree add` on a changed position stages it as the plain file or directory it now reads as,
-which detaches the position. Recording a new version for it is `rola track` on the path or on the
-tree's root.
+`rola tree add` skips a path whose work changed at an entry position, warning with the path, the
+`Uuid` it follows and the version it pins, and hinting at `rola track <PATH>`; a changed position
+inside a directory scope or a lost position under one is skipped the same way, and a position whose
+work still matches what it pins is no change and no warning. Recording a new version for the
+position is `rola track` on the path, and the tree's root for the version. `--force` stages the
+changed position as the plain file or directory the work now reads as, which detaches the position.
 
 ## Staging a change to a position
 
@@ -331,6 +338,16 @@ content each position it reaches names.
 A collecting run keeps the version each position pins, so its index objects and the content it names
 stay live with the tree. An existence check follows the positions as well: a tree whose pinned content
 is missing from the store answers as not held.
+
+The Vault validates a tree version before writing it: every position it reaches must have its
+version chain in the Vault's index and its content in the Vault's store, and a missing object
+refuses the write as ungrounded without changing the Layout. A changed position another account
+holds is refused unless the caller administrates the Vault; the Vault's Layout entry for the
+position's `Uuid` answers first, then the old position at the same path, then the new record's
+owner. `rola sync` checks the same closure locally before publishing, marks a tree whose local
+chain or content is incomplete as `ungrounded`, refuses a position another account holds, and
+requires a changed pin to descend from the old one at the same path or the Vault's Layout version,
+or the tree needs `--force` as `diverged`.
 
 ## Where nodes are kept
 

@@ -2278,9 +2278,13 @@ internal enum RolaDaemonEntryWriteKind : int
     /// </summary>
     RolaDaemonEntryWriteKind_Refused = 4,
     /// <summary>
+    /// A position the tree version pins is missing from the Vault's index or store.
+    /// </summary>
+    RolaDaemonEntryWriteKind_Ungrounded = 5,
+    /// <summary>
     /// A path, a `Uuid`, or a version is not one this can read.
     /// </summary>
-    RolaDaemonEntryWriteKind_Malformed = 5,
+    RolaDaemonEntryWriteKind_Malformed = 6,
 }
 
 /// <summary>
@@ -4243,6 +4247,9 @@ internal static partial class RorolalaBinding
     internal static extern void free_rola_write_direction(nint value);
 
     [DllImport("rorolala", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+    internal static extern void free_rola_write_sync_position(nint value);
+
+    [DllImport("rorolala", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
     internal static extern void free_rola_write_sync_entry(nint value);
 
     [DllImport("rorolala", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
@@ -4280,6 +4287,9 @@ internal static partial class RorolalaBinding
 
     [DllImport("rorolala", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
     internal static extern void free_rola_write_tree_add_change(nint value);
+
+    [DllImport("rorolala", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+    internal static extern void free_rola_write_tree_add_skipped(nint value);
 
     [DllImport("rorolala", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
     internal static extern void free_rola_write_tree_add(nint value);
@@ -5759,14 +5769,16 @@ internal static partial class RorolalaBinding
     /// A `RolaWriteTreeAdd *` the caller releases with `free_rola_write_tree_add`, or a
     /// `RolaWriteError *` the caller releases with `free_rola_write_error`. `paths` is a
     /// `RolaStrSpan` of the paths to stage, and `target` is the tree's path, empty for the directory
-    /// itself.
+    /// itself. `force` stages a path changed at an entry position as the plain file or directory the
+    /// work holds, detaching the position; without it such a path is skipped and named in the
+    /// answer's skipped list.
     ///
     /// Returns a result:
     /// - `Ok`: `RolaWriteTreeAdd *`, owned; release it with `free_rola_write_tree_add`
     /// - `Err`: `RolaWriteError *`, owned; release it with `free_rola_write_error`
     /// </summary>
     [DllImport("rorolala", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
-    internal static extern RorolalaResult rola_write_tree_add(nint directory, nint target, RolaStrSpan paths, [MarshalAs(UnmanagedType.U1)] bool include_ignored);
+    internal static extern RorolalaResult rola_write_tree_add(nint directory, nint target, RolaStrSpan paths, [MarshalAs(UnmanagedType.U1)] bool include_ignored, [MarshalAs(UnmanagedType.U1)] bool force);
 
     /// <summary>
     /// Makes the tree a directory is in.
@@ -7678,6 +7690,50 @@ internal static partial class RorolalaBinding
     internal static extern nint rola_write_sync_entry_kind(nint self);
 
     /// <summary>
+    /// How many positions the entry carries changes for.
+    /// </summary>
+    [DllImport("rorolala", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+    internal static extern nuint rola_write_sync_entry_position_count(nint self);
+
+    /// <summary>
+    /// One position the entry carries a change for, or null past the end.
+    ///
+    /// Returns an owned `RolaWriteSyncPosition *`, or `NULL` when there is nothing; release it with `free_rola_write_sync_position`.
+    /// </summary>
+    [DllImport("rorolala", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+    internal static extern nint rola_write_sync_entry_position_at(nint self, nuint index);
+
+    /// <summary>
+    /// The path the position is at, tree-root relative, or an empty string when it names none.
+    /// </summary>
+    [DllImport("rorolala", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+    internal static extern nint rola_write_sync_position_path(nint self);
+
+    /// <summary>
+    /// The `Uuid` the position follows, or an empty string when it names none.
+    /// </summary>
+    [DllImport("rorolala", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+    internal static extern nint rola_write_sync_position_uuid(nint self);
+
+    /// <summary>
+    /// The version this Layout pins, as hex, or an empty string when the position does not stand here.
+    /// </summary>
+    [DllImport("rorolala", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+    internal static extern nint rola_write_sync_position_local_version(nint self);
+
+    /// <summary>
+    /// The version the Vault's copy of the tree pins, as hex, or an empty string when it did not stand there.
+    /// </summary>
+    [DllImport("rorolala", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+    internal static extern nint rola_write_sync_position_remote_version(nint self);
+
+    /// <summary>
+    /// What the plan means to do with the position.
+    /// </summary>
+    [DllImport("rorolala", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+    internal static extern nint rola_write_sync_position_kind(nint self);
+
+    /// <summary>
     /// How many entries were written to the Vault.
     /// </summary>
     [DllImport("rorolala", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
@@ -7997,6 +8053,38 @@ internal static partial class RorolalaBinding
     /// </summary>
     [DllImport("rorolala", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
     internal static extern nint rola_write_tree_add_change_at(nint self, nuint index);
+
+    /// <summary>
+    /// How many positions the staging skipped.
+    /// </summary>
+    [DllImport("rorolala", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+    internal static extern nuint rola_write_tree_add_skipped_count(nint self);
+
+    /// <summary>
+    /// One position the staging skipped, or null past the end.
+    ///
+    /// Returns an owned `RolaWriteTreeAddSkipped *`, or `NULL` when there is nothing; release it with `free_rola_write_tree_add_skipped`.
+    /// </summary>
+    [DllImport("rorolala", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+    internal static extern nint rola_write_tree_add_skipped_at(nint self, nuint index);
+
+    /// <summary>
+    /// The path the position stands at, as the tree writes it.
+    /// </summary>
+    [DllImport("rorolala", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+    internal static extern nint rola_write_tree_add_skipped_path(nint self);
+
+    /// <summary>
+    /// The `Uuid` the position follows.
+    /// </summary>
+    [DllImport("rorolala", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+    internal static extern nint rola_write_tree_add_skipped_uuid(nint self);
+
+    /// <summary>
+    /// The version the position pins, as hex.
+    /// </summary>
+    [DllImport("rorolala", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+    internal static extern nint rola_write_tree_add_skipped_version(nint self);
 
     /// <summary>
     /// The path, as the tree writes it.

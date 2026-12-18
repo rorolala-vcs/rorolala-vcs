@@ -5,13 +5,16 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use rorolala_ignore::IgnoreRuleSet;
-use rorolala_storage::{Batch, Lockable as _, RorolalaStorage, StorageSet};
-use rorolala_tree::{EntryKind, Staging, Tree, TreeEntry, TreeRules, TreeStructure, conflict_copy};
+use rorolala_storage::{Batch, Blake3Hash, Key, Lockable as _, RorolalaStorage, StorageSet};
+use rorolala_tree::{
+    EntryKind, Positions, Staging, Tree, TreeEntry, TreeRules, TreeStructure, conflict_copy,
+};
 use rorolala_utils_constants::WORKSPACE_IGNORE_RULES_DIR;
 use rorolala_utils_lazyffi::{StrSpan, lazyffi};
 use rorolala_utils_location::Locate as _;
 use rorolala_vcs::VCSIndex;
 use rorolala_workspace::Workspace;
+use uuid::Uuid;
 
 use crate::write::{Cancellation, WriteError};
 
@@ -123,7 +126,36 @@ pub struct AddChange {
     pub kind: AddChangeKind,
 }
 
+/// One position a staging left as it stood.
+///
+/// A position is a `Uuid` standing inside a tree, and staging changed work there as a plain file
+/// or directory would detach it from the `Uuid` it follows. [`stage_paths_with`] skips it unless
+/// the run forces the detach, and names it here.
+#[derive(Debug, Clone)]
+pub struct SkippedPosition {
+    /// The path the position stands at, as the tree writes it.
+    pub path: String,
+    /// The `Uuid` the position follows.
+    pub id: Uuid,
+    /// The version the position pins.
+    pub version: Blake3Hash,
+}
+
+/// What staging work into a tree came to.
+#[derive(Debug, Clone, Default)]
+pub struct StageOutcome {
+    /// One change per path the staging touched, in the order the tree writes them.
+    pub changes: Vec<AddChange>,
+    /// The positions left as they stood because the work there changed, in path order.
+    pub skipped: Vec<SkippedPosition>,
+}
+
 /// Stages the work under `paths` into the tree at `target`.
+///
+/// A path whose work changed at an entry position is skipped and named in
+/// [`StageOutcome::skipped`], and the position stays as it was: staging the work as a plain file or
+/// directory would detach it from the `Uuid` it follows. [`stage_paths_with`] with `force` stages
+/// it anyway and detaches the position.
 ///
 /// # Errors
 ///
@@ -136,6 +168,27 @@ pub fn stage_paths(
     paths: &[String],
     include_ignored: bool,
 ) -> Result<Vec<AddChange>, WriteError> {
+    Ok(stage_paths_with(workspace, cwd, target, paths, include_ignored, false)?.changes)
+}
+
+/// Stages the work under `paths` into the tree at `target`, naming the positions it skipped.
+///
+/// `force` stages a changed position as the plain file or directory the work now holds, detaching
+/// it from the position it was. Without it such a path is left alone and named in
+/// [`StageOutcome::skipped`].
+///
+/// # Errors
+///
+/// Returns [`WriteError::InvalidPath`] when a path is outside the tree or names nothing, and
+/// [`WriteError::Tree`] when the staging area or the store cannot be read or written.
+pub fn stage_paths_with(
+    workspace: &Workspace,
+    cwd: &Path,
+    target: &str,
+    paths: &[String],
+    include_ignored: bool,
+    force: bool,
+) -> Result<StageOutcome, WriteError> {
     let layout = workspace.layout().map_err(|error| WriteError::Layout {
         reason: error.to_string(),
     })?;
@@ -160,15 +213,28 @@ pub fn stage_paths(
         },
     })?;
 
-    stage(&tree, &layout, &set, &index, cwd, paths, include_ignored)
+    stage(
+        &tree,
+        &layout,
+        &set,
+        &index,
+        cwd,
+        paths,
+        include_ignored,
+        force,
+    )
 }
 
-/// Stages the paths, and answers what the staged structure changed.
+/// Stages the paths, and answers what the staged structure changed and what it skipped.
 // The staging run is one sequence under one lock: it reads the base, scans the work, stages the
 // named paths and writes the scan cache beside the newly staged structure.
 #[allow(
     clippy::too_many_lines,
     reason = "one locked staging run reads the base, scans the work and writes the staged structure and its scan cache in one order"
+)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "one staging run reads the tree, the Layout, the store, the index and the caller's paths and flags together"
 )]
 fn stage(
     tree: &Tree,
@@ -178,7 +244,8 @@ fn stage(
     cwd: &Path,
     paths: &[String],
     include_ignored: bool,
-) -> Result<Vec<AddChange>, WriteError> {
+    force: bool,
+) -> Result<StageOutcome, WriteError> {
     let staging = tree.staging();
     let runtime = tokio::runtime::Runtime::new().map_err(|error| WriteError::Tree {
         reason: error.to_string(),
@@ -232,6 +299,7 @@ fn stage(
         reason: error.to_string(),
     })?;
     let tree_root = tree.root().to_path_buf();
+    let mut skipped = BTreeMap::new();
     let scopes = stage_named(
         &staging,
         &staging_store,
@@ -240,6 +308,9 @@ fn stage(
         &scanned,
         &mut entries,
         &mut conflicts,
+        &positions,
+        force,
+        &mut skipped,
         cwd,
         paths,
         &runtime,
@@ -253,6 +324,9 @@ fn stage(
         &mut entries,
         &mut conflicts,
         &scopes,
+        &positions,
+        force,
+        &mut skipped,
         &runtime,
     )?;
 
@@ -289,13 +363,16 @@ fn stage(
             })?;
     }
 
-    Ok(changes(&before, &structure))
+    Ok(StageOutcome {
+        changes: changes(&before, &structure),
+        skipped: skipped.into_values().collect(),
+    })
 }
 
 /// Stages the paths named on the command line, and answers the scopes they opened.
 #[allow(
     clippy::too_many_arguments,
-    reason = "staging one path needs the staging store, the batch and the scanned structure together"
+    reason = "staging one path needs the staging store, the batch, the scanned structure and the positions the base stands at together"
 )]
 fn stage_named(
     staging: &Staging,
@@ -305,6 +382,9 @@ fn stage_named(
     scanned: &rorolala_tree::Scanned,
     entries: &mut BTreeMap<String, TreeEntry>,
     conflicts: &mut Vec<String>,
+    positions: &Positions,
+    force: bool,
+    skipped: &mut BTreeMap<String, SkippedPosition>,
     cwd: &Path,
     paths: &[String],
     runtime: &tokio::runtime::Runtime,
@@ -330,6 +410,13 @@ fn stage_named(
         }
 
         if let Some(entry) = scanned.structure.entry(&relative).cloned() {
+            if !force
+                && let Some(guard) =
+                    guarded_position(entries, positions, &scanned.structure, &relative)
+            {
+                skip_position(skipped, guard);
+                continue;
+            }
             let staged = stage_entry(
                 staging,
                 staging_store,
@@ -349,6 +436,13 @@ fn stage_named(
         }
 
         if entries.contains_key(&relative) {
+            if !force
+                && let Some(guard) =
+                    guarded_position(entries, positions, &scanned.structure, &relative)
+            {
+                skip_position(skipped, guard);
+                continue;
+            }
             entries.remove(&relative);
             scopes.push(relative);
             continue;
@@ -366,7 +460,7 @@ fn stage_named(
 /// Brings every staged path under a scope up to what the work holds.
 #[allow(
     clippy::too_many_arguments,
-    reason = "bringing a scope up to date needs the staging store, the batch and the scanned structure together"
+    reason = "bringing a scope up to date needs the staging store, the batch, the scanned structure and the positions the base stands at together"
 )]
 fn stage_scopes(
     staging: &Staging,
@@ -377,6 +471,9 @@ fn stage_scopes(
     entries: &mut BTreeMap<String, TreeEntry>,
     conflicts: &mut Vec<String>,
     scopes: &[String],
+    positions: &Positions,
+    force: bool,
+    skipped: &mut BTreeMap<String, SkippedPosition>,
     runtime: &tokio::runtime::Runtime,
 ) -> Result<(), WriteError> {
     if scopes.is_empty() {
@@ -385,6 +482,13 @@ fn stage_scopes(
 
     for entry in scanned.structure.entries() {
         if scopes.iter().any(|scope| under(scope, entry.path())) {
+            if !force
+                && let Some(guard) =
+                    guarded_position(entries, positions, &scanned.structure, entry.path())
+            {
+                skip_position(skipped, guard);
+                continue;
+            }
             let staged = stage_entry(
                 staging,
                 staging_store,
@@ -406,11 +510,57 @@ fn stage_scopes(
         .cloned()
         .collect();
     for path in &gone {
+        if !force
+            && let Some(guard) = guarded_position(entries, positions, &scanned.structure, path)
+        {
+            skip_position(skipped, guard);
+            continue;
+        }
         entries.remove(path);
         resolve_conflict(tree_root, conflicts, path);
     }
 
     Ok(())
+}
+
+/// The position `entries` holds at `path` or an ancestor that the work no longer matches.
+///
+/// A position whose work is still what it pins is no guard: the reading collapsed it to the same
+/// entry, so staging it is a no-op. Anything else at that path or under it means staging would
+/// replace or drop the position, which is what the caller leaves alone unless the run forces it.
+fn guarded_position<'a>(
+    entries: &'a BTreeMap<String, TreeEntry>,
+    positions: &Positions,
+    scanned: &TreeStructure,
+    path: &str,
+) -> Option<&'a TreeEntry> {
+    let mut probe = path;
+    loop {
+        if positions.record(probe).is_some()
+            && let Some(entry) = entries.get(probe)
+            && entry.record().is_some()
+            && scanned.entry(probe) != Some(entry)
+        {
+            return Some(entry);
+        }
+        let (parent, _) = probe.rsplit_once('/')?;
+        probe = parent;
+    }
+}
+
+/// Records one guarded position as skipped, once however many paths under it were reached.
+fn skip_position(skipped: &mut BTreeMap<String, SkippedPosition>, entry: &TreeEntry) {
+    let Some(record) = entry.record() else {
+        return;
+    };
+
+    skipped
+        .entry(entry.path().to_owned())
+        .or_insert_with(|| SkippedPosition {
+            path: entry.path().to_owned(),
+            id: record.id(),
+            version: record.version(),
+        });
 }
 
 /// Hands one scanned entry into the staging store, unless what is already staged is the same work.
@@ -514,18 +664,21 @@ fn under(scope: &str, path: &str) -> bool {
 /// A `RolaWriteTreeAdd *` the caller releases with `free_rola_write_tree_add`, or a
 /// `RolaWriteError *` the caller releases with `free_rola_write_error`. `paths` is a
 /// `RolaStrSpan` of the paths to stage, and `target` is the tree's path, empty for the directory
-/// itself.
+/// itself. `force` stages a path changed at an entry position as the plain file or directory the
+/// work holds, detaching the position; without it such a path is skipped and named in the
+/// answer's skipped list.
 ///
 /// # Errors
 ///
 /// Returns [`WriteError::NoWorkspace`] when no Workspace holds `directory`, and the failures
-/// [`stage_paths`] names.
+/// [`stage_paths_with`] names.
 #[lazyffi(export = rola_write_tree_add)]
 pub fn stage_paths_at(
     directory: &Path,
     target: &str,
     paths: StrSpan,
     include_ignored: bool,
+    force: bool,
 ) -> Result<WriteTreeAdd, WriteError> {
     let workspace = Workspace::locate(directory).ok_or(WriteError::NoWorkspace)?;
     let paths = paths.into_vec();
@@ -539,25 +692,33 @@ pub fn stage_paths_at(
             directory.join(target)
         }
     };
-    let changes = stage_paths(&workspace, &tree_root, "", &paths, include_ignored)?;
+    let outcome = stage_paths_with(&workspace, &tree_root, "", &paths, include_ignored, force)?;
 
     Ok(WriteTreeAdd {
-        changes: changes.iter().map(WriteTreeAddChange::of).collect(),
+        changes: outcome.changes.iter().map(WriteTreeAddChange::of).collect(),
+        skipped: outcome
+            .skipped
+            .iter()
+            .map(WriteTreeAddSkipped::of)
+            .collect(),
     })
 }
 
-/// What staging work into a tree changed.
+/// What staging work into a tree changed and skipped.
 ///
 /// # FFI
 ///
 /// A `RolaWriteTreeAdd *` the caller releases with `free_rola_write_tree_add`. `_change_count` and
 /// `_change_at` answer what changed, each a `RolaWriteTreeAddChange *` released with
-/// `free_rola_write_tree_add_change`.
+/// `free_rola_write_tree_add_change`; `_skipped_count` and `_skipped_at` answer the positions
+/// skipped, each a `RolaWriteTreeAddSkipped *` released with `free_rola_write_tree_add_skipped`.
 #[lazyffi(export = RolaWriteTreeAdd)]
 #[derive(Debug, Clone, Default)]
 pub struct WriteTreeAdd {
     /// One change per path the staging touched, in the order the tree writes them.
     changes: Vec<WriteTreeAddChange>,
+    /// One position per path the staging skipped, in path order.
+    skipped: Vec<WriteTreeAddSkipped>,
 }
 
 #[lazyffi(export = rola_)]
@@ -572,6 +733,68 @@ impl WriteTreeAdd {
     #[must_use]
     pub fn change_at(&self, index: usize) -> Option<WriteTreeAddChange> {
         self.changes.get(index).cloned()
+    }
+
+    /// How many positions the staging skipped.
+    #[must_use]
+    pub const fn skipped_count(&self) -> usize {
+        self.skipped.len()
+    }
+
+    /// One position the staging skipped, or null past the end.
+    #[must_use]
+    pub fn skipped_at(&self, index: usize) -> Option<WriteTreeAddSkipped> {
+        self.skipped.get(index).cloned()
+    }
+}
+
+/// One position a staging skipped, as the C ABI hands it over.
+///
+/// # FFI
+///
+/// A `RolaWriteTreeAddSkipped *` the caller releases with `free_rola_write_tree_add_skipped`.
+/// `_path`, `_uuid` and `_version` each return a `char *` the caller releases with `free_string`;
+/// `_version` is the hex of the version the position pins.
+#[lazyffi(export = RolaWriteTreeAddSkipped)]
+#[derive(Debug, Clone, Default)]
+pub struct WriteTreeAddSkipped {
+    /// The path the position stands at, as the tree writes it.
+    path: String,
+    /// The `Uuid` the position follows.
+    uuid: String,
+    /// The version the position pins, as hex.
+    version: String,
+}
+
+impl WriteTreeAddSkipped {
+    /// The answer one skipped position is handed over as.
+    fn of(skipped: &SkippedPosition) -> Self {
+        Self {
+            path: skipped.path.clone(),
+            uuid: skipped.id.to_string(),
+            version: Key::new(skipped.version).hex(),
+        }
+    }
+}
+
+#[lazyffi(export = rola_)]
+impl WriteTreeAddSkipped {
+    /// The path the position stands at, as the tree writes it.
+    #[must_use]
+    pub fn path(&self) -> String {
+        self.path.clone()
+    }
+
+    /// The `Uuid` the position follows.
+    #[must_use]
+    pub fn uuid(&self) -> String {
+        self.uuid.clone()
+    }
+
+    /// The version the position pins, as hex.
+    #[must_use]
+    pub fn version(&self) -> String {
+        self.version.clone()
     }
 }
 
@@ -743,17 +966,39 @@ fn io(path: &Path, error: &std::io::Error) -> WriteError {
 #[cfg(test)]
 mod tests {
     use std::fs;
+    use std::path::Path;
 
-    use rorolala_storage::{Codec, RorolalaStorage, StorageSet};
-    use rorolala_tree::{FileMode, Staging, TreeEntry, TreeStructure, conflict_copy};
+    use rorolala_layout::{EntryKind as LayoutEntryKind, MutableData};
+    use rorolala_storage::{Codec, Key, RorolalaStorage, StorageSet};
+    use rorolala_tree::{
+        EntryKind, EntryRecord, FileMode, Staging, TreeEntry, TreeStructure, conflict_copy,
+    };
     use rorolala_utils_lazyffi::StrSpan;
     use rorolala_utils_location::Locate as _;
     use rorolala_workspace::Workspace;
+    use uuid::Uuid;
 
     use super::{
-        AddChangeKind, Cancellation, WriteError, put_back, stage_paths, write_description,
-        write_description_at,
+        AddChangeKind, Cancellation, WriteError, put_back, stage_paths, stage_paths_with,
+        write_description, write_description_at,
     };
+
+    /// A position record of `id`, pinning `version` and projecting to `projection`.
+    fn position(
+        id: u128,
+        kind: LayoutEntryKind,
+        version: [u8; 32],
+        projection: Key,
+    ) -> EntryRecord {
+        let data = MutableData::new(None, version, String::new()).with_kind(kind);
+
+        EntryRecord::of(Uuid::from_u128(id), &data, projection).expect("a position record")
+    }
+
+    /// Writes `structure` as the staged structure a staging run reads as its base.
+    fn stage_base(tree: &Path, structure: &TreeStructure) {
+        Staging::new(tree).write_structure(structure).unwrap();
+    }
 
     #[test]
     fn a_file_is_added_to_the_staged_structure() {
@@ -768,6 +1013,7 @@ mod tests {
             &dir,
             "tree",
             StrSpan::from(vec!["one.txt".to_owned()]),
+            false,
             false,
         )
         .unwrap();
@@ -998,6 +1244,250 @@ mod tests {
                 .any(|change| change.path == "one.txt" && change.kind == AddChangeKind::Deleted),
             "the removal is reported as a deletion"
         );
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// A changed file position is skipped and the staged structure keeps the position it was.
+    #[test]
+    fn a_changed_file_position_is_skipped_and_kept_as_the_position() {
+        let dir = std::env::temp_dir().join(format!(
+            "rola-cov-tree-position-file-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("tree/.rola-tree")).unwrap();
+        fs::write(dir.join("tree/a.psd"), b"one").unwrap();
+        Workspace::create(&dir).unwrap();
+        let workspace = Workspace::locate(&dir).unwrap();
+        let tree = dir.join("tree");
+        let key = rorolala_storage::key_of_file(tree.join("a.psd")).unwrap();
+        let record = position(7, LayoutEntryKind::File, [7; 32], key);
+        let base = TreeStructure::build(None, [TreeEntry::entry("a.psd", record.clone())]).unwrap();
+        stage_base(&tree, &base);
+
+        fs::write(tree.join("a.psd"), b"two").unwrap();
+        let outcome =
+            stage_paths_with(&workspace, &tree, "", &["a.psd".to_owned()], false, false).unwrap();
+
+        assert!(outcome.changes.is_empty());
+        assert_eq!(outcome.skipped.len(), 1);
+        assert_eq!(outcome.skipped[0].path, "a.psd");
+        assert_eq!(outcome.skipped[0].id, Uuid::from_u128(7));
+        assert_eq!(outcome.skipped[0].version, [7; 32]);
+
+        let staged = Staging::new(&tree)
+            .structure()
+            .unwrap()
+            .expect("a staged structure");
+        let entry = staged.entry("a.psd").expect("the position is staged");
+        assert_eq!(entry.kind(), EntryKind::Entry);
+        assert_eq!(entry.record(), Some(&record));
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// With `force` a changed file position is staged as the plain file the work holds, detaching
+    /// it.
+    #[test]
+    fn a_forced_changed_file_position_becomes_a_plain_file() {
+        let dir = std::env::temp_dir().join(format!(
+            "rola-cov-tree-position-force-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("tree/.rola-tree")).unwrap();
+        fs::write(dir.join("tree/a.psd"), b"one").unwrap();
+        Workspace::create(&dir).unwrap();
+        let workspace = Workspace::locate(&dir).unwrap();
+        let tree = dir.join("tree");
+        let key = rorolala_storage::key_of_file(tree.join("a.psd")).unwrap();
+        let record = position(7, LayoutEntryKind::File, [7; 32], key);
+        let base = TreeStructure::build(None, [TreeEntry::entry("a.psd", record)]).unwrap();
+        stage_base(&tree, &base);
+
+        fs::write(tree.join("a.psd"), b"two").unwrap();
+        let outcome =
+            stage_paths_with(&workspace, &tree, "", &["a.psd".to_owned()], false, true).unwrap();
+
+        assert!(outcome.skipped.is_empty());
+        assert!(
+            outcome
+                .changes
+                .iter()
+                .any(|change| change.path == "a.psd" && change.kind == AddChangeKind::Updated),
+            "the changed file is staged"
+        );
+        let staged = Staging::new(&tree)
+            .structure()
+            .unwrap()
+            .expect("a staged structure");
+        let entry = staged.entry("a.psd").expect("the file is staged");
+        assert_eq!(entry.kind(), EntryKind::File);
+        assert_eq!(entry.record(), None);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// A changed tree position directory is skipped and the staged structure keeps the position.
+    #[test]
+    fn a_changed_tree_position_is_skipped_and_kept_as_the_position() {
+        let dir =
+            std::env::temp_dir().join(format!("rola-cov-tree-position-dir-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("tree/.rola-tree")).unwrap();
+        fs::create_dir_all(dir.join("tree/pinned")).unwrap();
+        fs::write(dir.join("tree/pinned/a.psd"), b"one").unwrap();
+        Workspace::create(&dir).unwrap();
+        let workspace = Workspace::locate(&dir).unwrap();
+        let tree = dir.join("tree");
+        let record = position(8, LayoutEntryKind::Tree, [8; 32], Key::new([8; 32]));
+        let base =
+            TreeStructure::build(None, [TreeEntry::entry("pinned", record.clone())]).unwrap();
+        stage_base(&tree, &base);
+
+        fs::write(tree.join("pinned/a.psd"), b"two").unwrap();
+        let outcome =
+            stage_paths_with(&workspace, &tree, "", &["pinned".to_owned()], false, false).unwrap();
+
+        assert!(outcome.changes.is_empty());
+        assert_eq!(outcome.skipped.len(), 1);
+        assert_eq!(outcome.skipped[0].path, "pinned");
+        let staged = Staging::new(&tree)
+            .structure()
+            .unwrap()
+            .expect("a staged structure");
+        assert_eq!(
+            staged.entry("pinned").and_then(TreeEntry::record),
+            Some(&record)
+        );
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// A lost position under a staged scope is kept, and the rest of the scope is staged.
+    #[test]
+    fn a_lost_position_under_a_scope_is_kept() {
+        let dir = std::env::temp_dir().join(format!(
+            "rola-cov-tree-position-gone-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("tree/.rola-tree")).unwrap();
+        fs::write(dir.join("tree/pos.psd"), b"pinned").unwrap();
+        fs::write(dir.join("tree/other.psd"), b"one").unwrap();
+        Workspace::create(&dir).unwrap();
+        let workspace = Workspace::locate(&dir).unwrap();
+        let tree = dir.join("tree");
+        let key = rorolala_storage::key_of_file(tree.join("pos.psd")).unwrap();
+        let record = position(9, LayoutEntryKind::File, [9; 32], key);
+        let base =
+            TreeStructure::build(None, [TreeEntry::entry("pos.psd", record.clone())]).unwrap();
+        stage_base(&tree, &base);
+
+        fs::remove_file(tree.join("pos.psd")).unwrap();
+        fs::write(tree.join("other.psd"), b"two").unwrap();
+        let outcome =
+            stage_paths_with(&workspace, &tree, "", &[".".to_owned()], false, false).unwrap();
+
+        assert_eq!(outcome.skipped.len(), 1);
+        assert_eq!(outcome.skipped[0].path, "pos.psd");
+        assert!(
+            outcome
+                .changes
+                .iter()
+                .any(|change| change.path == "other.psd" && change.kind == AddChangeKind::Added),
+            "the rest of the scope is staged"
+        );
+        assert!(
+            !outcome
+                .changes
+                .iter()
+                .any(|change| change.path == "pos.psd"),
+            "the lost position is not reported as deleted"
+        );
+        let staged = Staging::new(&tree)
+            .structure()
+            .unwrap()
+            .expect("a staged structure");
+        assert_eq!(
+            staged.entry("pos.psd").and_then(TreeEntry::record),
+            Some(&record)
+        );
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// A position whose work is still what it pins is no change and no skipped position.
+    #[test]
+    fn an_unchanged_position_is_no_change_and_no_skip() {
+        let dir = std::env::temp_dir().join(format!(
+            "rola-cov-tree-position-clean-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("tree/.rola-tree")).unwrap();
+        fs::write(dir.join("tree/a.psd"), b"one").unwrap();
+        Workspace::create(&dir).unwrap();
+        let workspace = Workspace::locate(&dir).unwrap();
+        let tree = dir.join("tree");
+        let key = rorolala_storage::key_of_file(tree.join("a.psd")).unwrap();
+        let record = position(7, LayoutEntryKind::File, [7; 32], key);
+        let base = TreeStructure::build(None, [TreeEntry::entry("a.psd", record)]).unwrap();
+        stage_base(&tree, &base);
+
+        let outcome =
+            stage_paths_with(&workspace, &tree, "", &["a.psd".to_owned()], false, false).unwrap();
+
+        assert!(outcome.changes.is_empty());
+        assert!(outcome.skipped.is_empty());
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// The C ABI answers the skipped positions and stages them as files only when forced.
+    #[test]
+    fn the_staging_answer_names_skipped_positions_and_force_detaches_them() {
+        let dir =
+            std::env::temp_dir().join(format!("rola-cov-tree-position-ffi-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("tree/.rola-tree")).unwrap();
+        fs::write(dir.join("tree/a.psd"), b"one").unwrap();
+        Workspace::create(&dir).unwrap();
+        let tree = dir.join("tree");
+        let key = rorolala_storage::key_of_file(tree.join("a.psd")).unwrap();
+        let record = position(7, LayoutEntryKind::File, [7; 32], key);
+        let base = TreeStructure::build(None, [TreeEntry::entry("a.psd", record)]).unwrap();
+        stage_base(&tree, &base);
+
+        fs::write(tree.join("a.psd"), b"two").unwrap();
+        let skipped = super::stage_paths_at(
+            &dir,
+            "tree",
+            StrSpan::from(vec!["a.psd".to_owned()]),
+            false,
+            false,
+        )
+        .unwrap();
+        assert_eq!(skipped.change_count(), 0);
+        assert_eq!(skipped.skipped_count(), 1);
+        let one = skipped
+            .skipped_at(0)
+            .expect("the skipped position is there");
+        assert_eq!(one.path(), "a.psd");
+        assert_eq!(one.uuid(), Uuid::from_u128(7).to_string());
+        assert_eq!(one.version(), Key::new([7; 32]).hex());
+
+        let forced = super::stage_paths_at(
+            &dir,
+            "tree",
+            StrSpan::from(vec!["a.psd".to_owned()]),
+            false,
+            true,
+        )
+        .unwrap();
+        assert_eq!(forced.change_count(), 1);
+        assert_eq!(forced.skipped_count(), 0);
 
         let _ = fs::remove_dir_all(&dir);
     }

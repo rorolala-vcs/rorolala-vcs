@@ -5,11 +5,16 @@
 //! hold. What a version change touches is the version and nothing else: the path a reader sees and
 //! the holder stay as they were.
 
+use std::str::FromStr as _;
+
 use log::info;
+use rorolala_layout::EntryKind;
 use rorolala_protocol::{Action, ActionContext, ActionError, OnlyWorkspace};
+use rorolala_storage::Key;
+use uuid::Uuid;
 
 use super::layout_remote::{EntryWrite, batched, remote_write, set_remote};
-use super::write_remote_entries::EntryWriteOutcome;
+use super::write_remote_entries::{EntryWriteOutcome, validate_tree_version};
 
 /// An Action that sets the version an entry of the Vault's Layout is at.
 ///
@@ -52,17 +57,32 @@ impl Action for ActionSetRemoteVersion {
         mut ctx: ActionContext<'_>,
     ) -> Result<Self::Output, ActionError> {
         let said = input.as_ref().clone();
-        let outcome = remote_write(&mut ctx, input, |layout, (uuid, version), me, admin| {
-            let written = batched(layout, |batch| {
-                set_remote(batch, &uuid, &version, me, admin)
-            })?;
+        let outcome = remote_write(
+            &mut ctx,
+            input,
+            async |ctx, layout, (uuid, version), me, admin| {
+                if let (Ok(id), Ok(parsed)) =
+                    (Uuid::parse_str(uuid.trim()), Key::from_str(version.trim()))
+                    && layout
+                        .entry(id)
+                        .is_some_and(|data| data.kind() == EntryKind::Tree)
+                    && let Some(refusal) =
+                        validate_tree_version(ctx, layout, id, parsed.digest(), me, admin).await?
+                {
+                    return Ok(refusal);
+                }
 
-            if written == EntryWrite::Written {
-                info!(target: "rola::daemon", "Move entries version to `{version}`.");
-            }
+                let written = batched(layout, |batch| {
+                    set_remote(batch, &uuid, &version, me, admin)
+                })?;
 
-            Ok(written)
-        })
+                if written == EntryWrite::Written {
+                    info!(target: "rola::daemon", "Move entries version to `{version}`.");
+                }
+
+                Ok(written)
+            },
+        )
         .await?;
 
         if let Some((_uuid, version)) = said

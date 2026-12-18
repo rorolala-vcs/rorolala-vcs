@@ -250,3 +250,15 @@ sync:
   hint_no_rewind_help:
     en: Run `rola sync --dry-run` to read what the Vault holds beside this Layout
     zh-CN: 运行 `rola sync --dry-run` 查看保险库与本布局各自持有的内容
+
+  plan_position_line:
+    en: "  %{path}  entry %{uuid}@%{from} -> %{to} (%{kind})"
+    zh-CN: "  %{path}  条目 %{uuid}@%{from} -> %{to}（%{kind}）"
+
+  write_ungrounded:
+    en: a position this tree pins is missing from the Vault's index or store
+    zh-CN: 这棵树 pin 的位置在保险库的索引或存储中缺失
+
+  failed_position:
+    en: "%{path} entry %{uuid}@%{version} (%{kind})"
+    zh-CN: "%{path} 条目 %{uuid}@%{version}（%{kind}）"

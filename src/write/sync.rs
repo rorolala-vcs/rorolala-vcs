@@ -15,7 +15,9 @@ use crate::daemon::{FetchLayoutRequest, action_fetch_layout};
 use crate::layout::{EntryKind, Layout, LayoutPath};
 use crate::protocol::VaultAddress;
 use crate::storage::{Blake3Hash, Key, StorageSet};
-use crate::tree::TreeReader;
+use crate::tree::{
+    MAX_DEPTH, Positions, TreeReader, TreeStructure, pinned_positions, read_structure,
+};
 use crate::tree_refs::{self, RefName};
 use crate::vcs::{VCSIndex, VCSIndexObject, VCSIndexReadingError, Version};
 use crate::workspace::Workspace;
@@ -169,6 +171,8 @@ pub enum Kind {
     /// The two name it as different things, a file and a tree, so neither side may take it.
     #[serde(rename = "kind_mismatch")]
     Mismatched,
+    /// A position inside a tree pins a version or content the local index or store does not hold.
+    Ungrounded,
     /// Both are at the version the Vault holds.
     UpToDate,
 }
@@ -186,6 +190,7 @@ impl Kind {
             Self::Blocked => "blocked",
             Self::RemoteOnly => "remote_only",
             Self::Mismatched => "kind_mismatch",
+            Self::Ungrounded => "ungrounded",
             Self::UpToDate => "up_to_date",
         }
     }
@@ -202,10 +207,77 @@ impl Kind {
             "blocked" => Self::Blocked,
             "remote_only" => Self::RemoteOnly,
             "kind_mismatch" => Self::Mismatched,
+            "ungrounded" => Self::Ungrounded,
             "up_to_date" => Self::UpToDate,
             _ => return None,
         })
     }
+}
+
+/// What a plan means to do with one position inside a tree.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PositionKind {
+    /// The position is new in this tree version.
+    Create,
+    /// The position pins a newer version than the Vault's copy of the tree did.
+    Advance,
+    /// The position pins the same version, with a different record.
+    Metadata,
+    /// The position is gone from this tree version.
+    Remove,
+    /// The Vault holds the position and this account does not, so it is not sent.
+    Refused,
+    /// The pinned version moved apart from the Vault's, so only `--force` may send it.
+    Diverged,
+    /// A position this tree pins is missing from the local index or store.
+    Ungrounded,
+}
+
+impl PositionKind {
+    /// The word a plan reports the position by, in the spelling the JSON and the C caller read.
+    #[must_use]
+    pub const fn word(self) -> &'static str {
+        match self {
+            Self::Create => "create",
+            Self::Advance => "advance",
+            Self::Metadata => "metadata",
+            Self::Remove => "remove",
+            Self::Refused => "refused",
+            Self::Diverged => "diverged",
+            Self::Ungrounded => "ungrounded",
+        }
+    }
+
+    /// The kind a plan's word names, or nothing when it names none this build writes.
+    #[must_use]
+    pub fn from_word(word: &str) -> Option<Self> {
+        Some(match word {
+            "create" => Self::Create,
+            "advance" => Self::Advance,
+            "metadata" => Self::Metadata,
+            "remove" => Self::Remove,
+            "refused" => Self::Refused,
+            "diverged" => Self::Diverged,
+            "ungrounded" => Self::Ungrounded,
+            _ => return None,
+        })
+    }
+}
+
+/// One position inside a tree that the plan says something about.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct PositionMove {
+    /// The path the position is at, tree-root relative.
+    pub path: String,
+    /// The `Uuid` the position follows.
+    pub uuid: String,
+    /// The version this Layout pins, as hex, when the position stands here.
+    pub local_version: Option<String>,
+    /// The version the Vault's copy of the tree pins, as hex, when it stood there.
+    pub remote_version: Option<String>,
+    /// What the plan means to do with the position.
+    pub kind: PositionKind,
 }
 
 /// One entry the plan speaks about.
@@ -233,6 +305,9 @@ pub struct Entry {
     pub modified: bool,
     /// What the plan means to do with it.
     pub kind: Kind,
+    /// The changes inside the tree's positions, in path order.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub positions: Vec<PositionMove>,
 }
 
 /// What a run is to do.
@@ -272,6 +347,7 @@ pub async fn plan(
     local: &Layout,
     remote: &Layout,
     index: &VCSIndex,
+    store: Option<&StorageSet>,
     me: &str,
     direction: Direction,
     forced: bool,
@@ -306,6 +382,7 @@ pub async fn plan(
         rewind,
         &modified,
         root_name.as_ref(),
+        store,
         cancellation,
     )
     .await?;
@@ -406,7 +483,11 @@ async fn held_kind(
 /// when `cancellation` was set between two entries.
 #[allow(
     clippy::too_many_arguments,
-    reason = "the plan reads both Layouts, the relations, the account, the direction, the rewind, the changes, the root name and the stop"
+    reason = "the plan reads both Layouts, the relations, the account, the direction, the rewind, the changes, the root name, the store and the stop"
+)]
+#[allow(
+    clippy::too_many_lines,
+    reason = "the plan reads each entry with its path, change and position moves in one pass"
 )]
 async fn local_entries(
     local: &Layout,
@@ -417,6 +498,7 @@ async fn local_entries(
     rewind: Rewind,
     modified: &BTreeSet<LayoutPath>,
     root_name: Option<&RefName>,
+    store: Option<&StorageSet>,
     cancellation: &Cancellation,
 ) -> Result<(Vec<Entry>, usize), WriteError> {
     let mut entries = Vec::new();
@@ -456,6 +538,12 @@ async fn local_entries(
                     })
                 };
 
+                let (positions, position_kind) = if data.kind() == EntryKind::Tree {
+                    position_moves(relations, remote, me, store, &data.version(), None).await?
+                } else {
+                    (Vec::new(), None)
+                };
+
                 entries.push(Entry {
                     uuid,
                     local_path: local_path.map(|path| path.as_str().to_owned()),
@@ -467,7 +555,8 @@ async fn local_entries(
                     deprecated: false,
                     item_kind: Some(kind_name(data.kind())),
                     modified: changed,
-                    kind: Kind::Create,
+                    kind: position_kind.unwrap_or(Kind::Create),
+                    positions,
                 });
             }
 
@@ -516,6 +605,21 @@ async fn local_entries(
             continue;
         }
 
+        let (positions, position_kind) =
+            if data.kind() == EntryKind::Tree && matches!(kind, Kind::Send | Kind::Diverged) {
+                position_moves(
+                    relations,
+                    remote,
+                    me,
+                    store,
+                    &data.version(),
+                    Some(&held.version()),
+                )
+                .await?
+            } else {
+                (Vec::new(), None)
+            };
+
         entries.push(Entry {
             uuid: id.to_string(),
             local_path: local_path.map(|path| path.as_str().to_owned()),
@@ -527,11 +631,231 @@ async fn local_entries(
             deprecated,
             item_kind: Some(kind_name(data.kind())),
             modified: changed,
-            kind,
+            kind: position_kind.unwrap_or(kind),
+            positions,
         });
     }
 
     Ok((entries, up_to_date))
+}
+
+/// The changes a tree's positions hold between the old tree version and this one, and the kind
+/// the tree entry takes because of them.
+///
+/// `old_version` is the Vault's tree version when the two Layouts both hold the entry, and `None`
+/// for a tree the Vault does not hold yet. A remote tree whose structure cannot be read here is
+/// read as holding no positions: the run is about to publish this side's tree, and an old copy
+/// nobody can read names no pin to compare against.
+///
+/// The checks run in the order a refusal is strongest: the local closure, the holder of each
+/// position, then the version relation. The tree's kind is the one its positions demand, in the
+/// same order of precedence, or `None` when every position is ordinary and the entry keeps the
+/// kind the plan gave it.
+///
+/// # Errors
+///
+/// Returns [`WriteError::Internal`] when the index or the store cannot be read, and
+/// [`WriteError::Cancelled`] when `cancellation` was set between two positions.
+#[allow(
+    clippy::too_many_lines,
+    reason = "the walk compares both tree structures, checks closure, holder and version for each position and builds the moves in one pass"
+)]
+async fn position_moves(
+    relations: &mut Relations<'_>,
+    remote: &Layout,
+    me: &str,
+    store: Option<&StorageSet>,
+    local_version: &Blake3Hash,
+    old_version: Option<&Blake3Hash>,
+) -> Result<(Vec<PositionMove>, Option<Kind>), WriteError> {
+    let Some(store) = store else {
+        // A tree version whose store is not here cannot be grounded: the Vault would refuse the
+        // same version, so the plan refuses it first.
+        return Ok((Vec::new(), Some(Kind::Ungrounded)));
+    };
+    let index = relations.index;
+    let Ok(local_structure) = read_structure(index, store, local_version).await else {
+        // A structure that does not read names no position to send, and a tree that cannot be
+        // read is no tree this run may publish.
+        return Ok((Vec::new(), Some(Kind::Ungrounded)));
+    };
+    let old_structure = match old_version {
+        Some(version) => read_structure(index, store, version).await.ok(),
+        None => None,
+    };
+
+    let local_positions = pinned_positions(store, &local_structure).await;
+    let old_positions = match &old_structure {
+        Some(structure) => pinned_positions(store, structure).await,
+        None => Positions::empty(),
+    };
+    let mut paths: BTreeSet<String> = position_paths(store, &local_structure)
+        .await
+        .into_iter()
+        .collect();
+    if let Some(structure) = &old_structure {
+        paths.extend(position_paths(store, structure).await);
+    }
+
+    let tree_grounded = rorolala_tree::grounded(index, store, local_version)
+        .await
+        .map_err(failed)?
+        .is_none();
+
+    let mut moves = Vec::new();
+
+    for path in paths {
+        if relations.cancellation.is_cancelled() {
+            return Err(WriteError::Cancelled);
+        }
+
+        let old = old_positions.record(&path);
+        let new = local_positions.record(&path);
+
+        let Some(record) = new else {
+            if let Some(old) = old {
+                moves.push(PositionMove {
+                    path,
+                    uuid: old.id().to_string(),
+                    local_version: None,
+                    remote_version: Some(hex(old.version())),
+                    kind: PositionKind::Remove,
+                });
+            }
+
+            continue;
+        };
+
+        let (old_pin, mut kind) = match old {
+            None => (None, PositionKind::Create),
+            Some(old) if old == record => {
+                // An unchanged position is no move, unless what it pins is not grounded here: the
+                // tree cannot be published then, and naming the position says what to repair.
+                if !tree_grounded
+                    && rorolala_tree::grounded(index, store, &record.version())
+                        .await
+                        .map_err(failed)?
+                        .is_some()
+                {
+                    moves.push(PositionMove {
+                        path,
+                        uuid: record.id().to_string(),
+                        local_version: Some(hex(record.version())),
+                        remote_version: Some(hex(old.version())),
+                        kind: PositionKind::Ungrounded,
+                    });
+                }
+
+                continue;
+            }
+            Some(old) if old.id() == record.id() && old.version() == record.version() => {
+                (Some(old), PositionKind::Metadata)
+            }
+            Some(old) if old.id() == record.id() => (Some(old), PositionKind::Advance),
+            Some(old) => {
+                // Another identity now stands where the old position was: the old one is gone and
+                // the new one is created.
+                moves.push(PositionMove {
+                    path: path.clone(),
+                    uuid: old.id().to_string(),
+                    local_version: None,
+                    remote_version: Some(hex(old.version())),
+                    kind: PositionKind::Remove,
+                });
+                (None, PositionKind::Create)
+            }
+        };
+
+        if !tree_grounded
+            && rorolala_tree::grounded(index, store, &record.version())
+                .await
+                .map_err(failed)?
+                .is_some()
+        {
+            kind = PositionKind::Ungrounded;
+        }
+
+        let holder_allows = remote.entry(record.id()).map_or_else(
+            || record.owner().is_none_or(|owner| owner == me),
+            |data| data.owner() == Some(me),
+        );
+        if !holder_allows {
+            kind = PositionKind::Refused;
+        }
+
+        if !matches!(kind, PositionKind::Ungrounded | PositionKind::Refused) {
+            let old_pin_version = old_pin.map_or_else(
+                || remote.entry(record.id()).map(|data| data.version()),
+                |old| (old.version() != record.version()).then(|| old.version()),
+            );
+            if let Some(old_pin_version) = old_pin_version {
+                let relation = relations
+                    .relation(&record.version(), &old_pin_version)
+                    .await?;
+                if !matches!(relation, Relation::LocalAhead) {
+                    kind = PositionKind::Diverged;
+                }
+            }
+        }
+
+        moves.push(PositionMove {
+            path,
+            uuid: record.id().to_string(),
+            local_version: Some(hex(record.version())),
+            remote_version: old_pin.map(|old| hex(old.version())),
+            kind,
+        });
+    }
+
+    let kind = if moves.iter().any(|m| m.kind == PositionKind::Refused) {
+        Some(Kind::Refused)
+    } else if !tree_grounded || moves.iter().any(|m| m.kind == PositionKind::Ungrounded) {
+        Some(Kind::Ungrounded)
+    } else if moves.iter().any(|m| m.kind == PositionKind::Diverged) {
+        Some(Kind::Diverged)
+    } else {
+        None
+    };
+
+    Ok((moves, kind))
+}
+
+/// The paths of every position `structure` holds, positions inside pinned trees at their full
+/// paths.
+///
+/// Only the paths are walked here: the records themselves come from [`pinned_positions`], which
+/// reads the same pinned trees and guards against a projection reached twice.
+async fn position_paths(store: &StorageSet, structure: &TreeStructure) -> Vec<String> {
+    let mut paths = Vec::new();
+    let mut stack = vec![(String::new(), structure.clone(), Vec::<Key>::new())];
+
+    while let Some((prefix, current, ancestors)) = stack.pop() {
+        for entry in current.entries() {
+            let Some(record) = entry.record() else {
+                continue;
+            };
+            let path = if prefix.is_empty() {
+                entry.path().to_owned()
+            } else {
+                format!("{prefix}/{}", entry.path())
+            };
+            paths.push(path.clone());
+
+            if record.is_tree() {
+                let projection = *record.projection();
+                if ancestors.contains(&projection) || ancestors.len() >= MAX_DEPTH {
+                    continue;
+                }
+                if let Ok(inner) = TreeReader::new(store, projection).structure().await {
+                    let mut next = ancestors.clone();
+                    next.push(projection);
+                    stack.push((path, inner, next));
+                }
+            }
+        }
+    }
+
+    paths
 }
 
 /// The name of what a Layout entry is, as a plan says it.
@@ -588,6 +912,7 @@ fn remote_only(
             item_kind: Some(kind_name(data.kind())),
             modified: false,
             kind: Kind::RemoteOnly,
+            positions: Vec::new(),
         });
     }
 
@@ -606,6 +931,7 @@ const fn kept(kind: Kind, direction: Direction) -> bool {
                 | Kind::Diverged
                 | Kind::Refused
                 | Kind::Mismatched
+                | Kind::Ungrounded
         ),
         Direction::Down => matches!(
             kind,
@@ -875,131 +1201,7 @@ pub async fn chain_store_keys(
     store: Option<&StorageSet>,
     expand_all: bool,
 ) -> Result<Vec<Key>, String> {
-    let mut collected = Collected::default();
-    collected.chain(index, head, store, expand_all).await?;
-
-    Ok(collected.keys)
-}
-
-/// What one walk already named, so a name reached twice is asked for once and a position that
-/// points back at a tree already seen stops rather than walking for ever.
-#[derive(Default)]
-struct Collected {
-    /// The keys, in the order they were reached.
-    keys: Vec<Key>,
-    /// The content keys already pushed.
-    seen_keys: BTreeSet<Key>,
-    /// The versions already walked.
-    seen_versions: BTreeSet<Blake3Hash>,
-}
-
-impl Collected {
-    /// Every key the chain from `head` back to its root names, and the inside of what it stores when
-    /// `expand_all` or the walk is at `head` itself.
-    ///
-    /// # Errors
-    ///
-    /// Returns a message when the index could not be read.
-    async fn chain(
-        &mut self,
-        index: &VCSIndex,
-        head: &[u8; 32],
-        store: Option<&StorageSet>,
-        expand_all: bool,
-    ) -> Result<(), String> {
-        let mut at = *head;
-
-        while self.seen_versions.insert(at) {
-            if let Some(key) = store_of(index, &at).await? {
-                if self.seen_keys.insert(key) {
-                    self.keys.push(key);
-                }
-
-                if (expand_all || at == *head)
-                    && let Some(store) = store
-                {
-                    self.tree(store, key, index, expand_all).await?;
-                }
-            }
-
-            let Some(base) = base_of(index, &at).await? else {
-                break;
-            };
-            if base == [0_u8; 32] {
-                break;
-            }
-
-            at = base;
-        }
-
-        Ok(())
-    }
-
-    /// The nodes of the tree stored under `root`, and everything the structure they make names.
-    ///
-    /// A position in the structure pins a version of its own, so its chain is walked here: what that
-    /// chain stores, and what a position pinning a tree projects to, is content this tree names as
-    /// surely as the files it holds outright.
-    ///
-    /// # Errors
-    ///
-    /// Returns a message when the index could not be read.
-    async fn tree(
-        &mut self,
-        store: &StorageSet,
-        root: Key,
-        index: &VCSIndex,
-        expand_all: bool,
-    ) -> Result<(), String> {
-        // A tree is the nodes it is made of: the root is the storage key the version names, and
-        // every node below it is kept as a tree entry in the store it is pushed to. A position
-        // pinning a tree projects to nodes of its own, which `node_keys` walks the same way.
-        let reader = TreeReader::new(store, root);
-
-        if let Ok(nodes) = reader.node_keys().await {
-            for node in nodes {
-                if self.seen_keys.insert(node) {
-                    self.keys.push(node);
-                }
-            }
-        }
-
-        let Ok(structure) = reader.structure().await else {
-            // Content that is not a tree names nothing inside it, which is how a file's key answers.
-            return Ok(());
-        };
-
-        for inside in structure.content_keys() {
-            if self.seen_keys.insert(inside) {
-                self.keys.push(inside);
-            }
-        }
-
-        for entry in structure.entries() {
-            let Some(record) = entry.record() else {
-                continue;
-            };
-
-            // The two readings are each other's inside, so the call is pinned: the future a chain
-            // stands on is not a size a build can take without indirection.
-            Box::pin(self.chain(index, &record.version(), Some(store), expand_all)).await?;
-        }
-
-        Ok(())
-    }
-}
-
-/// The version `digest` stands on, when the index holds the chain to it.
-async fn base_of(index: &VCSIndex, digest: &[u8; 32]) -> Result<Option<Blake3Hash>, String> {
-    let Some(version) = version(index, digest).await? else {
-        return Ok(None);
-    };
-
-    match index.read(Key::new(*version.variant())).await {
-        Ok(VCSIndexObject::Variant(variant)) => Ok(Some(*variant.base_version())),
-        Ok(_) | Err(VCSIndexReadingError::NotFound { .. }) => Ok(None),
-        Err(error) => Err(error.reason()),
-    }
+    rorolala_tree::closure_store_keys(index, store, head, expand_all).await
 }
 
 /// The variant the index holds under `digest`.
@@ -1280,7 +1482,9 @@ impl WriteSyncPlan {
 /// A `RolaWriteSyncEntry *` the caller releases with `free_rola_write_sync_entry`. `_uuid`,
 /// `_local_path`, `_remote_path`, `_planned_path`, `_local_version`, `_remote_version`, `_owner`,
 /// `_item_kind` and `_kind` each return a `char *` the caller releases with `free_string`, and
-/// `_deprecated` and `_modified` say the two flags.
+/// `_deprecated` and `_modified` say the two flags. `_position_count` and `_position_at` name each
+/// position change the entry carries, a `RolaWriteSyncPosition *` released with
+/// `free_rola_write_sync_position`.
 #[lazyffi(export = RolaWriteSyncEntry)]
 #[derive(Debug, Clone, Default)]
 pub struct WriteSyncEntry {
@@ -1306,6 +1510,8 @@ pub struct WriteSyncEntry {
     modified: bool,
     /// What the plan means to do with it.
     kind: String,
+    /// The changes inside the tree's positions.
+    positions: Vec<WriteSyncPosition>,
 }
 
 impl WriteSyncEntry {
@@ -1323,6 +1529,7 @@ impl WriteSyncEntry {
             item_kind: entry.item_kind.unwrap_or_default().to_owned(),
             modified: entry.modified,
             kind: entry.kind.word().to_owned(),
+            positions: entry.positions.iter().map(WriteSyncPosition::of).collect(),
         }
     }
 }
@@ -1390,6 +1597,90 @@ impl WriteSyncEntry {
     }
 
     /// What the plan means to do with it.
+    #[must_use]
+    pub fn kind(&self) -> String {
+        self.kind.clone()
+    }
+
+    /// How many positions the entry carries changes for.
+    #[must_use]
+    pub const fn position_count(&self) -> usize {
+        self.positions.len()
+    }
+
+    /// One position the entry carries a change for, or null past the end.
+    #[must_use]
+    pub fn position_at(&self, index: usize) -> Option<WriteSyncPosition> {
+        self.positions.get(index).cloned()
+    }
+}
+
+/// One position inside a tree a sync plan speaks about, as the C ABI hands it over.
+///
+/// Every path, uuid and version is an empty string when the plan names none, so a caller that
+/// reads a field and finds nothing is told the plan said nothing rather than that it said nothing
+/// exists.
+///
+/// # FFI
+///
+/// A `RolaWriteSyncPosition *` the caller releases with `free_rola_write_sync_position`. `_path`,
+/// `_uuid`, `_local_version`, `_remote_version` and `_kind` each return a `char *` the caller
+/// releases with `free_string`.
+#[lazyffi(export = RolaWriteSyncPosition)]
+#[derive(Debug, Clone, Default)]
+pub struct WriteSyncPosition {
+    /// The path the position is at, tree-root relative, empty when the plan names none.
+    path: String,
+    /// The `Uuid` the position follows, empty when the plan names none.
+    uuid: String,
+    /// The version this Layout pins, as hex, empty when the position does not stand here.
+    local_version: String,
+    /// The version the Vault's copy of the tree pins, as hex, empty when it did not stand there.
+    remote_version: String,
+    /// What the plan means to do with the position.
+    kind: String,
+}
+
+impl WriteSyncPosition {
+    /// The answer one position is handed over as.
+    fn of(position: &PositionMove) -> Self {
+        Self {
+            path: position.path.clone(),
+            uuid: position.uuid.clone(),
+            local_version: position.local_version.clone().unwrap_or_default(),
+            remote_version: position.remote_version.clone().unwrap_or_default(),
+            kind: position.kind.word().to_owned(),
+        }
+    }
+}
+
+#[lazyffi(export = rola_)]
+impl WriteSyncPosition {
+    /// The path the position is at, tree-root relative, or an empty string when it names none.
+    #[must_use]
+    pub fn path(&self) -> String {
+        self.path.clone()
+    }
+
+    /// The `Uuid` the position follows, or an empty string when it names none.
+    #[must_use]
+    pub fn uuid(&self) -> String {
+        self.uuid.clone()
+    }
+
+    /// The version this Layout pins, as hex, or an empty string when the position does not stand here.
+    #[must_use]
+    pub fn local_version(&self) -> String {
+        self.local_version.clone()
+    }
+
+    /// The version the Vault's copy of the tree pins, as hex, or an empty string when it did not stand there.
+    #[must_use]
+    pub fn remote_version(&self) -> String {
+        self.remote_version.clone()
+    }
+
+    /// What the plan means to do with the position.
     #[must_use]
     pub fn kind(&self) -> String {
         self.kind.clone()
@@ -1584,6 +1875,7 @@ impl SyncRequest {
                 &layout,
                 &copy,
                 &index,
+                store.as_ref(),
                 &account.name(),
                 self.direction,
                 self.forced,
@@ -1660,8 +1952,9 @@ mod tests {
     use rorolala_workspace::Workspace;
 
     use super::{
-        Direction, Kind, Relation, Relations, Rewind, SyncInput, SyncRequest, chain_store_keys,
-        create_remote_path, decide, kept, plan, split_extension, store_of,
+        Direction, Kind, PositionKind, Relation, Relations, Rewind, SyncInput, SyncRequest,
+        WriteSyncEntry, chain_store_keys, create_remote_path, decide, kept, plan, split_extension,
+        store_of,
     };
 
     const UUID: &str = "1a2b3c4d-0000-0000-0000-000000000000";
@@ -2631,6 +2924,7 @@ mod tests {
                 &local,
                 &remote,
                 &index,
+                None,
                 "alice",
                 Direction::Both,
                 false,
@@ -2734,6 +3028,7 @@ mod tests {
                 &local,
                 &remote,
                 &index,
+                None,
                 "alice",
                 Direction::Both,
                 false,
@@ -2765,13 +3060,29 @@ mod tests {
         let remote = Layout::open(dir.join("remote")).unwrap();
         let index = index("root-name");
         let runtime = tokio::runtime::Runtime::new().unwrap();
+        let store = workspace.storage_set().unwrap();
         let id = Uuid::from_u128(9);
+
+        // A real empty tree version, so the plan can ground it: a tree whose version the index
+        // does not hold is refused as ungrounded rather than planned.
+        runtime.block_on(index.write(Version::root())).unwrap();
+        let structure = TreeStructure::build(None, Vec::new()).unwrap();
+        let nodes = TreeNodes::from_structure(&structure).unwrap();
+        for (_, bytes) in nodes.encoded() {
+            runtime.block_on(store.write_tree(&bytes)).unwrap();
+        }
+        let (tree_hex, _) = record(
+            &index,
+            &Version::root().new_variant(*nodes.root().digest(), [0; 32], [0; 32]),
+        );
+        let tree_version = digest(&tree_hex);
 
         let mut batch = local.batch();
         batch
             .create_file(
                 id,
-                MutableData::new(None, [31_u8; 32], String::new()).with_kind(LayoutEntryKind::Tree),
+                MutableData::new(None, tree_version, String::new())
+                    .with_kind(LayoutEntryKind::Tree),
                 &LayoutPath::root(),
             )
             .unwrap();
@@ -2783,6 +3094,7 @@ mod tests {
                 &local,
                 &remote,
                 &index,
+                Some(&store),
                 "alice",
                 Direction::Both,
                 false,
@@ -2806,6 +3118,7 @@ mod tests {
                 &local,
                 &remote,
                 &index,
+                Some(&store),
                 "alice",
                 Direction::Both,
                 false,
@@ -2821,6 +3134,336 @@ mod tests {
         assert_eq!(entry.planned_path.as_deref(), Some("root"));
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Writes `structure` as a tree version in `index` and `store`, based on `base` when one is
+    /// named, and answers its hex and version.
+    fn write_tree_version(
+        runtime: &tokio::runtime::Runtime,
+        store: &StorageSet,
+        index: &VCSIndex,
+        structure: &TreeStructure,
+        base: Option<&Version>,
+    ) -> (String, Version) {
+        let nodes = TreeNodes::from_structure(structure).expect("the nodes of the structure");
+        for (_, bytes) in nodes.encoded() {
+            runtime.block_on(store.write_tree(&bytes)).expect("a node");
+        }
+
+        let variant = base.map_or_else(
+            || Version::root().new_variant(*nodes.root().digest(), [0; 32], [0; 32]),
+            |base| base.new_variant(*nodes.root().digest(), [0; 32], [0; 32]),
+        );
+
+        record(index, &variant)
+    }
+
+    /// Records a file version holding `content` on the chain below `base`, answering its hex and
+    /// version.
+    fn file_version(index: &VCSIndex, content: Key, base: Option<&Version>) -> (String, Version) {
+        let variant = base.map_or_else(
+            || Version::root().new_variant(*content.digest(), [0; 32], [0; 32]),
+            |base| base.new_variant(*content.digest(), [0; 32], [0; 32]),
+        );
+
+        record(index, &variant)
+    }
+
+    /// A position record owned by `owner`, pinning the version `hex` and projecting to `projection`.
+    fn pin_owned(id: u128, owner: &str, hex: &str, projection: Key) -> EntryRecord {
+        let data = MutableData::new(Some(owner.to_owned()), digest(hex), String::new())
+            .with_kind(LayoutEntryKind::File);
+
+        EntryRecord::of(Uuid::from_u128(id), &data, projection).expect("a position record")
+    }
+
+    /// A Workspace with both Layouts, an index with its root version, and the store of the
+    /// Workspace, for a plan that reads the positions inside a tree.
+    struct PositionFixture {
+        dir: std::path::PathBuf,
+        workspace: Workspace,
+        local: Layout,
+        remote: Layout,
+        index: VCSIndex,
+        store: StorageSet,
+        runtime: tokio::runtime::Runtime,
+    }
+
+    impl PositionFixture {
+        fn new(label: &str) -> Self {
+            let dir = std::env::temp_dir().join(format!(
+                "rola-cov-sync-position-{label}-{}",
+                std::process::id()
+            ));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            Workspace::create(&dir).unwrap();
+            let workspace = Workspace::locate(&dir).unwrap();
+            let local = workspace.layout().unwrap();
+            let remote = Layout::open(dir.join("remote")).unwrap();
+            let index = index(label);
+            let store = workspace.storage_set().unwrap();
+            let runtime = tokio::runtime::Runtime::new().unwrap();
+            runtime.block_on(index.write(Version::root())).unwrap();
+
+            Self {
+                dir,
+                workspace,
+                local,
+                remote,
+                index,
+                store,
+                runtime,
+            }
+        }
+
+        fn plan(&self, me: &str, forced: bool) -> super::Plan {
+            self.runtime
+                .block_on(plan(
+                    &self.workspace,
+                    &self.local,
+                    &self.remote,
+                    &self.index,
+                    Some(&self.store),
+                    me,
+                    Direction::Both,
+                    forced,
+                    Rewind::Off,
+                    &Cancellation::new(),
+                ))
+                .unwrap()
+        }
+
+        /// Puts the tree entry `id` at `pos-tree`, held by `owner`, at `version` in `layout`.
+        fn add_tree(layout: &Layout, id: u128, owner: &str, version: [u8; 32]) {
+            let mut batch = layout.batch();
+            batch
+                .create_file(
+                    Uuid::from_u128(id),
+                    MutableData::new(Some(owner.to_owned()), version, String::new())
+                        .with_kind(LayoutEntryKind::Tree),
+                    &LayoutPath::new("pos-tree").unwrap(),
+                )
+                .unwrap();
+            batch.commit().unwrap();
+        }
+    }
+
+    impl Drop for PositionFixture {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.dir);
+        }
+    }
+
+    /// A tree whose position pins a newer file version names the position as an advance, and the
+    /// FFI plan hands the same move over.
+    #[test]
+    fn a_plan_names_an_advanced_position_inside_a_sent_tree() {
+        let fixture = PositionFixture::new("advance");
+        let first = fixture
+            .runtime
+            .block_on(fixture.store.write_object(b"first", Codec::Raw))
+            .unwrap();
+        let second = fixture
+            .runtime
+            .block_on(fixture.store.write_object(b"second", Codec::Raw))
+            .unwrap();
+        let (old_hex, old_version) = file_version(&fixture.index, first, None);
+        let (new_hex, _) = file_version(&fixture.index, second, Some(&old_version));
+
+        let tree_id = 20_u128;
+        let position_id = 21_u128;
+        let old_tree = TreeStructure::build(
+            None,
+            [TreeEntry::entry(
+                "held.psd",
+                pin(position_id, LayoutEntryKind::File, &old_hex, first),
+            )],
+        )
+        .unwrap();
+        let new_tree = TreeStructure::build(
+            None,
+            [TreeEntry::entry(
+                "held.psd",
+                pin(position_id, LayoutEntryKind::File, &new_hex, second),
+            )],
+        )
+        .unwrap();
+        let (old_tree_hex, old_tree_version) = write_tree_version(
+            &fixture.runtime,
+            &fixture.store,
+            &fixture.index,
+            &old_tree,
+            None,
+        );
+        let (new_tree_hex, _new_tree_version) = write_tree_version(
+            &fixture.runtime,
+            &fixture.store,
+            &fixture.index,
+            &new_tree,
+            Some(&old_tree_version),
+        );
+
+        PositionFixture::add_tree(&fixture.local, tree_id, "alice", digest(&new_tree_hex));
+        PositionFixture::add_tree(&fixture.remote, tree_id, "alice", digest(&old_tree_hex));
+
+        let planned = fixture.plan("alice", false);
+        let entry = planned
+            .entries
+            .iter()
+            .find(|entry| entry.uuid == Uuid::from_u128(tree_id).to_string())
+            .expect("the tree is planned");
+        let old_plain = Key::new(digest(&old_hex)).hex();
+        let new_plain = Key::new(digest(&new_hex)).hex();
+        assert_eq!(entry.kind, Kind::Send);
+        assert_eq!(entry.positions.len(), 1);
+        let position = &entry.positions[0];
+        assert_eq!(position.path, "held.psd");
+        assert_eq!(position.uuid, Uuid::from_u128(position_id).to_string());
+        assert_eq!(position.kind, PositionKind::Advance);
+        assert_eq!(position.local_version.as_deref(), Some(new_plain.as_str()));
+        assert_eq!(position.remote_version.as_deref(), Some(old_plain.as_str()));
+
+        let wire = WriteSyncEntry::of(entry);
+        assert_eq!(wire.position_count(), 1);
+        let at = wire.position_at(0).expect("the position is there");
+        assert_eq!(at.path(), "held.psd");
+        assert_eq!(at.uuid(), Uuid::from_u128(position_id).to_string());
+        assert_eq!(at.local_version(), new_plain);
+        assert_eq!(at.remote_version(), old_plain);
+        assert_eq!(at.kind(), "advance");
+        assert!(wire.position_at(1).is_none());
+    }
+
+    /// A position whose content the local store does not hold leaves the tree ungrounded, and
+    /// names the position.
+    #[test]
+    fn a_plan_names_a_position_whose_content_is_missing_as_ungrounded() {
+        let fixture = PositionFixture::new("ungrounded");
+        let absent = Key::new([77_u8; 32]);
+        let (position_hex, _) = file_version(&fixture.index, absent, None);
+        let tree = TreeStructure::build(
+            None,
+            [TreeEntry::entry(
+                "held.psd",
+                pin(31, LayoutEntryKind::File, &position_hex, absent),
+            )],
+        )
+        .unwrap();
+        let (tree_hex, _) = write_tree_version(
+            &fixture.runtime,
+            &fixture.store,
+            &fixture.index,
+            &tree,
+            None,
+        );
+        PositionFixture::add_tree(&fixture.local, 30, "alice", digest(&tree_hex));
+
+        let planned = fixture.plan("alice", false);
+        let entry = planned
+            .entries
+            .iter()
+            .find(|entry| entry.uuid == Uuid::from_u128(30).to_string())
+            .expect("the tree is planned");
+        assert_eq!(entry.kind, Kind::Ungrounded);
+        assert_eq!(entry.positions.len(), 1);
+        assert_eq!(entry.positions[0].kind, PositionKind::Ungrounded);
+        assert_eq!(entry.positions[0].path, "held.psd");
+    }
+
+    /// A position recorded as another account's is refused even when the tree is this account's.
+    #[test]
+    fn a_plan_refuses_a_position_another_account_holds() {
+        let fixture = PositionFixture::new("refused");
+        let content = fixture
+            .runtime
+            .block_on(fixture.store.write_object(b"theirs", Codec::Raw))
+            .unwrap();
+        let (position_hex, _) = file_version(&fixture.index, content, None);
+        let tree = TreeStructure::build(
+            None,
+            [TreeEntry::entry(
+                "held.psd",
+                pin_owned(41, "bob", &position_hex, content),
+            )],
+        )
+        .unwrap();
+        let (tree_hex, _) = write_tree_version(
+            &fixture.runtime,
+            &fixture.store,
+            &fixture.index,
+            &tree,
+            None,
+        );
+        PositionFixture::add_tree(&fixture.local, 40, "alice", digest(&tree_hex));
+
+        let planned = fixture.plan("alice", false);
+        let entry = planned
+            .entries
+            .iter()
+            .find(|entry| entry.uuid == Uuid::from_u128(40).to_string())
+            .expect("the tree is planned");
+        assert_eq!(entry.kind, Kind::Refused);
+        assert_eq!(entry.positions[0].kind, PositionKind::Refused);
+    }
+
+    /// A position pinning a version that moved apart from the Vault's pin names the position as
+    /// diverged, and the tree needs `--force` as well.
+    #[test]
+    fn a_plan_names_a_diverged_position_inside_a_sent_tree() {
+        let fixture = PositionFixture::new("diverged");
+        let first = fixture
+            .runtime
+            .block_on(fixture.store.write_object(b"first", Codec::Raw))
+            .unwrap();
+        let second = fixture
+            .runtime
+            .block_on(fixture.store.write_object(b"second", Codec::Raw))
+            .unwrap();
+        let (old_hex, _) = file_version(&fixture.index, first, None);
+        let (new_hex, _) = file_version(&fixture.index, second, None);
+
+        let old_tree = TreeStructure::build(
+            None,
+            [TreeEntry::entry(
+                "held.psd",
+                pin(51, LayoutEntryKind::File, &old_hex, first),
+            )],
+        )
+        .unwrap();
+        let new_tree = TreeStructure::build(
+            None,
+            [TreeEntry::entry(
+                "held.psd",
+                pin(51, LayoutEntryKind::File, &new_hex, second),
+            )],
+        )
+        .unwrap();
+        let (old_tree_hex, old_tree_version) = write_tree_version(
+            &fixture.runtime,
+            &fixture.store,
+            &fixture.index,
+            &old_tree,
+            None,
+        );
+        let (new_tree_hex, _) = write_tree_version(
+            &fixture.runtime,
+            &fixture.store,
+            &fixture.index,
+            &new_tree,
+            Some(&old_tree_version),
+        );
+        PositionFixture::add_tree(&fixture.local, 50, "alice", digest(&new_tree_hex));
+        PositionFixture::add_tree(&fixture.remote, 50, "alice", digest(&old_tree_hex));
+
+        let planned = fixture.plan("alice", false);
+        let entry = planned
+            .entries
+            .iter()
+            .find(|entry| entry.uuid == Uuid::from_u128(50).to_string())
+            .expect("the tree is planned");
+        assert_eq!(entry.kind, Kind::Diverged);
+        assert_eq!(entry.positions[0].kind, PositionKind::Diverged);
     }
 
     /// Fills `local` and `remote` with the entries the plan test reads.

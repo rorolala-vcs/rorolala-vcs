@@ -355,7 +355,12 @@ pub fn drawing(path: &str, status: &TreeStatus) -> Vec<String> {
         }
     }
 
-    if !status.unstaged.is_empty() || !status.untracked.is_empty() {
+    if status.unstaged.iter().any(|change| change.record.is_some()) {
+        hints.push(help_line!(t!("tree.status.help_position").trim()));
+    }
+
+    if status.unstaged.iter().any(|change| change.record.is_none()) || !status.untracked.is_empty()
+    {
         hints.push(help_line!(t!("tree.status.help_stage").trim()));
     }
 
@@ -365,4 +370,65 @@ pub fn drawing(path: &str, status: &TreeStatus) -> Vec<String> {
     }
 
     lines
+}
+
+#[cfg(test)]
+mod tests {
+    use librorolala::layout::MutableData;
+    use librorolala::storage::Key;
+    use librorolala::tree::{Change, ChangeKind, EntryKind, EntryRecord, TreeStatus};
+    use uuid::Uuid;
+
+    use super::drawing;
+
+    /// A change to a position, with nothing else in the tree's reading.
+    fn position_only() -> TreeStatus {
+        let data = MutableData::new(None, [1; 32], String::new());
+        let record = EntryRecord::of(Uuid::from_u128(1), &data, Key::new([2; 32])).unwrap();
+
+        TreeStatus {
+            staged: Vec::new(),
+            unstaged: vec![Change {
+                path: "a.psd".to_owned(),
+                kind: EntryKind::Entry,
+                change: ChangeKind::Modified,
+                old_path: None,
+                record: Some(record),
+                update: None,
+            }],
+            untracked: Vec::new(),
+            conflicts: Vec::new(),
+            wrong: false,
+        }
+    }
+
+    /// Only a changed position is unstaged: the hint names `rola track`, not `tree add`, which
+    /// would skip the position.
+    #[test]
+    fn an_unstaged_position_hints_at_track_not_tree_add() {
+        let text = drawing("t", &position_only()).join("\n");
+
+        assert!(text.contains("rola track <PATH>"), "{text}");
+        assert!(!text.contains("rola tree add"), "{text}");
+    }
+
+    /// A plain unstaged change still hints at `tree add`, beside the position hint.
+    #[test]
+    fn a_plain_unstaged_change_still_hints_at_tree_add() {
+        let mut status = position_only();
+        status.unstaged.push(Change {
+            path: "plain.psd".to_owned(),
+            kind: EntryKind::File,
+            change: ChangeKind::Modified,
+            old_path: None,
+            record: None,
+            update: None,
+        });
+
+        let text = drawing("t", &status).join("\n");
+
+        assert!(text.contains("rola track <PATH>"), "{text}");
+        assert!(text.contains("rola tree add"), "{text}");
+        assert_eq!(status.unstaged.len(), 2);
+    }
 }

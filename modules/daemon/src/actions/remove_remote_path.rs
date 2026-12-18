@@ -67,7 +67,7 @@ impl Action for ActionRemoveRemotePath {
     ) -> Result<Self::Output, ActionError> {
         let said = input.as_ref().clone();
         let outcome: EntryRemove =
-            remote_transact(&mut ctx, input, |layout, request, me, admin| {
+            remote_transact(&mut ctx, input, async |_ctx, layout, request, me, admin| {
                 let removed = remove_remote(layout, &request.path, me, admin)?;
 
                 if removed == EntryRemove::Removed {

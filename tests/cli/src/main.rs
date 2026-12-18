@@ -2721,7 +2721,8 @@ fn tree_entries(rola: &Rola, dir: &Path, checked: &mut Checked) {
     checked.stdout_has("the staged place is a change", &ran, "plain.txt");
 
     // The default drawing names a position by the heads of its identifiers; the full values stay
-    // in the structured answer, and the workspace drawing leaves the detail to `tree status`.
+    // in the structured answer, and the workspace drawing draws the position under its tree with
+    // the same heads.
     let ran = rola.run(dir, &["tree", "status", "tree", "--json"]);
     checked.exits("the tree's reading is read as data", &ran, 0);
     let data: serde_json::Value =
@@ -2760,9 +2761,29 @@ fn tree_entries(rola: &Rola, dir: &Path, checked: &mut Checked) {
 
     let ran = rola.run(dir, &["status"]);
     checked.exits("the workspace reading is drawn", &ran, 0);
+    checked.stdout_has(
+        "the workspace drawing lists the position under its tree",
+        &ran,
+        "tree/plain.txt",
+    );
+    checked.stdout_has(
+        "the workspace drawing says the position is an entry",
+        &ran,
+        "entry",
+    );
+    checked.stdout_has(
+        "the workspace drawing names the position by the head of its uuid",
+        &ran,
+        uuid_head,
+    );
+    checked.stdout_has(
+        "the workspace drawing names the position by the head of its version",
+        &ran,
+        version_head,
+    );
     checked.wants(
-        "the workspace drawing leaves position detail to tree status",
-        !ran.stdout.contains("plain.txt") && !ran.stdout.contains("entry"),
+        "the workspace drawing does not print the full uuid",
+        !ran.stdout.contains(uuid),
         &ran.stdout,
     );
 

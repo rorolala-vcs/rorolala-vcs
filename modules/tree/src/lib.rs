@@ -6,6 +6,7 @@
 #![deny(clippy::nursery)]
 
 mod baseline;
+mod closure;
 pub mod consts;
 mod error;
 mod files;
@@ -19,6 +20,7 @@ mod structure;
 mod tree;
 
 pub use baseline::Baseline;
+pub use closure::{Missing, closure_store_keys, grounded};
 pub use error::TreeError;
 pub use merge::{Merged, merge};
 pub use node::{MAX_DEPTH, NodeEntry, NodeEntryKind, NodeSource, TreeNode, TreeNodes, TreeReader};

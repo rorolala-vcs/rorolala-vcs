@@ -48,7 +48,7 @@ struct DaemonOwnership {
 };
 
 // Which outcome a write reached.
-enum class DaemonEntryWriteKind { written, exists, taken, missing, refused, malformed };
+enum class DaemonEntryWriteKind { written, exists, taken, missing, refused, ungrounded, malformed };
 
 // What became of one write.
 struct DaemonEntryWrite {
@@ -109,6 +109,8 @@ inline DaemonEntryWriteKind entry_write_kind_of(RolaDaemonEntryWriteKind kind) {
         return DaemonEntryWriteKind::missing;
     case RolaDaemonEntryWriteKind_Refused:
         return DaemonEntryWriteKind::refused;
+    case RolaDaemonEntryWriteKind_Ungrounded:
+        return DaemonEntryWriteKind::ungrounded;
     case RolaDaemonEntryWriteKind_Malformed:
         return DaemonEntryWriteKind::malformed;
     }

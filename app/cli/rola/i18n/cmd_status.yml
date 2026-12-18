@@ -352,6 +352,38 @@ status:
     en: entry
     zh-CN: 条目
 
+  entry_added:
+    en: added
+    zh-CN: 新增
+
+  entry_modified:
+    en: modified
+    zh-CN: 已修改
+
+  entry_deleted:
+    en: deleted
+    zh-CN: 删除
+
+  entry_metadata:
+    en: metadata
+    zh-CN: 元数据
+
+  entry_type_changed:
+    en: type changed
+    zh-CN: 类型改变
+
+  entry_renamed:
+    en: renamed
+    zh-CN: 重命名
+
+  entry_line:
+    en: "%{path} (entry %{uuid}@%{version}, %{change})"
+    zh-CN: "%{path}（条目 %{uuid}@%{version}，%{change}）"
+
+  help_track_entry:
+    en: "Use `rola track <PATH>` to record a change at an entry position"
+    zh-CN: "使用 `rola track <路径>` 记录树内条目的变更"
+
   entry_target_file:
     en: file
     zh-CN: 文件

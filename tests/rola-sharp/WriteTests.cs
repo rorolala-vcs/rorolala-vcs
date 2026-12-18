@@ -1219,9 +1219,10 @@ public sealed class WriteTests
             workspace.Read();
             var writer = new TreeWriter(workspace);
 
-            var changes = writer.Add(["one.txt"], "tree");
+            var added = writer.Add(["one.txt"], "tree");
 
-            Assert.Contains(changes, change => change.Path == "one.txt");
+            Assert.Contains(added.Changes, change => change.Path == "one.txt");
+            Assert.Empty(added.Skipped);
 
             var reset = writer.Reset(["one.txt"], "tree");
             Assert.Contains("one.txt", reset.Paths);

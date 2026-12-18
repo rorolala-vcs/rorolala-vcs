@@ -158,6 +158,10 @@ pub struct Messages {
     pub rewind: String,
     /// An entry the account does not hold.
     pub refused: String,
+    /// A position a tree version pins is missing from the Vault's index or store.
+    pub ungrounded: String,
+    /// One position of a failed entry: `%{path}`, `%{uuid}`, `%{version}` and `%{kind}`.
+    pub failed_position: String,
     /// A file and a tree named by one Uuid.
     pub kind_mismatch: String,
     /// A written entry.
@@ -181,6 +185,9 @@ impl Default for Messages {
             force: "the version moved apart, so only --force sends it".to_owned(),
             rewind: "the version is below the Vault's, so only --rewind-path or --rewind-all moves it back".to_owned(),
             refused: "another account holds the entry".to_owned(),
+            ungrounded: "a position this tree pins is missing from the Vault's index or store"
+                .to_owned(),
+            failed_position: "%{path} entry %{uuid}@%{version} (%{kind})".to_owned(),
             kind_mismatch: "a file and a tree share the Uuid".to_owned(),
             written: "written".to_owned(),
             exists: "already exists".to_owned(),
@@ -682,6 +689,7 @@ fn content_of(
         let push = match entry.kind {
             Kind::Create | Kind::Send => true,
             Kind::Diverged => options.forced,
+            // A refusal, a block, a rewind or an ungrounded tree names no content to carry.
             _ => false,
         };
 
@@ -1075,6 +1083,10 @@ fn same_shape(before: &TreeEntry, after: &TreeEntry) -> bool {
     clippy::too_many_arguments,
     reason = "the apply answers into the run's counter, the refs it wrote and the failures it gathered, which the caller holds, beside the two switches it reads"
 )]
+#[allow(
+    clippy::too_many_lines,
+    reason = "the writes are gathered, exchanged, recorded and written back to the fetched copy in one pass"
+)]
 fn apply_entries(
     ups: &[&Entry],
     forced: bool,
@@ -1096,7 +1108,7 @@ fn apply_entries(
         match entry.kind {
             Kind::Create => {
                 let Some(path) = entry.planned_path.as_deref() else {
-                    failed.push(format!("{}: {}", entry.uuid, carry.messages.no_name));
+                    failed.push(failed_line(entry, &carry.messages.no_name, carry.messages));
 
                     continue;
                 };
@@ -1114,12 +1126,12 @@ fn apply_entries(
             }
             Kind::Send | Kind::Diverged | Kind::Rewind => {
                 if entry.kind == Kind::Diverged && !forced {
-                    failed.push(format!("{}: {}", entry.uuid, carry.messages.force));
+                    failed.push(failed_line(entry, &carry.messages.force, carry.messages));
 
                     continue;
                 }
                 if entry.kind == Kind::Rewind && !rewind {
-                    failed.push(format!("{}: {}", entry.uuid, carry.messages.rewind));
+                    failed.push(failed_line(entry, &carry.messages.rewind, carry.messages));
 
                     continue;
                 }
@@ -1135,10 +1147,21 @@ fn apply_entries(
                 setting.push(entry);
             }
             Kind::Refused => {
-                failed.push(format!("{}: {}", entry.uuid, carry.messages.refused));
+                failed.push(failed_line(entry, &carry.messages.refused, carry.messages));
+            }
+            Kind::Ungrounded => {
+                failed.push(failed_line(
+                    entry,
+                    &carry.messages.ungrounded,
+                    carry.messages,
+                ));
             }
             Kind::Mismatched => {
-                failed.push(format!("{}: {}", entry.uuid, carry.messages.kind_mismatch));
+                failed.push(failed_line(
+                    entry,
+                    &carry.messages.kind_mismatch,
+                    carry.messages,
+                ));
             }
             _ => {}
         }
@@ -1211,8 +1234,58 @@ fn record<'a>(
             *applied += 1;
             written.push(entry);
         }
-        other => failed.push(format!("{}: {}", entry.uuid, write_reason(other, messages))),
+        other => failed.push(failed_line(entry, &write_reason(other, messages), messages)),
     }
+}
+
+/// The failure line of one entry, with the positions it carries changes for named after the
+/// reason.
+///
+/// A tree version that would not be written is not just its own `Uuid`: the positions it changes
+/// are what the Vault refused, so each one is said beside the reason, joined by a comma.
+#[allow(
+    clippy::literal_string_with_formatting_args,
+    reason = "the `%{...}` placeholders are the failure template's own names, not format! arguments"
+)]
+fn failed_line(entry: &Entry, reason: &str, messages: &Messages) -> String {
+    let mut line = format!("{}: {reason}", entry.uuid);
+    if entry.positions.is_empty() {
+        return line;
+    }
+
+    let base = entry
+        .local_path
+        .as_deref()
+        .or(entry.remote_path.as_deref())
+        .unwrap_or("");
+    let positions: Vec<String> = entry
+        .positions
+        .iter()
+        .map(|position| {
+            let path = if base.is_empty() {
+                position.path.clone()
+            } else {
+                format!("{base}/{}", position.path)
+            };
+            messages
+                .failed_position
+                .replace("%{path}", &path)
+                .replace("%{uuid}", &position.uuid)
+                .replace(
+                    "%{version}",
+                    position
+                        .local_version
+                        .as_deref()
+                        .or(position.remote_version.as_deref())
+                        .unwrap_or("-"),
+                )
+                .replace("%{kind}", position.kind.word())
+        })
+        .collect();
+
+    line.push_str(": ");
+    line.push_str(&positions.join(", "));
+    line
 }
 
 /// Writes down in the fetched copy what the Vault took, in one go.
@@ -1377,6 +1450,7 @@ fn write_reason(outcome: EntryWrite, messages: &Messages) -> String {
         EntryWrite::Taken => messages.taken.clone(),
         EntryWrite::Missing => messages.missing.clone(),
         EntryWrite::Refused => messages.refused.clone(),
+        EntryWrite::Ungrounded => messages.ungrounded.clone(),
         EntryWrite::Malformed => messages.malformed.clone(),
     }
 }
@@ -1450,6 +1524,7 @@ pub fn sync_at(
             &read_layout,
             &remote,
             &vcs,
+            store.as_ref(),
             account,
             direction,
             forced,
@@ -2204,7 +2279,7 @@ mod carry_tests {
     use crate::auth::Account;
     use crate::daemon::EntryWrite;
     use crate::write::checkout::Checkout;
-    use crate::write::sync::{Entry, Kind, Plan};
+    use crate::write::sync::{Entry, Kind, Plan, PositionKind, PositionMove};
     use crate::write::{Cancellation, WriteError};
 
     use super::{
@@ -2306,6 +2381,7 @@ mod carry_tests {
             item_kind: Some("file"),
             modified: false,
             kind,
+            positions: Vec::new(),
         }
     }
 
@@ -2473,6 +2549,47 @@ mod carry_tests {
 
         assert_eq!(applied.applied, 0);
         assert_eq!(applied.failed.len(), 3);
+    }
+
+    /// A tree that is not sent names the positions it carries changes for after the reason.
+    #[test]
+    fn an_ungrounded_tree_failure_names_its_positions() {
+        let fixture = Fixture::new("ungrounded-plan");
+        let carry = fixture.carry();
+        let mut tree = entry(9, Kind::Ungrounded);
+        tree.item_kind = Some("tree");
+        tree.positions = vec![PositionMove {
+            path: "held.psd".to_owned(),
+            uuid: Uuid::from_u128(10).to_string(),
+            local_version: Some("aa".repeat(32)),
+            remote_version: None,
+            kind: PositionKind::Ungrounded,
+        }];
+        let plan = Plan {
+            layout: "main".to_owned(),
+            vault: "vault".to_owned(),
+            forced: false,
+            entries: vec![tree],
+            up_to_date: 0,
+        };
+
+        let applied = apply(
+            &Progress::silent(),
+            Some(&plan),
+            Fixture::skipped(),
+            &carry,
+            "vault",
+            "alice",
+            &Cancellation::new(),
+        )
+        .unwrap();
+
+        assert_eq!(applied.applied, 0);
+        assert_eq!(applied.failed.len(), 1);
+        let line = &applied.failed[0];
+        assert!(line.contains("held.psd"), "{line}");
+        assert!(line.contains(&Uuid::from_u128(10).to_string()), "{line}");
+        assert!(line.contains("ungrounded"), "{line}");
     }
 
     /// A rewind the run was not asked for is reported rather than written.
