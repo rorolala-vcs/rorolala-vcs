@@ -121,18 +121,20 @@ A storage that is *not told otherwise* decides chunking in this order:
 
 1. The chunking the caller forces. It overrides every other answer, because it is an explicit instruction.
 2. An extension claimed by a policy. A claim is the only answer that knows the format **without reading the content**, and it is also the fastest and most predictable one.
-3. Content beginning with the ZIP signature `PK\x03\x04`. It is chunked on member boundaries; see "About Chunk Objects".
-4. Text. If the first 8000 bytes contain no zero byte and the length is at least 4 KiB, it is chunked on line endings.
-5. Binary content that reads as neither, once it is at least 256 KiB, is chunked on its content, with chunks of about 16 KiB to 256 KiB.
-6. Everything else is stored whole, unchunked: it is too small for the manifest that records the chunks to pay for itself.
+3. A policy whose content signature matches the opening sample. This lets content arriving without an extension be cut the same way its file would be.
+4. Content beginning with the ZIP signature `PK\x03\x04`. It is chunked on member boundaries; see "About Chunk Objects".
+5. Text. Up to three 8000-byte windows are sampled from the opening, middle and end. UTF-16 and UTF-32 text is recognized by a byte-order mark or fixed-width zero-byte pattern; single-byte content with no zero byte and at least 85 percent printable characters counts as text. Text of at least 4 KiB is chunked on line endings.
+6. High-entropy binary content. When the sample entropy is at least 7.5 bits per byte, the cut grows with file size: 16/64/256 KiB from 256 KiB, 64/256/1024 KiB from 4 MiB, and 256/1024/4096 KiB from 64 MiB.
+7. Other binary content at least 256 KiB is chunked on its content with bounds of 16 KiB, 64 KiB and 256 KiB.
+8. Everything else is stored whole, unchunked: it is too small for the manifest that records the chunks to pay for itself.
 
 The choice of codec is *separate* from chunking:
 
-- ZIP containers use Raw, because compressing an already compressed container gains nothing.
+- ZIP containers and high-entropy content use Raw, because compressing already compressed content gains nothing.
 - Text uses Zstd.
 - Everything else uses the storage's configured codec, **Raw by default**.
 
-The current version ships two format policies: `psd-basic` claims `.psd`, and `blend-basic` claims `.blend`, `.blend1` and `.blend2`. The policy list will keep growing; content already written is **unaffected by any new policy**, because the chunking was never recorded.
+The current version ships three format policies: `psd-basic` claims `.psd`, `blend-basic` claims `.blend`, `.blend1` and `.blend2`, and `maya-binary-basic` claims `.mb`. The policy list will keep growing; content already written is **unaffected by any new policy**, because the chunking was never recorded.
 
 ## Reading and verification
 

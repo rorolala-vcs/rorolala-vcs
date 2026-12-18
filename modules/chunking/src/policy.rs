@@ -30,6 +30,12 @@ pub trait Policy: Chunker {
     /// cut by the policy that claims it. An empty list is a policy that claims nothing, which is a
     /// policy reached only by being named, and is what a cut that works on any format gives.
     const EXTENSIONS: &'static [&'static str];
+
+    /// Whether `content` begins with this policy's format signature.
+    ///
+    /// This is what reaches a policy without an extension, such as content arriving from another
+    /// store, so it must decide from the opening bytes alone and not require the whole document.
+    fn recognizes(content: &[u8]) -> bool;
 }
 
 /// One row of the registry: a policy as the table can hold it.
@@ -42,6 +48,8 @@ pub struct PolicyEntry {
     pub name: &'static str,
     /// The containers it claims.
     pub extensions: &'static [&'static str],
+    /// Whether a content opening carries this policy's format signature.
+    pub recognizes: fn(&[u8]) -> bool,
     /// What it cuts with.
     pub chunker: &'static dyn Chunker,
 }

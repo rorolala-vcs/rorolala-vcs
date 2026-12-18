@@ -10,16 +10,19 @@ pub static POLICIES: &[crate::PolicyEntry] = &[
     crate::PolicyEntry {
         name: crate::policies::blend::Blend::NAME,
         extensions: crate::policies::blend::Blend::EXTENSIONS,
+        recognizes: <crate::policies::blend::Blend as crate::Policy>::recognizes,
         chunker: &crate::policies::blend::Blend,
     },
     crate::PolicyEntry {
         name: crate::policies::maya_basic::MayaBasic::NAME,
         extensions: crate::policies::maya_basic::MayaBasic::EXTENSIONS,
+        recognizes: <crate::policies::maya_basic::MayaBasic as crate::Policy>::recognizes,
         chunker: &crate::policies::maya_basic::MayaBasic,
     },
     crate::PolicyEntry {
         name: crate::policies::psd_basic::PsdBasic::NAME,
         extensions: crate::policies::psd_basic::PsdBasic::EXTENSIONS,
+        recognizes: <crate::policies::psd_basic::PsdBasic as crate::Policy>::recognizes,
         chunker: &crate::policies::psd_basic::PsdBasic,
     },
 ];
@@ -39,6 +42,15 @@ pub fn claiming(extension: &str) -> Option<&'static crate::PolicyEntry> {
     POLICIES
         .iter()
         .find(|policy| policy.extensions.contains(&extension))
+}
+
+/// The policy whose format signature `content` starts with, if one does.
+///
+/// The table is in name order, so content that matches more than one signature is claimed the same
+/// way on every run.
+#[must_use]
+pub fn claiming_content(content: &[u8]) -> Option<&'static crate::PolicyEntry> {
+    POLICIES.iter().find(|policy| (policy.recognizes)(content))
 }
 
 /// The name of every policy this build carries, in the order the table holds them.

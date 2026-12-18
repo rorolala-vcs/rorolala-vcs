@@ -217,7 +217,11 @@ A restore that changes nothing writes neither the cache nor the journal. The fil
 actually writes are recorded with their content before and after, the digest cache is updated once
 for all of them, and the whole restore shares one runtime rather than making one per file.
 
-### 5. [`modules`] [`daemon`] Ask a Vault for presence by key and compare index summaries before exchanging keys
+### 5. [`modules`] [`chunking`] [`chunk`] Cut content with a table-driven normalized gear hash
+
+`Cdc` now looks each byte up in a fixed 256-entry GEAR table instead of computing splitmix64 per byte, and changes its mask at the target length: stricter before it and looser after it. Chunk sizes cluster closer to `min` plus `average` and fewer chunks hit `max`, while the same bytes still cut the same way and manifests written before read back unchanged. `Text` inherits the new cut.
+
+### 6. [`modules`] [`daemon`] Ask a Vault for presence by key and compare index summaries before exchanging keys
 
 Content fetching asks a Vault which of the target keys it holds through an internal
 `remote-presence` action and caches the answer for each candidate, instead of listing the whole
@@ -228,7 +232,7 @@ already match. When they differ, only keys in sets the other summary does not na
 carried. Actions can declare themselves internal to daemon exchanges with `Action::EXPORT = false`,
 so the presence action has no C ABI entry point or request structure.
 
-### 6. [`modules`] [`layout`] Open only the shards a Layout holds and compact past the threshold on a write
+### 7. [`modules`] [`layout`] Open only the shards a Layout holds and compact past the threshold on a write
 
 Opening a Layout opens only the shards that hold a snapshot or a non-empty log; an empty shard is
 opened when it is first written or refreshed. The compaction threshold and check the daemon kept
@@ -238,7 +242,7 @@ and never by a read.
 `Layout` exposes per-entry visitors so a listing walks shards without copying every entry, and the
 Workspace's copy detection recognizes a Layout opened this way by its model-version marker.
 
-### 7. [`modules`] [`status`] Read status against one fetched copy and one standing walk
+### 8. [`modules`] [`status`] Read status against one fetched copy and one standing walk
 
 A status reading opens the fetched copy of the Vault's Layout once and uses it for the ownership
 split, the standing and the wrong-base list. The standing is walked once and the wrong base is
@@ -248,7 +252,7 @@ reading.
 The existence reading names each content key once through a set instead of scanning the keys it
 has already named.
 
-### 8. [`modules`] [`tree`] Read a tree's rules, work and nodes in one pass
+### 9. [`modules`] [`tree`] Read a tree's rules, work and nodes in one pass
 
 A tree scan reads each directory's `.rolaignore` as it enters that directory, so a tree's own
 rules no longer cost a separate walk before its work is read; `TreeRules::load` remains for
@@ -258,7 +262,7 @@ once and reuses them for both comparisons, and skips a comparison whose two side
 A staged tree scan is kept in the staging area for its commit, and a commit writes the baseline
 record and its entries together. `content_keys` keeps its order while deduplicating through a set.
 
-### 9. [`modules`] [`workspace-analyze`] Read only what a tree comparison needs
+### 10. [`modules`] [`workspace-analyze`] Read only what a tree comparison needs
 
 A read-only tree reading with nothing lost no longer opens or hashes untracked files, since no
 move can pair them; those files are still reported as untracked. On Windows a file stamp reads the
@@ -769,7 +773,11 @@ answers as not held.
 
 The C ABI gains `force`, the skipped-position accessors and `RolaWriteTreeAddSkipped` on `rola_write_tree_add`, and the new skipped and positions fields are carried through the C# and C++ wrappers.
 
-### 38. [`modules`] [`chunking`] [`policies`] Add the maya-binary-basic chunking policy
+### 38. [`modules`] [`chunking`] [`chunk`] Cut UTF-16 and UTF-32 text at their line ends
+
+`Text` recognizes single-byte, UTF-16 LE/BE and UTF-32 LE/BE text from byte-order marks or fixed-width zero-byte layouts. Wide encodings hash one byte per code unit so zero padding does not flatten the hash, and cuts move to the matching code-unit newline, so editing a line keeps the other lines as chunks in these encodings too.
+
+### 39. [`modules`] [`chunking`] [`policies`] Add the maya-binary-basic chunking policy
 
 `maya-binary-basic` cuts a Maya binary document at its scene nodes, at content-defined runs inside
 the groups large enough to split, at runs of connection records inside the connection list, and at
@@ -781,7 +789,11 @@ The corpus of ten patterns is captured from Maya 2023, over a Steve character ch
 chain. Over it the policy scores 0.697 against 0.589 for `cdc-1k`, the best general cut, and the
 score is recorded in `modules/chunking/corpus/maya-binary-basic/SCORE.md`.
 
-### 39. [`modules`] [`daemon`] [`preference`] Give the daemon a preference schema, a default localhost Vault and automatic creation
+### 40. [`modules`] [`chunking`] [`policy`] Recognize a chunking policy by its content signature
+
+`Policy` gains `recognizes(content: &[u8]) -> bool`, and the generated registry exposes `claiming_content` returning the matching policy in name order. `psd-basic`, `blend-basic` and `maya-binary-basic` implement the check, so content without an extension can select the same policy its file would.
+
+### 41. [`modules`] [`daemon`] [`preference`] Give the daemon a preference schema, a default localhost Vault and automatic creation
 
 The daemon's `preference.toml` now has `[auto-create]` (`directories`, `vaults`) and `[registry]`
 (`register-default-vault`) beside `[security]`. Every key is declared once as a field, and the
@@ -796,7 +808,7 @@ both off for one run. A directory holding anything is left alone.
 
 A daemon that cannot start now stops rather than waiting for a cancellation it will never be sent.
 
-### 40. [`modules`] [`status`] Let a status reading choose whether it writes the analysis cache
+### 42. [`modules`] [`status`] Let a status reading choose whether it writes the analysis cache
 
 `StatusReadOptions { cache }` and `Status::read_with` let a caller decide whether a status reading
 writes the stamps and digests it verified to the Workspace's analysis cache. `Status::read` keeps
@@ -804,7 +816,11 @@ its old behavior and writes nothing, and the C ABI `rola_status_locate` still ca
 
 `rola status` asks for the cache unless `--no-cache` is given.
 
-### 41. [`modules`] [`tree`] Record positions in a tree as a fourth node kind
+### 43. [`modules`] [`storage`] [`choice`] Choose the fallback cut from sampled content and size
+
+When no extension claim or forced cut decides, storage reads up to three 8000-byte windows from the opening, middle and end instead of only the first bytes. Text is recognized across UTF-8, UTF-16 and UTF-32 and also requires a printable share for single-byte content. Content with a matching policy signature uses that policy, including on the transfer path that has no extension. High-entropy content at 7.5 bits per byte or more stays Raw and uses 64/256/1024 KiB cuts from 4 MiB and 256/1024/4096 KiB cuts from 64 MiB, while other large binaries keep the 16/64/256 KiB cut. File writes and transfers take the same sample and choose the same way.
+
+### 44. [`modules`] [`tree`] Record positions in a tree as a fourth node kind
 
 A tree version can now name a `Uuid` version at a path without a Layout entry of its own. A
 position is a fourth node entry kind, numbered 4, holding the identity it follows, the target
@@ -846,7 +862,7 @@ difference. A staged structure equal to what the tree records stages nothing: th
 its entry changes are removed. The file is removed when nothing changed and leaves with the rest of
 the staging area. The tree version is still committed by the run that names the tree's root.
 
-### 42. [`modules`] [`tree`] [`status`] Read a moved position as a rename in tree status
+### 45. [`modules`] [`tree`] [`status`] Read a moved position as a rename in tree status
 
 `rola tree status` and the workspace status now read a position that moved in the staging area or in
 the work as a rename instead of a loss and a gain. A lost position is paired with the added path
@@ -855,7 +871,7 @@ a tree is paired with the added directory whose subtree rebuilds the pinned root
 unstaged change names the old path beside the new one and carries the position's `Uuid`, version and
 target kind, and a moved position pinning a tree does not leave its children reported as untracked.
 
-### 43. [`utils`] [`cli-theme`] Add semantic roles and a table drawing to the CLI theme
+### 46. [`utils`] [`cli-theme`] Add semantic roles and a table drawing to the CLI theme
 
 A value now carries a role, `Header`, `Identity`, `Revision`, `Content`, `Location`, `Person`, `Muted` or `Path`, and the theme paints it for the chosen terminal. A `Table` sizes its columns to their contents, draws the header in the header role, and takes a role for each cell, so a program no longer writes its own alignment or color decisions.
 

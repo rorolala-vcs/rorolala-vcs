@@ -69,6 +69,10 @@ impl Chunker for PsdBasic {
 impl Policy for PsdBasic {
     const NAME: &'static str = "psd-basic";
     const EXTENSIONS: &'static [&'static str] = &["psd"];
+
+    fn recognizes(content: &[u8]) -> bool {
+        content.starts_with(&SIGNATURE) && read_u16(content, VERSION_AT) == Some(VERSION)
+    }
 }
 
 /// The spans the document's contents take up, or `None` when it does not read as a PSD.

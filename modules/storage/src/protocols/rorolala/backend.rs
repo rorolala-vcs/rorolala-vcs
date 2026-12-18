@@ -10,7 +10,7 @@ use std::path::Path;
 use rorolala_utils_mapped::Mapped;
 
 use super::RorolalaStorage;
-use super::consts::{HOLDS_AT_ONCE, MANIFEST_DIR, OBJECTS_DIR, PackKind, SNIFF_LEN, TREE_DIR};
+use super::consts::{HOLDS_AT_ONCE, MANIFEST_DIR, OBJECTS_DIR, PackKind, TREE_DIR};
 use super::entry::{collect, exists, verify};
 use crate::{
     AlgorithmChoice, Bytes, Error, Key, Presence, ProtocolMagic, StorageBackend,
@@ -202,13 +202,10 @@ impl TransferableBackend for RorolalaStorage {
     async fn accept(&self, key: &Key, content: Vec<u8>) -> Result<(), Self::Error> {
         verify(key, &content)?;
 
-        let magic = content.get(..SNIFF_LEN).unwrap_or(&content);
-
         // No extension to claim: what arrives from another store is content and a key, and a key
-        // names no file. So a container arrives here cut by the rules that read its bytes rather than
-        // by the policy that would have claimed it on the sending side, which costs deduplication
-        // between the two ends, never the content, because the key is the hash of what was sent.
-        let choice = self.choose_for(magic, content.len(), None);
+        // names no file. The windows let a signature choose the policy the file path would have,
+        // and the same sampler keeps both paths on one choice for the same bytes.
+        let choice = self.choose_for_content(&content);
         self.write_content(&content, choice).await?;
 
         Ok(())

@@ -27,6 +27,15 @@ pub fn claiming(extension: &str) -> Option<&'static crate::PolicyEntry> {
         .find(|policy| policy.extensions.contains(&extension))
 }
 
+/// The policy whose format signature `content` starts with, if one does.
+///
+/// The table is in name order, so content that matches more than one signature is claimed the same
+/// way on every run.
+#[must_use]
+pub fn claiming_content(content: &[u8]) -> Option<&'static crate::PolicyEntry> {
+    POLICIES.iter().find(|policy| (policy.recognizes)(content))
+}
+
 /// The name of every policy this build carries, in the order the table holds them.
 pub fn names() -> impl Iterator<Item = &'static str> {
     POLICIES.iter().map(|policy| policy.name)

@@ -34,11 +34,12 @@ This document records all Changelog entries for Rorolala VCS starting from 0.1.0
 2. [`app`] [`RorolalaDesktop`] [`plugins`] [`rorolala-vcs`] Write the Tree dock's description when the keyboard leaves it. [See details](dev/CHANGELOG-DETAILS.md#2-app-rorolaladesktop-plugins-rorolala-vcs-write-the-tree-docks-description-when-the-keyboard-leaves-it)
 3. [`librorolala`] [`write`] Reuse readings and opened resources in the write flows. [See details](dev/CHANGELOG-DETAILS.md#3-librorolala-write-reuse-readings-and-opened-resources-in-the-write-flows)
 4. [`librorolala`] [`write`] [`align`] Skip the files a tree restore already holds. [See details](dev/CHANGELOG-DETAILS.md#4-librorolala-write-align-skip-the-files-a-tree-restore-already-holds)
-5. [`modules`] [`daemon`] Ask a Vault for presence by key and compare index summaries before exchanging keys. [See details](dev/CHANGELOG-DETAILS.md#5-modules-daemon-ask-a-vault-for-presence-by-key-and-compare-index-summaries-before-exchanging-keys)
-6. [`modules`] [`layout`] Open only the shards a Layout holds and compact past the threshold on a write. [See details](dev/CHANGELOG-DETAILS.md#6-modules-layout-open-only-the-shards-a-layout-holds-and-compact-past-the-threshold-on-a-write)
-7. [`modules`] [`status`] Read status against one fetched copy and one standing walk. [See details](dev/CHANGELOG-DETAILS.md#7-modules-status-read-status-against-one-fetched-copy-and-one-standing-walk)
-8. [`modules`] [`tree`] Read a tree's rules, work and nodes in one pass. [See details](dev/CHANGELOG-DETAILS.md#8-modules-tree-read-a-trees-rules-work-and-nodes-in-one-pass)
-9. [`modules`] [`workspace-analyze`] Read only what a tree comparison needs. [See details](dev/CHANGELOG-DETAILS.md#9-modules-workspace-analyze-read-only-what-a-tree-comparison-needs)
+5. [`modules`] [`chunking`] [`chunk`] Cut content with a table-driven normalized gear hash. [See details](dev/CHANGELOG-DETAILS.md#5-modules-chunking-chunk-cut-content-with-a-table-driven-normalized-gear-hash)
+6. [`modules`] [`daemon`] Ask a Vault for presence by key and compare index summaries before exchanging keys. [See details](dev/CHANGELOG-DETAILS.md#6-modules-daemon-ask-a-vault-for-presence-by-key-and-compare-index-summaries-before-exchanging-keys)
+7. [`modules`] [`layout`] Open only the shards a Layout holds and compact past the threshold on a write. [See details](dev/CHANGELOG-DETAILS.md#7-modules-layout-open-only-the-shards-a-layout-holds-and-compact-past-the-threshold-on-a-write)
+8. [`modules`] [`status`] Read status against one fetched copy and one standing walk. [See details](dev/CHANGELOG-DETAILS.md#8-modules-status-read-status-against-one-fetched-copy-and-one-standing-walk)
+9. [`modules`] [`tree`] Read a tree's rules, work and nodes in one pass. [See details](dev/CHANGELOG-DETAILS.md#9-modules-tree-read-a-trees-rules-work-and-nodes-in-one-pass)
+10. [`modules`] [`workspace-analyze`] Read only what a tree comparison needs. [See details](dev/CHANGELOG-DETAILS.md#10-modules-workspace-analyze-read-only-what-a-tree-comparison-needs)
 
 ## Feature
 
@@ -79,12 +80,15 @@ This document records all Changelog entries for Rorolala VCS starting from 0.1.0
 35. [`librorolala`] [`write`] [`journal`] Record a tree's staging in the journal so undo puts it back. [See details](dev/CHANGELOG-DETAILS.md#35-librorolala-write-journal-record-a-trees-staging-in-the-journal-so-undo-puts-it-back)
 36. [`librorolala`] [`write`] [`sync`] Carry and put back what the positions in a tree pin. [See details](dev/CHANGELOG-DETAILS.md#36-librorolala-write-sync-carry-and-put-back-what-the-positions-in-a-tree-pin)
 37. [`librororala`] [`write`] Guard tree positions in tree add, status and sync. [See details](dev/CHANGELOG-DETAILS.md#37-librororala-write-guard-tree-positions-in-tree-add-status-and-sync)
-38. [`modules`] [`chunking`] [`policies`] Add the maya-binary-basic chunking policy. [See details](dev/CHANGELOG-DETAILS.md#38-modules-chunking-policies-add-the-maya-binary-basic-chunking-policy)
-39. [`modules`] [`daemon`] [`preference`] Give the daemon a preference schema, a default localhost Vault and automatic creation. [See details](dev/CHANGELOG-DETAILS.md#39-modules-daemon-preference-give-the-daemon-a-preference-schema-a-default-localhost-vault-and-automatic-creation)
-40. [`modules`] [`status`] Let a status reading choose whether it writes the analysis cache. [See details](dev/CHANGELOG-DETAILS.md#40-modules-status-let-a-status-reading-choose-whether-it-writes-the-analysis-cache)
-41. [`modules`] [`tree`] Record positions in a tree as a fourth node kind. [See details](dev/CHANGELOG-DETAILS.md#41-modules-tree-record-positions-in-a-tree-as-a-fourth-node-kind)
-42. [`modules`] [`tree`] [`status`] Read a moved position as a rename in tree status. [See details](dev/CHANGELOG-DETAILS.md#42-modules-tree-status-read-a-moved-position-as-a-rename-in-tree-status)
-43. [`utils`] [`cli-theme`] Add semantic roles and a table drawing to the CLI theme. [See details](dev/CHANGELOG-DETAILS.md#43-utils-cli-theme-add-semantic-roles-and-a-table-drawing-to-the-cli-theme)
+38. [`modules`] [`chunking`] [`chunk`] Cut UTF-16 and UTF-32 text at their line ends. [See details](dev/CHANGELOG-DETAILS.md#38-modules-chunking-chunk-cut-utf-16-and-utf-32-text-at-their-line-ends)
+39. [`modules`] [`chunking`] [`policies`] Add the maya-binary-basic chunking policy. [See details](dev/CHANGELOG-DETAILS.md#39-modules-chunking-policies-add-the-maya-binary-basic-chunking-policy)
+40. [`modules`] [`chunking`] [`policy`] Recognize a chunking policy by its content signature. [See details](dev/CHANGELOG-DETAILS.md#40-modules-chunking-policy-recognize-a-chunking-policy-by-its-content-signature)
+41. [`modules`] [`daemon`] [`preference`] Give the daemon a preference schema, a default localhost Vault and automatic creation. [See details](dev/CHANGELOG-DETAILS.md#41-modules-daemon-preference-give-the-daemon-a-preference-schema-a-default-localhost-vault-and-automatic-creation)
+42. [`modules`] [`status`] Let a status reading choose whether it writes the analysis cache. [See details](dev/CHANGELOG-DETAILS.md#42-modules-status-let-a-status-reading-choose-whether-it-writes-the-analysis-cache)
+43. [`modules`] [`storage`] [`choice`] Choose the fallback cut from sampled content and size. [See details](dev/CHANGELOG-DETAILS.md#43-modules-storage-choice-choose-the-fallback-cut-from-sampled-content-and-size)
+44. [`modules`] [`tree`] Record positions in a tree as a fourth node kind. [See details](dev/CHANGELOG-DETAILS.md#44-modules-tree-record-positions-in-a-tree-as-a-fourth-node-kind)
+45. [`modules`] [`tree`] [`status`] Read a moved position as a rename in tree status. [See details](dev/CHANGELOG-DETAILS.md#45-modules-tree-status-read-a-moved-position-as-a-rename-in-tree-status)
+46. [`utils`] [`cli-theme`] Add semantic roles and a table drawing to the CLI theme. [See details](dev/CHANGELOG-DETAILS.md#46-utils-cli-theme-add-semantic-roles-and-a-table-drawing-to-the-cli-theme)
 
 ## Refactor
 

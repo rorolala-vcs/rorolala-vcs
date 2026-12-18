@@ -29,7 +29,7 @@ pub use zip::*;
 
 #[cfg(test)]
 mod tests {
-    use super::{POLICIES, claiming, names};
+    use super::{POLICIES, claiming, claiming_content, names};
 
     #[test]
     fn every_policy_has_a_name_of_its_own() {
@@ -72,6 +72,27 @@ mod tests {
                 "`{name}` is not kebab-case"
             );
         }
+    }
+
+    #[test]
+    fn content_signatures_choose_the_policy_that_owns_them() {
+        let psd = b"8BPS\x00\x01";
+        let blend = b"BLENDER17-01v0502";
+        let maya = b"FOR4\x00\x00\x00\x04Maya";
+
+        assert_eq!(
+            claiming_content(psd).map(|policy| policy.name),
+            Some("psd-basic")
+        );
+        assert_eq!(
+            claiming_content(blend).map(|policy| policy.name),
+            Some("blend-basic")
+        );
+        assert_eq!(
+            claiming_content(maya).map(|policy| policy.name),
+            Some("maya-binary-basic")
+        );
+        assert!(claiming_content(b"text or some unknown container").is_none());
     }
 
     #[test]

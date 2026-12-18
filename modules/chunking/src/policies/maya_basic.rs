@@ -69,6 +69,16 @@ impl Chunker for MayaBasic {
 impl Policy for MayaBasic {
     const NAME: &'static str = "maya-binary-basic";
     const EXTENSIONS: &'static [&'static str] = &["mb"];
+
+    fn recognizes(content: &[u8]) -> bool {
+        let header = match content.get(..4) {
+            Some(b"FOR8") => 16,
+            Some(b"FOR4") => 8,
+            _ => return false,
+        };
+
+        content.get(header..header + 4) == Some(b"Maya")
+    }
 }
 
 /// One chunk of the file: its header start, its payload start and the end of its padding.

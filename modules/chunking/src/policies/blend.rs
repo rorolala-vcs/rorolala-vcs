@@ -60,6 +60,10 @@ impl Chunker for Blend {
 impl Policy for Blend {
     const NAME: &'static str = "blend-basic";
     const EXTENSIONS: &'static [&'static str] = &["blend", "blend1", "blend2"];
+
+    fn recognizes(content: &[u8]) -> bool {
+        layout(content).is_some()
+    }
 }
 
 /// Read the file header only when its block layout is known.

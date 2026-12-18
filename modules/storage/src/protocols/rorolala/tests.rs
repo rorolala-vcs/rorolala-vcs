@@ -14,9 +14,10 @@ use rorolala_utils_constants::STORAGE_CONFIG_PATH;
 use rorolala_utils_location::Locate as _;
 
 use super::RorolalaStorage;
+use super::choice::sample_of;
 use super::consts::{
-    BINARY_CUT, BINARY_CUT_FROM, MANIFEST_DIR, OBJECTS_DIR, PACKED_DIR, PackKind, TEXT_CUT,
-    TEXT_CUT_FROM,
+    BINARY_CUT, BINARY_CUT_FROM, LARGE_CUT, LARGE_CUT_FROM, MANIFEST_DIR, MEDIUM_CUT,
+    MEDIUM_CUT_FROM, OBJECTS_DIR, PACKED_DIR, PackKind, TEXT_CUT, TEXT_CUT_FROM,
 };
 use super::entry::key_of;
 use crate::{
@@ -211,7 +212,9 @@ fn what_a_store_cuts_by_the_bytes_it_was_handed() {
     // the manifest that remembers the chunks to pay for itself.
     let binary = vec![0_u8; BINARY_CUT_FROM];
     assert_eq!(
-        store.choose_for(&binary, binary.len(), None).chunking(),
+        store
+            .choose_for(&sample_of(&binary), binary.len(), None)
+            .chunking(),
         BINARY_CUT
     );
 
@@ -219,14 +222,18 @@ fn what_a_store_cuts_by_the_bytes_it_was_handed() {
     // whole.
     let small = vec![0_u8; BINARY_CUT_FROM - 1];
     assert_eq!(
-        store.choose_for(&small, small.len(), None).chunking(),
+        store
+            .choose_for(&sample_of(&small), small.len(), None)
+            .chunking(),
         Chunking::Whole
     );
 
     // Text is cut at its lines, at a much smaller size, because lines are what an edit moves.
     let text = vec![b'a'; TEXT_CUT_FROM];
     assert_eq!(
-        store.choose_for(&text, text.len(), None).chunking(),
+        store
+            .choose_for(&sample_of(&text), text.len(), None)
+            .chunking(),
         TEXT_CUT
     );
 
@@ -235,13 +242,13 @@ fn what_a_store_cuts_by_the_bytes_it_was_handed() {
     let container = [ZIP_MAGIC.as_slice(), &[0_u8; 1024]].concat();
     assert_eq!(
         store
-            .choose_for(&container, container.len(), None)
+            .choose_for(&sample_of(&container), container.len(), None)
             .chunking(),
         Chunking::Zip
     );
     assert_eq!(
         store
-            .choose_for(&binary, binary.len(), Some("psd"))
+            .choose_for(&sample_of(&binary), binary.len(), Some("psd"))
             .chunking(),
         Chunking::Policy("psd-basic")
     );
@@ -250,10 +257,137 @@ fn what_a_store_cuts_by_the_bytes_it_was_handed() {
     let forced = store.with_forced_cut(Chunking::Whole);
     assert_eq!(
         forced
-            .choose_for(&binary, binary.len(), Some("psd"))
+            .choose_for(&sample_of(&binary), binary.len(), Some("psd"))
             .chunking(),
         Chunking::Whole
     );
+
+    let _ = fs::remove_dir_all(&parent);
+}
+
+/// Deterministic high-entropy bytes, from successive BLAKE3 digests.
+fn noise(len: usize) -> Vec<u8> {
+    let mut bytes = Vec::with_capacity(len);
+    let mut counter = 0_u64;
+    while bytes.len() < len {
+        bytes.extend_from_slice(blake3::hash(&counter.to_le_bytes()).as_bytes());
+        counter += 1;
+    }
+    bytes.truncate(len);
+    bytes
+}
+
+/// ASCII text encoded as UTF-16 or UTF-32, with an optional byte-order mark.
+fn text_bytes(text: &str, width: usize, little_endian: bool, bom: bool) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    if bom {
+        match (width, little_endian) {
+            (2, true) => bytes.extend_from_slice(&[0xFF, 0xFE]),
+            (2, false) => bytes.extend_from_slice(&[0xFE, 0xFF]),
+            (4, true) => bytes.extend_from_slice(&[0xFF, 0xFE, 0x00, 0x00]),
+            (4, false) => bytes.extend_from_slice(&[0x00, 0x00, 0xFE, 0xFF]),
+            _ => {}
+        }
+    }
+
+    for &byte in text.as_bytes() {
+        let mut unit = [0_u8; 4];
+        if little_endian {
+            unit[0] = byte;
+        } else {
+            unit[width - 1] = byte;
+        }
+        bytes.extend_from_slice(&unit[..width]);
+    }
+
+    bytes
+}
+
+#[test]
+fn utf16_and_utf32_text_is_compressed_and_cut_as_text() {
+    let (parent, store) = store("choice-wide-text");
+    let text = "hello world\n".repeat(1000);
+
+    for (width, little_endian, bom) in [
+        (2, true, true),
+        (2, false, true),
+        (4, true, true),
+        (4, false, true),
+        (2, true, false),
+        (4, false, false),
+    ] {
+        let bytes = text_bytes(&text, width, little_endian, bom);
+        let choice = store.choose_for(&sample_of(&bytes), bytes.len(), None);
+
+        assert_eq!(choice.codec(), Codec::Zstd, "{width} {little_endian} {bom}");
+        assert_eq!(choice.chunking(), TEXT_CUT, "{width} {little_endian} {bom}");
+    }
+
+    let _ = fs::remove_dir_all(&parent);
+}
+
+#[test]
+fn high_entropy_content_grows_into_larger_cuts() {
+    let (parent, store) = store("choice-entropy");
+    let random = noise(24_000);
+    let sample = sample_of(&random);
+
+    for (size, expected) in [
+        (BINARY_CUT_FROM, BINARY_CUT),
+        (MEDIUM_CUT_FROM, MEDIUM_CUT),
+        (LARGE_CUT_FROM, LARGE_CUT),
+    ] {
+        let choice = store.choose_for(&sample, size, None);
+
+        assert_eq!(choice.codec(), Codec::Raw);
+        assert_eq!(choice.chunking(), expected);
+    }
+
+    // Structured content keeps the smaller cut regardless of size, so an edit stays local.
+    let structured = vec![0_u8; 24_000];
+    let sample = sample_of(&structured);
+    assert_eq!(
+        store.choose_for(&sample, MEDIUM_CUT_FROM, None).chunking(),
+        BINARY_CUT
+    );
+
+    let _ = fs::remove_dir_all(&parent);
+}
+
+#[test]
+fn content_signatures_choose_policies_without_an_extension() {
+    let (parent, store) = store("choice-signature");
+
+    for (content, expected) in [
+        (b"8BPS\x00\x01".as_slice(), "psd-basic"),
+        (b"BLENDER17-01v0502".as_slice(), "blend-basic"),
+        (b"FOR4\x00\x00\x00\x04Maya".as_slice(), "maya-binary-basic"),
+    ] {
+        let choice = store.choose_for(&sample_of(content), content.len(), None);
+
+        assert_eq!(choice.chunking(), Chunking::Policy(expected));
+    }
+
+    let _ = fs::remove_dir_all(&parent);
+}
+
+#[test]
+fn file_and_content_paths_choose_the_same_algorithm() {
+    let (parent, store) = store("choice-parity");
+    let file = parent.join("asset");
+
+    for content in [
+        noise(300_000),
+        [b"8BPS\x00\x01".as_slice(), &[0_u8; 64]].concat(),
+        text_bytes(&"line\n".repeat(1000), 2, true, true),
+    ] {
+        fs::write(&file, &content).unwrap();
+
+        assert_eq!(
+            store.choose_algorithm(&file),
+            store.choose_for_content(&content)
+        );
+    }
 
     let _ = fs::remove_dir_all(&parent);
 }

@@ -40,11 +40,14 @@ pub(super) const SLICE_SECOND: usize = 2;
 /// [`with_codec`](super::RorolalaStorage::with_codec).
 pub(super) const DEFAULT_CODEC: Codec = Codec::Raw;
 
-/// How many bytes are read to tell what content is.
+/// How many bytes one sample window holds when telling what content is.
 ///
-/// This is the same stretch `git` looks at to tell a file it can read as lines from one it cannot:
-/// a zero byte anywhere in it is what says content is not text.
+/// The opening, middle and closing windows together are read when the content is larger than all
+/// three, so a format whose payload sits behind its metadata is judged by its payload too.
 pub(super) const SNIFF_LEN: usize = 8000;
+
+/// The share of a sample that must be printable text for single-byte content to read as text.
+pub(super) const TEXT_PRINTABLE_PERCENT: usize = 85;
 
 /// How many presence lookups one run of lookups keeps going at a time.
 ///
@@ -78,6 +81,29 @@ pub(super) const TEXT_CUT: Chunking = Chunking::Text {
 /// binary that would come out as a handful of chunks is cheaper kept whole. Text has its own, much
 /// smaller threshold, because lines make even a small cut pay.
 pub(super) const BINARY_CUT_FROM: usize = 256 * 1024;
+
+/// A sample whose Shannon entropy reaches this many bits per byte is treated as already compressed.
+pub(super) const HIGH_ENTROPY_BITS: f64 = 7.5;
+
+/// High-entropy content at or above this size uses `MEDIUM_CUT` rather than `BINARY_CUT`.
+pub(super) const MEDIUM_CUT_FROM: usize = 4 * 1024 * 1024;
+
+/// High-entropy content at or above this size uses `LARGE_CUT`.
+pub(super) const LARGE_CUT_FROM: usize = 64 * 1024 * 1024;
+
+/// The cut high-entropy content from `MEDIUM_CUT_FROM` to `LARGE_CUT_FROM` is written with.
+pub(super) const MEDIUM_CUT: Chunking = Chunking::Cdc {
+    min: 64 * 1024,
+    average: 256 * 1024,
+    max: 1024 * 1024,
+};
+
+/// The cut high-entropy content at or above `LARGE_CUT_FROM` is written with.
+pub(super) const LARGE_CUT: Chunking = Chunking::Cdc {
+    min: 256 * 1024,
+    average: 1024 * 1024,
+    max: 4 * 1024 * 1024,
+};
 
 /// The cut binary content no policy claims is written with once it is big enough to cut.
 ///

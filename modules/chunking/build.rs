@@ -345,6 +345,7 @@ fn render_registry(manifest: &Path, policies: &[Declared]) -> String {
                 "    crate::PolicyEntry {{\n        \
                  name: crate::policies::{module}::{type_name}::{POLICY_NAME},\n        \
                  extensions: crate::policies::{module}::{type_name}::{POLICY_EXTENSIONS},\n        \
+                 recognizes: <crate::policies::{module}::{type_name} as crate::Policy>::recognizes,\n        \
                  chunker: &crate::policies::{module}::{type_name},\n    }},",
                 module = policy.module,
                 type_name = policy.type_name,
